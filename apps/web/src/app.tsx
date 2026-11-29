@@ -20,6 +20,7 @@ import {
   workspaceToolModes,
   folderShareFlags,
   openAiSearchShare,
+  openAiLineShare,
   isFolderProvider,
   type ProviderOption,
   type ModelSelection,
@@ -138,7 +139,8 @@ function Conversation({
   const references = useFileReferences(token, session.id);
   const path = `/api/sessions/${session.id}`;
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [readGrant, setReadGrant] = useState<{scope: string; folder: string; search: boolean}>();
+  type GrantMode = "default" | typeof openAiSearchShare | typeof openAiLineShare;
+  const [readGrant, setReadGrant] = useState<{scope: string; folder: string; mode: GrantMode}>();
   const [loadingGrant, setLoadingGrant] = useState(false);
   const grantRequest = useRef<AbortController | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A grant must expire when the session changes scope.
@@ -147,8 +149,8 @@ function Conversation({
     setLoadingGrant(false);
     return () => grantRequest.current?.abort();
   }, [session.id, session.sectionRevision, session.provider, session.model]);
-  async function toggleRead(search = false) {
-    if (readGrant?.search === search) return setReadGrant(undefined);
+  async function toggleRead(mode: GrantMode = "default") {
+    if (readGrant?.mode === mode) return setReadGrant(undefined);
     setReadGrant(undefined);
     const request = new AbortController();
     grantRequest.current = request;
@@ -157,7 +159,7 @@ function Conversation({
       const grant = await (await api(token, `${path}/workspace-read`, "GET", undefined, request.signal)).json();
       if (grant.provider !== session.provider || grant.model !== session.model || grant.sectionId !== session.sectionId ||
           grant.sectionRevision !== session.sectionRevision) throw new Error("대화 모델이나 소속이 바뀌었습니다. 새로고침 후 확인하세요.");
-      if (!request.signal.aborted) setReadGrant({ scope: grant.scope, folder: grant.folder, search });
+      if (!request.signal.aborted) setReadGrant({ scope: grant.scope, folder: grant.folder, mode });
     } catch (e) {
       if (!request.signal.aborted) setError(problem(e));
     } finally {
@@ -259,7 +261,7 @@ function Conversation({
       setReadGrant(undefined);
       const r = await api(token, `${path}/chat`, "POST", { message, workspaceScope,
         ...(workspaceScope && isFolderProvider(session.provider) && {
-          workspaceShare: readGrant?.search ? openAiSearchShare : folderShareFlags[session.provider],
+          workspaceShare: readGrant && readGrant.mode !== "default" ? readGrant.mode : folderShareFlags[session.provider],
         }) });
       accepted = true;
       const usage = r.headers.get("x-ags-memory-use");
@@ -442,13 +444,18 @@ function Conversation({
         {lastMemory && <small>{lastMemory}</small>}
         <AttachedReferences token={token} session={session.id} references={references} />
         {session.sectionId && toolMode && <div>
-          <label className="match-case"><input type="checkbox" checked={readGrant?.search === false}
+          <label className="match-case"><input type="checkbox" checked={readGrant?.mode === "default"}
             disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
             onChange={() => void toggleRead()} />{toolMode === "local" ? "이번 요청에서 작업 폴더 읽기 허용" : `이번 요청에서 최상위 폴더·문서 이름을 ${providerNames[session.provider]}에 공유 허용`}</label>
-          {session.provider === "openai" && <label className="match-case"><input type="checkbox" checked={readGrant?.search === true}
+          {session.provider === "openai" && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === openAiSearchShare}
             disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
-            onChange={() => void toggleRead(true)} />이번 요청에서 문서 본문 검색 후 일치 위치를 OpenAI에 전송</label>}
-          {readGrant && <small>{readGrant.folder} · {toolMode === "local" ? "문구 검색은 “검색어”, 목록 조회는 폴더 목록 또는 폴더 목록 “자료”를 입력하세요." : readGrant.search
+            onChange={() => void toggleRead(openAiSearchShare)} />이번 요청에서 문서 본문 검색 후 일치 위치를 OpenAI에 전송</label>}
+          {session.provider === "openai" && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === openAiLineShare}
+            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
+            onChange={() => void toggleRead(openAiLineShare)} />이번 요청에서 첫 일치 줄의 원문을 OpenAI에 공유 허용</label>}
+          {readGrant && <small>{readGrant.folder} · {toolMode === "local" ? "문구 검색은 “검색어”, 목록 조회는 폴더 목록 또는 폴더 목록 “자료”를 입력하세요."
+            : readGrant.mode === openAiLineShare ? "검색 위치를 전송하고, 모델이 요청하면 해당 버전의 원문 한 줄을 추가로 보냅니다. OpenAI API 호출은 최대 3회입니다."
+            : readGrant.mode === openAiSearchShare
             ? "하위 폴더의 Markdown·텍스트 문서에서 첫 일치 항목의 상대 경로·줄 번호·버전을 전송합니다. OpenAI API 호출은 최대 2회입니다."
             : `모델이 목록을 요청하면 이름을 전송합니다. ${providerNames[session.provider]} API 호출은 최대 2회입니다.`}</small>}
         </div>}

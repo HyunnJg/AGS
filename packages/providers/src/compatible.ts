@@ -221,14 +221,14 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
     );
   }
   async function folderDecision(selection: ModelSelection, messages: Message[], signal: AbortSignal,
-    onActivity: () => void, maxTokens: number | null, capture?: CallCapture, tool: FolderTool = "list_entries") {
+    onActivity: () => void, maxTokens: number | null, capture?: CallCapture, tool: FolderTool = "list_entries", priorItems: object[] = []) {
     const { provider } = selection;
     const { url, key } = endpoint(provider);
     if (!url || !isFolderProvider(provider) || !isModelSelection(selection)) throw new ProviderError("provider_failed");
     protect(capture);
     const path = { openai: "responses", anthropic: "messages", gemini: `models/${selection.model}:generateContent` }[provider];
     return requestFolderDecision(provider, send, new URL(path, url).href, providerHeaders(provider, key),
-      selection.model, messages, signal, onActivity, maxTokens, capture, tool);
+      selection.model, messages, signal, onActivity, maxTokens, capture, tool, priorItems);
   }
   return { options, stream, folderDecision, protect, ...createCatalog(send, endpoint) };
 }
