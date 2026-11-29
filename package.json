@@ -18,7 +18,7 @@
     "start": "node dist/scripts/mock.js",
     "test:built": "node --test tests/server-entry.test.mjs",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build && pnpm run test:built",
-    "test:e2e": "node --test tests/session-browser.test.mjs"
+    "test:e2e": "node --test tests/session-browser.test.mjs tests/workspace-read-example.test.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.3.8",
