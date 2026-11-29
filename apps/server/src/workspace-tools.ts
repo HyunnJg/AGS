@@ -65,7 +65,7 @@ export async function workspaceSearchLocation(root: RegisteredRoot, query: strin
     record({ ...search, failed: true });
     throw error;
   }
-  record({ ...search, matched: !!result.hit, limited: result.limited, ...(result.hit && { hit: result.hit }) });
+  record({ ...search, matched: !!result.hit, limited: result.limited, skipped: result.skipped, ...(result.hit && { hit: result.hit }) });
   return result;
 }
 

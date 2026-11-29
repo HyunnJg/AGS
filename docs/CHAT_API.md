@@ -137,6 +137,8 @@ Gemini가 검색을 요청하면 후속 `streamGenerateContent` 요청에 원래
 
 도구 결과는 `{hit: {path, line, version} | null, limited, skipped}`이며 경로는 루트 기준, 줄 번호는 1부터 시작한다. 파일 본문·발췌·절대 경로는 전송하지 않는다. 결과는 8 KiB 이내이고 도구 실행은 최대 1회다. 모델의 직접 답변, 합산 예산, 취소, 다음 턴의 이력 격리는 최상위 목록 공유와 같다. 채팅 턴과 활성화된 호출 로그의 `workspaceReads`에서 검색어와 일치 위치를 확인할 수 있다.
 
+mock과 직접 연결 모두 완료한 검색의 `workspaceReads`에 `limited`와 `skipped`를 기록한다. `limited`는 탐색 한도에 도달했음을, `skipped`는 검색 대상 중 읽지 못하고 건너뛴 항목이 있었음을 뜻한다. 일치 위치를 찾은 경우에도 두 상태는 남는다. 이전 기록에서 `skipped`가 생략된 경우 당시 건너뛴 항목이 있었는지는 알 수 없다.
+
 ### OpenAI·Claude·Gemini 직접 연결의 검색 결과 원문 한 줄 공유
 
 첫 일치 위치와 해당 버전의 원문 한 줄을 이 턴에 공유하려면 세션의 `workspaceScope`와 함께 공급자별 `workspaceShare` 값(`openai_search_line`, `anthropic_search_line`, `gemini_search_line`)을 전송한다. 검색이 일치하면 두 번째 요청에서 인자 없는 `read_file`만 제공한다. 서버는 첫 검색 결과의 경로·버전·줄 번호를 보관하고, 모델이 읽기를 요청하면 같은 버전을 다시 확인한 뒤 `{path, line, text}`를 도구 결과로 보낸다. 일치가 없거나 모델이 먼저 답하면 읽기를 생략한다.

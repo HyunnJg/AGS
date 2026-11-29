@@ -45,7 +45,7 @@ export type SearchLocation = Pick<SearchHit, "path" | "line" | "version">;
 
 export type WorkspaceRead = (
   | { tool: "list_entries"; path: string; count?: number; limited?: boolean }
-  | { tool: "search_workspace"; path: ""; query: string; matched?: boolean; limited?: boolean;
+  | { tool: "search_workspace"; path: ""; query: string; matched?: boolean; limited?: boolean; skipped?: boolean;
       hit?: SearchLocation }
   | { tool: "read_file"; path: string; version: string; start: number; end: number }
 ) & { failed?: boolean };
