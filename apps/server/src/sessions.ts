@@ -1,4 +1,5 @@
 import { CallCapture } from "../../../packages/providers/src/capture.ts";
+import { CallLogRedactor } from "../../../packages/providers/src/call-log-redactor.ts";
 import type { CallKind, CallLog, CallSummary } from "../../../packages/contracts/src/calls.ts";
 import type { Review, ReviewHistoryItem } from "../../../packages/contracts/src/reviews.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
@@ -53,7 +54,7 @@ function sessionFromRow(row: Record<string, unknown>): Session {
 export class SessionStore {
   private db: DatabaseSync;
   private deleteConfirmations = new Map<string, { token: string; snapshot: string }>();
-  protectCall?: (capture: CallCapture) => void;
+  protectCall?: (target: Pick<CallLogRedactor, "protect">) => void;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -380,7 +381,13 @@ export class SessionStore {
       ? this.db.prepare(`SELECT summary,detail FROM call_log
           WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC`).all(JSON.stringify(ids))
       : this.db.prepare("SELECT summary,detail FROM call_log ORDER BY rowid DESC").all();
-    return rows.map((row) => ({ ...JSON.parse(String(row.summary)), ...JSON.parse(String(row.detail)) }));
+    const redactor = new CallLogRedactor();
+    this.protectCall?.(redactor);
+    return rows.map(row => {
+      const log: CallLog = { ...JSON.parse(String(row.summary)), ...JSON.parse(String(row.detail)) };
+      if (log.workspaceReads) log.workspaceReads = log.workspaceReads.map(read => redactor.workspaceRead(read));
+      return log;
+    });
   }
   collaborationEnabled() {
     return this.db.prepare("SELECT enabled FROM collaboration_setting WHERE id=1").get()?.enabled === 1;

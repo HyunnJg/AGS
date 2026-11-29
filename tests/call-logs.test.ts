@@ -18,6 +18,9 @@ test("호출별 본문과 답변은 독립적으로 제한되며 비밀값 제�
     b = start();
   assert.ok(a && b);
   a.protect("fixture-password");
+  const hit = { path: "자료/fixture-password.md", line: 2, version: "a".repeat(64) };
+  a.workspaceRead({ tool: "search_workspace", path: "", query: "fixture-password", hit, matched: true, skipped: true });
+  assert.equal(hit.path, "자료/fixture-password.md");
   a.bytes(Buffer.from(`${"a".repeat(65533)}fix`));
   a.bytes(Buffer.from("ture-password"));
   a.answer("답".repeat(70000));
@@ -47,6 +50,9 @@ test("호출별 본문과 답변은 독립적으로 제한되며 비밀값 제�
     summaries[1],
   ]);
   assert.equal(db.callDetails(first.id)[0]?.body, first.body);
+  assert.deepEqual(db.callDetails(first.id)[0]?.workspaceReads, [{
+    tool: "search_workspace", path: "", query: "[가림]", hit: { ...hit, path: "자료/[가림].md" }, matched: true, skipped: true,
+  }]);
   db.setLogsEnabled(true);
   for (let n = 0; n < 101; n++) start()?.finish("completed");
   assert.equal(db.callList().length, 100);
