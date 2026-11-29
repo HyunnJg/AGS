@@ -53,6 +53,7 @@ function sessionFromRow(row: Record<string, unknown>): Session {
 
 export class SessionStore {
   private db: DatabaseSync;
+  private readonly rootRegistrations = new Map<string, string>();
   private deleteConfirmations = new Map<string, { token: string; snapshot: string }>();
   protectCall?: (target: Pick<CallLogRedactor, "protect">) => void;
 
@@ -501,12 +502,20 @@ export class SessionStore {
     return !!this.db.prepare("SELECT 1 FROM sections WHERE id=?").get(id);
   }
   linkRoot(id: string, previous: string | null, root: RegisteredRoot | null, writable = false) {
-    return (
-      this.db
-        .prepare("UPDATE projects SET root=?,identity=?,writeGrant=? WHERE id=? AND root IS ?")
-        .run(root?.path ?? null, root?.identity ?? null, root && writable ? randomUUID() : null, id, previous)
-        .changes === 1
-    );
+    const update = this.db
+      .prepare("UPDATE projects SET root=?,identity=?,writeGrant=? WHERE id=? AND root IS ?")
+      .run(root?.path ?? null, root?.identity ?? null, root && writable ? randomUUID() : null, id, previous);
+    if (update.changes !== 1) return false;
+    this.rootRegistrations.delete(id);
+    return true;
+  }
+  rootRegistration(id: string) {
+    let registration = this.rootRegistrations.get(id);
+    if (!registration) {
+      registration = randomUUID();
+      this.rootRegistrations.set(id, registration);
+    }
+    return registration;
   }
   displaySettings(): DisplaySettings {
     const row = this.db.prepare("SELECT revision,rules FROM display_settings WHERE id=1").get();

@@ -105,6 +105,8 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 
 ### mock 대화의 한 턴 폴더 조회
 
+작업 폴더 읽기 범위는 프로젝트의 현재 폴더 연결과 서버 실행 기간에 속한다. 같은 경로라도 연결 설정을 다시 저장하거나 서버를 재시작하면 읽기를 다시 허용해야 한다. 진행 중인 조회도 다음 파일 작업이나 결과 전송 전에 연결을 다시 확인한다.
+
 `GET /api/sessions/{id}/workspace-read`는 현재 mock 대화에 연결된 작업 폴더와 범위 식별자 `{folder,scope}`를 반환한다. 사용자가 폴더를 확인하고 허용한 전송에만 `POST /api/sessions/{id}/chat`의 본문에 `workspaceScope: scope`를 추가한다. 모델·대화 소속·폴더가 일치하지 않으면 409, 사용할 검색어가 유효하지 않으면 400이다.
 
 모든 연결에서 이 GET 요청이 읽기 범위를 발급할 수 없으면 HTTP 409와 `{"error":"workspace_read_unavailable","reason":"..."}`를 반환한다. `unsupported_provider`는 해당 어댑터가 자동 조회를 지원하지 않을 때, `section_required`는 대화에 소속 섹션이 필요할 때, `folder_required`는 프로젝트에 작업 폴더를 연결해야 할 때 사용한다. 채팅 POST에서 이전 범위를 거부할 때는 기존대로 같은 오류 코드만 반환한다.

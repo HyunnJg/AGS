@@ -709,7 +709,7 @@ export function createChatServer(
         signal.throwIfAborted();
         if (!scope || !store) throw new WorkspaceError(409, "workspace_read_unavailable");
         const current = store.project(scope.project);
-        if (current?.root !== scope.root.path || current.identity !== scope.root.identity ||
+        if (current?.root !== scope.root.path || current.identity !== scope.root.identity || store.rootRegistration(scope.project) !== scope.registration ||
             (folderProvider && connections?.view(folderProvider).revision !== connectionRevision))
           throw new WorkspaceError(409, "folder_changed");
       }

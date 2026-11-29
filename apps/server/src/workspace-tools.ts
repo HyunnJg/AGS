@@ -14,10 +14,11 @@ export function workspaceScope(store: SessionStore, session: Session, connection
   if (!project) return { reason: "section_required" };
   const folder = store.project(project);
   if (!folder?.root || !folder.identity) return { reason: "folder_required" };
+  const registration = store.rootRegistration(project);
   const scope = createHash("sha256").update(JSON.stringify([
-    session.id, session.sectionId, session.sectionRevision, session.provider, session.model, connectionRevision, project, folder.root, folder.identity,
+    session.id, session.sectionId, session.sectionRevision, session.provider, session.model, connectionRevision, project, folder.root, folder.identity, registration,
   ])).digest("hex");
-  return { grant: { scope, project, root: { path: folder.root, identity: folder.identity } } };
+  return { grant: { scope, project, registration, root: { path: folder.root, identity: folder.identity } } };
 }
 
 type MockWorkspaceRequest = { tool: "list_entries"; path: string } | { tool: "search_workspace"; query: string };
