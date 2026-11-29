@@ -60,7 +60,7 @@ export async function* providerFolderTurn(providers: ReturnType<typeof configure
       return;
     }
     remainingOutput = afterUsage(remainingOutput, read.used);
-    const line = await readSearchLine(root, page.hit, 8192 - Buffer.byteLength(result), check, record);
+    const line = await readSearchLine(root, page, check, record);
     extra = read.followup(JSON.stringify(line));
   }
   const finalCapture = beginFollowup(extra);

@@ -39,6 +39,31 @@ test("mock 검색은 숨김 문서와 다른 형식을 제외하고 중단·줄 
   assert.match(last.version, /^[a-f0-9]{64}$/);
 });
 
+test("mock 검색과 줄 읽기의 JSON 합계는 8192바이트까지 허용하고 한 바이트 초과하면 원문을 반환하지 않는다", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "ags-result-budget-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = await registerFolder(dir, "");
+  const path = "안내.md";
+  const query = "행사";
+  // SHA-256 hex digests have the same wire length for every fixture version.
+  const hit = { path, line: 1, version: "0".repeat(64) };
+  const searchBytes = Buffer.byteLength(JSON.stringify({ hit, limited: false, skipped: false }));
+  const room = 8192 - searchBytes - Buffer.byteLength(JSON.stringify({ path, line: 1, text: query }));
+  // Vertical tabs are valid file text and use six bytes in JSON, keeping this line below the character limit.
+  const exact = query + "\v".repeat(Math.floor(room / 6)) + "x".repeat(room % 6);
+  for (const text of [exact, `${exact}x`]) {
+    await writeFile(join(dir, path), text);
+    const reads: WorkspaceRead[] = [];
+    const reply = mockWorkspaceReply(root, { tool: "search_workspace", query }, () => {}, row => reads.push(row));
+    if (text === exact) {
+      assert.ok((await reply.next()).value?.endsWith(text));
+    } else {
+      await assert.rejects(reply.next(), /tool_result_limit/);
+    }
+    assert.deepEqual(reads.map(r => [r.tool, !!r.failed]), [["search_workspace", false], ["read_file", text !== exact]]);
+  }
+});
+
 test("로컬 원문은 대화에 보관하고 이후 모델 입력과 구간 요약에서는 제외한다", t => {
   const store = new SessionStore(":memory:");
   t.after(() => store.close());

@@ -5,6 +5,9 @@ import type { SearchLocation, WorkspaceRead } from "../../../packages/contracts/
 import type { SessionStore } from "./sessions.ts";
 import { listToolEntries, validToolFolder, visibleToolEntry, searchWorkspace, readLines, WorkspaceError, type RegisteredRoot } from "./workspace-files.ts";
 
+const maxToolResultBytes = 8 * 1024;
+type SearchResult = { limited: boolean; skipped: boolean } & ({ hit: SearchLocation } | { hit: null });
+
 export function workspaceScope(store: SessionStore, session: Session, connectionRevision?: number) {
   const project = session.sectionId && store.sectionProject(session.sectionId);
   const folder = project && store.project(project);
@@ -33,7 +36,7 @@ export function mockWorkspaceRequest(message: string): MockWorkspaceRequest {
 }
 
 export async function workspaceListing(root: RegisteredRoot, path: string, check: () => void,
-  record: (row: WorkspaceRead) => void, maxBytes = 8192) {
+  record: (row: WorkspaceRead) => void, maxBytes = maxToolResultBytes) {
   let page: Awaited<ReturnType<typeof listToolEntries>>;
   try {
     page = await listToolEntries(root, path, check, maxBytes);
@@ -49,7 +52,7 @@ export async function workspaceListing(root: RegisteredRoot, path: string, check
 export async function workspaceSearchLocation(root: RegisteredRoot, query: string, check: () => void,
   record: (row: WorkspaceRead) => void) {
   const search = { tool: "search_workspace", path: "", query } as const;
-  let result: { hit: SearchLocation | null; limited: boolean; skipped: boolean };
+  let result: SearchResult;
   try {
     check();
     const found = await searchWorkspace(root, "", query, check, false, { firstOnly: true, include: visibleToolEntry });
@@ -57,7 +60,7 @@ export async function workspaceSearchLocation(root: RegisteredRoot, query: strin
     const first = found.hits[0];
     const hit = first ? { path: first.path, line: first.line, version: first.version } : null;
     result = { hit, limited: found.limited, skipped: found.skipped > 0 };
-    if (Buffer.byteLength(JSON.stringify(result)) > 8192) throw new WorkspaceError(413, "tool_result_limit");
+    if (Buffer.byteLength(JSON.stringify(result)) > maxToolResultBytes) throw new WorkspaceError(413, "tool_result_limit");
   } catch (error) {
     record({ ...search, failed: true });
     throw error;
@@ -66,8 +69,9 @@ export async function workspaceSearchLocation(root: RegisteredRoot, query: strin
   return result;
 }
 
-export async function readSearchLine(root: RegisteredRoot, hit: SearchLocation, remainingBytes: number,
+export async function readSearchLine(root: RegisteredRoot, search: SearchResult & { hit: SearchLocation },
   check: () => void, record: (row: WorkspaceRead) => void) {
+  const hit = search.hit;
   const read: WorkspaceRead = { tool: "read_file", path: hit.path, start: hit.line, end: hit.line, version: hit.version };
   let result: { path: string; line: number; text: string };
   try {
@@ -75,7 +79,8 @@ export async function readSearchLine(root: RegisteredRoot, hit: SearchLocation, 
     const page = await readLines(root, hit.path, hit.line, hit.version, 1);
     check();
     result = { path: hit.path, line: hit.line, text: page.text };
-    if (page.clipped || Buffer.byteLength(JSON.stringify(result)) > remainingBytes) throw new WorkspaceError(413, "tool_result_limit");
+    const bytes = Buffer.byteLength(JSON.stringify(search)) + Buffer.byteLength(JSON.stringify(result));
+    if (page.clipped || bytes > maxToolResultBytes) throw new WorkspaceError(413, "tool_result_limit");
   } catch (error) {
     record({ ...read, failed: true });
     throw error;
@@ -105,6 +110,6 @@ export async function* mockWorkspaceReply(root: RegisteredRoot, request: MockWor
       : "작업 폴더의 Markdown·텍스트 문서에서 일치하는 줄을 찾지 못했습니다.";
     return;
   }
-  const { text } = await readSearchLine(root, hit, 8192 - Buffer.byteLength(JSON.stringify(hit)), check, record);
+  const { text } = await readSearchLine(root, found, check, record);
   yield `작업 폴더에서 확인한 원문 · ${hit.path} · ${hit.line}줄\n\n${text}`;
 }
