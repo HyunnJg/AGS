@@ -29,9 +29,13 @@ export function searchShareFor(provider: ProviderId | undefined) {
   if (isFolderProvider(provider)) return searchShareFlags[provider];
   return undefined;
 }
-export const lineShareFlags = { openai: "openai_search_line", anthropic: "anthropic_search_line" } as const;
+export const lineShareFlags = {
+  openai: "openai_search_line",
+  anthropic: "anthropic_search_line",
+  gemini: "gemini_search_line",
+} as const satisfies Record<FolderProvider, string>;
 export function lineShareFor(provider: ProviderId | undefined) {
-  if (provider === "openai" || provider === "anthropic") return lineShareFlags[provider];
+  if (isFolderProvider(provider)) return lineShareFlags[provider];
   return undefined;
 }
 export function isFolderProvider(id: ProviderId | undefined): id is FolderProvider {
