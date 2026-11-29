@@ -20,7 +20,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { encodeEvent, isChatRequest, type ChatEvent } from "../../../packages/contracts/src/chat.ts";
 import { type Session, maxTurnSearchQuery, validSessionTitle, isPreset, isCustomPresetId, isPresetDraft } from "../../../packages/contracts/src/sessions.ts";
-import { isFolderProvider, folderShareFlags, openAiSearchShare, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isFolderProvider, folderShareFlags, openAiSearchShare, openAiLineShare, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, ProviderError } from "../../../packages/providers/src/compatible.ts";
 import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -639,7 +639,8 @@ export function createChatServer(
     if (body.workspaceScope && (!scope || scope.scope !== body.workspaceScope))
       throw new RequestError(409, "workspace_read_unavailable");
     const folderProvider = scope && isFolderProvider(session?.provider) ? session.provider : undefined;
-    const searchAllowed = folderProvider === "openai" && body.workspaceShare === openAiSearchShare;
+    const allowLine = folderProvider === "openai" && body.workspaceShare === openAiLineShare;
+    const searchAllowed = allowLine || (folderProvider === "openai" && body.workspaceShare === openAiSearchShare);
     const tool = searchAllowed ? "search_workspace" : "list_entries";
     if (!searchAllowed && body.workspaceShare !== (folderProvider ? folderShareFlags[folderProvider] : undefined))
       throw new RequestError(409, "workspace_read_unavailable");
@@ -723,7 +724,7 @@ export function createChatServer(
         capture?.workspaceRead(read);
       }
       const reply = folderProvider && context && session && store && scope
-        ? providerFolderTurn(admittedProviders, session, context, scope.root, tool, signal, () => timer.refresh(),
+        ? providerFolderTurn(admittedProviders, session, context, scope.root, tool, allowLine, signal, () => timer.refresh(),
             checkWorkspace, recordRead, capture, (extraInput, extraMessages) => {
               capture?.finish("completed");
               capture = store.startCall("chat", session, session.id, folderCallBudget(context, extraInput, extraMessages));

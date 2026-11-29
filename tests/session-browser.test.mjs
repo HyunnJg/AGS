@@ -1809,7 +1809,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
 });
 
 const sharingProviders = {
-  openai: { label: /OpenAI에 공유 허용/, endpoint: "/openai/v1/responses" },
+  openai: { label: /최상위 폴더·문서 이름을 OpenAI에 공유 허용/, endpoint: "/openai/v1/responses" },
   anthropic: { label: /Claude\)에 공유 허용/, endpoint: "/anthropic/v1/messages" },
   gemini: { label: /Google Gemini에 공유 허용/, endpoint: "/gemini/v1beta/models/fixture:generateContent" },
 };
@@ -1819,6 +1819,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   const share = `${provider}_root_names`;
   const requests = [];
   const reasoning = { type: "reasoning", id: "rs_fixture", summary: [], encrypted_content: "opaque-fixture" };
+  let beforeReadDecision;
   const outputMessage = text => ({ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] });
   const thinking = { type: "thinking", thinking: "fixture", signature: "synthetic-signature" };
   const fake = createServer(async (req, res) => {
@@ -1835,6 +1836,13 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     const offering = gemini ? req.url === decisionPath : body.tools && body.tool_choice?.type !== "none";
     if (offering) {
       const ask = gemini ? body.contents.at(-1).parts.at(-1).text : (body.input ?? body.messages).at(-1).content;
+      if (provider === "openai" && body.tools[0]?.name === "read_file") {
+        await beforeReadDecision?.();
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          status: "completed", output: [{ type: "function_call", call_id: "call_line", name: "read_file", arguments: "{}" }],
+          usage: { output_tokens: 8 },
+        }));
+      }
       if (provider === "openai" && body.tools[0]?.name === "search_workspace") {
         const output = [{ type: "function_call", id: "fc_search", call_id: "call_search",
           name: "search_workspace", arguments: JSON.stringify({ query: "전시 개막" }) }];
@@ -1877,7 +1885,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
       const usingResult = body.toolConfig?.functionCallingConfig.mode === "NONE" || body.tool_choice?.type === "none" || body.input?.at(-1).type === "function_call_output";
       const result = body.input?.at(-1);
       const hit = result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
-      const content = hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
+      const content = result?.call_id === "call_line" ? JSON.parse(result.output).text
+        : hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
       if (gemini) {
         const event = { candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: content }] } }] };
         return res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify(event)}\n\n`);
@@ -2081,6 +2090,52 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     assert.equal(requests.length, 11);
     assert.equal(requests[10].tools, undefined);
     assert.ok(!JSON.stringify(requests[10]).includes(shared.hit.path));
+    const lineGrant = page.getByRole("checkbox", { name: /첫 일치 줄의 원문을 OpenAI에 공유/ });
+    await lineGrant.click();
+    await page.getByText(/OpenAI API 호출은 최대 3회/).waitFor();
+    await input.fill("전시 개막이 적힌 줄을 인용해 줘");
+    await input.press("Enter");
+    await page.getByText("전시 개막 · 원문보호표식", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "전송 ↑", exact: true }).waitFor();
+    assert.equal(await lineGrant.isChecked(), false);
+    const rounds = requests.slice(11);
+    assert.deepEqual(rounds.map(r => r.tools?.map(t => t.name)), [["search_workspace"], ["read_file"], undefined]);
+    assert.deepEqual(rounds.map(r => r.max_output_tokens), [100, 88, 80]);
+    const last = rounds[2].input;
+    assert.deepEqual(last.slice(0, -2), rounds[1].input);
+    assert.deepEqual(JSON.parse(last.at(-1).output), { path: shared.hit.path, line: 2, text: "전시 개막 · 원문보호표식" });
+    assert.ok(!JSON.stringify(rounds.slice(0, 2)).includes("원문보호표식"));
+    assert.doesNotMatch(JSON.stringify(rounds), /제목|숨김표식|ags-shared-names-/);
+    const reads = (await (await req.get(url, { headers })).json()).turns.at(-1).workspaceReads;
+    assert.deepEqual(reads.map(r => r.tool), ["search_workspace", "read_file"]);
+    assert.equal(reads[1].version, shared.hit.version);
+    await (await req.post(`${url}/chat`, { headers, data: { message: "일반 대화" } })).text();
+    assert.ok(!JSON.stringify(requests.at(-1)).includes("원문보호표식"));
+    beforeReadDecision = () => writeFile(join(folder, "자료", "행사.md"), "전시 개막 · 바뀐원문");
+    const beforeChange = requests.length;
+    const changed = await req.post(`${url}/chat`, { headers, data: {
+      message: "변경 중인 문서 검색", workspaceScope: scope, workspaceShare: "openai_search_line",
+    } });
+    assert.match(await changed.text(), /workspace_read_failed/);
+    assert.equal(requests.length, beforeChange + 2);
+    const failedRead = (await (await req.get(url, { headers })).json()).turns.at(-1).workspaceReads.at(-1);
+    assert.equal(failedRead.tool, "read_file");
+    assert.equal(failedRead.failed, true);
+    beforeReadDecision = undefined;
+    const askLine = async () => (await req.post(`${url}/chat`, { headers, data: {
+      message: "일치하는 원문 확인", workspaceScope: scope, workspaceShare: "openai_search_line",
+    } })).text();
+    assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 30 } })).ok());
+    const beforeBudget = requests.length;
+    assert.match(await askLine(), /workspace_tool_budget/);
+    assert.deepEqual(requests.slice(beforeBudget).map(r => r.max_output_tokens), [30, 18]);
+    assert.deepEqual((await (await req.get(url, { headers })).json()).turns.at(-1).workspaceReads.map(r => r.tool), ["search_workspace"]);
+    await writeFile(join(folder, "자료", "행사.md"), "일치하지 않는 문구");
+    assert.ok((await req.put(`${url}/context`, { headers, data: limits })).ok());
+    const beforeMiss = requests.length;
+    assert.match(await askLine(), /event: done/);
+    assert.deepEqual(requests.slice(beforeMiss).map(r => r.tools?.[0].name), ["search_workspace", undefined]);
+    assert.equal(JSON.parse(requests.at(-1).input.at(-1).output).hit, null);
   }
   const beforeUnlink = requests.length;
   const waiting = once(fake, "folder-decision");

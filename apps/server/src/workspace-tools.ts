@@ -66,17 +66,29 @@ export async function workspaceSearchLocation(root: RegisteredRoot, query: strin
   return result;
 }
 
+export async function readSearchLine(root: RegisteredRoot, hit: SearchLocation, remainingBytes: number,
+  check: () => void, record: (row: WorkspaceRead) => void) {
+  const read: WorkspaceRead = { tool: "read_file", path: hit.path, start: hit.line, end: hit.line, version: hit.version };
+  let result: { path: string; line: number; text: string };
+  try {
+    check();
+    const page = await readLines(root, hit.path, hit.line, hit.version, 1);
+    check();
+    result = { path: hit.path, line: hit.line, text: page.text };
+    if (page.clipped || Buffer.byteLength(JSON.stringify(result)) > remainingBytes) throw new WorkspaceError(413, "tool_result_limit");
+  } catch (error) {
+    record({ ...read, failed: true });
+    throw error;
+  }
+  record(read);
+  return result;
+}
+
 // A mock turn performs one directory listing, or a search followed by one version-pinned read.
 export async function* mockWorkspaceReply(root: RegisteredRoot, request: MockWorkspaceRequest, check: () => void,
   record: (row: WorkspaceRead) => void) {
-  let remaining = 8192;
-  function accept(data: unknown) {
-    check();
-    remaining -= Buffer.byteLength(JSON.stringify(data));
-    if (remaining < 0) throw new WorkspaceError(413, "tool_result_limit");
-  }
   if (request.tool === "list_entries") {
-    const page = await workspaceListing(root, request.path, check, record, remaining);
+    const page = await workspaceListing(root, request.path, check, record);
     const names = page.entries.map(entry => entry.name + (entry.directory ? "/" : ""));
     const lines = [`폴더 목록 · ${request.path || "작업 폴더"}`, ...names];
     if (!names.length) lines.push("확인한 범위에 표시할 폴더나 문서가 없습니다.");
@@ -87,25 +99,12 @@ export async function* mockWorkspaceReply(root: RegisteredRoot, request: MockWor
   const { query } = request;
   const found = await workspaceSearchLocation(root, query, check, record);
   const hit = found.hit;
-  remaining -= Buffer.byteLength(JSON.stringify(hit));
   if (!hit) {
     yield found.limited || found.skipped
       ? "확인한 문서 범위에서 일치하는 줄을 찾지 못했습니다. 일부 파일은 검색하지 못했습니다."
       : "작업 폴더의 Markdown·텍스트 문서에서 일치하는 줄을 찾지 못했습니다.";
     return;
   }
-  const read: WorkspaceRead = { tool: "read_file", path: hit.path, start: hit.line, end: hit.line, version: hit.version };
-  let text: string;
-  try {
-    check();
-    const page = await readLines(root, hit.path, hit.line, hit.version, 1);
-    if (page.clipped) throw new WorkspaceError(413, "tool_result_limit");
-    accept({ path: hit.path, line: hit.line, text: page.text });
-    text = page.text;
-  } catch (error) {
-    record({ ...read, failed: true });
-    throw error;
-  }
-  record(read);
+  const { text } = await readSearchLine(root, hit, 8192 - Buffer.byteLength(JSON.stringify(hit)), check, record);
   yield `작업 폴더에서 확인한 원문 · ${hit.path} · ${hit.line}줄\n\n${text}`;
 }

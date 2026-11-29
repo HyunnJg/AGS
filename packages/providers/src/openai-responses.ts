@@ -64,14 +64,16 @@ function requireAnswer(body: ReturnType<typeof JSON.parse>, answer: string) {
   return answer;
 }
 
-export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture, tool: FolderTool = "list_entries"): Decision {
+export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture, tool: FolderTool = "list_entries",
+  priorItems: object[] = []): Decision {
   recordUsage(capture, body.usage);
   const { answer, callId, query } = inspectOutput(body, tool);
   if (!callId) return { answer: requireAnswer(body, answer) };
+  if (priorItems.some(item => "call_id" in item && item.call_id === callId)) throw new ProviderError("provider_failed");
   const used = body.usage?.output_tokens;
   return { ...(query && { query }), used: Number.isSafeInteger(used) && used >= 0 ? used : null, followup: result => ({
     provider: "openai",
-    items: [...body.output, { type: "function_call_output", call_id: callId, output: result }],
+    items: [...priorItems, ...body.output, { type: "function_call_output", call_id: callId, output: result }],
   }) };
 }
 

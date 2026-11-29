@@ -70,6 +70,24 @@ test("OpenAI 검색은 승인한 도구의 한 문구만 허용한다", async ()
   await assert.rejects(decide("search_workspace"), /provider_failed/);
 });
 
+test("OpenAI는 검색에서 정한 줄만 읽도록 빈 인자의 새 호출을 요구한다", async () => {
+  const fn = { ...call, name: "read_file", call_id: "read_1" };
+  const api = configureProviders({ AGS_OPENAI_API_KEY: "fixture" }, async () =>
+    Response.json({ status: "completed", output: [fn] }));
+  const prior = [{ type: "function_call_output", call_id: "search_1", output: "{}" }];
+  const decide = (tool: "search_workspace" | "read_file") => api.folderDecision(
+    { provider: "openai", model: "fixture" }, [], signal, () => {}, 128, undefined, tool, prior,
+  );
+  await assert.rejects(decide("search_workspace"), /provider_failed/);
+  for (const args of [{ path: "다른.md" }, { line: 2 }, { version: "다른 버전" }]) {
+    fn.arguments = JSON.stringify(args);
+    await assert.rejects(decide("read_file"), /provider_failed/);
+  }
+  fn.arguments = "{}";
+  fn.call_id = "search_1";
+  await assert.rejects(decide("read_file"), /provider_failed/);
+});
+
 test("OpenAI 후속 스트림은 추가 도구 호출과 실패·미종료 응답을 거부한다", async () => {
   let events: object[] = [];
   const providers = configureProviders({ AGS_OPENAI_API_KEY: "fixture" }, async () => new Response(
