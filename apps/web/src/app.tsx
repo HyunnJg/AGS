@@ -144,14 +144,17 @@ function Conversation({
   type GrantMode = "default" | NonNullable<typeof searchShare | typeof lineShare>;
   const [readGrant, setReadGrant] = useState<{scope: string; folder: string; mode: GrantMode}>();
   const [loadingGrant, setLoadingGrant] = useState(false);
+  const [grantError, setGrantError] = useState("");
   const grantRequest = useRef<AbortController | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A grant must expire when the session changes scope.
   useEffect(() => {
     setReadGrant(undefined);
     setLoadingGrant(false);
+    setGrantError("");
     return () => grantRequest.current?.abort();
   }, [session.id, session.sectionRevision, session.provider, session.model]);
   async function toggleRead(mode: GrantMode = "default") {
+    setGrantError("");
     if (readGrant?.mode === mode) return setReadGrant(undefined);
     setReadGrant(undefined);
     const request = new AbortController();
@@ -163,7 +166,7 @@ function Conversation({
           grant.sectionRevision !== session.sectionRevision) throw new Error("대화 모델이나 소속이 바뀌었습니다. 새로고침 후 확인하세요.");
       if (!request.signal.aborted) setReadGrant({ scope: grant.scope, folder: grant.folder, mode });
     } catch (e) {
-      if (!request.signal.aborted) setError(problem(e));
+      if (!request.signal.aborted) setGrantError(problem(e));
     } finally {
       if (!request.signal.aborted) setLoadingGrant(false);
     }
@@ -445,6 +448,7 @@ function Conversation({
         {session.sectionId && <CheckpointEditor key={session.sectionRevision} token={token} session={session} />}
         {lastMemory && <small>{lastMemory}</small>}
         <AttachedReferences token={token} session={session.id} references={references} />
+        {session.sectionId && !toolMode && <small>{providerNames[session.provider]} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</small>}
         {session.sectionId && toolMode && <div>
           <label className="match-case"><input type="checkbox" checked={readGrant?.mode === "default"}
             disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
@@ -455,6 +459,7 @@ function Conversation({
           {lineShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === lineShare}
             disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
             onChange={() => void toggleRead(lineShare)} />이번 요청에서 첫 일치 줄의 원문을 {providerNames[session.provider]}에 공유 허용</label>}
+          {grantError && <small role="alert">{grantError}</small>}
           {readGrant && <small>{readGrant.folder} · {toolMode === "local" ? "문구 검색은 “검색어”, 목록 조회는 폴더 목록 또는 폴더 목록 “자료”를 입력하세요."
             : readGrant.mode === lineShare ? `검색 위치를 전송하고, 모델이 요청하면 해당 버전의 원문 한 줄을 추가로 보냅니다. ${providerNames[session.provider]} API 호출은 최대 3회입니다.`
             : readGrant.mode === searchShare
@@ -509,7 +514,7 @@ function Conversation({
               <button
                 type="submit"
                 className="primary"
-                disabled={!ready || !text.trim() || remoteStreaming || savingPreset || !providerEnabled}
+                disabled={!ready || !text.trim() || remoteStreaming || savingPreset || loadingGrant || !providerEnabled}
               >
                 전송 ↑
               </button>

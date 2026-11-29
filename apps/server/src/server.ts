@@ -454,8 +454,8 @@ export function createChatServer(
     if (route && !session) throw new RequestError(404, "unknown_session");
     if (session && store && route?.[2] === "/workspace-read") {
       if (req.method !== "GET") return allow("GET");
-      const grant = readScope(store, session);
-      if (!grant) throw new RequestError(409, "workspace_read_unavailable");
+      const { grant, reason } = readScope(store, session);
+      if (!grant) return json({ error: "workspace_read_unavailable", reason }, 409);
       return json({ scope: grant.scope, folder: grant.root.path, provider: session.provider, model: session.model,
         sectionId: session.sectionId, sectionRevision: session.sectionRevision });
     }
@@ -635,7 +635,7 @@ export function createChatServer(
     if (session?.sectionRevision !== revisionAtAdmission) throw new RequestError(409, "session_section_changed");
     const context = session && store && state ? contextFor(store, session, message, state) : undefined;
     if (context && !context.fits) throw new RequestError(422, "input_budget_exceeded");
-    const scope = body.workspaceScope && store && session ? readScope(store, session) : undefined;
+    const scope = body.workspaceScope && store && session ? readScope(store, session).grant : undefined;
     if (body.workspaceScope && (!scope || scope.scope !== body.workspaceScope))
       throw new RequestError(409, "workspace_read_unavailable");
     const folderProvider = scope && isFolderProvider(session?.provider) ? session.provider : undefined;

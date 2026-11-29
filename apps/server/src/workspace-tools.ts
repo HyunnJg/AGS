@@ -9,13 +9,15 @@ const maxToolResultBytes = 8 * 1024;
 type SearchResult = { limited: boolean; skipped: boolean } & ({ hit: SearchLocation } | { hit: null });
 
 export function workspaceScope(store: SessionStore, session: Session, connectionRevision?: number) {
+  if (!workspaceToolModes[session.provider]) return { reason: "unsupported_provider" };
   const project = session.sectionId && store.sectionProject(session.sectionId);
-  const folder = project && store.project(project);
-  if (!workspaceToolModes[session.provider] || !project || !folder || !folder.root || !folder.identity) return;
+  if (!project) return { reason: "section_required" };
+  const folder = store.project(project);
+  if (!folder?.root || !folder.identity) return { reason: "folder_required" };
   const scope = createHash("sha256").update(JSON.stringify([
     session.id, session.sectionId, session.sectionRevision, session.provider, session.model, connectionRevision, project, folder.root, folder.identity,
   ])).digest("hex");
-  return { scope, project, root: { path: folder.root, identity: folder.identity } };
+  return { grant: { scope, project, root: { path: folder.root, identity: folder.identity } } };
 }
 
 type MockWorkspaceRequest = { tool: "list_entries"; path: string } | { tool: "search_workspace"; query: string };
