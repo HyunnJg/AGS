@@ -1,6 +1,7 @@
 import type { CallCapture } from "./capture.ts";
 import type { Decision } from "./folder-tools.ts";
 import { ProviderError } from "./errors.ts";
+import { folderQuery } from "./folder-arguments.ts";
 import type { FolderTool } from "../../contracts/src/providers.ts";
 
 export const minimumResponsesOutput = 16;
@@ -42,14 +43,7 @@ function inspectOutput(body: ReturnType<typeof JSON.parse>, tool?: FolderTool) {
         (item.status === undefined || item.status === "completed") &&
         typeof item.call_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(item.call_id) &&
         typeof item.arguments === "string") {
-      const args = JSON.parse(item.arguments);
-      if (!args || typeof args !== "object" || Array.isArray(args)) throw new ProviderError("provider_failed");
-      if (tool === "search_workspace") {
-        if (Object.keys(args).length !== 1 || typeof args.query !== "string" || !args.query.trim() ||
-            args.query.length > 120 || !args.query.isWellFormed() || /[\p{Cc}]/u.test(args.query))
-          throw new ProviderError("provider_failed");
-        query = args.query.trim();
-      } else if (Object.keys(args).length) throw new ProviderError("provider_failed");
+      query = folderQuery(tool, JSON.parse(item.arguments));
       callId = item.call_id;
     } else throw new ProviderError("provider_failed");
   }

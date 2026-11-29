@@ -1868,10 +1868,12 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
       }
       if (claude) {
         const direct = ask === "목록 없이 답해";
-        const tool = { type: "tool_use", id: "call_fixture", name: ask === "잘못된 도구" ? "unknown" : "list_entries", input: {} };
+        const search = body.tools[0].name === "search_workspace";
+        const tool = search ? { type: "tool_use", id: "call_search", name: "search_workspace", input: { query: "전시 개막" } }
+          : { type: "tool_use", id: "call_fixture", name: ask === "잘못된 도구" ? "unknown" : "list_entries", input: {} };
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           type: "message", role: "assistant", stop_reason: direct ? "end_turn" : "tool_use",
-          content: direct ? [{ type: "text", text: "직접 답변" }] : [thinking, tool], usage: { input_tokens: 30, output_tokens: 5 },
+          content: direct ? [{ type: "text", text: "직접 답변" }] : [thinking, tool], usage: { input_tokens: 30, output_tokens: search ? 12 : 5 },
         }));
         return;
       }
@@ -1884,7 +1886,9 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     } else {
       const usingResult = body.toolConfig?.functionCallingConfig.mode === "NONE" || body.tool_choice?.type === "none" || body.input?.at(-1).type === "function_call_output";
       const result = body.input?.at(-1);
-      const hit = result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
+      const toolResult = claude ? body.messages.at(-1).content[0] : undefined;
+      const hit = toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hit
+        : result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
       const content = result?.call_id === "call_line" ? JSON.parse(result.output).text
         : hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
       if (gemini) {
@@ -1932,6 +1936,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   for (const other of Object.keys(sharingProviders).filter(id => id !== provider)) {
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "공급자 불일치", workspaceScope: scope, workspaceShare: `${other}_root_names` } })).status(), 409);
+    if (other !== "gemini") assert.equal((await req.post(`${url}/chat`, { headers,
+      data: { message: "검색 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_location` } })).status(), 409);
   }
   assert.equal(requests.length, 0);
   await page.reload();
@@ -2056,12 +2062,12 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     resume();
   }
   assert.equal(requests.length, 8);
-  if (provider === "openai") {
+  if (!gemini) {
     await mkdir(join(folder, "자료"));
     await writeFile(join(folder, "자료", "행사.md"), "제목\n전시 개막 · 원문보호표식");
     await writeFile(join(folder, ".hidden.md"), "전시 개막 · 숨김표식");
     assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
-    const searchGrant = page.getByRole("checkbox", { name: /일치 위치를 OpenAI에 전송/ });
+    const searchGrant = page.getByRole("checkbox", { name: claude ? /일치 위치를 Anthropic \(Claude\)에 전송/ : /일치 위치를 OpenAI에 전송/ });
     await grant.click();
     await page.getByText(root, { exact: false }).waitFor();
     await searchGrant.click();
@@ -2073,8 +2079,17 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     assert.equal(await searchGrant.isChecked(), false);
     assert.equal(requests.length, 10);
     assert.deepEqual(requests[8].tools.map(t => t.name), ["search_workspace"]);
-    assert.equal(requests[9].max_output_tokens, 88);
-    const shared = JSON.parse(requests[9].input.at(-1).output);
+    const followup = requests[9];
+    assert.equal(claude ? followup.max_tokens : followup.max_output_tokens, 88);
+    if (claude) {
+      assert.deepEqual(requests[8].tools[0].input_schema.required, ["query"]);
+      assert.deepEqual(followup.tools, requests[8].tools);
+      assert.deepEqual(followup.tool_choice, { type: "none" });
+      assert.deepEqual(followup.messages.at(-2).content, [thinking,
+        { type: "tool_use", id: "call_search", name: "search_workspace", input: { query: "전시 개막" } }]);
+      assert.equal(followup.messages.at(-1).content[0].tool_use_id, "call_search");
+    }
+    const shared = JSON.parse(claude ? followup.messages.at(-1).content[0].content : followup.input.at(-1).output);
     assert.match(shared.hit.version, /^[a-f0-9]{64}$/);
     assert.deepEqual(shared, { hit: { path: "자료/행사.md", line: 2, version: shared.hit.version }, limited: false, skipped: false });
     assert.doesNotMatch(JSON.stringify(requests.slice(8)), /원문보호표식|숨김표식|ags-shared-names-/);
@@ -2090,6 +2105,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     assert.equal(requests.length, 11);
     assert.equal(requests[10].tools, undefined);
     assert.ok(!JSON.stringify(requests[10]).includes(shared.hit.path));
+  }
+  if (provider === "openai") {
     const lineGrant = page.getByRole("checkbox", { name: /첫 일치 줄의 원문을 OpenAI에 공유/ });
     await lineGrant.click();
     await page.getByText(/OpenAI API 호출은 최대 3회/).waitFor();
@@ -2103,12 +2120,13 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     assert.deepEqual(rounds.map(r => r.max_output_tokens), [100, 88, 80]);
     const last = rounds[2].input;
     assert.deepEqual(last.slice(0, -2), rounds[1].input);
-    assert.deepEqual(JSON.parse(last.at(-1).output), { path: shared.hit.path, line: 2, text: "전시 개막 · 원문보호표식" });
+    const searchHit = JSON.parse(rounds[1].input.at(-1).output).hit;
+    assert.deepEqual(JSON.parse(last.at(-1).output), { path: searchHit.path, line: 2, text: "전시 개막 · 원문보호표식" });
     assert.ok(!JSON.stringify(rounds.slice(0, 2)).includes("원문보호표식"));
     assert.doesNotMatch(JSON.stringify(rounds), /제목|숨김표식|ags-shared-names-/);
     const reads = (await (await req.get(url, { headers })).json()).turns.at(-1).workspaceReads;
     assert.deepEqual(reads.map(r => r.tool), ["search_workspace", "read_file"]);
-    assert.equal(reads[1].version, shared.hit.version);
+    assert.equal(reads[1].version, searchHit.version);
     await (await req.post(`${url}/chat`, { headers, data: { message: "일반 대화" } })).text();
     assert.ok(!JSON.stringify(requests.at(-1)).includes("원문보호표식"));
     beforeReadDecision = () => writeFile(join(folder, "자료", "행사.md"), "전시 개막 · 바뀐원문");
