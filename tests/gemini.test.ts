@@ -236,6 +236,8 @@ test("Gemini 목록 공유는 완결된 단일 호출만 사용하고 사고·�
   blocked = false;
   finishReason = "MAX_TOKENS";
   await assert.rejects(decide(), /provider_failed/);
+  parts = [{ text: "사고", thought: true }, { text: "  " }];
+  await assert.rejects(decide(), /provider_output_budget/);
   parts = [{ text: "사고", thought: true }, { text: "답" }];
   assert.deepEqual(await decide(), { answer: "답" });
   finishReason = "STOP";

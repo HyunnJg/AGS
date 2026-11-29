@@ -31,6 +31,8 @@ test("OpenAI 폴더 결정은 완결된 단일 함수만 허용하며 추론 항
   status = "incomplete";
   output = [call];
   await assert.rejects(decide(), /provider_failed/);
+  output = [reasoning];
+  await assert.rejects(decide(), /provider_output_budget/);
   output = [message];
   assert.deepEqual(await decide(), { answer: "답변" });
   status = "completed";
@@ -63,6 +65,17 @@ test("OpenAI 후속 스트림은 추가 도구 호출과 실패·미종료 응�
   };
   const delta = { type: "response.output_text.delta", delta: "답변" };
   const completed = { type: "response.completed", response: { status: "completed", output: [message] } };
+  const incomplete = (output: object[], reason = "max_output_tokens") => ({
+    type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason }, output },
+  });
+  events = [incomplete([reasoning])];
+  await assert.rejects(reply(), /provider_output_budget/);
+  events = [incomplete([], "content_filter")];
+  await assert.rejects(reply(), /provider_failed/);
+  events = [delta, incomplete([])];
+  await assert.rejects(reply(), /provider_failed/);
+  events = [delta, incomplete([message])];
+  assert.deepEqual(await reply(), ["답변"]);
   for (const invalid of [[delta], [{ type: "response.failed" }], [{ type: "response.output_item.added", item: call }, delta, completed],
     [{ type: "response.function_call_arguments.delta" }, completed], [{ ...completed, response: { status: "completed", output: [message, call] } }]]) {
     events = invalid;

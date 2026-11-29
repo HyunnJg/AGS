@@ -45,7 +45,11 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, capture?: Ca
   const parts = candidate?.content?.parts;
   const blocked = body.promptFeedback?.blockReason;
   if (body.error || (blocked && blocked !== "BLOCK_REASON_UNSPECIFIED") || body.candidates?.length !== 1 ||
-      candidate?.content?.role !== "model" || !Array.isArray(parts) || !["STOP", "MAX_TOKENS"].includes(candidate.finishReason))
+      !["STOP", "MAX_TOKENS"].includes(candidate?.finishReason))
+    throw new Error("invalid_gemini_folder_response");
+  if (candidate.finishReason === "MAX_TOKENS" && (candidate.content === undefined ||
+      (candidate.content?.role === "model" && parts === undefined))) throw new ProviderError("provider_output_budget");
+  if (candidate.content?.role !== "model" || !Array.isArray(parts))
     throw new Error("invalid_gemini_folder_response");
 
   let call: { id?: string; name: string } | undefined;
@@ -70,6 +74,7 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, capture?: Ca
   }
   if (!call) {
     const answer = visible.join("");
+    if (candidate.finishReason === "MAX_TOKENS" && !answer.trim()) throw new ProviderError("provider_output_budget");
     if (!answer) throw new Error("invalid_gemini_folder_response");
     return { answer };
   }

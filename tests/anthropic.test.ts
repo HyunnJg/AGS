@@ -138,9 +138,10 @@ test("Claude 모델 페이지는 이름·다음 커서를 해석하고 완결된
 test("Claude 폴더 조회는 단일 빈 인자 호출만 수락하고 결과 전송 뒤의 추가 도구를 거부한다", async () => {
   const call = { type: "tool_use", id: "toolu_fixture", name: "list_entries", input: {} };
   let content: object[] = [call];
+  let stopReason = "tool_use";
   const api = configureProviders(env, async (_url, init) => {
     if (!JSON.parse(String(init?.body)).stream)
-      return Response.json({ type: "message", role: "assistant", content, stop_reason: "tool_use", usage: { output_tokens: 4 } });
+      return Response.json({ type: "message", role: "assistant", content, stop_reason: stopReason, usage: { output_tokens: 4 } });
     const events = [complete[0], { type: "content_block_start", content_block: call }, ...complete.slice(2)];
     return new Response(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
   });
@@ -152,6 +153,14 @@ test("Claude 폴더 조회는 단일 빈 인자 호출만 수락하고 결과 �
     await assert.rejects(decide(), /provider_failed/);
   }
   content = [call];
+  stopReason = "max_tokens";
+  await assert.rejects(decide(), /provider_failed/);
+  content = [{ type: "redacted_thinking", data: "opaque" }];
+  await assert.rejects(decide(), /provider_output_budget/);
+  content.push({ type: "text", text: "부분 답변" });
+  assert.deepEqual(await decide(), { answer: "부분 답변" });
+  content = [call];
+  stopReason = "tool_use";
   const decision = await decide();
   assert.ok("followup" in decision);
   await assert.rejects(async () => {

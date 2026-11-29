@@ -131,6 +131,8 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 후속 `streamGenerateContent`는 함수 호출 모드를 `NONE`으로 설정한다. 설정한 출력 한도에서 첫 호출의 후보 토큰과 사고 토큰을 차감하며, 사용량을 확인할 수 없거나 남은 한도가 없으면 후속 호출을 중단한다. 각 HTTP 응답은 별도로 기록한다. 공유 범위·이력 격리와 조회 제한은 다른 직접 연결과 같다.
 
+세 공급자의 폴더 공유에서 모델이 출력 한도 도달을 보고하고 표시할 답변이 없으면 채팅 SSE 오류 코드는 `provider_output_budget`이다. 첫 응답에서 이 오류가 발생하면 폴더 조회 없이 턴을 끝낸다. 목록을 보낸 뒤에도 같은 기준으로 판정한다. 유효한 부분 답변은 보존한다. 앱이 공급자 호출 전에 도구 요청 예산이 부족하다고 판정한 경우에는 `workspace_tool_budget`을 사용한다.
+
 ### 섹션 현재 상태
 
 프로젝트 목록의 각 섹션에는 `stateKey`, `statePath`, `stateVersion`이 있다. 빈 지정은 null이다. `POST /api/projects/{id}/state-source`에 `{section, root, path, version, previous}`를 보낸다. version은 파일 조회의 SHA-256, previous는 현재 stateKey다. version이 null이면 지정을 해제한다. 프로젝트의 연결 폴더가 바뀌면 지정도 해제된다.
