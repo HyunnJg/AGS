@@ -6,7 +6,39 @@ import test from "node:test";
 import type { WorkspaceRead } from "../packages/contracts/src/workspace.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 import { listToolEntries, registerFolder } from "../apps/server/src/workspace-files.ts";
-import { mockWorkspaceReply, mockWorkspaceRequest } from "../apps/server/src/workspace-tools.ts";
+import { mockWorkspaceReply, mockWorkspaceRequest, workspaceScope } from "../apps/server/src/workspace-tools.ts";
+
+test("폴더 읽기 범위는 프로젝트의 연결과 서버 실행 기간에 속한다", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "ags-read-registration-"));
+  const path = join(dir, "sessions.sqlite");
+  const folder = join(dir, "docs");
+  await mkdir(folder);
+  const root = await registerFolder(folder, "");
+  let store = new SessionStore(path);
+  t.after(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const project = store.addProject("전시");
+  const other = store.addProject("도록");
+  const session = store.create(undefined, store.addSection(project, "준비"));
+  const scope = () => {
+    const grant = workspaceScope(store, store.requireSession(session.id)).grant;
+    assert.ok(grant);
+    return grant.scope;
+  };
+  assert.ok(store.linkRoot(project, null, root));
+  const first = scope();
+  assert.ok(store.linkRoot(other, null, root));
+  assert.equal(store.linkRoot(project, null, root), false);
+  assert.equal(scope(), first);
+  assert.ok(store.linkRoot(project, root.path, root, true));
+  const updated = scope();
+  assert.notEqual(updated, first);
+  store.close();
+  store = new SessionStore(path);
+  assert.notEqual(scope(), updated);
+});
 
 test("mock 검색은 숨김 문서와 다른 형식을 제외하고 중단·줄 길이 제한을 지킨다", async t => {
   const path = await mkdtemp(join(tmpdir(), "ags-mock-read-"));

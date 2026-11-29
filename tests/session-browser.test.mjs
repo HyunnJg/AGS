@@ -1825,9 +1825,23 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   assert.deepEqual((await (await request.get(url, { headers })).json()).turns.at(-1).workspaceReads, [incompleteRead]);
   assert.deepEqual((await (await request.get(`${base}/api/call-logs/export`, { headers })).json())[0].workspaceReads, [incompleteRead]);
   const { scope } = await (await request.get(`${url}/workspace-read`, { headers })).json();
+  await grant.click();
+  await page.getByText(registered, { exact: false }).waitFor();
   assert.ok((await request.put(root, { headers, data: { previous: registered, path: null } })).ok());
   assert.equal((await request.post(`${url}/chat`, { headers, data: { message: "개관일", workspaceScope: scope } })).status(), 409);
+  assert.ok((await request.put(root, { headers, data: { previous: null, path: folder } })).ok());
+  const retryMessage = "다시 연결한 폴더에서 “개관일” 확인";
+  await draft.fill(retryMessage);
+  await draft.press("Enter");
+  await page.getByRole("alert").filter({ hasText: "읽기를 다시 허용하세요" }).waitFor();
+  assert.equal(await draft.inputValue(), retryMessage);
   assert.equal((await (await request.get(url, { headers })).json()).turns.length, 4);
+  await grant.click();
+  await page.getByText(registered, { exact: false }).waitFor();
+  await draft.press("Enter");
+  const retriedTurn = page.getByRole("article").filter({ has: page.getByText(retryMessage, { exact: true }) });
+  await retriedTurn.getByText("작업 폴더 조회 · 2회").waitFor();
+  await retriedTurn.getByText(/원문 · 안내.md · 2줄.*개관일 5월 12일/s).waitFor();
   assert.deepEqual(pageErrors, []);
 });
 
@@ -2270,6 +2284,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   const [release] = await waiting;
   try {
     assert.ok((await req.put(`${base}/api/projects/${project.id}/root`, { headers, data: { previous: root, path: null } })).ok());
+    assert.ok((await req.put(`${base}/api/projects/${project.id}/root`, { headers, data: { previous: null, path: folder } })).ok());
   } finally {
     release();
   }
