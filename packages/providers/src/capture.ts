@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { CallLogRedactor, hidden } from "./call-log-redactor.ts";
 import type { CallKind, CallLog, CallStatus, ReportedUsage } from "../../contracts/src/calls.ts";
 import type { ModelSelection } from "../../contracts/src/providers.ts";
 
 const limit = 65536;
-const hidden = "[가림]";
 const visibleHeaders =
   /^(content-type|content-length|content-encoding|cache-control|date|server|retry-after|request-id|x-request-id|cf-ray|x-ratelimit-[a-z-]+|openai-processing-ms)$/i;
 
 export class CallCapture {
   private readonly started = Date.now();
-  private readonly secrets = new Set<string>();
+  private readonly redactor = new CallLogRedactor();
   private readonly meta: Pick<CallLog, "kind" | "session" | "model" | "provider">;
   private readonly save: (log: CallLog) => void;
   private readonly raw = Buffer.alloc(limit);
@@ -24,8 +24,7 @@ export class CallCapture {
   private done = false;
   private workspaceReads: NonNullable<CallLog["workspaceReads"]> = [];
   workspaceRead(read: NonNullable<CallLog["workspaceReads"]>[number]) {
-    this.workspaceReads.push(read.tool === "search_workspace"
-      ? { ...read, query: this.clean(read.query) } : { ...read, path: this.clean(read.path) });
+    this.workspaceReads.push(this.redactor.workspaceRead(read));
   }
   constructor(
     kind: CallKind,
@@ -37,7 +36,7 @@ export class CallCapture {
     this.save = save;
   }
   protect(...values: (string | undefined)[]) {
-    for (const value of values) if (value) this.secrets.add(value);
+    this.redactor.protect(...values);
   }
   recordRequest(messages: { content: string }[], maxTokens?: number | null) {
     this.request = {
@@ -71,7 +70,7 @@ export class CallCapture {
         .slice(0, 100)
         .map(([name, value]) => [
           name,
-          visibleHeaders.test(name) ? this.clean(value).slice(0, 1024) : hidden,
+          visibleHeaders.test(name) ? this.redactor.clean(value).slice(0, 1024) : hidden,
         ]),
     );
   }
@@ -86,37 +85,17 @@ export class CallCapture {
     this.text += part.slice(0, remaining);
     if (part.length > remaining) this.textClipped = true;
   }
-  private clean(source: string, limited = false) {
-    let text = source;
-    for (const secret of this.secrets) {
-      if (limited) {
-        // A retained prefix may end inside a credential.
-        for (let n = Math.min(secret.length - 1, text.length); n > 0; n--)
-          if (text.endsWith(secret.slice(0, n))) {
-            text = text.slice(0, -n) + hidden;
-            break;
-          }
-      }
-      text = text.replaceAll(secret, hidden);
-    }
-    return text
-      .replace(/(Bearer\s+)[^\s"',}]+/gi, `$1${hidden}`)
-      .replace(
-        /("(?:x-api-key|x-goog-api-key|api[_-]?key|token|access[_-]?token|refresh[_-]?token|authorization|proxy-authorization|password|secret|set-cookie|cookie)"\s*:\s*")(?:\\.|[^"\\\r\n])*/gi,
-        `$1${hidden}`,
-      );
-  }
   finish(status: CallStatus) {
     if (this.done) return;
     this.done = true;
     try {
       const raw = this.raw.toString("utf8", 0, this.size);
       // Keys can be split across SSE frames even when the assembled answer contains them verbatim.
-      const sensitiveAnswer = [...this.secrets].some((s) => this.text.includes(s));
+      const sensitiveAnswer = this.redactor.containsSecret(this.text);
       this.save({
         ...this.meta,
         ...(this.workspaceReads.length && { workspaceReads: this.workspaceReads }),
-        model: this.clean(this.meta.model),
+        model: this.redactor.clean(this.meta.model),
         id: randomUUID(),
         started: this.started,
         durationMs: Date.now() - this.started,
@@ -125,9 +104,9 @@ export class CallCapture {
         ...(this.request && { request: this.request }),
         ...(this.usage && { usage: this.usage }),
         headers: this.headers,
-        body: sensitiveAnswer && raw ? hidden : this.clean(raw, this.clipped),
+        body: sensitiveAnswer && raw ? hidden : this.redactor.clean(raw, this.clipped),
         bodyLimited: this.clipped,
-        answer: this.clean(this.text, this.textClipped),
+        answer: this.redactor.clean(this.text, this.textClipped),
         answerLimited: this.textClipped,
       });
     } catch {

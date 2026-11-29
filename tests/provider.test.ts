@@ -25,6 +25,33 @@ async function listen(t: TestContext, server: Server) {
   );
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
+test("기존 검색 로그를 상세 조회하거나 내보낼 때 현재 보호하는 값을 가린다", async t => {
+  const store = new SessionStore(":memory:");
+  t.after(() => store.close());
+  const capture = store.startCall("chat", { provider: "mock", model: "" }, null);
+  assert.ok(capture);
+  const hit = { path: `자료/${secret}.md`, line: 2, version: "a".repeat(64) };
+  capture.workspaceRead({ tool: "search_workspace", path: "", query: "행사", hit, matched: true });
+  capture.finish("completed");
+  const id = store.callList()[0]?.id;
+  assert.ok(id);
+  const token = "x".repeat(32);
+  const providers = configureProviders({ AGS_OPENAI_API_KEY: secret });
+  const base = await listen(t, createChatServer(token, undefined, 2500, store, providers));
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const logs = `${base}/api/call-logs`;
+  const expected = [{ tool: "search_workspace", path: "", query: "행사", hit: { ...hit, path: "자료/[가림].md" }, matched: true }];
+  for (const response of [
+    await fetch(`${logs}/${id}`, { headers }),
+    await fetch(`${logs}/export`, { headers }),
+    await fetch(`${logs}/export`, { method: "POST", headers, body: JSON.stringify({ ids: [id] }) }),
+  ]) {
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.deepEqual((Array.isArray(data) ? data[0] : data).workspaceReads, expected);
+  }
+});
+
 test(
   "호환 HTTP와 세션 API를 통해 오류 격리·부분 응답·인증·이력·취소를 검증한다",
   { timeout: 12000 },

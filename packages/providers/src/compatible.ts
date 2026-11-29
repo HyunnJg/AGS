@@ -205,7 +205,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
       throw new ProviderError("provider_failed");
     }
   }
-  function protect(capture?: CallCapture) {
+  function protect(capture?: Pick<CallCapture, "protect">) {
     capture?.protect(
       env.AGS_CUSTOM_API_KEY,
       env.AGS_OPENROUTER_API_KEY,
