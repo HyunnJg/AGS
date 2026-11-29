@@ -157,7 +157,7 @@ export async function api(
     if (path === "/api/settings/presets" && res.status === 409)
       throw new Error("같은 이름의 프리셋이 있습니다. 다른 이름으로 저장하세요.");
     if (res.status === 422 && (await res.clone().json().catch(() => ({}))).error === "workspace_tool_budget")
-      throw new Error("폴더 목록 도구에 필요한 입력 예산이 부족합니다. 컨텍스트 한도를 확인하세요.");
+      throw new Error("작업 폴더 도구에 필요한 예산이 부족합니다. 입력·출력 한도를 확인하세요.");
     if (res.status === 422)
       throw new Error(
         "현재 메시지와 지침이 입력 예산을 넘습니다. 입력·출력 예산을 조정하거나 메시지를 줄여 주세요.",

@@ -19,6 +19,8 @@ export const folderShareFlags = {
   gemini: "gemini_root_names",
 } as const;
 export type FolderProvider = keyof typeof folderShareFlags;
+export type FolderTool = "list_entries" | "search_workspace";
+export const openAiSearchShare = "openai_search_location";
 export function isFolderProvider(id: ProviderId | undefined): id is FolderProvider {
   return id !== undefined && Object.hasOwn(folderShareFlags, id);
 }

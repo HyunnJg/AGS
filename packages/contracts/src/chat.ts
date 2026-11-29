@@ -1,15 +1,16 @@
-import { folderShareFlags, type FolderProvider } from "./providers.ts";
+import { folderShareFlags, openAiSearchShare, type FolderProvider } from "./providers.ts";
 export interface ChatRequest {
   message: string;
   workspaceScope?: string;
-  workspaceShare?: (typeof folderShareFlags)[FolderProvider];
+  workspaceShare?: (typeof folderShareFlags)[FolderProvider] | typeof openAiSearchShare;
 }
 
 export function isChatRequest(value: unknown): value is ChatRequest {
   return (
     typeof value === "object" &&
     value !== null &&
-    (!("workspaceShare" in value) || (Object.values(folderShareFlags).some(flag => flag === value.workspaceShare) && "workspaceScope" in value)) &&
+    (!("workspaceShare" in value) || ("workspaceScope" in value &&
+      (value.workspaceShare === openAiSearchShare || Object.values(folderShareFlags).some(flag => flag === value.workspaceShare)))) &&
     (!("workspaceScope" in value) || (typeof value.workspaceScope === "string" && /^[a-f0-9]{64}$/.test(value.workspaceScope))) &&
     "message" in value &&
     typeof value.message === "string" &&

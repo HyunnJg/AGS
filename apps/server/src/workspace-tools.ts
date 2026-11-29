@@ -1,7 +1,7 @@
 import { workspaceToolModes } from "../../../packages/contracts/src/providers.ts";
 import { createHash } from "node:crypto";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
-import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
+import type { SearchLocation, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import type { SessionStore } from "./sessions.ts";
 import { listToolEntries, validToolFolder, visibleToolEntry, searchWorkspace, readLines, WorkspaceError, type RegisteredRoot } from "./workspace-files.ts";
 
@@ -46,7 +46,27 @@ export async function workspaceListing(root: RegisteredRoot, path: string, check
   return page;
 }
 
-// A turn performs one directory listing, or a search followed by one version-pinned read.
+export async function workspaceSearchLocation(root: RegisteredRoot, query: string, check: () => void,
+  record: (row: WorkspaceRead) => void) {
+  const search = { tool: "search_workspace", path: "", query } as const;
+  let result: { hit: SearchLocation | null; limited: boolean; skipped: boolean };
+  try {
+    check();
+    const found = await searchWorkspace(root, "", query, check, false, { firstOnly: true, include: visibleToolEntry });
+    check();
+    const first = found.hits[0];
+    const hit = first ? { path: first.path, line: first.line, version: first.version } : null;
+    result = { hit, limited: found.limited, skipped: found.skipped > 0 };
+    if (Buffer.byteLength(JSON.stringify(result)) > 8192) throw new WorkspaceError(413, "tool_result_limit");
+  } catch (error) {
+    record({ ...search, failed: true });
+    throw error;
+  }
+  record({ ...search, matched: !!result.hit, limited: result.limited, ...(result.hit && { hit: result.hit }) });
+  return result;
+}
+
+// A mock turn performs one directory listing, or a search followed by one version-pinned read.
 export async function* mockWorkspaceReply(root: RegisteredRoot, request: MockWorkspaceRequest, check: () => void,
   record: (row: WorkspaceRead) => void) {
   let remaining = 8192;
@@ -65,22 +85,9 @@ export async function* mockWorkspaceReply(root: RegisteredRoot, request: MockWor
     return;
   }
   const { query } = request;
-  const search: WorkspaceRead = { tool: "search_workspace", path: "", query };
-  let found: Awaited<ReturnType<typeof searchWorkspace>>;
-  try {
-    check();
-    found = await searchWorkspace(root, "", query, check, false, {
-      firstOnly: true,
-      include: visibleToolEntry,
-    });
-    const first = found.hits[0];
-    accept(first ? { path: first.path, line: first.line, version: first.version } : null);
-  } catch (error) {
-    record({ ...search, failed: true });
-    throw error;
-  }
-  const hit = found.hits[0];
-  record({ ...search, matched: !!hit, limited: found.limited });
+  const found = await workspaceSearchLocation(root, query, check, record);
+  const hit = found.hit;
+  remaining -= Buffer.byteLength(JSON.stringify(hit));
   if (!hit) {
     yield found.limited || found.skipped
       ? "확인한 문서 범위에서 일치하는 줄을 찾지 못했습니다. 일부 파일은 검색하지 못했습니다."

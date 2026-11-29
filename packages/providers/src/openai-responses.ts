@@ -1,6 +1,7 @@
 import type { CallCapture } from "./capture.ts";
 import type { Decision } from "./folder-tools.ts";
 import { ProviderError } from "./errors.ts";
+import type { FolderTool } from "../../contracts/src/providers.ts";
 
 export const minimumResponsesOutput = 16;
 
@@ -20,11 +21,12 @@ function recordUsage(capture: CallCapture | undefined, usage?: {
   capture.recordTokens("reasoningTokens", usage.output_tokens_details?.reasoning_tokens);
 }
 
-function inspectOutput(body: ReturnType<typeof JSON.parse>, allowCall: boolean) {
+function inspectOutput(body: ReturnType<typeof JSON.parse>, tool?: FolderTool) {
   const completed = body.status === "completed";
   const partial = body.status === "incomplete" && ["max_output_tokens", "content_filter"].includes(body.incomplete_details?.reason);
   if (body.error || !(completed || partial) || !Array.isArray(body.output)) throw new ProviderError("provider_failed");
   let callId: string | undefined;
+  let query: string | undefined;
   let replayable = true;
   const text: string[] = [];
   for (const item of body.output) {
@@ -36,15 +38,22 @@ function inspectOutput(body: ReturnType<typeof JSON.parse>, allowCall: boolean) 
         else if (part.type === "refusal" && typeof part.refusal === "string") text.push(part.refusal);
         else throw new ProviderError("provider_failed");
       }
-    } else if (allowCall && completed && item?.type === "function_call" && !callId && item.name === "list_entries" &&
+    } else if (tool && completed && item?.type === "function_call" && !callId && item.name === tool &&
         (item.status === undefined || item.status === "completed") &&
         typeof item.call_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(item.call_id) &&
-        typeof item.arguments === "string" && /^\s*\{\s*\}\s*$/.test(item.arguments)) {
+        typeof item.arguments === "string") {
+      const args = JSON.parse(item.arguments);
+      if (!args || typeof args !== "object" || Array.isArray(args)) throw new ProviderError("provider_failed");
+      if (tool === "search_workspace") {
+        if (Object.keys(args).length !== 1 || typeof args.query !== "string" || !args.query.trim() ||
+            args.query.length > 120 || /[\p{Cc}]/u.test(args.query)) throw new ProviderError("provider_failed");
+        query = args.query.trim();
+      } else if (Object.keys(args).length) throw new ProviderError("provider_failed");
       callId = item.call_id;
     } else throw new ProviderError("provider_failed");
   }
   if (callId && !replayable) throw new ProviderError("provider_failed");
-  return { answer: text.join(""), callId };
+  return { answer: text.join(""), callId, query };
 }
 
 function requireAnswer(body: ReturnType<typeof JSON.parse>, answer: string) {
@@ -54,12 +63,12 @@ function requireAnswer(body: ReturnType<typeof JSON.parse>, answer: string) {
   return answer;
 }
 
-export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture): Decision {
+export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture, tool: FolderTool = "list_entries"): Decision {
   recordUsage(capture, body.usage);
-  const { answer, callId } = inspectOutput(body, true);
+  const { answer, callId, query } = inspectOutput(body, tool);
   if (!callId) return { answer: requireAnswer(body, answer) };
   const used = body.usage?.output_tokens;
-  return { used: Number.isSafeInteger(used) && used >= 0 ? used : null, followup: result => ({
+  return { ...(query && { query }), used: Number.isSafeInteger(used) && used >= 0 ? used : null, followup: result => ({
     provider: "openai",
     items: [...body.output, { type: "function_call_output", call_id: callId, output: result }],
   }) };
@@ -73,7 +82,7 @@ export async function* responsesReply(events: AsyncIterable<string>, capture?: C
     if (event.type === "response.completed" || event.type === "response.incomplete") {
       recordUsage(capture, event.response?.usage);
       if (event.type !== `response.${event.response?.status}`) throw new ProviderError("provider_failed");
-      const { answer } = inspectOutput(event.response, false);
+      const { answer } = inspectOutput(event.response);
       if (visibleLength && (visibleLength !== answer.length || hasVisibleDelta !== Boolean(answer.trim())))
         throw new ProviderError("provider_failed");
       requireAnswer(event.response, answer);

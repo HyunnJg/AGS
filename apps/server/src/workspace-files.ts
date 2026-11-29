@@ -267,7 +267,7 @@ export async function searchWorkspace(
     checkActive();
     let dir: Awaited<ReturnType<typeof searchDirectory>>;
     try {
-      dir = await searchDirectory(root, folder, remainingEntries);
+      dir = await searchDirectory(root, folder, remainingEntries, checkActive);
     } catch (e) {
       if (i === 0 || !skipSearchEntry(e)) throw e;
       result.skipped++;
