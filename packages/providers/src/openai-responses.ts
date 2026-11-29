@@ -43,15 +43,21 @@ function inspectOutput(body: ReturnType<typeof JSON.parse>, allowCall: boolean) 
       callId = item.call_id;
     } else throw new ProviderError("provider_failed");
   }
-  const answer = text.join("");
-  if (callId ? !replayable : !answer) throw new ProviderError("provider_failed");
-  return { answer, callId };
+  if (callId && !replayable) throw new ProviderError("provider_failed");
+  return { answer: text.join(""), callId };
+}
+
+function requireAnswer(body: ReturnType<typeof JSON.parse>, answer: string) {
+  if (body.status === "incomplete" && body.incomplete_details?.reason === "max_output_tokens" && !answer.trim())
+    throw new ProviderError("provider_output_budget");
+  if (!answer) throw new ProviderError("provider_failed");
+  return answer;
 }
 
 export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture): Decision {
   recordUsage(capture, body.usage);
   const { answer, callId } = inspectOutput(body, true);
-  if (!callId) return { answer };
+  if (!callId) return { answer: requireAnswer(body, answer) };
   const used = body.usage?.output_tokens;
   return { used: Number.isSafeInteger(used) && used >= 0 ? used : null, followup: result => ({
     provider: "openai",
@@ -61,14 +67,17 @@ export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: Ca
 
 export async function* responsesReply(events: AsyncIterable<string>, capture?: CallCapture) {
   let visibleLength = 0;
+  let hasVisibleDelta = false;
   for await (const data of events) {
     const event = JSON.parse(data);
     if (event.type === "response.completed" || event.type === "response.incomplete") {
       recordUsage(capture, event.response?.usage);
       if (event.type !== `response.${event.response?.status}`) throw new ProviderError("provider_failed");
       const { answer } = inspectOutput(event.response, false);
+      if (visibleLength && (visibleLength !== answer.length || hasVisibleDelta !== Boolean(answer.trim())))
+        throw new ProviderError("provider_failed");
+      requireAnswer(event.response, answer);
       if (!visibleLength) yield answer;
-      else if (visibleLength !== answer.length) throw new ProviderError("provider_failed");
       return;
     }
     if (event.type === "response.failed" || event.type === "error" ||
@@ -79,6 +88,7 @@ export async function* responsesReply(events: AsyncIterable<string>, capture?: C
       if (typeof event.delta !== "string") throw new ProviderError("provider_failed");
       if (event.delta) {
         visibleLength += event.delta.length;
+        if (event.delta.trim()) hasVisibleDelta = true;
         yield event.delta;
       }
     }

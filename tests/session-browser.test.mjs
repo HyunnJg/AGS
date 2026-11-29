@@ -1835,6 +1835,12 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     const offering = gemini ? req.url === decisionPath : body.tools && body.tool_choice?.type !== "none";
     if (offering) {
       const ask = gemini ? body.contents.at(-1).parts.at(-1).text : (body.input ?? body.messages).at(-1).content;
+      if (ask === "직접 답변 전 한도 도달") {
+        const exhausted = gemini ? { candidates: [{ finishReason: "MAX_TOKENS" }], usageMetadata: { thoughtsTokenCount: 100 } }
+          : claude ? { type: "message", role: "assistant", stop_reason: "max_tokens", content: [thinking], usage: { output_tokens: 100 } }
+          : { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [reasoning], usage: { output_tokens: 100 } };
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(exhausted));
+      }
       if (ask === "폴더 변경 대기" || ask === "요청 중단 대기") await new Promise(resolve => fake.emit("folder-decision", resolve));
       if (gemini) {
         const parts = ask === "목록 없이 답해" ? [{ text: "직접 답변" }] : [{
@@ -2009,6 +2015,15 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: provider === "openai" ? 20 : 5 } })).ok());
   assert.match(await ask("출력 예산 소진"), /workspace_tool_budget/);
   assert.equal(requests.length, 6);
+  await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } });
+  await grant.check();
+  await input.fill("직접 답변 전 한도 도달");
+  await input.press("Enter");
+  await page.getByText(/표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다/).waitFor();
+  assert.equal(requests.length, 7);
+  const [failedLog] = await (await req.get(`${base}/api/call-logs/export`, { headers })).json();
+  assert.equal(failedLog.status, "failed");
+  assert.equal(gemini ? failedLog.usage.reasoningTokens : failedLog.usage.outputTokens, 100);
   assert.ok((await req.put(`${url}/context`, { headers, data: limits })).ok());
   const pause = once(fake, "folder-decision");
   const pending = await fetch(`${url}/chat`, { method: "POST", headers: { ...headers, "content-type": "application/json" },
@@ -2030,7 +2045,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     release();
   }
   assert.match(await changing, /workspace_read_failed/);
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 9);
   const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
   assert.equal(activity.filter(row => row.action === "tool_list").length, 1);
   assert.deepEqual(pageErrors, []);

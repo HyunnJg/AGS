@@ -82,6 +82,7 @@ function claudeDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCaptu
   }
   if (body.stop_reason !== "tool_use") {
     const answer = text.join("");
+    if (!id && body.stop_reason === "max_tokens" && !answer.trim()) throw new ProviderError("provider_output_budget");
     if (id || !answer || !["end_turn", "max_tokens", "stop_sequence", "refusal", "model_context_window_exceeded"].includes(body.stop_reason))
       throw new ProviderError("provider_failed");
     return { answer };
