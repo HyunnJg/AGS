@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile, cp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, cp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -1835,6 +1835,13 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     const offering = gemini ? req.url === decisionPath : body.tools && body.tool_choice?.type !== "none";
     if (offering) {
       const ask = gemini ? body.contents.at(-1).parts.at(-1).text : (body.input ?? body.messages).at(-1).content;
+      if (provider === "openai" && body.tools[0]?.name === "search_workspace") {
+        const output = [{ type: "function_call", id: "fc_search", call_id: "call_search",
+          name: "search_workspace", arguments: JSON.stringify({ query: "전시 개막" }) }];
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          status: "completed", output, usage: { output_tokens: 12 },
+        }));
+      }
       if (ask === "직접 답변 전 한도 도달") {
         const exhausted = gemini ? { candidates: [{ finishReason: "MAX_TOKENS" }], usageMetadata: { thoughtsTokenCount: 100 } }
           : claude ? { type: "message", role: "assistant", stop_reason: "max_tokens", content: [thinking], usage: { output_tokens: 100 } }
@@ -1868,7 +1875,9 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
       }));
     } else {
       const usingResult = body.toolConfig?.functionCallingConfig.mode === "NONE" || body.tool_choice?.type === "none" || body.input?.at(-1).type === "function_call_output";
-      const content = usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
+      const result = body.input?.at(-1);
+      const hit = result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
+      const content = hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
       if (gemini) {
         const event = { candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: content }] } }] };
         return res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify(event)}\n\n`);
@@ -2037,6 +2046,43 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   } finally {
     resume();
   }
+  assert.equal(requests.length, 8);
+  if (provider === "openai") {
+    await mkdir(join(folder, "자료"));
+    await writeFile(join(folder, "자료", "행사.md"), "제목\n전시 개막 · 원문보호표식");
+    await writeFile(join(folder, ".hidden.md"), "전시 개막 · 숨김표식");
+    assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
+    const searchGrant = page.getByRole("checkbox", { name: /일치 위치를 OpenAI에 전송/ });
+    await grant.click();
+    await page.getByText(root, { exact: false }).waitFor();
+    await searchGrant.click();
+    await page.getByText(/첫 일치 항목의 상대 경로/).waitFor();
+    assert.equal(await grant.isChecked(), false);
+    await input.fill("전시 개막이 나오는 문서와 줄 번호를 찾아줘");
+    await input.press("Enter");
+    await page.getByText("검색한 위치는 자료/행사.md 2줄입니다.", { exact: true }).waitFor();
+    assert.equal(await searchGrant.isChecked(), false);
+    assert.equal(requests.length, 10);
+    assert.deepEqual(requests[8].tools.map(t => t.name), ["search_workspace"]);
+    assert.equal(requests[9].max_output_tokens, 88);
+    const shared = JSON.parse(requests[9].input.at(-1).output);
+    assert.match(shared.hit.version, /^[a-f0-9]{64}$/);
+    assert.deepEqual(shared, { hit: { path: "자료/행사.md", line: 2, version: shared.hit.version }, limited: false, skipped: false });
+    assert.doesNotMatch(JSON.stringify(requests.slice(8)), /원문보호표식|숨김표식|ags-shared-names-/);
+    const turn = (await (await req.get(url, { headers })).json()).turns.at(-1);
+    assert.deepEqual(turn.workspaceReads.map(r => [r.tool, r.query, r.hit]), [["search_workspace", "전시 개막", shared.hit]]);
+    const [activity] = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
+    assert.deepEqual([activity.action, activity.path, activity.start], ["tool_search", shared.hit.path, 2]);
+    await input.fill("일반 대화로 복귀");
+    await input.press("Enter");
+    const plainTurn = page.getByRole("article").filter({ has: page.getByText("일반 대화로 복귀", { exact: true }) });
+    await plainTurn.getByText("일반 답변", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "전송 ↑", exact: true }).waitFor();
+    assert.equal(requests.length, 11);
+    assert.equal(requests[10].tools, undefined);
+    assert.ok(!JSON.stringify(requests[10]).includes(shared.hit.path));
+  }
+  const beforeUnlink = requests.length;
   const waiting = once(fake, "folder-decision");
   const changing = ask("폴더 변경 대기");
   const [release] = await waiting;
@@ -2046,7 +2092,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     release();
   }
   assert.match(await changing, /workspace_read_failed/);
-  assert.equal(requests.length, 9);
+  assert.equal(requests.length, beforeUnlink + 1);
   const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
   assert.equal(activity.filter(row => row.action === "tool_list").length, 1);
   assert.deepEqual(pageErrors, []);
