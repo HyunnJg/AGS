@@ -284,3 +284,29 @@ test("Gemini 검색은 한 개의 완결된 검색 호출과 리터럴 검색어
   finishReason = "MAX_TOKENS";
   await assert.rejects(decide(), /provider_failed/);
 });
+
+test("Gemini 줄 읽기는 검색 호출 ID 재사용과 추가 인자를 거절하고 ID 없는 응답도 연결한다", async () => {
+  const signal = new AbortController().signal;
+  let functionCall: { name: string; id?: string; args?: object } = { name: "search_workspace", id: "search_1", args: { query: "행사" } };
+  const api = configureProviders(env, async () => Response.json({
+    candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ functionCall }] } }],
+  }));
+  const search = await api.folderDecision(target, [], signal, () => {}, 100, undefined, "search_workspace");
+  assert.ok("followup" in search);
+  const prior = search.followup(JSON.stringify({ hit: { path: "자료.md", line: 2, version: "a".repeat(64) } }));
+  assert.equal(prior.provider, "gemini");
+  const read = () => api.folderDecision(target, [], signal, () => {}, 88, undefined, "read_file", prior);
+  functionCall = { name: "read_file", id: "search_1" };
+  await assert.rejects(read(), /provider_failed/);
+  for (const args of [{ path: "다른.md" }, { version: "새 버전" }, { line: 3 }]) {
+    functionCall = { name: "read_file", args };
+    await assert.rejects(read(), /provider_failed/);
+  }
+  functionCall = { name: "read_file", args: {} };
+  const decision = await read();
+  assert.ok("followup" in decision);
+  const final = decision.followup('{"text":"행사"}');
+  assert.equal(final.provider, "gemini");
+  assert.deepEqual(final.contents, [...prior.contents, { role: "model", parts: [{ functionCall }] },
+    { role: "user", parts: [{ functionResponse: { name: "read_file", response: { text: "행사" } } }] }]);
+});

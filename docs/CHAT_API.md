@@ -137,11 +137,13 @@ Gemini가 검색을 요청하면 후속 `streamGenerateContent` 요청에 원래
 
 도구 결과는 `{hit: {path, line, version} | null, limited, skipped}`이며 경로는 루트 기준, 줄 번호는 1부터 시작한다. 파일 본문·발췌·절대 경로는 전송하지 않는다. 결과는 8 KiB 이내이고 도구 실행은 최대 1회다. 모델의 직접 답변, 합산 예산, 취소, 다음 턴의 이력 격리는 최상위 목록 공유와 같다. 채팅 턴과 활성화된 호출 로그의 `workspaceReads`에서 검색어와 일치 위치를 확인할 수 있다.
 
-### OpenAI·Claude 직접 연결의 검색 결과 원문 한 줄 공유
+### OpenAI·Claude·Gemini 직접 연결의 검색 결과 원문 한 줄 공유
 
-첫 일치 위치와 해당 버전의 원문 한 줄을 이 턴에 공유하려면 세션의 `workspaceScope`와 별도 동의 값인 `openai_search_line` 또는 `anthropic_search_line`을 `workspaceShare`에 지정한다. 검색이 일치하면 두 번째 요청에서 인자 없는 `read_file`만 제공한다. 서버는 첫 검색 결과의 경로·버전·줄 번호를 보관하고, 모델이 읽기를 요청하면 같은 버전을 다시 확인한 뒤 `{path, line, text}`를 도구 결과로 보낸다. 일치가 없거나 모델이 먼저 답하면 읽기를 생략한다.
+첫 일치 위치와 해당 버전의 원문 한 줄을 이 턴에 공유하려면 세션의 `workspaceScope`와 함께 공급자별 `workspaceShare` 값(`openai_search_line`, `anthropic_search_line`, `gemini_search_line`)을 전송한다. 검색이 일치하면 두 번째 요청에서 인자 없는 `read_file`만 제공한다. 서버는 첫 검색 결과의 경로·버전·줄 번호를 보관하고, 모델이 읽기를 요청하면 같은 버전을 다시 확인한 뒤 `{path, line, text}`를 도구 결과로 보낸다. 일치가 없거나 모델이 먼저 답하면 읽기를 생략한다.
 
 OpenAI는 최종 Responses 요청에서 도구 정의를 생략한다. Claude는 Messages 요청마다 앞선 assistant 블록과 대응하는 `tool_result`를 순서대로 재전송한다. 두 번째 호출의 도구 ID는 검색 호출의 ID와 달라야 한다. 최종 요청은 줄 읽기 정의에 `tool_choice: {type: "none"}`을 적용해 추가 호출을 막는다.
+
+Gemini는 두 번째 `generateContent`에서 검색 호출과 결과를 재전송한다. 줄 읽기를 요청하면 최종 `streamGenerateContent`에 두 호출의 원래 모델 파트(사고 서명 포함)와 각 함수 응답을 순서대로 넣고 함수 호출 모드를 `NONE`으로 설정한다. 함수 호출에 ID가 있으면 같은 ID로 응답하며 검색 ID를 줄 읽기에 재사용하면 거절한다. 각 단계에서 앞선 응답의 후보·사고 토큰을 출력 예산에서 차감한다.
 
 합산 도구 결과는 8 KiB까지이며 한 줄이 2,048 UTF-16 코드 단위를 초과하거나 버전이 바뀌면 원문 전송 전에 실패한다. 각 HTTP 요청의 입력 예산에 재전송 항목과 해당 도구 정의를 반영하고 출력 예산에서 앞선 호출의 사용량을 차감한다. HTTP 호출은 최대 3회이며 검색과 줄 읽기를 각각 턴과 활동에 기록한다. 원문을 담은 답변도 다음 턴 이력과 구간 요약에서 제외한다.
 
