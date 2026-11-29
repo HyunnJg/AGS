@@ -46,7 +46,8 @@ function inspectOutput(body: ReturnType<typeof JSON.parse>, tool?: FolderTool) {
       if (!args || typeof args !== "object" || Array.isArray(args)) throw new ProviderError("provider_failed");
       if (tool === "search_workspace") {
         if (Object.keys(args).length !== 1 || typeof args.query !== "string" || !args.query.trim() ||
-            args.query.length > 120 || /[\p{Cc}]/u.test(args.query)) throw new ProviderError("provider_failed");
+            args.query.length > 120 || !args.query.isWellFormed() || /[\p{Cc}]/u.test(args.query))
+          throw new ProviderError("provider_failed");
         query = args.query.trim();
       } else if (Object.keys(args).length) throw new ProviderError("provider_failed");
       callId = item.call_id;

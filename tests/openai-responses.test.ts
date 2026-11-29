@@ -52,7 +52,7 @@ test("OpenAI 폴더 결정은 완결된 단일 함수만 허용하며 추론 항
 });
 
 test("OpenAI 검색은 승인한 도구의 한 문구만 허용한다", async () => {
-  let fn = { ...call, name: "search_workspace", arguments: JSON.stringify({ query: "목표" }) };
+  let fn = { ...call, name: "search_workspace", arguments: JSON.stringify({ query: "목표🔎" }) };
   const providers = configureProviders({ AGS_OPENAI_API_KEY: "fixture" }, async () =>
     Response.json({ status: "completed", output: [fn] }));
   const decide = (tool: "search_workspace" | "list_entries") => providers.folderDecision(
@@ -60,8 +60,9 @@ test("OpenAI 검색은 승인한 도구의 한 문구만 허용한다", async ()
   );
   await assert.rejects(decide("list_entries"), /provider_failed/);
   const result = await decide("search_workspace");
-  assert.ok("followup" in result && result.query === "목표");
-  for (const args of [{}, { query: " " }, { query: "a\nb" }, { query: "가".repeat(121) }, { query: "a", path: "elsewhere" }, ["a"]]) {
+  assert.ok("followup" in result && result.query === "목표🔎");
+  for (const args of [{}, { query: " " }, { query: "a\nb" }, { query: "\ud800" }, { query: "\udc00" },
+    { query: "가".repeat(121) }, { query: "a", path: "elsewhere" }, ["a"]]) {
     fn.arguments = JSON.stringify(args);
     await assert.rejects(decide("search_workspace"), /provider_failed/);
   }

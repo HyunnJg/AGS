@@ -2074,9 +2074,10 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     const [activity] = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
     assert.deepEqual([activity.action, activity.path, activity.start], ["tool_search", shared.hit.path, 2]);
     await input.fill("일반 대화로 복귀");
-    const plain = page.waitForResponse(r => r.url().endsWith("/chat") && r.request().method() === "POST");
     await input.press("Enter");
-    await (await plain).finished();
+    const plainTurn = page.getByRole("article").filter({ has: page.getByText("일반 대화로 복귀", { exact: true }) });
+    await plainTurn.getByText("일반 답변", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "전송 ↑", exact: true }).waitFor();
     assert.equal(requests.length, 11);
     assert.equal(requests[10].tools, undefined);
     assert.ok(!JSON.stringify(requests[10]).includes(shared.hit.path));
