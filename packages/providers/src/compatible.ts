@@ -153,7 +153,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
         path = "messages";
         outputBudget ??= defaultClaudeOutput;
         const initial = anthropicPayload(model, messages, outputBudget);
-        payload = folderResult?.provider === "anthropic" ? { ...initial, ...claudeFolderFinal, messages: [...initial.messages, ...folderResult.messages] } : initial;
+        payload = folderResult?.provider === "anthropic" ? { ...initial, ...claudeFolderFinal(folderResult.tool), messages: [...initial.messages, ...folderResult.messages] } : initial;
         reply = anthropicReply;
       } else if (provider === "gemini") {
         path = `models/${model}:streamGenerateContent?alt=sse`;

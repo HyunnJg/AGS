@@ -181,3 +181,25 @@ test("Claude 폴더 조회의 첫 로그에는 실제 전송한 기본 출력 �
   capture.finish("completed");
   assert.equal(logs[0]?.request?.maxTokens, 4096);
 });
+
+test("Claude 검색은 허용한 도구의 리터럴 검색어 한 개만 수락한다", async () => {
+  const call = { type: "tool_use", id: "toolu_search", name: "search_workspace", input: { query: "  행사  " } };
+  let content: object[] = [call];
+  const api = configureProviders(env, async () => Response.json({
+    type: "message", role: "assistant", stop_reason: "tool_use", content, usage: { output_tokens: 7 },
+  }));
+  const decide = () => api.folderDecision(target, [], new AbortController().signal, () => {}, 100, undefined, "search_workspace");
+  const decision = await decide();
+  assert.ok("followup" in decision);
+  assert.equal(decision.query, "행사");
+  assert.equal(decision.used, 7);
+  for (const input of [{}, [], null, { query: 1 }, { query: " " }, { query: "\ud800" }, { query: "a\nb" },
+    { query: "a".repeat(121) }, { query: "행사", path: "extra" }]) {
+    content = [{ ...call, input }];
+    await assert.rejects(decide(), /provider_failed/);
+  }
+  for (const invalid of [[{ ...call, name: "read_file" }], [call, { ...call, id: "second" }]]) {
+    content = invalid;
+    await assert.rejects(decide(), /provider_failed/);
+  }
+});
