@@ -2015,8 +2015,9 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: provider === "openai" ? 20 : 5 } })).ok());
   assert.match(await ask("출력 예산 소진"), /workspace_tool_budget/);
   assert.equal(requests.length, 6);
-  await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } });
-  await grant.check();
+  assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
+  await grant.click();
+  await page.getByText(root, { exact: false }).waitFor();
   await input.fill("직접 답변 전 한도 도달");
   await input.press("Enter");
   await page.getByText(/표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다/).waitFor();
