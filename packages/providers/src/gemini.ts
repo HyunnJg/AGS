@@ -1,6 +1,8 @@
 import type { CallCapture } from "./capture.ts";
 import { ProviderError } from "./errors.ts";
 import type { Decision } from "./folder-tools.ts";
+import type { FolderTool } from "../../contracts/src/providers.ts";
+import { folderQuery } from "./folder-arguments.ts";
 import type { Message } from "../../contracts/src/context.ts";
 
 export function geminiPayload(messages: Message[], outputBudget?: number | null) {
@@ -38,7 +40,7 @@ function validCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export function geminiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture): Decision {
+export function geminiDecision(body: ReturnType<typeof JSON.parse>, tool: FolderTool, capture?: CallCapture): Decision {
   const usage = body.usageMetadata;
   recordGeminiUsage(capture, usage);
   const candidate = body.candidates?.[0];
@@ -53,6 +55,7 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, capture?: Ca
     throw new Error("invalid_gemini_folder_response");
 
   let call: { id?: string; name: string } | undefined;
+  let query: string | undefined;
   const visible: string[] = [];
   for (const part of parts) {
     if (!part || typeof part !== "object" || Array.isArray(part) ||
@@ -65,11 +68,11 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, capture?: Ca
       continue;
     }
     const fn = part.functionCall;
-    if (call || "text" in part || !fn || fn.name !== "list_entries" || candidate.finishReason !== "STOP" ||
+    if (call || "text" in part || !fn || fn.name !== tool || candidate.finishReason !== "STOP" ||
         Object.keys(fn).some(k => !["id", "name", "args"].includes(k)) ||
-        ("id" in fn && (typeof fn.id !== "string" || !fn.id.trim())) ||
-        ("args" in fn && (!fn.args || typeof fn.args !== "object" || Array.isArray(fn.args) || Object.keys(fn.args).length)))
+        ("id" in fn && (typeof fn.id !== "string" || !fn.id.trim())))
       throw new Error("invalid_gemini_folder_response");
+    query = folderQuery(tool, "args" in fn ? fn.args : {});
     call = fn;
   }
   if (!call) {
@@ -82,10 +85,10 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, capture?: Ca
   const candidates = usage?.candidatesTokenCount;
   const thoughts = usage?.thoughtsTokenCount === undefined ? 0 : usage.thoughtsTokenCount;
   const used = validCount(candidates) && validCount(thoughts) ? candidates + thoughts : null;
-  return { used: validCount(used) ? used : null, followup: result => ({
-    provider: "gemini", contents: [
+  return { ...(query !== undefined && { query }), used: validCount(used) ? used : null, followup: result => ({
+    provider: "gemini", tool, contents: [
       { role: "model", parts },
-      { role: "user", parts: [{ functionResponse: { name: "list_entries", ...(id && { id }), response: JSON.parse(result) } }] },
+      { role: "user", parts: [{ functionResponse: { name: tool, ...(id && { id }), response: JSON.parse(result) } }] },
     ],
   }) };
 }

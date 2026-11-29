@@ -1,5 +1,5 @@
 import { responsesPayload, responsesReply } from "./openai-responses.ts";
-import { claudeFolderFinal, geminiFolderFinal, type FolderFollowup, requestFolderDecision } from "./folder-tools.ts";
+import { claudeFolderFinal, geminiFolderConfig, type FolderFollowup, requestFolderDecision } from "./folder-tools.ts";
 import type { CallCapture } from "./capture.ts";
 import { anthropicPayload, anthropicReply, defaultClaudeOutput } from "./anthropic.ts";
 import { providerHeaders } from "./headers.ts";
@@ -159,7 +159,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
         path = `models/${model}:streamGenerateContent?alt=sse`;
         const initial = geminiPayload(messages, outputBudget);
         payload = folderResult?.provider === "gemini"
-          ? { ...initial, ...geminiFolderFinal, contents: [...initial.contents, ...folderResult.contents] }
+          ? { ...initial, ...geminiFolderConfig(folderResult.tool, "NONE"), contents: [...initial.contents, ...folderResult.contents] }
           : initial;
         reply = geminiReply;
       } else if (folderResult?.provider === "openai") {
