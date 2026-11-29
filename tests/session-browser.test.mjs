@@ -1779,6 +1779,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   const data = await (await request.get(url, { headers })).json();
   const reads = data.turns[0].workspaceReads;
   assert.deepEqual(reads.map(row => row.tool), ["search_workspace", "read_file"]);
+  assert.equal(reads[0].skipped, false);
   assert.equal(data.turns[1].workspaceReads, undefined);
   const logs = await (await request.get(`${base}/api/call-logs/export`, { headers })).json();
   assert.ok(JSON.stringify(logs).includes(JSON.stringify(reads)));
@@ -1801,10 +1802,23 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   assert.deepEqual(listLogs[0].workspaceReads, [listRead]);
   const listActivity = await (await request.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
   assert.equal(listActivity[0].action, "tool_list");
+  await writeFile(join(folder, "읽을수없는.md"), Buffer.from([0xff]));
+  await grant.click();
+  await page.getByText(registered, { exact: false }).waitFor();
+  await draft.fill("“폐관일” 찾아줘");
+  await draft.press("Enter");
+  const partialTurn = page.getByRole("article").filter({ has: page.getByText("“폐관일” 찾아줘", { exact: true }) });
+  await partialTurn.getByText(/일부 파일은 검색하지 못했습니다/).waitFor();
+  await page.reload();
+  await partialTurn.getByText("작업 폴더 조회 · 1회").click();
+  await partialTurn.getByText("본문 검색 · “폐관일” · 확인한 범위에 일치 없음 · 일부 항목을 검색하지 못함", { exact: true }).waitFor();
+  const incompleteRead = { tool: "search_workspace", path: "", query: "폐관일", matched: false, limited: false, skipped: true };
+  assert.deepEqual((await (await request.get(url, { headers })).json()).turns.at(-1).workspaceReads, [incompleteRead]);
+  assert.deepEqual((await (await request.get(`${base}/api/call-logs/export`, { headers })).json())[0].workspaceReads, [incompleteRead]);
   const { scope } = await (await request.get(`${url}/workspace-read`, { headers })).json();
   assert.ok((await request.put(root, { headers, data: { previous: registered, path: null } })).ok());
   assert.equal((await request.post(`${url}/chat`, { headers, data: { message: "개관일", workspaceScope: scope } })).status(), 409);
-  assert.equal((await (await request.get(url, { headers })).json()).turns.length, 3);
+  assert.equal((await (await request.get(url, { headers })).json()).turns.length, 4);
   assert.deepEqual(pageErrors, []);
 });
 
@@ -2084,6 +2098,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   {
     await mkdir(join(folder, "자료"));
     await writeFile(join(folder, "자료", "행사.md"), "제목\n전시 개막 · 원문보호표식");
+    await writeFile(join(folder, "읽을수없는.md"), Buffer.from([0xff]));
     await writeFile(join(folder, ".hidden.md"), "전시 개막 · 숨김표식");
     assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
     const searchGrant = page.getByRole("checkbox", { name: `이번 요청에서 문서 본문 검색 후 일치 위치를 ${providerLabel}에 전송`, exact: true });
@@ -2126,10 +2141,10 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       shared = JSON.parse(followup.input.at(-1).output);
     }
     assert.match(shared.hit.version, /^[a-f0-9]{64}$/);
-    assert.deepEqual(shared, { hit: { path: "자료/행사.md", line: 2, version: shared.hit.version }, limited: false, skipped: false });
-    assert.doesNotMatch(JSON.stringify(requests.slice(8)), /원문보호표식|숨김표식|ags-shared-names-/);
+    assert.deepEqual(shared, { hit: { path: "자료/행사.md", line: 2, version: shared.hit.version }, limited: false, skipped: true });
+    assert.doesNotMatch(JSON.stringify(requests.slice(8)), /원문보호표식|숨김표식|읽을수없는\.md|ags-shared-names-/);
     const turn = (await (await req.get(url, { headers })).json()).turns.at(-1);
-    assert.deepEqual(turn.workspaceReads.map(r => [r.tool, r.query, r.hit]), [["search_workspace", "전시 개막", shared.hit]]);
+    assert.deepEqual(turn.workspaceReads.map(r => [r.tool, r.query, r.hit, r.skipped]), [["search_workspace", "전시 개막", shared.hit, true]]);
     const [activity] = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
     assert.deepEqual([activity.action, activity.path, activity.start], ["tool_search", shared.hit.path, 2]);
     await input.fill("일반 대화로 복귀");
