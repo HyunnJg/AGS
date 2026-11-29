@@ -1,5 +1,5 @@
 import { responsesPayload, responsesReply } from "./openai-responses.ts";
-import { claudeFolderFinal, geminiFolderConfig, type FolderFollowup, requestFolderDecision } from "./folder-tools.ts";
+import { claudeFolderFinal, geminiFolderConfig, type FolderFollowup, folderReplayForLog, requestFolderDecision } from "./folder-tools.ts";
 import type { CallCapture } from "./capture.ts";
 import { anthropicPayload, anthropicReply, defaultClaudeOutput } from "./anthropic.ts";
 import { providerHeaders } from "./headers.ts";
@@ -177,13 +177,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
           }),
         };
       }
-      if (capture) {
-        const extra = folderResult?.provider === "openai" ? folderResult.items.map(item => ({ content: JSON.stringify(item) }))
-          : folderResult?.provider === "gemini"
-          ? folderResult.contents.map(turn => ({ content: JSON.stringify(turn.parts) }))
-          : folderResult?.messages.map(m => ({ content: JSON.stringify(m.content) })) ?? [];
-        capture.recordRequest([...messages, ...extra], outputBudget);
-      }
+      capture?.recordRequest([...messages, ...folderReplayForLog(folderResult)], outputBudget);
       const response = await send(new URL(path, url).href, {
         method: "POST",
         redirect: "error",
@@ -221,14 +215,14 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
     );
   }
   async function folderDecision(selection: ModelSelection, messages: Message[], signal: AbortSignal,
-    onActivity: () => void, maxTokens: number | null, capture?: CallCapture, tool: FolderTool = "list_entries", priorItems: object[] = []) {
+    onActivity: () => void, maxTokens: number | null, capture?: CallCapture, tool: FolderTool = "list_entries", prior?: FolderFollowup) {
     const { provider } = selection;
     const { url, key } = endpoint(provider);
     if (!url || !isFolderProvider(provider) || !isModelSelection(selection)) throw new ProviderError("provider_failed");
     protect(capture);
     const path = { openai: "responses", anthropic: "messages", gemini: `models/${selection.model}:generateContent` }[provider];
     return requestFolderDecision(provider, send, new URL(path, url).href, providerHeaders(provider, key),
-      selection.model, messages, signal, onActivity, maxTokens, capture, tool, priorItems);
+      selection.model, messages, signal, onActivity, maxTokens, capture, tool, prior);
   }
   return { options, stream, folderDecision, protect, ...createCatalog(send, endpoint) };
 }

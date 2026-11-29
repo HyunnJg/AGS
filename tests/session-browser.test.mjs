@@ -1810,7 +1810,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
 
 const sharingProviders = {
   openai: { label: /최상위 폴더·문서 이름을 OpenAI에 공유 허용/, endpoint: "/openai/v1/responses" },
-  anthropic: { label: /Claude\)에 공유 허용/, endpoint: "/anthropic/v1/messages" },
+  anthropic: { label: /최상위 폴더·문서 이름을 Anthropic \(Claude\)에 공유 허용/, endpoint: "/anthropic/v1/messages" },
   gemini: { label: /Google Gemini에 공유 허용/, endpoint: "/gemini/v1beta/models/fixture:generateContent" },
 };
 for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승인한 목록·검색 정보를 보내고 한 턴 뒤 공유를 해제한다`, { timeout: 90_000 }, async t => {
@@ -1837,8 +1837,12 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     const offering = gemini ? req.url === decisionPath : body.tools && body.tool_choice?.type !== "none";
     if (offering) {
       const ask = gemini ? body.contents.at(-1).parts.at(-1).text : (body.input ?? body.messages).at(-1).content;
-      if (provider === "openai" && body.tools[0]?.name === "read_file") {
+      if (!gemini && body.tools[0]?.name === "read_file") {
         await beforeReadDecision?.();
+        if (claude) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          type: "message", role: "assistant", stop_reason: "tool_use", usage: { output_tokens: 8 },
+          content: [{ ...thinking, signature: "synthetic-read-signature" }, { type: "tool_use", id: "call_line", name: "read_file", input: {} }],
+        }));
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           status: "completed", output: [{ type: "function_call", call_id: "call_line", name: "read_file", arguments: "{}" }],
           usage: { output_tokens: 8 },
@@ -1892,7 +1896,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       const hit = gemini ? body.contents.at(-1).parts[0].functionResponse?.response.hit
         : toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hit
         : result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
-      const content = result?.call_id === "call_line" ? JSON.parse(result.output).text
+      const content = toolResult?.tool_use_id === "call_line" ? JSON.parse(toolResult.content).text
+        : result?.call_id === "call_line" ? JSON.parse(result.output).text
         : hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
       if (gemini) {
         const event = { candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: content }] } }] };
@@ -1941,6 +1946,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       data: { message: "공급자 불일치", workspaceScope: scope, workspaceShare: `${other}_root_names` } })).status(), 409);
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "검색 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_location` } })).status(), 409);
+    if (other !== "gemini") assert.equal((await req.post(`${url}/chat`, { headers,
+      data: { message: "원문 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_line` } })).status(), 409);
   }
   assert.equal(requests.length, 0);
   await page.reload();
@@ -2126,22 +2133,32 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.equal(requests[10].tools, undefined);
     assert.ok(!JSON.stringify(requests[10]).includes(shared.hit.path));
   }
-  if (provider === "openai") {
-    const lineGrant = page.getByRole("checkbox", { name: /첫 일치 줄의 원문을 OpenAI에 공유/ });
+  if (!gemini) {
+    const lineGrant = page.getByRole("checkbox", { name: claude ? /첫 일치 줄의 원문을 Anthropic \(Claude\)에 공유/ : /첫 일치 줄의 원문을 OpenAI에 공유/ });
     await lineGrant.click();
-    await page.getByText(/OpenAI API 호출은 최대 3회/).waitFor();
+    await page.getByText(/API 호출은 최대 3회/).waitFor();
     await input.fill("전시 개막이 적힌 줄을 인용해 줘");
     await input.press("Enter");
     await page.getByText("전시 개막 · 원문보호표식", { exact: true }).waitFor();
     await page.getByRole("button", { name: "전송 ↑", exact: true }).waitFor();
     assert.equal(await lineGrant.isChecked(), false);
     const rounds = requests.slice(11);
-    assert.deepEqual(rounds.map(r => r.tools?.map(t => t.name)), [["search_workspace"], ["read_file"], undefined]);
-    assert.deepEqual(rounds.map(r => r.max_output_tokens), [100, 88, 80]);
-    const last = rounds[2].input;
-    assert.deepEqual(last.slice(0, -2), rounds[1].input);
-    const searchHit = JSON.parse(rounds[1].input.at(-1).output).hit;
-    assert.deepEqual(JSON.parse(last.at(-1).output), { path: searchHit.path, line: 2, text: "전시 개막 · 원문보호표식" });
+    assert.deepEqual(rounds.map(r => r.tools?.map(t => t.name)), [["search_workspace"], ["read_file"], claude ? ["read_file"] : undefined]);
+    const budget = r => claude ? r.max_tokens : r.max_output_tokens;
+    const result = r => JSON.parse(claude ? r.messages.at(-1).content[0].content : r.input.at(-1).output);
+    assert.deepEqual(rounds.map(budget), [100, 88, 80]);
+    if (claude) {
+      assert.equal(rounds[1].tool_choice.type, "auto");
+      assert.equal(rounds[2].tool_choice.type, "none");
+      assert.deepEqual(rounds[2].tools, rounds[1].tools);
+      assert.deepEqual(rounds[2].messages.slice(0, -2), rounds[1].messages);
+      assert.deepEqual(rounds[2].messages.at(-2).content.map(b => b.signature ?? b.id), ["synthetic-read-signature", "call_line"]);
+      assert.equal(rounds[1].messages.at(-2).content[0].signature, thinking.signature);
+      assert.equal(rounds[1].messages.at(-1).content[0].tool_use_id, "call_search");
+      assert.equal(rounds[2].messages.at(-1).content[0].tool_use_id, "call_line");
+    } else assert.deepEqual(rounds[2].input.slice(0, -2), rounds[1].input);
+    const searchHit = result(rounds[1]).hit;
+    assert.deepEqual(result(rounds[2]), { path: searchHit.path, line: 2, text: "전시 개막 · 원문보호표식" });
     assert.ok(!JSON.stringify(rounds.slice(0, 2)).includes("원문보호표식"));
     assert.doesNotMatch(JSON.stringify(rounds), /제목|숨김표식|ags-shared-names-/);
     const reads = (await (await req.get(url, { headers })).json()).turns.at(-1).workspaceReads;
@@ -2152,7 +2169,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     beforeReadDecision = () => writeFile(join(folder, "자료", "행사.md"), "전시 개막 · 바뀐원문");
     const beforeChange = requests.length;
     const changed = await req.post(`${url}/chat`, { headers, data: {
-      message: "변경 중인 문서 검색", workspaceScope: scope, workspaceShare: "openai_search_line",
+      message: "변경 중인 문서 검색", workspaceScope: scope, workspaceShare: `${provider}_search_line`,
     } });
     assert.match(await changed.text(), /workspace_read_failed/);
     assert.equal(requests.length, beforeChange + 2);
@@ -2161,19 +2178,20 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.equal(failedRead.failed, true);
     beforeReadDecision = undefined;
     const askLine = async () => (await req.post(`${url}/chat`, { headers, data: {
-      message: "일치하는 원문 확인", workspaceScope: scope, workspaceShare: "openai_search_line",
+      message: "일치하는 원문 확인", workspaceScope: scope, workspaceShare: `${provider}_search_line`,
     } })).text();
-    assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 30 } })).ok());
+    const exhaustedBudget = claude ? 20 : 30;
+    assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: exhaustedBudget } })).ok());
     const beforeBudget = requests.length;
     assert.match(await askLine(), /workspace_tool_budget/);
-    assert.deepEqual(requests.slice(beforeBudget).map(r => r.max_output_tokens), [30, 18]);
+    assert.deepEqual(requests.slice(beforeBudget).map(budget), [exhaustedBudget, exhaustedBudget - 12]);
     assert.deepEqual((await (await req.get(url, { headers })).json()).turns.at(-1).workspaceReads.map(r => r.tool), ["search_workspace"]);
     await writeFile(join(folder, "자료", "행사.md"), "일치하지 않는 문구");
     assert.ok((await req.put(`${url}/context`, { headers, data: limits })).ok());
     const beforeMiss = requests.length;
     assert.match(await askLine(), /event: done/);
-    assert.deepEqual(requests.slice(beforeMiss).map(r => r.tools?.[0].name), ["search_workspace", undefined]);
-    assert.equal(JSON.parse(requests.at(-1).input.at(-1).output).hit, null);
+    assert.deepEqual(requests.slice(beforeMiss).map(r => r.tools?.[0].name), ["search_workspace", claude ? "search_workspace" : undefined]);
+    assert.equal(result(requests.at(-1)).hit, null);
   }
   const beforeUnlink = requests.length;
   const waiting = once(fake, "folder-decision");

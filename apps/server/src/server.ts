@@ -20,7 +20,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { encodeEvent, isChatRequest, type ChatEvent } from "../../../packages/contracts/src/chat.ts";
 import { type Session, maxTurnSearchQuery, validSessionTitle, isPreset, isCustomPresetId, isPresetDraft } from "../../../packages/contracts/src/sessions.ts";
-import { isFolderProvider, folderShareFlags, searchShareFor, openAiLineShare, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isFolderProvider, folderShareFlags, searchShareFor, lineShareFor, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, ProviderError } from "../../../packages/providers/src/compatible.ts";
 import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -639,7 +639,7 @@ export function createChatServer(
     if (body.workspaceScope && (!scope || scope.scope !== body.workspaceScope))
       throw new RequestError(409, "workspace_read_unavailable");
     const folderProvider = scope && isFolderProvider(session?.provider) ? session.provider : undefined;
-    const allowLine = folderProvider === "openai" && body.workspaceShare === openAiLineShare;
+    const allowLine = body.workspaceShare !== undefined && body.workspaceShare === lineShareFor(folderProvider);
     const searchAllowed = allowLine || (body.workspaceShare !== undefined && body.workspaceShare === searchShareFor(folderProvider));
     const tool = searchAllowed ? "search_workspace" : "list_entries";
     if (!searchAllowed && body.workspaceShare !== (folderProvider ? folderShareFlags[folderProvider] : undefined))

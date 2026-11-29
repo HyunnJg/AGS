@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { configureProviders } from "../packages/providers/src/compatible.ts";
 import { CallCapture } from "../packages/providers/src/capture.ts";
+import { folderFollowupCost } from "../packages/providers/src/folder-tools.ts";
 import type { CallLog } from "../packages/contracts/src/calls.ts";
 
 const env = { AGS_ANTHROPIC_API_KEY: "claude-fixture-key", AGS_OPENAI_API_KEY: "fixture-other-key" };
@@ -202,4 +203,33 @@ test("Claude 검색은 허용한 도구의 리터럴 검색어 한 개만 수락
     content = invalid;
     await assert.rejects(decide(), /provider_failed/);
   }
+});
+
+test("Claude 줄 읽기는 새 호출 ID와 빈 인자만 허용하고 두 번째 요청의 실제 입력으로 예산을 계산한다", async () => {
+  const signal = new AbortController().signal;
+  let id = "search_id";
+  let name = "search_workspace";
+  let input: object = { query: "행사" };
+  let cost = 0;
+  const api = configureProviders(env, async (_url, init) => {
+    const request = JSON.parse(String(init?.body));
+    if (request.tools[0].name === "read_file") {
+      const { tools, tool_choice, messages } = request;
+      assert.equal(cost, 8 * messages.length + Buffer.byteLength(JSON.stringify(messages)) + 8 + Buffer.byteLength(JSON.stringify({ tools, tool_choice })));
+    }
+    return Response.json({ type: "message", role: "assistant", stop_reason: "tool_use",
+      content: [{ type: "tool_use", id, name, input }], usage: { output_tokens: 5 } });
+  });
+  const search = await api.folderDecision(target, [], signal, () => {}, 100, undefined, "search_workspace");
+  assert.ok("followup" in search);
+  const prior = search.followup(JSON.stringify({ hit: { path: "자료.md", line: 1, version: "a".repeat(64) } }));
+  cost = folderFollowupCost(prior, "read_file").estimatedTokens;
+  const read = () => api.folderDecision(target, [], signal, () => {}, 95, undefined, "read_file", prior);
+  name = "read_file";
+  input = {};
+  await assert.rejects(read(), /provider_failed/);
+  id = "read_id";
+  for (input of [{ path: "다른.md" }, { line: 2 }, { version: "다른 버전" }]) await assert.rejects(read(), /provider_failed/);
+  input = {};
+  assert.ok("followup" in await read());
 });
