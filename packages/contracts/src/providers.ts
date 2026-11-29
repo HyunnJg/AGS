@@ -20,9 +20,13 @@ export const folderShareFlags = {
 } as const;
 export type FolderProvider = keyof typeof folderShareFlags;
 export type FolderTool = "list_entries" | "search_workspace" | "read_file";
-export const searchShareFlags = { openai: "openai_search_location", anthropic: "anthropic_search_location" } as const;
+export const searchShareFlags = {
+  openai: "openai_search_location",
+  anthropic: "anthropic_search_location",
+  gemini: "gemini_search_location",
+} as const satisfies Record<FolderProvider, string>;
 export function searchShareFor(provider: ProviderId | undefined) {
-  if (provider === "openai" || provider === "anthropic") return searchShareFlags[provider];
+  if (isFolderProvider(provider)) return searchShareFlags[provider];
   return undefined;
 }
 export const openAiLineShare = "openai_search_line";

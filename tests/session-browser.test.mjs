@@ -1813,7 +1813,7 @@ const sharingProviders = {
   anthropic: { label: /Claude\)에 공유 허용/, endpoint: "/anthropic/v1/messages" },
   gemini: { label: /Google Gemini에 공유 허용/, endpoint: "/gemini/v1beta/models/fixture:generateContent" },
 };
-for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허용한 최상위 이름만 보내고 한 턴 뒤 공유를 해제한다`, { timeout: 90_000 }, async t => {
+for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승인한 목록·검색 정보를 보내고 한 턴 뒤 공유를 해제한다`, { timeout: 90_000 }, async t => {
   const claude = provider === "anthropic";
   const gemini = provider === "gemini";
   const share = `${provider}_root_names`;
@@ -1822,6 +1822,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   let beforeReadDecision;
   const outputMessage = text => ({ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] });
   const thinking = { type: "thinking", thinking: "fixture", signature: "synthetic-signature" };
+  const geminiSearch = { thoughtSignature: "c2ln", functionCall: { id: "call_search", name: "search_workspace", args: { query: "전시 개막" } } };
   const fake = createServer(async (req, res) => {
     const decisionPath = sharingProviders[provider].endpoint;
     const streamPath = gemini ? "/gemini/v1beta/models/fixture:streamGenerateContent?alt=sse" : decisionPath;
@@ -1858,12 +1859,13 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
       }
       if (ask === "폴더 변경 대기" || ask === "요청 중단 대기") await new Promise(resolve => fake.emit("folder-decision", resolve));
       if (gemini) {
-        const parts = ask === "목록 없이 답해" ? [{ text: "직접 답변" }] : [{
+        const search = body.tools[0].functionDeclarations[0].name === "search_workspace";
+        const parts = search ? [geminiSearch] : ask === "목록 없이 답해" ? [{ text: "직접 답변" }] : [{
           thoughtSignature: "c2ln", functionCall: { id: "call_fixture", name: ask === "잘못된 도구" ? "unknown" : "list_entries", args: {} },
         }];
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           candidates: [{ finishReason: "STOP", content: { role: "model", parts } }],
-          usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 3, thoughtsTokenCount: 2, totalTokenCount: 35 },
+          usageMetadata: { promptTokenCount: 30, candidatesTokenCount: search ? 10 : 3, thoughtsTokenCount: 2, totalTokenCount: search ? 42 : 35 },
         }));
       }
       if (claude) {
@@ -1887,7 +1889,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
       const usingResult = body.toolConfig?.functionCallingConfig.mode === "NONE" || body.tool_choice?.type === "none" || body.input?.at(-1).type === "function_call_output";
       const result = body.input?.at(-1);
       const toolResult = claude ? body.messages.at(-1).content[0] : undefined;
-      const hit = toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hit
+      const hit = gemini ? body.contents.at(-1).parts[0].functionResponse?.response.hit
+        : toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hit
         : result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
       const content = result?.call_id === "call_line" ? JSON.parse(result.output).text
         : hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
@@ -1936,7 +1939,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
   for (const other of Object.keys(sharingProviders).filter(id => id !== provider)) {
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "공급자 불일치", workspaceScope: scope, workspaceShare: `${other}_root_names` } })).status(), 409);
-    if (other !== "gemini") assert.equal((await req.post(`${url}/chat`, { headers,
+    assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "검색 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_location` } })).status(), 409);
   }
   assert.equal(requests.length, 0);
@@ -2062,12 +2065,13 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     resume();
   }
   assert.equal(requests.length, 8);
-  if (!gemini) {
+  {
     await mkdir(join(folder, "자료"));
     await writeFile(join(folder, "자료", "행사.md"), "제목\n전시 개막 · 원문보호표식");
     await writeFile(join(folder, ".hidden.md"), "전시 개막 · 숨김표식");
     assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
-    const searchGrant = page.getByRole("checkbox", { name: claude ? /일치 위치를 Anthropic \(Claude\)에 전송/ : /일치 위치를 OpenAI에 전송/ });
+    const searchTarget = { openai: "OpenAI", anthropic: "Anthropic (Claude)", gemini: "Google Gemini" }[provider];
+    const searchGrant = page.getByRole("checkbox", { name: `이번 요청에서 문서 본문 검색 후 일치 위치를 ${searchTarget}에 전송`, exact: true });
     await grant.click();
     await page.getByText(root, { exact: false }).waitFor();
     await searchGrant.click();
@@ -2078,18 +2082,34 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 허�
     await page.getByText("검색한 위치는 자료/행사.md 2줄입니다.", { exact: true }).waitFor();
     assert.equal(await searchGrant.isChecked(), false);
     assert.equal(requests.length, 10);
-    assert.deepEqual(requests[8].tools.map(t => t.name), ["search_workspace"]);
+    const definitions = gemini ? requests[8].tools[0].functionDeclarations : requests[8].tools;
+    assert.deepEqual(definitions.map(t => t.name), ["search_workspace"]);
     const followup = requests[9];
-    assert.equal(claude ? followup.max_tokens : followup.max_output_tokens, 88);
-    if (claude) {
+    let shared;
+    if (gemini) {
+      assert.equal(followup.generationConfig.maxOutputTokens, 88);
+      assert.deepEqual(definitions[0].parametersJsonSchema.required, ["query"]);
+      assert.equal(requests[8].toolConfig.functionCallingConfig.mode, "AUTO");
+      assert.deepEqual(followup.tools, requests[8].tools);
+      assert.equal(followup.toolConfig.functionCallingConfig.mode, "NONE");
+      assert.deepEqual(followup.contents.at(-2), { role: "model", parts: [geminiSearch] });
+      const result = followup.contents.at(-1).parts[0].functionResponse;
+      assert.equal(result.id, "call_search");
+      assert.equal(result.name, "search_workspace");
+      shared = result.response;
+    } else if (claude) {
+      assert.equal(followup.max_tokens, 88);
       assert.deepEqual(requests[8].tools[0].input_schema.required, ["query"]);
       assert.deepEqual(followup.tools, requests[8].tools);
       assert.deepEqual(followup.tool_choice, { type: "none" });
       assert.deepEqual(followup.messages.at(-2).content, [thinking,
         { type: "tool_use", id: "call_search", name: "search_workspace", input: { query: "전시 개막" } }]);
       assert.equal(followup.messages.at(-1).content[0].tool_use_id, "call_search");
+      shared = JSON.parse(followup.messages.at(-1).content[0].content);
+    } else {
+      assert.equal(followup.max_output_tokens, 88);
+      shared = JSON.parse(followup.input.at(-1).output);
     }
-    const shared = JSON.parse(claude ? followup.messages.at(-1).content[0].content : followup.input.at(-1).output);
     assert.match(shared.hit.version, /^[a-f0-9]{64}$/);
     assert.deepEqual(shared, { hit: { path: "자료/행사.md", line: 2, version: shared.hit.version }, limited: false, skipped: false });
     assert.doesNotMatch(JSON.stringify(requests.slice(8)), /원문보호표식|숨김표식|ags-shared-names-/);

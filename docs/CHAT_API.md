@@ -119,11 +119,21 @@ mock에서 메시지 `폴더 목록`은 루트를, `폴더 목록 “자료/전�
 
 두 번째 요청은 원래 입력에 첫 응답의 출력 항목(암호화한 추론 포함)과 같은 `call_id`의 `function_call_output`을 붙여 도구 없이 스트리밍한다. 각 HTTP 응답을 따로 기록한다. 후속 입력 한도에는 재전송하는 모든 출력 항목과 도구 결과를 반영하고 출력 한도(`max_output_tokens`)에서 첫 응답의 `usage.output_tokens`를 차감한다. 이 수치에는 추론 토큰이 이미 포함된다. Responses 출력 한도가 지정된 경우 각 요청에 최소 16토큰이 필요하다. 후속 요청의 예산이 부족하면 `workspace_tool_budget`으로 종료한다. 두 요청은 하나의 취소 신호와 전체 마감 시간을 공유한다. 이후의 자동 대화 이력·구간 요약에는 폴더를 조회했던 턴의 답변 대신 조회 안내문이 들어간다.
 
-### OpenAI·Claude 직접 연결의 문서 검색 위치 공유
+### OpenAI·Claude·Gemini 직접 연결의 문서 검색 위치 공유
 
-현재 세션의 `workspaceScope`와 함께 OpenAI는 `workspaceShare: "openai_search_location"`, Claude는 `workspaceShare: "anthropic_search_location"`을 전달하면 해당 턴에서 `search_workspace` 하나를 제공한다. 최상위 이름 공유와 별도 동의이며, 서버는 공급자와 범위를 재확인한다. 모델이 요청할 수 있는 인자는 1~120자의 리터럴 `query` 한 개다. 연결 루트 아래의 Markdown·텍스트 문서에서 대소문자를 구분하지 않고 첫 일치를 찾는다. 숨김 항목과 제외 폴더, 링크는 기존 로컬 도구의 탐색 제한을 따른다.
+현재 세션의 `workspaceScope`와 공급자별 `workspaceShare` 값을 함께 전달하면 해당 턴에서 `search_workspace` 하나를 제공한다.
+
+| 직접 연결 | `workspaceShare` |
+| --- | --- |
+| OpenAI | `openai_search_location` |
+| Anthropic (Claude) | `anthropic_search_location` |
+| Google Gemini | `gemini_search_location` |
+
+최상위 이름 공유와 별도 동의이며, 서버는 공급자와 범위를 재확인한다. 모델이 요청할 수 있는 인자는 1~120자의 리터럴 `query` 한 개다. 연결 루트 아래의 Markdown·텍스트 문서에서 대소문자를 구분하지 않고 첫 일치를 찾는다. 숨김 항목과 제외 폴더, 링크는 기존 로컬 도구의 탐색 제한을 따른다.
 
 Claude가 검색을 요청하면 두 번째 Messages 요청에 원래의 서명된 사고 블록과 도구 호출을 보존하고 같은 호출 ID로 검색 결과를 전달한다. 이 요청은 같은 검색 도구 정의에 `tool_choice: {type: "none"}`을 적용하며 첫 호출에서 사용한 출력 토큰을 차감한다.
+
+Gemini가 검색을 요청하면 후속 `streamGenerateContent` 요청에 원래 모델 파트와 사고 서명을 보존하고, 호출 ID가 있으면 같은 ID로 `search_workspace`의 결과를 전달한다. 같은 함수 정의에 호출 모드 `NONE`을 적용하고 첫 응답의 후보 토큰과 사고 토큰을 출력 한도에서 차감한다.
 
 도구 결과는 `{hit: {path, line, version} | null, limited, skipped}`이며 경로는 루트 기준, 줄 번호는 1부터 시작한다. 파일 본문·발췌·절대 경로는 전송하지 않는다. 결과는 8 KiB 이내이고 도구 실행은 최대 1회다. 모델의 직접 답변, 합산 예산, 취소, 다음 턴의 이력 격리는 최상위 목록 공유와 같다. 채팅 턴과 활성화된 호출 로그의 `workspaceReads`에서 검색어와 일치 위치를 확인할 수 있다.
 

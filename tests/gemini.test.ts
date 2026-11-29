@@ -250,9 +250,37 @@ test("Gemini 목록 공유는 완결된 단일 호출만 사용하고 사고·�
     assert.ok("followup" in decision);
     assert.equal(decision.used, expected);
     const extra = decision.followup("{}");
-    assert.deepEqual(extra, { provider: "gemini", contents: [
+    assert.deepEqual(extra, { provider: "gemini", tool: "list_entries", contents: [
       { role: "model", parts: [call] }, { role: "user", parts: [{ functionResponse: { name: "list_entries", response: {} } }] },
     ] });
     await assert.rejects(api.stream(target, [], signal, undefined, 95, undefined, extra).next(), /provider_failed/);
   }
+});
+
+test("Gemini 검색은 한 개의 완결된 검색 호출과 리터럴 검색어만 수락한다", async () => {
+  const fn = { name: "search_workspace", args: { query: " 자료 " } };
+  let parts: object[] = [{ functionCall: fn }];
+  let finishReason = "STOP";
+  const api = configureProviders(env, async () => Response.json({
+    candidates: [{ finishReason, content: { role: "model", parts } }],
+  }));
+  const decide = () => api.folderDecision(target, [], new AbortController().signal, () => {}, 100, undefined, "search_workspace");
+  const decision = await decide();
+  assert.ok("followup" in decision);
+  assert.equal(decision.query, "자료");
+  assert.deepEqual(decision.followup('{"hit":null}'), { provider: "gemini", tool: "search_workspace", contents: [
+    { role: "model", parts }, { role: "user", parts: [{ functionResponse: { name: fn.name, response: { hit: null } } }] },
+  ] });
+  for (const args of [null, [], {}, { query: " " }, { query: "a\nb" }, { query: "\ud800" },
+    { query: "a".repeat(121) }, { query: "자료", path: "extra" }]) {
+    parts = [{ functionCall: { ...fn, args } }];
+    await assert.rejects(decide(), /provider_failed/);
+  }
+  for (const invalid of [[{ name: fn.name }], [{ ...fn, name: "list_entries" }], [{ ...fn, name: "read_file" }], [fn, fn]]) {
+    parts = invalid.map(functionCall => ({ functionCall }));
+    await assert.rejects(decide(), /provider_failed/);
+  }
+  parts = [{ functionCall: fn }];
+  finishReason = "MAX_TOKENS";
+  await assert.rejects(decide(), /provider_failed/);
 });
