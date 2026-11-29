@@ -170,7 +170,12 @@ export async function api(
     if (path.endsWith("/section") && res.status === 400) throw new Error("연결할 섹션을 다시 선택하세요.");
     if (res.status === 409) {
       const body = await res.json().catch(() => ({}));
-      if (body.error === "workspace_read_unavailable") throw new Error(workspaceMessages.workspace_read_unavailable);
+      if (body.error === "workspace_read_unavailable") {
+        if (body.reason === "folder_required") throw new Error("프로젝트에서 작업 폴더를 연결한 뒤 읽기를 다시 허용하세요.");
+        if (body.reason === "section_required") throw new Error("대화를 프로젝트 섹션에 연결한 뒤 작업 폴더 읽기를 허용하세요.");
+        if (body.reason === "unsupported_provider") throw new Error("이 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다.");
+        throw new Error(workspaceMessages.workspace_read_unavailable);
+      }
       if (body.error === "checkpoint_busy") throw new Error(workspaceMessages.checkpoint_busy);
       if (body.error === "session_section_changed") throw new Error("대화 소속이 이미 변경됐습니다. 현재 섹션을 확인하세요.");
       throw new Error("이 대화에서 응답이 진행 중입니다.");

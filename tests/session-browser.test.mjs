@@ -1753,17 +1753,26 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   const catalog = await (await request.get(`${base}/api/projects`, { headers })).json();
   const sectionId = catalog.sections.find(section => section.projectId === project.id).id;
   const root = `${base}/api/projects/${project.id}/root`;
-  const link = await request.put(root, { headers, data: { previous: null, path: folder } });
-  assert.ok(link.ok());
-  const registered = (await link.json()).root;
-  const session = await (await request.post(`${base}/api/sessions`, { headers, data: { provider: "mock", model: "", sectionId } })).json();
+  const session = await (await request.post(`${base}/api/sessions`, { headers, data: { provider: "mock", model: "" } })).json();
   const url = `${base}/api/sessions/${session.id}`;
+  const unassigned = await request.get(`${url}/workspace-read`, { headers });
+  assert.equal(unassigned.status(), 409);
+  assert.deepEqual(await unassigned.json(), { error: "workspace_read_unavailable", reason: "section_required" });
+  assert.ok((await request.put(`${url}/section`, { headers, data: { sectionId } })).ok());
   await page.reload();
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   const grant = page.getByRole("checkbox", { name: "이번 요청에서 작업 폴더 읽기 허용" });
   assert.equal(await grant.isChecked(), false);
   await grant.click();
+  const folderNotice = page.getByRole("alert").filter({ hasText: "프로젝트에서 작업 폴더를 연결" });
+  await folderNotice.waitFor();
+  assert.equal(await grant.isChecked(), false);
+  const link = await request.put(root, { headers, data: { previous: null, path: folder } });
+  assert.ok(link.ok());
+  const registered = (await link.json()).root;
+  await grant.click();
   await page.getByText(registered, { exact: false }).waitFor();
+  assert.equal(await folderNotice.count(), 0);
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
   await draft.fill("안내에서 “개관일” 확인해줘");
   await draft.press("Enter");
@@ -1819,6 +1828,33 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   assert.ok((await request.put(root, { headers, data: { previous: registered, path: null } })).ok());
   assert.equal((await request.post(`${url}/chat`, { headers, data: { message: "개관일", workspaceScope: scope } })).status(), 409);
   assert.equal((await (await request.get(url, { headers })).json()).turns.length, 4);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("자동 조회를 지원하지 않는 연결에서 수동 첨부 방법을 안내한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { authorization: `Bearer ${token}` };
+  const req = page.request;
+  const project = await (await req.post(`${base}/api/projects`, { headers, data: { name: "첨부 안내" } })).json();
+  const catalog = await (await req.get(`${base}/api/projects`, { headers })).json();
+  const sectionId = catalog.sections.find(section => section.projectId === project.id).id;
+  for (const provider of ["openrouter", "custom"]) {
+    const baseUrl = provider === "custom" ? "http://127.0.0.1:1/v1" : "";
+    assert.ok((await req.put(`${base}/api/settings/connections/${provider}`, {
+      headers, data: { revision: 0, defaultModel: "fixture", key: "fixture-only", baseUrl },
+    })).ok());
+  }
+  const session = await (await req.post(`${base}/api/sessions`, { headers, data: { provider: "mock", model: "", sectionId } })).json();
+  await page.reload();
+  await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
+  for (const [provider, label] of [["openrouter", "OpenRouter"], ["custom", "사용자 지정 API"]]) {
+    await page.getByLabel("등록 모델 선택").selectOption(JSON.stringify([provider, "fixture"]));
+    await page.getByText(`${label} 연결에서는 작업 폴더 자동 조회`, { exact: false }).filter({ hasText: "현재 대화에 첨부" }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: /이번 요청에서/ }).count(), 0);
+    const response = await req.get(`${base}/api/sessions/${session.id}/workspace-read`, { headers });
+    assert.equal(response.status(), 409);
+    assert.deepEqual(await response.json(), { error: "workspace_read_unavailable", reason: "unsupported_provider" });
+  }
   assert.deepEqual(pageErrors, []);
 });
 
