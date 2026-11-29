@@ -76,7 +76,7 @@ test("OpenAI는 검색에서 정한 줄만 읽도록 빈 인자의 새 호출을
     Response.json({ status: "completed", output: [fn] }));
   const prior = [{ type: "function_call_output", call_id: "search_1", output: "{}" }];
   const decide = (tool: "search_workspace" | "read_file") => api.folderDecision(
-    { provider: "openai", model: "fixture" }, [], signal, () => {}, 128, undefined, tool, prior,
+    { provider: "openai", model: "fixture" }, [], signal, () => {}, 128, undefined, tool, { provider: "openai", items: prior },
   );
   await assert.rejects(decide("search_workspace"), /provider_failed/);
   for (const args of [{ path: "다른.md" }, { line: 2 }, { version: "다른 버전" }]) {
