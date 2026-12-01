@@ -862,6 +862,9 @@ test(
     );
     await page.getByText("첨부 자료 1개", { exact: true }).click();
     await page.locator(".attached-references pre").filter({ hasText: "근거 2" }).waitFor();
+    const sourceStatus = page.locator(".attached-references:visible");
+    await sourceStatus.getByRole("button", { name: "원본 확인", exact: true }).click();
+    await sourceStatus.getByText(/발췌 당시와 같은 버전/).waitFor();
     const previewRefs = async () =>
       await (
         await page.request.post(`${base}/api/sessions/${sessionId}/context-preview`, {
@@ -874,6 +877,9 @@ test(
     );
     // The file moved on after preview. A fresh attachment needs a fresh version, while the earlier snapshot stays intact.
     await writeFile(join(folder, "INDEX.md"), `변경된 줄\n${notes}`);
+    await sourceStatus.getByRole("button", { name: "원본 다시 확인" }).click();
+    await sourceStatus.getByText(/원본 변경됨/).waitFor();
+    assert.ok((await previewRefs()).messages.some(m => m.content.endsWith("근거 1\n근거 2")));
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByRole("button", { name: "최신 파일 다시 열기" }).waitFor();
     assert.equal((await refs()).length, 1);
