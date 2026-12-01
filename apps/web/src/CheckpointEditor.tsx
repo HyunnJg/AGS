@@ -3,6 +3,26 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { maxSummary, type CheckpointDraft } from "../../../packages/contracts/src/checkpoints.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
+import { CopyText } from "./CopyText.tsx";
+
+function CheckpointHandoff({ section, summary }: { section: string; summary: string }) {
+  const [text, setText] = useState<string>();
+  return (
+    <details onToggle={e => {
+      if (e.currentTarget.open && text === undefined)
+        setText(`# ${section} 작업 인계\n\n## 목적\n\n## 참고할 파일·줄\n\n## 결정·미해결 사항\n${summary.trim()}\n\n## 기대 결과\n`);
+    }}>
+      <summary>외부 작업 인계</summary>
+      {text !== undefined && <>
+        <label>인계문 Markdown
+          <textarea rows={9} value={text} onChange={e => setText(e.target.value)} />
+        </label>
+        <small>인계문은 이 화면에만 보관됩니다. 요약을 저장하거나 대화를 떠나기 전에 복사하세요.</small>
+        {text.trim() && <CopyText text={text} label="인계문 복사" />}
+      </>}
+    </details>
+  );
+}
 
 export function CheckpointEditor({ session, token }: { session: Session; token: string }) {
   const [draft, setDraft] = useState<CheckpointDraft>();
@@ -62,6 +82,7 @@ export function CheckpointEditor({ session, token }: { session: Session; token: 
             <small>
               완료 턴 {draft.count}개 · {draft.path}
             </small>
+            <CheckpointHandoff section={session.sectionLabel ?? session.title} summary={draft.summary} />
           </>
         ) : (
           <small>
