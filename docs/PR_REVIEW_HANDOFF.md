@@ -19,8 +19,8 @@ PR state: {{.state}}
 Head: {{.headRefOid}}
 
 ## Checks
-{{range .statusCheckRollup}}{{if .name}}- {{.name}}: {{.status}} {{.conclusion}}
-{{else}}- {{.context}}: {{.state}}
+{{range .statusCheckRollup}}{{if .name}}- {{.name}}: {{.status}} {{.conclusion}}{{with .detailsUrl}} · {{.}}{{end}}
+{{else}}- {{.context}}: {{.state}}{{with .targetUrl}} · {{.}}{{end}}
 {{end}}{{else}}- No checks reported
 {{end}}
 '@
@@ -34,6 +34,12 @@ New-Item -ItemType File -Path $file -Value ($report -join "`n") -ErrorAction Sto
 
 **프로젝트 · 파일 → 폴더 목록 새로고침**에서 결과 파일을 열고 커밋과 각 검사 결과를 읽으세요. 리뷰에서 지목한 커밋이 다르거나 검사가 진행 중이면 무엇을 다시 확인해야 하는지 결론에 적으세요. 조회에 실패했다면 예전 결과 파일을 재사용하지 말고 실패 이유를 남기세요.
 
+같은 이름의 검사가 여러 번 표시되면 각 줄 끝의 URL로 해당 실행을 확인하세요. 예를 들어 브랜치에 올린 커밋과 PR에서 모두 Windows 검사를 실행하면 둘 다 `verify (windows-latest)`로 표시될 수 있습니다. 검사 서비스가 상세 URL을 제공한 항목에만 주소가 기록됩니다.
+
 결과 파일을 연 상태에서 **상대 경로 복사**를 누르세요. 원래 대화의 **구간 요약 초안**에 복사한 경로를 붙여 넣고, 검토 의견 링크와 채택한 결론을 적어 **승인하고 요약 저장**을 누르세요. 같은 섹션의 **섹션에서 새 대화**를 열면 승인한 요약을 이어받습니다. 파일의 검사 결과는 조회 당시 기록이므로 이후 커밋의 상태는 PR에서 확인하세요.
 
-몇 차례 반복한 뒤 결론만 남겼을 때 PR을 다시 열어야 했는지, 파일까지 남길 때 파일명·경로를 옮기는 일이 얼마나 반복됐는지 비교하면 팀에 맞는 방식을 고를 수 있습니다.
+### 실제 인계에서 확인한 범위
+
+[PR #115](https://github.com/HyunnJg/AGS/pull/115)의 `c5eb1fe`를 대상으로 AGS에서 인계문을 내려받고, GitHub CLI로 검사 결과 파일을 만들었습니다. 네 검사 모두 성공했습니다. 그중 이름이 같은 Windows 검사 두 건도 결과 파일에서 각각의 로그로 이어졌습니다. [브랜치 검사](https://github.com/HyunnJg/AGS/actions/runs/46677080755/job/142747798465) · [PR 검사](https://github.com/HyunnJg/AGS/actions/runs/46677158440/job/142748085104)
+
+AGS에서 결과 파일을 다시 열고 상대 경로·검토 의견 링크·결론을 요약으로 승인했습니다. 같은 섹션의 새 대화에서 이전 턴을 제외한 전송 미리보기에도 이 세 항목이 들어왔습니다. 결론을 이어갈 때는 승인한 요약만으로 충분했고, 개별 검사 로그를 찾을 때는 요약에 적힌 결과 파일을 사용했습니다.
