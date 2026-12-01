@@ -388,6 +388,14 @@ export function createChatServer(
               throw new RequestError(400, "invalid_section");
             sectionId = selection.sectionId;
           }
+          if (selection && typeof selection === "object" && "projectPresetId" in selection) {
+            if (!sectionId || typeof selection.projectPresetId !== "string" || Object.keys(selection).length !== 2)
+              throw new RequestError(400, "invalid_project_preset");
+            const choice = store.chatPresetForSection(sectionId, selection.projectPresetId);
+            if (!isModelSelection(choice) || !providers.options.some(o => o.id === choice.provider && o.enabled))
+              throw new RequestError(409, "provider_unavailable");
+            return json(store.create(choice, sectionId, choice.preset), 201);
+          }
           if (isModelSelection(selection)) {
             if (!providers.options.find((o) => o.id === selection.provider)?.enabled)
               throw new RequestError(400, "invalid_model");

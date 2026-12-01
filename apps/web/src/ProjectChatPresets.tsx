@@ -1,0 +1,143 @@
+import { useEffect, useState } from "react";
+import {
+  isBuiltinPreset,
+  maxSessionTitle,
+  presets,
+  validSessionTitle,
+  type CustomPresetSummary,
+  type Preset,
+  type ProjectChatPreset,
+  type Session,
+} from "../../../packages/contracts/src/sessions.ts";
+import { api } from "./api.ts";
+
+export function ProjectChatPresets({
+  token,
+  project,
+  section,
+  current,
+  customPresets,
+  openSession,
+}: {
+  token: string;
+  project: string;
+  section: string;
+  current: Session | undefined;
+  customPresets: CustomPresetSummary[];
+  openSession: (session: Session) => void;
+}) {
+  const path = `/api/projects/${project}/chat-presets`;
+  const [rows, setRows] = useState<ProjectChatPreset[]>([]);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setLoaded(false);
+    setError("");
+    api(token, path, "GET", undefined, controller.signal)
+      .then((r) => r.json())
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setRows(data);
+          setLoaded(true);
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [open, path, token]);
+  const label = (preset: Preset) =>
+    isBuiltinPreset(preset)
+      ? presets[preset]
+      : (customPresets.find((p) => p.id === preset)?.name ?? "사용자 프리셋");
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "작업환경 프리셋을 처리하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>작업환경 프리셋</summary>
+      {open && (
+        <fieldset className="source-fields" disabled={busy || !loaded}>
+          {current && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!validSessionTitle(name)) return;
+                void run(async () => {
+                  const { provider, model, preset } = current;
+                  const saved: ProjectChatPreset = await (
+                    await api(token, path, "POST", { name, provider, model, preset })
+                  ).json();
+                  setRows((prev) => [...prev.filter((p) => p.id !== saved.id), saved]);
+                  setName("");
+                });
+              }}
+            >
+              <small>
+                현재 대화 설정 · {current.provider} {current.model} · {label(current.preset)}
+              </small>
+              <label>
+                작업환경 이름
+                <input value={name} maxLength={maxSessionTitle} onChange={(e) => setName(e.target.value)} />
+              </label>
+              <button type="submit" disabled={!validSessionTitle(name)}>
+                현재 모델·분야 저장
+              </button>
+            </form>
+          )}
+          {loaded && !rows.length && <small>이 프로젝트에 저장한 조합이 없습니다.</small>}
+          {loaded &&
+            rows.map((p) => (
+              <div key={p.id}>
+                <strong>{p.name}</strong>
+                <small>
+                  {p.provider} {p.model} · {label(p.preset)}
+                </small>
+                <button
+                  type="button"
+                  aria-label={`${p.name} 설정으로 새 대화`}
+                  onClick={() =>
+                    void run(async () => {
+                      const response = await api(token, "/api/sessions", "POST", {
+                        sectionId: section,
+                        projectPresetId: p.id,
+                      });
+                      openSession(await response.json());
+                    })
+                  }
+                >
+                  이 설정으로 새 대화
+                </button>
+                <button
+                  type="button"
+                  aria-label={`${p.name} 조합 삭제`}
+                  onClick={() =>
+                    void run(async () => {
+                      await api(token, `${path}/${p.id}`, "DELETE");
+                      setRows((prev) => prev.filter((row) => row.id !== p.id));
+                    })
+                  }
+                >
+                  조합 삭제
+                </button>
+              </div>
+            ))}
+        </fieldset>
+      )}
+      {open && error && <p role="alert">{error}</p>}
+    </details>
+  );
+}

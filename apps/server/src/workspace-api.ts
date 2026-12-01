@@ -1,4 +1,6 @@
 import { stateText } from "./section-state.ts";
+import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
 import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts";
 import type { IncomingMessage } from "node:http";
@@ -21,6 +23,22 @@ export async function workspaceApi(
   json: Json,
   allow: (methods: string) => void,
 ) {
+  const presets = /^\/api\/projects\/([a-f0-9-]{36})\/chat-presets(?:\/([a-f0-9-]{36}))?$/.exec(path);
+  if (presets?.[1]) {
+    const project = presets[1];
+    if (!store.project(project)) throw new WorkspaceError(404, "unknown_project");
+    if (presets[2]) {
+      if (req.method !== "DELETE") return allow("DELETE");
+      store.removeProjectChatPreset(project, presets[2]);
+      return json({ removed: true });
+    }
+    if (req.method === "GET") return json(store.projectChatPresets(project));
+    if (req.method !== "POST") return allow("GET, POST");
+    const body = await readBody(req);
+    if (!isModelSelection(body) || !("name" in body) || !validSessionTitle(body.name) ||
+      !("preset" in body) || !isPreset(body.preset)) throw new WorkspaceError(400, "invalid_project_preset");
+    return json(store.addProjectChatPreset(project, body.name.trim(), body, body.preset), 201);
+  }
   const route =
     /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
       path,

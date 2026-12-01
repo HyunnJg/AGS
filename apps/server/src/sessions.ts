@@ -23,10 +23,10 @@ import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToServer } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
-import { maxTurnSearchResults, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
+import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
-export const sessionSchemaVersion = 13;
+export const sessionSchemaVersion = 14;
 
 // Before v9, an untouched session stored its placeholder as a real title.
 export function migrateUntitledSessions(db: DatabaseSync) {
@@ -195,6 +195,11 @@ export class SessionStore {
           month TEXT NOT NULL, project TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, kind TEXT NOT NULL,
           calls INTEGER NOT NULL, tokens TEXT NOT NULL, PRIMARY KEY(month,project,provider,model,kind));
           PRAGMA user_version=13`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 13) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS project_chat_presets(id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
+          name TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, preset TEXT NOT NULL, UNIQUE(project,name));
+          PRAGMA user_version=14`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -577,11 +582,38 @@ export class SessionStore {
   list() {
     return this.db.prepare(`${sessionQuery} ORDER BY sessions.rowid DESC`).all().map(sessionFromRow);
   }
-  create(selection: ModelSelection = { provider: "mock", model: "" }, sectionId: string | null = null) {
+  projectChatPresets(project: string) {
+    return this.db.prepare("SELECT id,name,provider,model,preset FROM project_chat_presets WHERE project=? ORDER BY name")
+      .all(project) as unknown as ProjectChatPreset[];
+  }
+  requireActivePreset(preset: Preset) {
+    if (!isBuiltinPreset(preset) && !this.db.prepare("SELECT 1 FROM custom_presets WHERE id=? AND archived=0").get(preset))
+      throw new WorkspaceError(409, "preset_unavailable");
+  }
+  addProjectChatPreset(project: string, name: string, selection: ModelSelection, preset: Preset) {
+    this.requireActivePreset(preset);
+    const id = randomUUID();
+    const result = this.db.prepare(`INSERT INTO project_chat_presets(id,project,name,provider,model,preset)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(project,name) DO NOTHING`).run(id, project, name, selection.provider, selection.model, preset);
+    if (!result.changes) throw new WorkspaceError(409, "project_preset_name_taken");
+    return { id, name, provider: selection.provider, model: selection.model, preset };
+  }
+  removeProjectChatPreset(project: string, id: string) {
+    this.db.prepare("DELETE FROM project_chat_presets WHERE project=? AND id=?").run(project, id);
+  }
+  chatPresetForSection(section: string, id: string) {
+    const row = this.db.prepare(`SELECT p.provider,p.model,p.preset FROM project_chat_presets p
+      JOIN sections s ON s.projectId=p.project WHERE s.id=? AND p.id=?`).get(section, id);
+    if (!row) throw new WorkspaceError(404, "unknown_project_preset");
+    const choice = row as unknown as ModelSelection & { preset: Preset };
+    this.requireActivePreset(choice.preset);
+    return choice;
+  }
+  create(selection: ModelSelection = { provider: "mock", model: "" }, sectionId: string | null = null, preset: Preset = "general") {
     const session: Session = {
       id: randomUUID(),
       title: defaultSessionTitle,
-      preset: "general",
+      preset,
       provider: selection.provider,
       model: selection.model,
       sectionId,

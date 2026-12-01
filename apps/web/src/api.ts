@@ -17,6 +17,11 @@ import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
 const workspaceMessages: Record<string, string> = {
+  preset_unavailable: "분야 지침이 보관되었거나 삭제됐습니다. 설정에서 복원하거나 다른 조합을 선택하세요.",
+  provider_unavailable: "이 조합의 모델 공급자 연결을 확인하세요.",
+  unknown_project_preset: "이 프로젝트에서 조합을 찾을 수 없습니다. 작업환경 프리셋을 다시 열어 주세요.",
+  project_preset_name_taken: "이 프로젝트에 같은 이름의 조합이 있습니다. 다른 이름을 입력하세요.",
+  invalid_project_preset: "작업환경 이름과 모델·분야 설정을 확인하세요.",
   workspace_read_failed: "작업 폴더 조회를 마치지 못했습니다. 파일 변경 여부와 줄 길이를 확인하세요.",
   workspace_read_unavailable: "현재 대화 모델과 연결 폴더를 확인한 뒤 읽기를 다시 허용하세요.",
   invalid_tool_folder: "폴더 목록 뒤에 큰따옴표로 감싼 상대 경로를 입력하세요. 숨김·제외 폴더는 조회할 수 없습니다.",
@@ -122,7 +127,8 @@ export async function api(
       const { title } = await res.json();
       throw new TitleConflict(title);
     }
-    if (path.startsWith("/api/projects") || path.endsWith("/checkpoint") || path.endsWith("/review")) {
+    if (path.startsWith("/api/projects") || path.endsWith("/checkpoint") || path.endsWith("/review") ||
+      (path === "/api/sessions" && value && typeof value === "object" && "projectPresetId" in value)) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);
       if (body.error === "search_result_changed")

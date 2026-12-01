@@ -5,6 +5,11 @@ export const presets = { general: "일반", coding: "코딩", research: "조사"
 export type BuiltinPreset = keyof typeof presets;
 export type CustomPresetId = `custom-${string}`;
 export type Preset = BuiltinPreset | CustomPresetId;
+export interface ProjectChatPreset extends ModelSelection {
+  id: string;
+  name: string;
+  preset: Preset;
+}
 export interface CustomPresetSummary {
   id: CustomPresetId;
   name: string;
