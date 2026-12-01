@@ -4,6 +4,7 @@ const titles = {
   "코드 복사": "코드 내용만 복사",
   "답변 복사": "현재 답변의 Markdown 텍스트 복사",
   "인계문 복사": "편집한 인계문을 Markdown으로 복사",
+  "상대 경로 복사": "작업 폴더 기준 파일 경로 복사",
 };
 
 export function CopyText({ text, label }: { text: string; label: keyof typeof titles }) {

@@ -1,4 +1,5 @@
 import { SectionStateSource } from "./SectionMemory.tsx";
+import { CopyText } from "./CopyText.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
@@ -136,6 +137,7 @@ function FileBrowser({
     <section className="file-browser" aria-label={knowledge ? "지식 문서" : "작업 파일"}>
       <header>
         <strong>{view.path || "작업 폴더"}</strong>
+        {result?.file && <span><CopyText key={view.path} text={view.path} label="상대 경로 복사" /></span>}
         {knowledge && trail.length > 0 && (
           <button
             type="button"
