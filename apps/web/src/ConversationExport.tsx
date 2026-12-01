@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
-import { downloadBlob } from "./download.ts";
+import { downloadMarkdown } from "./download.ts";
 
 function transcript(session: Session, turns: Turn[], firstNumber: number) {
   const sections = [`# ${session.title.replace(/[\r\n\p{Zl}\p{Zp}]+/gu, " ")}`];
@@ -13,14 +13,6 @@ function transcript(session: Session, turns: Turn[], firstNumber: number) {
       `### 답변 · ${model} · ${turnStatusLabels[turn.status]}`, turn.reply);
   }
   return `${sections.join("\n\n")}\n`;
-}
-
-function exportFilename(title: string, suffix: string) {
-  const name = title.replace(/[<>:"/\\|?*\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_").trim() || "대화";
-  const encoder = new TextEncoder();
-  const buffer = new Uint8Array(255 - encoder.encode(`AGS-${suffix}.md`).length);
-  const { read } = encoder.encodeInto(name, buffer);
-  return `AGS-${name.slice(0, read)}${suffix}.md`;
 }
 
 function turnChoices(turns: Turn[]) {
@@ -72,8 +64,7 @@ export function ConversationExport({ token, session }: { token: string; session:
         turns = turns.slice(start, start + selected.length);
         suffix = `-${start + 1}-${start + turns.length}턴`;
       }
-      const file = new Blob([transcript(data.session, turns, start + 1)], { type: "text/markdown;charset=utf-8" });
-      downloadBlob(file, exportFilename(data.session.title, suffix));
+      downloadMarkdown(transcript(data.session, turns, start + 1), data.session.title, suffix);
     } catch (e) {
       if (!request.signal.aborted) setNotice(e instanceof Error ? e.message : "대화를 내려받지 못했습니다.");
     } finally {

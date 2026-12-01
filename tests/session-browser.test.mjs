@@ -314,7 +314,7 @@ test(
     await page.getByText(dir, { exact: true }).waitFor();
     const exportChat = page.getByRole("button", {name:"대화 Markdown 다운로드"});
     assert.equal(await exportChat.count(), 0);
-    async function readTranscript(button = exportChat) {
+    async function readMarkdownDownload(button = exportChat) {
       const pending = page.waitForEvent("download");
       await button.click();
       const file = await pending;
@@ -565,7 +565,7 @@ test(
     assert.ok(await page.getByRole("button", { name: "적용", exact: true }).isDisabled());
     await page.getByRole("button", { name: "고급 기능" }).click();
     await page.getByText(dir, { exact: true }).waitFor();
-    const liveTranscript = await readTranscript();
+    const liveTranscript = await readMarkdownDownload();
     assert.match(liveTranscript.content, /오래 걸리는 요청[\s\S]*사용자 지정 API · ui\/test-model · 응답 중/);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
@@ -586,7 +586,7 @@ test(
     await draftBox.fill("다시 돌아와서 쓸 초안");
     await page.getByRole("button", {name:"설정", exact:true}).click();
     await page.getByRole("button", {name:"고급 기능"}).click();
-    const separateTranscript = await readTranscript();
+    const separateTranscript = await readMarkdownDownload();
     assert.equal(separateTranscript.name, "AGS-대조_ 초안_검토_.md");
     assert.equal(separateTranscript.content,
       "# 대조: 초안/검토?\n\n## 1. 사용자\n\n별도 세션\n\n### 답변 · 로컬 mock · 완료\n\n[mock] 수신한 메시지: 별도 세션\n");
@@ -604,12 +604,12 @@ test(
     await startTurn.getByRole("option", {name:"3턴 · 후속 검토 사항"}).waitFor({state:"attached"});
     assert.equal(await startTurn.inputValue(), "2");
     assert.equal(await endTurn.locator("option").count(), 1);
-    const lastTurnOnly = await readTranscript(downloadRange);
+    const lastTurnOnly = await readMarkdownDownload(downloadRange);
     assert.match(lastTurnOnly.content, /## 3\. 사용자/);
     assert.doesNotMatch(lastTurnOnly.content, /## [12]\. 사용자/);
     await startTurn.selectOption({label:"2턴 · 자료 대조 결과"});
     await appendMockTurn("범위 밖에서 추가한 메시지");
-    const rangeFile = await readTranscript(downloadRange);
+    const rangeFile = await readMarkdownDownload(downloadRange);
     assert.equal(rangeFile.name, "AGS-대조_ 초안_검토_-2-3턴.md");
     assert.match(rangeFile.content, /## 2\. 사용자[\s\S]*자료 대조 결과[\s\S]*## 3\. 사용자[\s\S]*후속 검토 사항/);
     assert.doesNotMatch(rangeFile.content, /별도 세션|범위 밖에서 추가한 메시지|다시 돌아와서 쓸 초안/);
@@ -627,9 +627,9 @@ test(
     await page.getByText("대화 기록이 바뀌었습니다. 내보낼 구간을 다시 선택하세요.").waitFor();
     assert.ok(await downloadRange.isDisabled());
     await startTurn.selectOption({label:"4턴 · 범위 밖에서 추가한 메시지"});
-    assert.match((await readTranscript(downloadRange)).content, /## 4\. 사용자/);
+    assert.match((await readMarkdownDownload(downloadRange)).content, /## 4\. 사용자/);
     await rangeMode.uncheck();
-    assert.match((await readTranscript()).content, /## 4\. 사용자[\s\S]*범위 밖에서 추가한 메시지/);
+    assert.match((await readMarkdownDownload()).content, /## 4\. 사용자[\s\S]*범위 밖에서 추가한 메시지/);
     await page.keyboard.press("Escape");
     assert.equal(await draftBox.inputValue(), "다시 돌아와서 쓸 초안");
     const titleUrl = `${base}/api/sessions/${activeId}/title`;
@@ -717,7 +717,7 @@ test(
     await page.getByText(displayed, { exact: true }).waitFor();
     await page.getByRole("button", {name:"설정", exact:true}).click();
     await page.getByRole("button", {name:"고급 기능"}).click();
-    const restoredTranscript = await readTranscript();
+    const restoredTranscript = await readMarkdownDownload();
     assert.ok(restoredTranscript.content.includes(original));
     assert.ok(!restoredTranscript.content.includes(displayed));
     assert.ok(restoredTranscript.content.indexOf(original) < restoredTranscript.content.indexOf("오래 걸리는 요청"));
@@ -1113,6 +1113,14 @@ test(
     await checkpointUI.getByRole("button", { name: "인계문 복사" }).click();
     await checkpointUI.getByText("복사했습니다.", { exact: true }).waitFor();
     assert.equal(await page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll("\r\n", "\n")), handoff);
+    const downloadHandoff = checkpointUI.getByRole("button", { name: "인계문 Markdown 다운로드", exact: true });
+    assert.ok(await downloadHandoff.isVisible());
+    const handoffFile = await readMarkdownDownload(downloadHandoff);
+    assert.match(handoffFile.name, /^AGS-.+-인계\.md$/u);
+    assert.equal(handoffFile.content, handoff);
+    await handoffBox.fill("  ");
+    assert.equal(await downloadHandoff.count(), 0);
+    await handoffBox.fill(handoff);
     assert.equal(await summaryBox.inputValue(), summary);
     await assert.rejects(readFile(join(example,checkpoint.path)),{code:"ENOENT"});
     const resultPath = "notes/검토 결과.md";
@@ -1827,7 +1835,7 @@ test(
     await page.locator("article:focus").waitFor();
     await page.getByRole("button", {name:"설정", exact:true}).click();
     await page.getByRole("button", {name:"고급 기능"}).click();
-    const archivedFile = await readTranscript();
+    const archivedFile = await readMarkdownDownload();
     assert.ok(archivedFile.content.includes(literal));
     await page.keyboard.press("Escape");
     await restore.click();
