@@ -922,8 +922,28 @@ test(
     const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint"));
     await checkpointUI.getByRole("button",{name:/요약 초안 만들기/}).click();
     const checkpoint=await (await draftResponse).json();
-    await checkpointUI.getByLabel("구간 요약 초안").fill("[1] 결정: 연표 초안을 보존한다. 다음: 자료 대조.");
+    const summaryBox = checkpointUI.getByLabel("구간 요약 초안");
+    const summary = "[1] 결정: 연표 초안을 보존한다. 다음: 자료 대조.";
+    await summaryBox.fill(summary);
+    const handoffToggle = checkpointUI.getByText("외부 작업 인계", { exact: true });
+    await handoffToggle.click();
+    const handoffBox = checkpointUI.getByLabel("인계문 Markdown");
+    const template = await handoffBox.inputValue();
+    assert.ok(template.includes(summary));
+    for (const heading of ["목적", "참고할 파일·줄", "결정·미해결 사항", "기대 결과"])
+      assert.ok(template.includes(`## ${heading}\n`));
+    const handoff = "# 연표 검토\n\n- 목적: 자료실 이관 일자 확인\n- 출처: notes/register.md#L5\n- 결정: 연표 초안 보존\n- 기대 결과: 날짜와 근거 한 줄";
+    await handoffBox.fill(handoff);
+    await handoffToggle.click();
+    await handoffToggle.click();
+    await checkpointUI.getByRole("button", { name: "인계문 복사" }).click();
+    await checkpointUI.getByText("복사했습니다.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll("\r\n", "\n")), handoff);
+    assert.equal(await summaryBox.inputValue(), summary);
     await assert.rejects(readFile(join(example,checkpoint.path)),{code:"ENOENT"});
+    const conclusion = "[외부 검토 결과](notes/review-result.md) · 11월 9일 이관으로 확정.";
+    await writeFile(join(example, "notes", "review-result.md"), "notes/register.md 5줄에서 11월 9일 이관을 확인했다.");
+    await summaryBox.fill(`${summary}\n${conclusion}`);
     await checkpointUI.getByRole("button",{name:"승인하고 요약 저장"}).click();
     await checkpointUI.getByText(/구간 요약을 저장했습니다/).waitFor();
     assert.match(await readFile(join(example,checkpoint.path),"utf8"),/다음: 자료 대조/);
@@ -942,6 +962,7 @@ test(
     assert.equal(restored.includedTurns, 0);
     assert.equal(restored.memoryUse.summaries,1);
     assert.ok(restored.messages.some(m=>m.content.includes("다음: 자료 대조")));
+    assert.ok(restored.messages.some(m => m.content.includes(conclusion)));
     assert.ok(restored.messages.some((m,i) => restored.blocks[i] === "memory" && m.content.includes("발굴 조사 연표")));
     // Linking an existing session should assemble the same section memory as starting one there.
     const unassigned = await (await page.request.post(`${base}/api/sessions`, {headers, data:{provider:"mock",model:""}})).json();

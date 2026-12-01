@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 
-export function CopyText({ text, label }: { text: string; label: "코드 복사" | "답변 복사" }) {
+const titles = {
+  "코드 복사": "코드 내용만 복사",
+  "답변 복사": "현재 답변의 Markdown 텍스트 복사",
+  "인계문 복사": "편집한 인계문을 Markdown으로 복사",
+};
+
+export function CopyText({ text, label }: { text: string; label: keyof typeof titles }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -22,7 +28,7 @@ export function CopyText({ text, label }: { text: string; label: "코드 복사"
   }
   return (
     <>
-      <button className="raw-reply" type="button" title={label === "코드 복사" ? "코드 내용만 복사" : "현재 답변의 Markdown 텍스트 복사"} disabled={pending} onClick={() => void copy()}>
+      <button className="raw-reply" type="button" title={titles[label]} disabled={pending} onClick={() => void copy()}>
         {label}
       </button>
       <output>{message}</output>
