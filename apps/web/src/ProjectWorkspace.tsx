@@ -203,8 +203,12 @@ function FileBrowser({
               setLine(String(hit.line));
             }}
           />
-          {view.folder && <RecentAttachments token={token} project={project.id}
-            openFile={({ path, start, end }) => enter(path, false, start, end)} />}
+          <RecentAttachments
+            key={view.folder ? "" : view.path}
+            token={token}
+            project={project.id}
+            openFile={({ path, start, end }) => enter(path, false, start, end)}
+          />
         </>
       )}
       {knowledge && <small>안내도의 링크를 따라가서 대화에 사용할 원본 범위를 고르세요.</small>}
