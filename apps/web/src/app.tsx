@@ -811,6 +811,7 @@ function Workspace({ token }: { token: string }) {
       {projectsOpen && (
         <ProjectWorkspace
           token={token}
+          customPresets={customPresets}
           current={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           onSectionChanged={linked => setSessions(prev => prev.map(s => s.id === linked.id

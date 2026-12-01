@@ -31,7 +31,7 @@
 | 요청 | 결과 |
 |---|---|
 | GET /api/sessions | 보관한 세션을 포함한 최신 생성순 세션 목록. archived는 보관 여부 |
-| POST /api/sessions | 일반 프리셋의 빈 세션 생성 (201) |
+| POST /api/sessions | 기본 설정 또는 선택한 프로젝트 작업환경으로 빈 세션 생성 (201) |
 | POST /api/sessions/search | `{query}`로 저장된 질문·답변을 검색한다. `{results,truncated}`를 반환한다. |
 | GET /api/sessions/{id} | 세션 설정과 시간순 턴 기록 |
 | PATCH /api/sessions/{id} | JSON의 preset 값 변경. 다음 턴부터 적용 |
@@ -98,6 +98,9 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/{id}/search` | `{path,query,root?,caseSensitive?}`로 하위 UTF-8 파일에서 1~120자의 한 줄 문구를 찾는다. hits에는 상대 경로·줄 번호·일치 주변 발췌·텍스트 버전이 포함된다. 기존 호출과의 호환을 위해 API는 caseSensitive 생략 시 true이며, 화면은 기본 false를 보낸다. files는 검색한 파일 수, skipped는 읽지 못해 건너뛴 항목 수다. |
 | `POST /api/projects/{id}/file` | `{path,start?}`로 1부터 시작하는 UTF-8 줄 범위를 읽는다. 검색 결과의 version을 함께 보내면 텍스트가 변경된 경우 409를 반환한다. 최대 1 MiB, 80줄이고 한 줄이 2,048자를 넘으면 clipped가 true다. |
 | `POST /api/sessions` | 기존 형식에 sectionId를 추가할 수 있다. sectionId만 전달하면 일반 새 대화와 같은 공급자 기본값을 쓴다. |
+| `GET/POST /api/projects/{id}/chat-presets` | 프로젝트의 작업환경 목록을 조회하거나 `{name,provider,model,preset}`으로 등록한다. 이름은 프로젝트 안에서 고유하다. |
+| `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 조합을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
+| `POST /api/sessions` + `{sectionId,projectPresetId}` | 같은 프로젝트의 조합에서 모델·분야 지침을 가져와 해당 섹션에 새 대화를 만든다. 조합이 없으면 404, 공급자가 비활성화됐거나 지침이 보관됐으면 409다. |
 
 목록과 파일 읽기 요청에도 화면에서 확인한 root를 함께 보낼 수 있다. 연결이 바뀌면 409를 반환한다. 링크, 장치 파일, 운영체제의 최상위 폴더, 서버 비공개 상태 폴더와 겹치는 루트는 파일 도구의 범위에서 제외한다. 단순 조회는 모델 입력을 바꾸지 않는다. 사용자가 첨부한 발췌는 대화의 로컬 DB에 보관하고, 다음 요청 조립 시 retrieval 위치에서 수동 참고 자료 뒤에 각각 user 역할로 포함한다. 입력 예산에 들어가지 않는 발췌는 통째로 제외한다. 활동 기록에는 본문이 저장되지 않는다.
 

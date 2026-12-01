@@ -1,4 +1,5 @@
 import { SectionStateSource } from "./SectionMemory.tsx";
+import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
@@ -11,7 +12,7 @@ import type {
   Project,
   WorkspaceCatalog,
 } from "../../../packages/contracts/src/workspace.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { CustomPresetSummary, Session } from "../../../packages/contracts/src/sessions.ts";
 import { api, SearchResultChanged } from "./api.ts";
 
 function message(e: unknown) {
@@ -463,6 +464,7 @@ function ProjectFolder({
 
 export function ProjectWorkspace({
   token,
+  customPresets,
   sessions,
   current,
   close,
@@ -471,6 +473,7 @@ export function ProjectWorkspace({
   streaming,
 }: {
   token: string;
+  customPresets: CustomPresetSummary[];
   sessions: Session[];
   current?: Session | undefined;
   close: () => void;
@@ -646,6 +649,8 @@ export function ProjectWorkspace({
                 }}
               />
             </details>
+            {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
+              current={current} customPresets={customPresets} openSession={openSession} />}
             <div className="section-sessions">
               <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
                 섹션에서 새 대화

@@ -7,6 +7,69 @@ import { join } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보관된 지침을 확인한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { Authorization: `Bearer ${token}` };
+  const post = (path, data) => page.request.post(base + path, { data, headers });
+  const sessions = "/api/sessions";
+  const favorite = { provider: "openrouter", model: "fixture/favorite" };
+  assert.ok((await page.request.put(`${base}/api/settings/connections/openrouter`, {
+    headers, data: { revision: 0, baseUrl: "", defaultModel: "fixture/default", key: "fixture-only" },
+  })).ok());
+  assert.ok((await page.request.put(`${base}/api/settings/favorites`, {
+    headers, data: { ...favorite, pinned: true },
+  })).ok());
+  const custom = await (await post("/api/settings/presets", { name: "자료 조사", instructions: "출처 확인" })).json();
+  await page.reload();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const picker = page.getByRole("combobox", { name: "프리셋", exact: true });
+  await picker.selectOption(custom.id);
+  await page.getByLabel("등록 모델 선택").selectOption(JSON.stringify([favorite.provider, favorite.model]));
+  const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+  await openProject.click();
+  await panel.getByLabel("프로젝트 이름").fill("기록 검토");
+  await panel.getByRole("button", { name: "프로젝트 만들기" }).click();
+  await panel.getByText("작업환경 프리셋", { exact: true }).click();
+  await panel.getByText(/현재 대화 설정.*fixture\/favorite.*자료 조사/).waitFor();
+  await panel.getByLabel("작업환경 이름").fill("전시 자료");
+  await panel.getByRole("button", { name: "현재 모델·분야 저장" }).click();
+  const start = panel.getByRole("button", { name: "전시 자료 설정으로 새 대화" });
+  const created = page.waitForResponse(r => r.url() === base + sessions && r.request().method() === "POST");
+  await start.click();
+  const response = await created;
+  assert.equal(response.status(), 201);
+  const chat = await response.json();
+  const { projectPresetId } = response.request().postDataJSON();
+  assert.equal(chat.preset, custom.id);
+  assert.equal(chat.provider, favorite.provider);
+  assert.equal(chat.model, favorite.model);
+  await panel.waitFor({ state: "hidden" });
+  await picker.selectOption("writing");
+  const data = async path => (await page.request.get(base + path, { headers })).json();
+  const catalog = await data("/api/projects");
+  const project = catalog.projects[0].id;
+  const path = `/api/projects/${project}/chat-presets`;
+  assert.deepEqual(await data(path), [{ id: projectPresetId, name: "전시 자료", preset: custom.id, ...favorite }]);
+  assert.deepEqual(await data(`${sessions}/${chat.id}/references`), []);
+  const other = await (await post("/api/projects", { name: "별도 프로젝트" })).json();
+  const otherSection = (await data("/api/projects")).sections.find(s => s.projectId === other.id);
+  assert.equal((await post(sessions, { projectPresetId, sectionId: otherSection.id })).status(), 404);
+  assert.equal((await post(path, { name: "전시 자료", preset: "general", provider: "mock", model: "" })).status(), 409);
+  const unavailable = await (await post(path, { name: "외부 연결", preset: "general", provider: "openai", model: "fixture" })).json();
+  assert.equal((await post(sessions, { projectPresetId: unavailable.id, sectionId: chat.sectionId })).status(), 409);
+  await page.request.put(`${base}/api/settings/presets/${custom.id}/archive`, { headers, data: { archived: true } });
+  await openProject.click();
+  await panel.getByText("작업환경 프리셋", { exact: true }).click();
+  await start.click();
+  await panel.getByRole("alert").filter({ hasText: "분야 지침이 보관" }).waitFor();
+  assert.equal((await data(sessions)).length, 2);
+  await panel.getByRole("button", { name: "전시 자료 조합 삭제" }).click();
+  await start.waitFor({ state: "detached" });
+  assert.deepEqual(pageErrors, []);
+});
+
 test(
   "브라우저에서 두 세션 생성·프리셋 선택·전송·중단 후 서버 재시작으로 복원",
   { timeout: 120_000 },
