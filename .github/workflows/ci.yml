@@ -51,6 +51,11 @@ jobs:
           if (!(Test-Path "$env:AGS_STATE_DIR/sessions.sqlite")) { throw "Missing restored database" }
           & "$package/Start-AGS.cmd" --check
           exit $LASTEXITCODE
+      - name: Verify workspace read example in staged Windows package
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}/AGS-Windows
+        shell: pwsh
+        run: node --test "$env:GITHUB_WORKSPACE/tests/workspace-read-example.test.mjs"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
