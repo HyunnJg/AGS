@@ -5,6 +5,7 @@ import { maxSummary, type CheckpointDraft } from "../../../packages/contracts/sr
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { CopyText } from "./CopyText.tsx";
+import { downloadMarkdown } from "./download.ts";
 
 const sourceHeading = "## 참고할 파일·줄";
 
@@ -42,8 +43,11 @@ function CheckpointHandoff({ section, summary, references }: { section: string; 
         <label>인계문 Markdown
           <textarea rows={9} value={text} onChange={e => setText(e.target.value)} />
         </label>
-        <small>인계문은 이 화면에만 보관됩니다. 요약을 저장하거나 대화를 떠나기 전에 복사하세요.</small>
-        {text.trim() && <CopyText text={text} label="인계문 복사" />}
+        <small>요약을 저장하거나 대화를 떠나기 전에 필요한 인계문을 복사하거나 내려받으세요.</small>
+        {text.trim() && <>
+          <CopyText text={text} label="인계문 복사" />
+          <button type="button" onClick={() => downloadMarkdown(text, section, "-인계")}>인계문 Markdown 다운로드</button>
+        </>}
       </>}
     </details>
   );
