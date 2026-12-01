@@ -3,6 +3,42 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요하면 범위를 늘린다", { timeout: 60_000 }, async t => {
+  const { page, pageErrors } = await openBrowserWorkspace(t);
+  await page.setViewportSize({ width: 900, height: 800 });
+  const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await openProject.click();
+  await panel.getByLabel("프로젝트 이름").fill("게임 규칙 확인");
+  await button("프로젝트 만들기").click();
+  await panel.getByLabel("작업 폴더 절대 경로").fill(resolve("examples/P2-game-design"));
+  await button("읽기 전용 연결").click();
+  await button("02-출시-결정.md").waitFor();
+  await button("섹션에서 새 대화").click();
+  await panel.waitFor({ state: "hidden" });
+  await openProject.click();
+  await panel.getByText("파일 내용 검색", { exact: true }).click();
+  await panel.getByLabel("검색 문구").fill("달빛 여관 귀환");
+  await button("검색").click();
+  await panel.getByRole("button", { name: /02-출시-결정.md · 79줄/ }).click();
+  await panel.locator("pre").filter({ hasText: "튜토리얼 예외" }).waitFor();
+  const end = panel.getByLabel("첨부 끝 줄");
+  assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "79");
+  assert.equal(await end.inputValue(), "79");
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("79–79줄을 첨부했습니다.", { exact: true }).waitFor();
+  await end.fill("83");
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("79–83줄을 첨부했습니다.", { exact: true }).waitFor();
+  await button("작업공간 닫기").click();
+  await page.getByText("첨부 자료 2개", { exact: true }).click();
+  const excerpts = page.locator("details").filter({ has: page.getByText("첨부 자료 2개", { exact: true }) }).locator("pre");
+  await excerpts.filter({ hasText: /^## 달빛 여관 귀환$/ }).waitFor();
+  await excerpts.filter({ hasText: "튜토리얼 예외" }).waitFor();
+  assert.deepEqual(pageErrors, []);
+});
+
 test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로그에서 근거를 확인한다", { timeout: 60_000 }, async t => {
   const { page, pageErrors } = await openBrowserWorkspace(t);
   await page.setViewportSize({ width: 900, height: 800 });
