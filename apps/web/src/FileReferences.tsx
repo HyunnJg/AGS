@@ -84,7 +84,7 @@ export function AttachLines({
     <div className="attach-lines">
       {rangeEnd !== undefined && rangeEnd > page.end && (
         <small>
-          링크는 {rangeEnd}줄까지입니다. 현재 보이는 {page.end}줄까지 선택했습니다.
+          요청한 범위는 {rangeEnd}줄까지입니다. 현재 보이는 {page.end}줄까지 선택했습니다.
         </small>
       )}
       {page.clipped && <small>2,048자를 넘는 줄은 첨부 범위에서 빼 주세요.</small>}

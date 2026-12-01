@@ -1,5 +1,6 @@
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
+import { RecentAttachments } from "./RecentAttachments.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
@@ -201,6 +202,8 @@ function FileBrowser({
               setLine(String(hit.line));
             }}
           />
+          {view.folder && <RecentAttachments token={token} project={project.id}
+            openFile={({ path, start, end }) => enter(path, false, start, end)} />}
         </>
       )}
       {knowledge && <small>안내도의 링크를 따라가서 대화에 사용할 원본 범위를 고르세요.</small>}
@@ -226,7 +229,7 @@ function FileBrowser({
           {knowledge && view.path === "INDEX.md" && (
             <small>연결한 작업 폴더의 INDEX.md가 지식 안내도의 시작 문서입니다.</small>
           )}
-          {result.stale && (
+          {(result.stale || (view.end !== undefined && view.position > 1)) && (
             <button type="button" onClick={() => enter(view.path, false)}>
               최신 파일 1줄부터 열기
             </button>
