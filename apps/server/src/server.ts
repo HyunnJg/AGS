@@ -9,7 +9,7 @@ import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { workspaceScope, mockWorkspaceReply, mockWorkspaceRequest } from "./workspace-tools.ts";
 import { workspaceApi } from "./workspace-api.ts";
-import { checkKnowledgeSource } from "./knowledge-source.ts";
+import { checkReferenceSource } from "./reference-source.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
@@ -454,7 +454,7 @@ export function createChatServer(
       if (!references[2]) return req.method === "GET" ? json(store.references(sessionId)) : allow("GET");
       if (references[3]) {
         if (req.method !== "POST") return allow("POST");
-        return json(await checkKnowledgeSource(store, sessionId, references[2]));
+        return json(await checkReferenceSource(store, sessionId, references[2]));
       }
       if (req.method !== "DELETE") return allow("DELETE");
       store.removeReference(sessionId, references[2]);

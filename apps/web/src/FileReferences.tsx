@@ -3,7 +3,7 @@ import {
   maxReferenceChars,
   type FilePage,
   type FileReference,
-  type KnowledgeSourceCheck,
+  type ReferenceSourceCheck,
   type Project,
 } from "../../../packages/contracts/src/workspace.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
@@ -144,11 +144,16 @@ export function AttachLines({
   );
 }
 
-function KnowledgeVersion({ token, route }: { token: string; route: string }) {
-  const [request, setRequest] = useState({ route });
-  const [result, setResult] = useState<KnowledgeSourceCheck>();
+function ReferenceVersion({ token, route, checkOnOpen }: {
+  token: string; route: string; checkOnOpen: boolean;
+}) {
+  const [request, setRequest] = useState<{ route: string } | undefined>(
+    () => checkOnOpen ? { route } : undefined,
+  );
+  const [result, setResult] = useState<ReferenceSourceCheck>();
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!request) return;
     const controller = new AbortController();
     api(token, request.route, "POST", undefined, controller.signal)
       .then((r) => r.json())
@@ -161,6 +166,9 @@ function KnowledgeVersion({ token, route }: { token: string; route: string }) {
       });
     return () => controller.abort();
   }, [request, token]);
+  if (!request) {
+    return <button type="button" onClick={() => setRequest({ route })}>원본 확인</button>;
+  }
   const busy = !result && !error;
   const labels = {
     current: "발췌 당시와 같은 버전",
@@ -261,8 +269,8 @@ export function AttachedReferences({ token, session, references }: {
                   {r.paused ? " · 참조 꺼짐" : ""}
                 </small>
               )}
-              {expanded && r.kind === "knowledge" && (
-                <KnowledgeVersion token={token} route={`${route}/${r.id}/check`} />
+              {expanded && (
+                <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={r.kind === "knowledge"} />
               )}
               <button type="button" onClick={() => void remove(r.id)}>
                 첨부 빼기

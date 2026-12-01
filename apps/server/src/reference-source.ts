@@ -1,16 +1,16 @@
-import type { KnowledgeSourceCheck } from "../../../packages/contracts/src/workspace.ts";
+import type { ReferenceSourceCheck } from "../../../packages/contracts/src/workspace.ts";
 import type { SessionStore } from "./sessions.ts";
 import { readLines, WorkspaceError } from "./workspace-files.ts";
 
-export async function checkKnowledgeSource(
+export async function checkReferenceSource(
   store: SessionStore,
   session: string,
   id: string,
-): Promise<KnowledgeSourceCheck> {
-  const ref = store.knowledgeSource(session, id);
+): Promise<ReferenceSourceCheck> {
+  const ref = store.referenceSource(session, id);
   if (!ref) throw new WorkspaceError(404, "unknown_knowledge_reference");
   const project = store.project(ref.project);
-  let status: KnowledgeSourceCheck["status"] = "unavailable";
+  let status: ReferenceSourceCheck["status"] = "unavailable";
   if (project?.root && project.identity) {
     const root = { path: project.root, identity: project.identity };
     try {
@@ -23,7 +23,7 @@ export async function checkKnowledgeSource(
     }
     const current = store.project(ref.project);
     if (current?.root !== root.path || current.identity !== root.identity) status = "unavailable";
-    if (!store.knowledgeSource(session, id)) throw new WorkspaceError(404, "unknown_knowledge_reference");
+    if (!store.referenceSource(session, id)) throw new WorkspaceError(404, "unknown_knowledge_reference");
     store.recordFileActivity(
       ref.project,
       "verify",

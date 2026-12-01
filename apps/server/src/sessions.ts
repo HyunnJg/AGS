@@ -228,9 +228,9 @@ export class SessionStore {
     const enabled = this.knowledgeEnabled();
     return rows.map(row => ({ ...row, paused: row.kind === "knowledge" && !enabled }));
   }
-  knowledgeSource(session: string, id: string) {
+  referenceSource(session: string, id: string) {
     return this.db.prepare(
-      "SELECT project,path,version FROM file_references WHERE session=? AND id=? AND kind='knowledge'",
+      "SELECT project,path,version FROM file_references WHERE session=? AND id=?",
     ).get(session, id) as { project: string; path: string; version: string } | undefined;
   }
   addReference(

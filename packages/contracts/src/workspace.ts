@@ -62,7 +62,7 @@ export interface FileActivity {
   error: string | null;
 }
 
-export interface KnowledgeSourceCheck {
+export interface ReferenceSourceCheck {
   status: "current" | "changed" | "unavailable";
   checkedAt: number;
 }
