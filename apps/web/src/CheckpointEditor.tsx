@@ -1,19 +1,44 @@
 import { useState } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { maxSummary, type CheckpointDraft } from "../../../packages/contracts/src/checkpoints.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { CopyText } from "./CopyText.tsx";
 
-function CheckpointHandoff({ section, summary }: { section: string; summary: string }) {
+const sourceHeading = "## 참고할 파일·줄";
+
+function addLocation(text: string, line: string) {
+  const lines = text.split("\n");
+  const heading = lines.findIndex(item => item.trimEnd() === sourceHeading);
+  if (heading === -1) return text + (text && !text.endsWith("\n") ? "\n" : "") + line;
+  let insert = heading + 1;
+  while (lines[insert]?.startsWith("- ")) insert++;
+  lines.splice(insert, 0, line);
+  return lines.join("\n");
+}
+
+function CheckpointHandoff({ section, summary, references }: { section: string; summary: string; references: FileReference[] }) {
   const [text, setText] = useState<string>();
+  const lines = text?.split("\n") ?? [];
   return (
     <details onToggle={e => {
       if (e.currentTarget.open && text === undefined)
-        setText(`# ${section} 작업 인계\n\n## 목적\n\n## 참고할 파일·줄\n\n## 결정·미해결 사항\n${summary.trim()}\n\n## 기대 결과\n`);
+        setText(`# ${section} 작업 인계\n\n## 목적\n\n${sourceHeading}\n\n## 결정·미해결 사항\n${summary.trim()}\n\n## 기대 결과\n`);
     }}>
       <summary>외부 작업 인계</summary>
       {text !== undefined && <>
+        {references.length > 0 && <fieldset className="handoff-locations">
+          <legend>첨부 자료 위치 추가</legend>
+          {references.map(ref => {
+            const location = `${ref.project.replace(/[\r\n]+/g, " ")} / ${ref.path}#L${ref.start}${ref.end === ref.start ? "" : `-L${ref.end}`}`;
+            const line = `- ${location} (첨부 당시 버전 ${ref.version})`;
+            return <button key={ref.id} type="button" disabled={ref.paused || lines.includes(line)}
+              onClick={() => setText(addLocation(text, line))}>
+              {location}{ref.paused && " · 참조 꺼짐"}
+            </button>;
+          })}
+        </fieldset>}
         <label>인계문 Markdown
           <textarea rows={9} value={text} onChange={e => setText(e.target.value)} />
         </label>
@@ -24,7 +49,7 @@ function CheckpointHandoff({ section, summary }: { section: string; summary: str
   );
 }
 
-export function CheckpointEditor({ session, token }: { session: Session; token: string }) {
+export function CheckpointEditor({ session, token, references }: { session: Session; token: string; references: FileReference[] }) {
   const [draft, setDraft] = useState<CheckpointDraft>();
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
@@ -82,7 +107,7 @@ export function CheckpointEditor({ session, token }: { session: Session; token: 
             <small>
               완료 턴 {draft.count}개 · {draft.path}
             </small>
-            <CheckpointHandoff section={session.sectionLabel ?? session.title} summary={draft.summary} />
+            <CheckpointHandoff section={session.sectionLabel ?? session.title} summary={draft.summary} references={references} />
           </>
         ) : (
           <small>
