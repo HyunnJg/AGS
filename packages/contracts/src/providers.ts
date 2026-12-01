@@ -19,7 +19,7 @@ export const folderShareFlags = {
   gemini: "gemini_root_names",
 } as const;
 export type FolderProvider = keyof typeof folderShareFlags;
-export type FolderTool = "list_entries" | "search_workspace" | "read_file";
+export type FolderTool = "list_entries" | "search_workspace" | "read_file" | "read_search_context";
 export const searchShareFlags = {
   openai: "openai_search_location",
   anthropic: "anthropic_search_location",
@@ -36,6 +36,14 @@ export const candidateShareFlags = {
 } as const satisfies Record<FolderProvider, string>;
 export function candidateShareFor(provider: ProviderId | undefined) {
   return isFolderProvider(provider) ? candidateShareFlags[provider] : undefined;
+}
+export const contextShareFlags = {
+  openai: "openai_search_context",
+  anthropic: "anthropic_search_context",
+  gemini: "gemini_search_context",
+} as const satisfies Record<FolderProvider, string>;
+export function contextShareFor(provider: ProviderId | undefined) {
+  return isFolderProvider(provider) ? contextShareFlags[provider] : undefined;
 }
 export const lineShareFlags = {
   openai: "openai_search_line",

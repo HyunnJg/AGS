@@ -148,6 +148,8 @@ mock과 직접 연결 모두 완료한 검색의 `workspaceReads`에 `limited`�
 
 여러 문서의 위치를 찾으려면 같은 턴의 `workspaceScope`와 `openai_search_candidates`, `anthropic_search_candidates`, `gemini_search_candidates` 중 해당 공급자의 `workspaceShare`를 보낸다. 도구 결과는 `{hits: [{path,line,version}], limited, skipped}`다. 탐색 순서대로 서로 다른 문서 최대 3개의 첫 일치 위치를 보내고, 검색 범위나 건수·8 KiB 한도로 일부를 생략하면 `limited`가 true다. 일치가 없으면 배열은 비어 있다. 이 모드는 검색 한 번과 최대 두 번의 모델 요청으로 끝나며 일치한 문서 본문은 공유하지 않는다. 턴·호출 로그에는 실제 반환한 위치 배열, 프로젝트 활동에는 각 위치의 줄 번호를 기록한다.
 
+주변 원문 대조는 `openai_search_context`, `anthropic_search_context`, `gemini_search_context` 중 현재 공급자에 해당하는 값으로 별도 허용한다. 같은 후보 목록을 검색하고 모델이 `read_search_context({candidates:[2,1]})`처럼 1부터 세는 서로 다른 후보 번호를 최대 2개 지정할 수 있다. 서버는 해당 검색 버전을 확인하고 일치 줄과 앞뒤 최대 두 줄을 반환한다. 결과는 `{excerpts:[{path,version,line,start,end,totalLines,truncated,nextStart,text}]}`다. `truncated`는 파일에서 생략된 앞뒤 줄이 있는지 나타내며, `nextStart`는 읽은 범위 다음의 줄 번호(파일 끝이면 null)다. 조회 기록에는 각 문서의 버전과 실제 줄 범위를 남긴다. 버전 변경이나 줄 길이·검색 결과 포함 합계 8 KiB 초과 시 선택한 원문 전체의 전송을 중단한다. 한 턴은 검색 한 번, 선택한 구간 읽기 한 번과 최대 세 번의 모델 요청으로 끝난다.
+
 ### OpenAI·Claude·Gemini 직접 연결의 검색 결과 원문 한 줄 공유
 
 첫 일치 위치와 해당 버전의 원문 한 줄을 이 턴에 공유하려면 세션의 `workspaceScope`와 함께 공급자별 `workspaceShare` 값(`openai_search_line`, `anthropic_search_line`, `gemini_search_line`)을 전송한다. 검색이 일치하면 두 번째 요청에서 인자 없는 `read_file`만 제공한다. 서버는 첫 검색 결과의 경로·버전·줄 번호를 보관하고, 모델이 읽기를 요청하면 같은 버전을 다시 확인한 뒤 `{path, line, text}`를 도구 결과로 보낸다. 일치가 없거나 모델이 먼저 답하면 읽기를 생략한다.

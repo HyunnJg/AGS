@@ -21,6 +21,7 @@ import {
   folderShareFlags,
   searchShareFor,
   candidateShareFor,
+  contextShareFor,
   lineShareFor,
   isFolderProvider,
   type ProviderOption,
@@ -142,8 +143,9 @@ function Conversation({
   const [turns, setTurns] = useState<Turn[]>([]);
   const searchShare = searchShareFor(session.provider);
   const candidateShare = candidateShareFor(session.provider);
+  const contextShare = contextShareFor(session.provider);
   const lineShare = lineShareFor(session.provider);
-  type GrantMode = "default" | NonNullable<typeof searchShare | typeof candidateShare | typeof lineShare>;
+  type GrantMode = "default" | NonNullable<typeof searchShare | typeof candidateShare | typeof lineShare | typeof contextShare>;
   const [readGrant, setReadGrant] = useState<{scope: string; folder: string; mode: GrantMode}>();
   const [loadingGrant, setLoadingGrant] = useState(false);
   const [grantError, setGrantError] = useState("");
@@ -464,9 +466,13 @@ function Conversation({
           {lineShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === lineShare}
             disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
             onChange={() => void toggleRead(lineShare)} />이번 요청에서 첫 일치 줄의 원문을 {providerNames[session.provider]}에 공유 허용</label>}
+          {contextShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === contextShare}
+            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
+            onChange={() => void toggleRead(contextShare)} />이번 요청에서 최대 두 문서의 주변 원문을 {providerNames[session.provider]}에 공유 허용</label>}
           {grantError && <small role="alert">{grantError}</small>}
           {readGrant && <small>{readGrant.folder} · {toolMode === "local" ? "문구 검색은 “검색어”, 목록 조회는 폴더 목록 또는 폴더 목록 “자료”를 입력하세요."
             : readGrant.mode === lineShare ? `검색 위치를 전송하고, 모델이 요청하면 해당 버전의 원문 한 줄을 추가로 보냅니다. ${providerNames[session.provider]} API 호출은 최대 3회입니다.`
+            : readGrant.mode === contextShare ? `후보 문서 최대 3개의 위치를 보내고, 모델이 고른 최대 2개에서 일치 줄과 앞뒤 두 줄씩을 보냅니다. ${providerNames[session.provider]} API 호출은 최대 3회입니다.`
             : readGrant.mode === candidateShare ? `서로 다른 문서에서 첫 일치 줄의 상대 경로·줄 번호·버전만 보냅니다. ${providerNames[session.provider]} API 호출은 최대 2회입니다.`
             : readGrant.mode === searchShare
             ? `하위 폴더의 Markdown·텍스트 문서에서 첫 일치 항목의 상대 경로·줄 번호·버전을 전송합니다. ${providerNames[session.provider]} API 호출은 최대 2회입니다.`

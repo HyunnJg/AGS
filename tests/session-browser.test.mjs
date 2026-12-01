@@ -2022,18 +2022,22 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     const offering = gemini ? req.url === decisionPath : body.tools && body.tool_choice?.type !== "none";
     if (offering) {
       const ask = gemini ? body.contents.at(-1).parts.at(-1).text : (body.input ?? body.messages).at(-1).content;
-      if (definitionsOf(body)?.[0].name === "read_file") {
+      const readTool = definitionsOf(body)?.[0].name;
+      if (readTool === "read_file" || readTool === "read_search_context") {
+        const args = readTool === "read_file" ? {} : { candidates: [2, 1] };
+        const part = readTool === "read_file" ? geminiRead
+          : { ...geminiRead, functionCall: { ...geminiRead.functionCall, name: readTool, args } };
         await beforeReadDecision?.();
         if (gemini) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
-          candidates: [{ finishReason: "STOP", content: { role: "model", parts: [geminiRead] } }],
+          candidates: [{ finishReason: "STOP", content: { role: "model", parts: [part] } }],
           usageMetadata: { candidatesTokenCount: 5, thoughtsTokenCount: 3 },
         }));
         if (claude) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           type: "message", role: "assistant", stop_reason: "tool_use", usage: { output_tokens: 8 },
-          content: [{ ...thinking, signature: "synthetic-read-signature" }, { type: "tool_use", id: "call_line", name: "read_file", input: {} }],
+          content: [{ ...thinking, signature: "synthetic-read-signature" }, { type: "tool_use", id: "call_line", name: readTool, input: args }],
         }));
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
-          status: "completed", output: [{ type: "function_call", call_id: "call_line", name: "read_file", arguments: "{}" }],
+          status: "completed", output: [{ type: "function_call", call_id: "call_line", name: readTool, arguments: JSON.stringify(args) }],
           usage: { output_tokens: 8 },
         }));
       }
@@ -2089,11 +2093,12 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       const candidates = gemini ? geminiResult?.response.hits
         : toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hits
         : result?.call_id === "call_search" ? JSON.parse(result.output).hits : undefined;
-      const content = candidates ? `후보 위치: ${candidates.map(h => h.path).join(", ")}`
-        : geminiResult?.name === "read_file" ? geminiResult.response.text
-        : toolResult?.tool_use_id === "call_line" ? JSON.parse(toolResult.content).text
-        : result?.call_id === "call_line" ? JSON.parse(result.output).text
-        : hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
+      const read = gemini ? geminiResult?.response : toolResult?.tool_use_id === "call_line" ? JSON.parse(toolResult.content)
+        : result?.call_id === "call_line" ? JSON.parse(result.output) : undefined;
+      const content = read?.excerpts ? read.excerpts.map(e => e.text).join("\n")
+        : candidates ? `후보 위치: ${candidates.map(h => h.path).join(", ")}`
+        : read?.text ?? (
+          hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변");
       if (gemini) {
         const event = { candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: content }] } }] };
         return res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify(event)}\n\n`);
@@ -2143,6 +2148,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       data: { message: "검색 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_location` } })).status(), 409);
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "후보 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_candidates` } })).status(), 409);
+    assert.equal((await req.post(`${url}/chat`, { headers,
+      data: { message: "주변 원문 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_context` } })).status(), 409);
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "원문 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_line` } })).status(), 409);
   }
@@ -2440,6 +2447,39 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await page.getByRole("article").filter({ hasText: "후보 공유 종료" }).getByText("일반 답변", { exact: true }).waitFor();
     assert.equal(requests.at(-1).tools, undefined);
     assert.doesNotMatch(JSON.stringify(requests.at(-1)), /01초안|02수정|03검토/);
+  }
+  {
+    for (const [name, date] of [["01초안", "5월 8일 초안"], ["02수정", "6월 3일 승인"]]) {
+      await writeFile(join(folder, `${name}.md`), ["제외된 머리말", "안내", "일정", "전시 개막", date, "끝", "제외된 꼬리말"].join("\n"));
+    }
+    const before = requests.length;
+    const grant = page.getByRole("checkbox", { name: `이번 요청에서 최대 두 문서의 주변 원문을 ${providerLabel}에 공유 허용` });
+    await grant.click();
+    await page.getByText(/모델이 고른 최대 2개/).waitFor();
+    await input.fill("개막 일정의 초안과 승인본을 대조해 줘");
+    await input.press("Enter");
+    const turn = page.getByRole("article").filter({ hasText: "개막 일정의 초안과 승인본을 대조해 줘" });
+    await turn.getByText(/6월 3일 승인.*5월 8일 초안/s).last().waitFor();
+    const rounds = requests.slice(before);
+    assert.deepEqual(rounds.map(r => definitionsOf(r)?.[0].name), ["search_workspace", "read_search_context", provider === "openai" ? undefined : "read_search_context"]);
+    const payload = r => gemini ? r.contents.at(-1).parts[0].functionResponse.response
+      : JSON.parse(claude ? r.messages.at(-1).content[0].content : r.input.at(-1).output);
+    const hits = payload(rounds[1]).hits;
+    const { excerpts } = payload(rounds[2]);
+    assert.deepEqual(excerpts.map(({ text, ...meta }) => meta), [hits[1], hits[0]].map(h => ({
+      ...h, start: 2, end: 6, totalLines: 7, truncated: true, nextStart: 7,
+    })));
+    assert.doesNotMatch(JSON.stringify(rounds), /제외된 머리말|제외된 꼬리말|비공개날짜|내부메모/);
+    await turn.getByText("작업 폴더 조회 · 3회").click();
+    for (const e of excerpts) await turn.getByText(`파일 읽기 · ${e.path} · 2–6줄`).waitFor();
+    assert.equal(await grant.isChecked(), false);
+    const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
+    for (const e of excerpts) assert.ok(activity.some(a => a.path === e.path && a.start === 2 && a.end === 6));
+    await input.fill("문맥 공유 종료");
+    await input.press("Enter");
+    await page.getByRole("article").filter({ hasText: "문맥 공유 종료" }).getByText("일반 답변", { exact: true }).waitFor();
+    assert.equal(requests.at(-1).tools, undefined);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /6월 3일 승인|5월 8일 초안/);
   }
   const beforeUnlink = requests.length;
   const waiting = once(fake, "folder-decision");

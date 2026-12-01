@@ -1,7 +1,7 @@
 import type { CallCapture } from "./capture.ts";
 import type { Decision } from "./folder-tools.ts";
 import { ProviderError } from "./errors.ts";
-import { folderQuery } from "./folder-arguments.ts";
+import { folderArguments, type FolderArguments } from "./folder-arguments.ts";
 import type { FolderTool } from "../../contracts/src/providers.ts";
 
 export const minimumResponsesOutput = 16;
@@ -27,7 +27,7 @@ function inspectOutput(body: ReturnType<typeof JSON.parse>, tool?: FolderTool) {
   const partial = body.status === "incomplete" && ["max_output_tokens", "content_filter"].includes(body.incomplete_details?.reason);
   if (body.error || !(completed || partial) || !Array.isArray(body.output)) throw new ProviderError("provider_failed");
   let callId: string | undefined;
-  let query: string | undefined;
+  let args: FolderArguments = {};
   let replayable = true;
   const text: string[] = [];
   for (const item of body.output) {
@@ -43,12 +43,12 @@ function inspectOutput(body: ReturnType<typeof JSON.parse>, tool?: FolderTool) {
         (item.status === undefined || item.status === "completed") &&
         typeof item.call_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(item.call_id) &&
         typeof item.arguments === "string") {
-      query = folderQuery(tool, JSON.parse(item.arguments));
+      args = folderArguments(tool, JSON.parse(item.arguments));
       callId = item.call_id;
     } else throw new ProviderError("provider_failed");
   }
   if (callId && !replayable) throw new ProviderError("provider_failed");
-  return { answer: text.join(""), callId, query };
+  return { answer: text.join(""), callId, args };
 }
 
 function requireAnswer(body: ReturnType<typeof JSON.parse>, answer: string) {
@@ -61,11 +61,11 @@ function requireAnswer(body: ReturnType<typeof JSON.parse>, answer: string) {
 export function openAiDecision(body: ReturnType<typeof JSON.parse>, capture?: CallCapture, tool: FolderTool = "list_entries",
   priorItems: object[] = []): Decision {
   recordUsage(capture, body.usage);
-  const { answer, callId, query } = inspectOutput(body, tool);
+  const { answer, callId, args } = inspectOutput(body, tool);
   if (!callId) return { answer: requireAnswer(body, answer) };
   if (priorItems.some(item => "call_id" in item && item.call_id === callId)) throw new ProviderError("provider_failed");
   const used = body.usage?.output_tokens;
-  return { ...(query && { query }), used: Number.isSafeInteger(used) && used >= 0 ? used : null, followup: result => ({
+  return { ...args, used: Number.isSafeInteger(used) && used >= 0 ? used : null, followup: result => ({
     provider: "openai",
     items: [...priorItems, ...body.output, { type: "function_call_output", call_id: callId, output: result }],
   }) };
