@@ -253,7 +253,7 @@ export async function searchWorkspace(
   query: string,
   checkActive: () => void,
   caseSensitive = true,
-  options: { include?: (entry: SearchEntry) => boolean; firstOnly?: boolean } = {},
+  options: { include?: (entry: SearchEntry) => boolean; matches?: "first" | "documents" } = {},
 ): Promise<WorkspaceSearch> {
   if (scope.split("/").some((part) => excluded.has(part.toLowerCase())))
     throw new WorkspaceError(400, "excluded_folder");
@@ -309,7 +309,7 @@ export async function searchWorkspace(
       for (const [index, line] of lines.entries()) {
         const hit = literal ? line.search(literal) : line.indexOf(query);
         if (hit < 0) continue;
-        if (result.hits.length === 50) {
+        if (result.hits.length === (options.matches === "documents" ? 3 : 50)) {
           result.limited = true;
           break traversal;
         }
@@ -321,7 +321,8 @@ export async function searchWorkspace(
           version,
           excerpt: (from ? "…" : "") + line.slice(from, to) + (to < line.length ? "…" : ""),
         });
-        if (options.firstOnly) break traversal;
+        if (options.matches === "first") break traversal;
+        if (options.matches === "documents") break;
       }
     }
     if (!remainingEntries && i + 1 < folders.length) {

@@ -711,10 +711,13 @@ export class SessionStore {
     try {
       this.db.prepare("INSERT INTO turn_workspace_reads VALUES(?,?,?)").run(turn, sequence, JSON.stringify(read));
       const actions = { list_entries: "tool_list", read_file: "tool_read", search_workspace: "tool_search" } as const;
-      const hit = read.tool === "search_workspace" ? read.hit : undefined;
-      this.recordFileActivity(project, actions[read.tool], hit?.path ?? read.path,
-        read.failed ? "workspace_read_failed" : null, read.tool === "read_file" ? read.start : hit?.line ?? null,
-        read.tool === "read_file" ? read.end : hit?.line ?? null);
+      const hits = read.tool === "search_workspace" ? read.hits ?? (read.hit ? [read.hit] : []) : [];
+      if (hits.length) {
+        for (const hit of hits) this.recordFileActivity(project, actions[read.tool], hit.path, null, hit.line, hit.line);
+      } else {
+        this.recordFileActivity(project, actions[read.tool], read.path, read.failed ? "workspace_read_failed" : null,
+          read.tool === "read_file" ? read.start : null, read.tool === "read_file" ? read.end : null);
+      }
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");

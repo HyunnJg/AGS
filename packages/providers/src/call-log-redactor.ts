@@ -39,6 +39,7 @@ export class CallLogRedactor {
     return {
       ...read, query: this.clean(read.query),
       ...(read.hit && { hit: { ...read.hit, path: this.clean(read.hit.path) } }),
+      ...(read.hits && { hits: read.hits.map(hit => ({ ...hit, path: this.clean(hit.path) })) }),
     };
   }
 }
