@@ -15,6 +15,7 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   await mkdir(join(folder, "자료", "기록"), { recursive: true });
   const file = join(folder, "자료", "기록", "검토 문서.md");
   await writeFile(file, "제목\n초안 날짜\n미결정\n끝");
+  await writeFile(join(folder, "자료", "기록", "일정.md"), "제목\n검토 마감일");
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   const launch = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
   const button = name => panel.getByRole("button", { name, exact: true });
@@ -46,6 +47,11 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   await end.fill("3");
   await button("현재 대화에 첨부").click();
   await panel.getByText("2–3줄을 첨부했습니다.").waitFor();
+  await button("상위 폴더").click();
+  await button("일정.md").click();
+  await start.fill("2");
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("2–2줄을 첨부했습니다.").waitFor();
   await writeFile(file, "제목\n승인 날짜\n완료\n끝");
   const second = await newChat();
   await recent.click();
@@ -55,10 +61,19 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   assert.deepEqual(await refs(second), []);
   await button("현재 대화에 첨부").click();
   await panel.getByText("2–3줄을 첨부했습니다.").waitFor();
-  const [oldRef] = await refs(first), [newRef] = await refs(second);
+  const [newRef] = await refs(second);
+  const oldRef = (await refs(first)).find(ref => ref.path === newRef.path);
   assert.equal(oldRef.text, "초안 날짜\n미결정");
   assert.equal(newRef.text, "승인 날짜\n완료");
   assert.notEqual(oldRef.version, newRef.version);
+  assert.ok(await recent.isVisible(), "파일을 연 상태에서 다음 첨부 위치를 고를 수 있어야 합니다.");
+  await recent.click();
+  await button("자료/기록/일정.md · 2–2줄").click();
+  await panel.locator("pre").filter({ hasText: "검토 마감일" }).waitFor();
+  assert.deepEqual(await refs(second), [newRef]);
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("2–2줄을 첨부했습니다.").waitFor();
+  assert.ok((await refs(second)).some(ref => ref.path === "자료/기록/일정.md" && ref.text === "검토 마감일"));
 
   await writeFile(file, "축약한 한 줄");
   const third = await newChat();
