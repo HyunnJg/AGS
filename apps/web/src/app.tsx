@@ -445,7 +445,7 @@ function Conversation({
           choices={reviewChoices} references={references.refs}
           turns={turns}
           insert={value=>editDraft(text ? `${text}\n\n${value}` : value)} onCreated={onReviewer} />
-        {session.sectionId && <CheckpointEditor key={session.sectionRevision} token={token} session={session} />}
+        {session.sectionId && <CheckpointEditor key={session.sectionRevision} token={token} session={session} references={references.refs} />}
         {lastMemory && <small>{lastMemory}</small>}
         <AttachedReferences token={token} session={session.id} references={references} />
         {session.sectionId && !toolMode && <small>{providerNames[session.provider]} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</small>}

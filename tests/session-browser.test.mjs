@@ -916,6 +916,9 @@ test(
     await panel.getByText("섹션 현재 상태", { exact: true }).click();
     await panel.getByRole("button", { name: "현재 파일을 상태로 지정" }).click();
     await panel.getByText("섹션 현재 상태 · STATUS.md", { exact: true }).waitFor();
+    await panel.getByLabel("첨부 끝 줄").fill("1");
+    await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
+    await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
     await checkpointUI.getByText("구간 요약",{exact:true}).click();
@@ -932,8 +935,23 @@ test(
     assert.ok(template.includes(summary));
     for (const heading of ["목적", "참고할 파일·줄", "결정·미해결 사항", "기대 결과"])
       assert.ok(template.includes(`## ${heading}\n`));
-    const handoff = "# 연표 검토\n\n- 목적: 자료실 이관 일자 확인\n- 출처: notes/register.md#L5\n- 결정: 연표 초안 보존\n- 기대 결과: 날짜와 근거 한 줄";
-    await handoffBox.fill(handoff);
+    const attachedSources = await refs();
+    const reference = attachedSources.find(ref => ref.path === "notes/register.md");
+    const statusSource = attachedSources.find(ref => ref.path === "STATUS.md");
+    const location = `${projectName} / notes/register.md#L3-L4`;
+    const locationButton = checkpointUI.getByRole("button", { name: location, exact: true });
+    const sourceLine = `- ${location} (첨부 당시 버전 ${reference.version})`;
+    assert.ok(!template.includes(sourceLine));
+    await locationButton.click();
+    assert.equal(await handoffBox.inputValue(), template.replace("## 참고할 파일·줄\n", `## 참고할 파일·줄\n${sourceLine}\n`));
+    assert.ok(await locationButton.isDisabled());
+    const statusLocation = `${projectName} / STATUS.md#L1`;
+    await checkpointUI.getByRole("button", { name: statusLocation, exact: true }).click();
+    assert.ok((await handoffBox.inputValue()).includes(`${sourceLine}\n- ${statusLocation} (첨부 당시 버전 ${statusSource.version})`));
+    const custom = "# 연표 검토\n\n- 목적: 자료실 이관 일자 확인\n- 결정: 연표 초안 보존\n- 기대 결과: 날짜와 근거 한 줄";
+    await handoffBox.fill(custom);
+    await locationButton.click();
+    const handoff = `${custom}\n${sourceLine}`;
     await handoffToggle.click();
     await handoffToggle.click();
     await checkpointUI.getByRole("button", { name: "인계문 복사" }).click();
