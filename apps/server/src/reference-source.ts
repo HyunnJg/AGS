@@ -10,26 +10,29 @@ export async function checkReferenceSource(
   const ref = store.referenceSource(session, id);
   if (!ref) throw new WorkspaceError(404, "unknown_knowledge_reference");
   const project = store.project(ref.project);
-  let status: ReferenceSourceCheck["status"] = "unavailable";
+  let comparison: Omit<ReferenceSourceCheck, "checkedAt"> = { status: "unavailable" };
   if (project?.root && project.identity) {
     const root = { path: project.root, identity: project.identity };
     try {
-      // readLines checks the version of the entire file before extracting lines.
-      await readLines(root, ref.path, 1, ref.version, 1);
-      status = "current";
+      const page = await readLines(root, ref.path, ref.start, undefined, ref.end - ref.start + 1);
+      comparison = page.version === ref.version ? { status: "current" } : {
+        status: "changed",
+        linesMatch: page.end === ref.end && !page.clipped && page.text === ref.text,
+      };
     } catch (e) {
-      if (e instanceof WorkspaceError && e.message === "search_result_changed") status = "changed";
+      // The original start line is past the end of the current file.
+      if (e instanceof WorkspaceError && e.message === "invalid_range") comparison = { status: "changed", linesMatch: false };
       else if (!(e instanceof WorkspaceError) && !(e instanceof Error && "code" in e)) throw e;
     }
     const current = store.project(ref.project);
-    if (current?.root !== root.path || current.identity !== root.identity) status = "unavailable";
+    if (current?.root !== root.path || current.identity !== root.identity) comparison = { status: "unavailable" };
     if (!store.referenceSource(session, id)) throw new WorkspaceError(404, "unknown_knowledge_reference");
     store.recordFileActivity(
       ref.project,
       "verify",
       ref.path,
-      status === "unavailable" ? "source_unavailable" : null,
+      comparison.status === "unavailable" ? "source_unavailable" : null,
     );
   }
-  return { status, checkedAt: Date.now() };
+  return { ...comparison, checkedAt: Date.now() };
 }

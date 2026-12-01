@@ -64,6 +64,7 @@ export interface FileActivity {
 
 export interface ReferenceSourceCheck {
   status: "current" | "changed" | "unavailable";
+  linesMatch?: boolean;
   checkedAt: number;
 }
 

@@ -230,8 +230,8 @@ export class SessionStore {
   }
   referenceSource(session: string, id: string) {
     return this.db.prepare(
-      "SELECT project,path,version FROM file_references WHERE session=? AND id=?",
-    ).get(session, id) as { project: string; path: string; version: string } | undefined;
+      "SELECT project,path,version,start,end,text FROM file_references WHERE session=? AND id=?",
+    ).get(session, id) as Pick<FileReference, "project" | "path" | "version" | "start" | "end" | "text"> | undefined;
   }
   addReference(
     session: string,
