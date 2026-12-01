@@ -1,4 +1,5 @@
 import { CallCapture } from "../../../packages/providers/src/capture.ts";
+import { recordMonthlyUsage, readMonthlyUsage } from "./monthly-usage.ts";
 import { CallLogRedactor } from "../../../packages/providers/src/call-log-redactor.ts";
 import type { CallKind, CallLog, CallSummary } from "../../../packages/contracts/src/calls.ts";
 import type { Review, ReviewHistoryItem } from "../../../packages/contracts/src/reviews.ts";
@@ -25,7 +26,7 @@ import type { ModelSelection } from "../../../packages/contracts/src/providers.t
 import { maxTurnSearchResults, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
-export const sessionSchemaVersion = 12;
+export const sessionSchemaVersion = 13;
 
 // Before v9, an untouched session stored its placeholder as a real title.
 export function migrateUntitledSessions(db: DatabaseSync) {
@@ -189,6 +190,12 @@ export class SessionStore {
           turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, detail TEXT NOT NULL,
           PRIMARY KEY(turn,sequence)); PRAGMA user_version=12`);
       }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 12) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS monthly_usage(
+          month TEXT NOT NULL, project TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, kind TEXT NOT NULL,
+          calls INTEGER NOT NULL, tokens TEXT NOT NULL, PRIMARY KEY(month,project,provider,model,kind));
+          PRAGMA user_version=13`);
+      }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
       this.db.exec("COMMIT");
@@ -341,11 +348,33 @@ export class SessionStore {
     this.db.prepare("UPDATE call_log_setting SET enabled=? WHERE id=1").run(Number(enabled));
   }
   clearCallLogs() {
-    return Number(this.db.prepare("DELETE FROM call_log").run().changes);
+    this.db.exec("BEGIN");
+    try {
+      const deleted = Number(this.db.prepare("DELETE FROM call_log").run().changes);
+      this.db.exec("DELETE FROM monthly_usage; COMMIT");
+      return deleted;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  monthlyUsage(month: string) {
+    const redactor = new CallLogRedactor();
+    this.protectCall?.(redactor);
+    return readMonthlyUsage(this.db, month).map(row => ({
+      ...row, model: redactor.clean(row.model), projectName: row.projectName && redactor.clean(row.projectName),
+    }));
   }
   startCall(kind: CallKind, selection: ModelSelection, session: string | null, budget?: ContextBudget) {
+    let projectId = "";
     try {
       if (!this.logsEnabled()) return;
+      if (session && selection.provider !== "mock" && kind !== "catalog") {
+        const section = this.db.prepare(
+          "SELECT s.projectId FROM sections s JOIN sessions c ON c.sectionId=s.id WHERE c.id=?",
+        ).get(session);
+        if (section) projectId = String(section.projectId);
+      }
     } catch {
       return;
     }
@@ -357,13 +386,19 @@ export class SessionStore {
     };
     const capture = new CallCapture(kind, selection, session, (log) => {
       const { workspaceReads, request, usage, headers, body, bodyLimited, answer, answerLimited, ...summary } = log;
-      this.db
-        .prepare("INSERT INTO call_log VALUES(?,?,?)")
-        .run(
+      this.db.exec("BEGIN");
+      try {
+        this.db.prepare("INSERT INTO call_log VALUES(?,?,?)").run(
           log.id,
           JSON.stringify(summary),
           JSON.stringify({ workspaceReads, request, usage, contextBudget, headers, body, bodyLimited, answer, answerLimited }),
         );
+        recordMonthlyUsage(this.db, projectId, log);
+        this.db.exec("COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
     });
     this.protectCall?.(capture);
     return capture;

@@ -33,6 +33,15 @@ export const usageLabels = {
 } as const;
 export type ReportedUsage = Partial<Record<keyof typeof usageLabels, number>>;
 
+export type MonthlyTokenTotals = Partial<Record<keyof ReportedUsage, { total: string; reports: number }>>;
+export interface MonthlyUsage extends ModelSelection {
+  projectId: string;
+  projectName: string | null;
+  kind: CallKind;
+  calls: number;
+  tokens: MonthlyTokenTotals;
+}
+
 export interface CallLog extends CallSummary {
   workspaceReads?: WorkspaceRead[];
   contextBudget?: ContextBudget;

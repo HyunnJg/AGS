@@ -210,6 +210,8 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 인증된 `GET /api/call-logs`는 종료 순서가 최신인 호출부터 최대 100건의 요약을 반환한다. `GET /api/call-logs?usage=1`은 같은 요약에 공급자가 보고한 `usage` 필드만 추가한다. 사용량 기록이 없는 호출은 필드를 생략한다.
 
+`GET /api/usage/monthly?month=YYYY-MM`은 UTC 종료 월의 모델 호출을 시작 당시 프로젝트, 공급자, 모델, 호출 종류로 묶어 반환한다. 미소속은 `projectId: ""`, `projectName: null`이다. 각 행의 `calls`는 호출 횟수, `tokens`의 각 보고 항목은 정밀도를 보존하는 10진 문자열 `total`과 보고 횟수 `reports`를 담는다. 한 번도 보고되지 않은 항목은 생략한다. 형식이 잘못된 월은 400이다. v13부터 새로 기록하는 호출이 대상이며 `DELETE /api/call-logs`는 월간 집계도 비운다.
+
 `GET /api/call-logs/{id}`는 단건 상세, `GET /api/call-logs/export`는 같은 상세 형식의 전체 배열이다. `GET/PUT /api/settings/call-logs`는 새 호출 기록 설정(`enabled`)을 읽고 변경한다. 요청자는 로컬 토큰을 제공해야 한다.
 
 새 호출 로그의 작업 폴더 조회 기록은 검색어와 경로(검색 결과의 `hit.path` 포함)에 보호 대상 키·토큰이 들어 있으면 해당 부분을 `[가림]`으로 저장한다. 이전 로그도 상세 조회와 전체·선택 내보내기 시점에 현재 등록된 키·토큰으로 조회 기록을 다시 가린다. 이 처리는 기존 DB를 다시 쓰지 않으며, 이미 교체된 키나 이전에 내보낸 파일에는 소급되지 않는다.

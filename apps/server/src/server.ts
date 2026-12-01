@@ -187,6 +187,12 @@ export function createChatServer(
       } else if (req.method !== "GET") return allow("GET, PUT");
       return json({ enabled: store.logsEnabled() });
     }
+    if (store && (path === "/api/usage/monthly" || path.startsWith("/api/usage/monthly?"))) {
+      if (req.method !== "GET") return allow("GET");
+      const month = new URL(path, "http://localhost").searchParams.get("month");
+      if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new RequestError(400, "invalid_month");
+      return json(store.monthlyUsage(month));
+    }
     if (path === "/api/call-logs?usage=1" && store) {
       if (req.method !== "GET") return allow("GET");
       return json(store.callList(true));
