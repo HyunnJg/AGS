@@ -7,6 +7,7 @@ import { listToolEntries, validToolFolder, visibleToolEntry, searchWorkspace, re
 
 const maxToolResultBytes = 8 * 1024;
 type SearchResult = { limited: boolean; skipped: boolean } & ({ hit: SearchLocation } | { hit: null });
+type CandidateResult = { hits: SearchLocation[]; hit?: never; limited: boolean; skipped: boolean };
 
 export function workspaceScope(store: SessionStore, session: Session, connectionRevision?: number) {
   if (!workspaceToolModes[session.provider]) return { reason: "unsupported_provider" };
@@ -53,22 +54,33 @@ export async function workspaceListing(root: RegisteredRoot, path: string, check
 }
 
 export async function workspaceSearchLocation(root: RegisteredRoot, query: string, check: () => void,
-  record: (row: WorkspaceRead) => void) {
+  record: (row: WorkspaceRead) => void, matches: "first" | "documents" = "first") {
   const search = { tool: "search_workspace", path: "", query } as const;
-  let result: SearchResult;
+  let result: SearchResult | CandidateResult;
   try {
     check();
-    const found = await searchWorkspace(root, "", query, check, false, { firstOnly: true, include: visibleToolEntry });
+    const found = await searchWorkspace(root, "", query, check, false, { matches, include: visibleToolEntry });
     check();
-    const first = found.hits[0];
-    const hit = first ? { path: first.path, line: first.line, version: first.version } : null;
-    result = { hit, limited: found.limited, skipped: found.skipped > 0 };
-    if (Buffer.byteLength(JSON.stringify(result)) > maxToolResultBytes) throw new WorkspaceError(413, "tool_result_limit");
+    const hits = found.hits.map(({ path, line, version }) => ({ path, line, version }));
+    const status = { limited: found.limited, skipped: found.skipped > 0 };
+    if (matches === "documents") {
+      result = { hits, ...status };
+      while (Buffer.byteLength(JSON.stringify(result)) > maxToolResultBytes) {
+        if (hits.length === 1) throw new WorkspaceError(413, "tool_result_limit");
+        hits.pop();
+        result.limited = true;
+      }
+    } else {
+      result = { hit: hits[0] ?? null, ...status };
+      if (Buffer.byteLength(JSON.stringify(result)) > maxToolResultBytes) throw new WorkspaceError(413, "tool_result_limit");
+    }
   } catch (error) {
     record({ ...search, failed: true });
     throw error;
   }
-  record({ ...search, matched: !!result.hit, limited: result.limited, skipped: result.skipped, ...(result.hit && { hit: result.hit }) });
+  record({ ...search, limited: result.limited, skipped: result.skipped, ...("hits" in result
+    ? { matched: result.hits.length > 0, hits: result.hits }
+    : { matched: !!result.hit, ...(result.hit && { hit: result.hit }) }) });
   return result;
 }
 

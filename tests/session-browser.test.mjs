@@ -2086,7 +2086,11 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       const hit = gemini ? geminiResult?.response.hit
         : toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hit
         : result?.call_id === "call_search" ? JSON.parse(result.output).hit : null;
-      const content = geminiResult?.name === "read_file" ? geminiResult.response.text
+      const candidates = gemini ? geminiResult?.response.hits
+        : toolResult?.tool_use_id === "call_search" ? JSON.parse(toolResult.content).hits
+        : result?.call_id === "call_search" ? JSON.parse(result.output).hits : undefined;
+      const content = candidates ? `후보 위치: ${candidates.map(h => h.path).join(", ")}`
+        : geminiResult?.name === "read_file" ? geminiResult.response.text
         : toolResult?.tool_use_id === "call_line" ? JSON.parse(toolResult.content).text
         : result?.call_id === "call_line" ? JSON.parse(result.output).text
         : hit ? `검색한 위치는 ${hit.path} ${hit.line}줄입니다.` : usingResult ? "자료 목록에 안내.md가 있습니다." : "일반 답변";
@@ -2137,6 +2141,8 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       data: { message: "공급자 불일치", workspaceScope: scope, workspaceShare: `${other}_root_names` } })).status(), 409);
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "검색 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_location` } })).status(), 409);
+    assert.equal((await req.post(`${url}/chat`, { headers,
+      data: { message: "후보 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_candidates` } })).status(), 409);
     assert.equal((await req.post(`${url}/chat`, { headers,
       data: { message: "원문 공유 대상 불일치", workspaceScope: scope, workspaceShare: `${other}_search_line` } })).status(), 409);
   }
@@ -2395,6 +2401,45 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.match(await askLine(), /event: done/);
     assert.deepEqual(requests.slice(beforeMiss).map(r => definitionsOf(r)?.[0].name), ["search_workspace", provider === "openai" ? undefined : "search_workspace"]);
     assert.equal(result(requests.at(-1)).hit, null);
+  }
+  {
+    for (const name of ["01초안", "02수정", "03검토", "04보류"]) {
+      await writeFile(join(folder, `${name}.md`), "내부 검토\n전시 개막 · 비공개날짜\n전시 개막 · 내부메모");
+    }
+    const before = requests.length;
+    const candidateGrant = page.getByRole("checkbox", { name: `이번 요청에서 문서 최대 3개의 일치 위치를 ${providerLabel}에 전송` });
+    await candidateGrant.click();
+    await page.getByText(/서로 다른 문서에서 첫 일치 줄/).waitFor();
+    assert.equal(await candidateGrant.isChecked(), true);
+    await input.fill("전시 개막의 후보 문서 위치들을 찾아줘");
+    await input.press("Enter");
+    const turn = page.getByRole("article").filter({ hasText: "전시 개막의 후보 문서 위치들을 찾아줘" });
+    await turn.getByText("후보 위치: 01초안.md, 02수정.md, 03검토.md", { exact: true }).waitFor();
+    assert.equal(requests.length, before + 2);
+    const last = requests.at(-1);
+    const result = gemini ? last.contents.at(-1).parts[0].functionResponse.response
+      : JSON.parse(claude ? last.messages.at(-1).content[0].content : last.input.at(-1).output);
+    assert.deepEqual(Object.keys(result).sort(), ["hits", "limited", "skipped"]);
+    assert.equal(result.limited, true);
+    assert.equal(result.hits.length, 3);
+    await turn.getByText("작업 폴더 조회 · 1회").click();
+    for (const hit of result.hits) {
+      assert.deepEqual(Object.keys(hit).sort(), ["line", "path", "version"]);
+      assert.equal(hit.line, 2);
+      assert.match(hit.version, /^[a-f0-9]{64}$/);
+      await turn.getByText(`${hit.path} · 2줄 · 버전 ${hit.version.slice(0, 8)}`).waitFor();
+    }
+    assert.doesNotMatch(JSON.stringify(requests.slice(before)), /비공개날짜|내부메모|04보류|숨김표식|ags-shared-names-/);
+    assert.equal(await candidateGrant.isChecked(), false);
+    const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
+    for (const hit of result.hits) assert.ok(activity.some(r => r.action === "tool_search" && r.path === hit.path && r.start === hit.line));
+    const logs = await (await req.get(`${base}/api/call-logs/export`, { headers })).json();
+    assert.ok(logs.some(log => log.workspaceReads?.some(read => JSON.stringify(read.hits) === JSON.stringify(result.hits))));
+    await input.fill("후보 공유 종료");
+    await input.press("Enter");
+    await page.getByRole("article").filter({ hasText: "후보 공유 종료" }).getByText("일반 답변", { exact: true }).waitFor();
+    assert.equal(requests.at(-1).tools, undefined);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /01초안|02수정|03검토/);
   }
   const beforeUnlink = requests.length;
   const waiting = once(fake, "folder-decision");

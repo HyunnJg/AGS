@@ -6,7 +6,32 @@ import test from "node:test";
 import type { WorkspaceRead } from "../packages/contracts/src/workspace.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 import { listToolEntries, registerFolder } from "../apps/server/src/workspace-files.ts";
-import { mockWorkspaceReply, mockWorkspaceRequest, workspaceScope } from "../apps/server/src/workspace-tools.ts";
+import { mockWorkspaceReply, mockWorkspaceRequest, workspaceScope, workspaceSearchLocation } from "../apps/server/src/workspace-tools.ts";
+
+test("문서 후보는 원문 없이 UTF-8 JSON 한도까지 기록하고 기존 검색은 한 위치만 반환한다", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "ags-search-candidates-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const root = await registerFolder(folder, "");
+  const reads: WorkspaceRead[] = [];
+  const record = (row: WorkspaceRead) => { reads.push(row); };
+  const search = (mode: "first" | "documents") => workspaceSearchLocation(root, "근거", () => {}, record, mode);
+  assert.deepEqual(await search("documents"), { hits: [], limited: false, skipped: false });
+  // Three matching paths exceed 8 KiB together, without any individual directory name nearing 255 bytes.
+  const deep = join(folder, ...Array.from({ length: 14 }, () => "가".repeat(65)));
+  await mkdir(deep, { recursive: true });
+  for (const file of ["a.md", "b.md", "c.txt"]) await writeFile(join(deep, file), "근거 A\n근거 B");
+  const single = await search("first");
+  assert.ok(single.hit?.path.endsWith("/a.md") && !("hits" in single));
+  const result = await search("documents");
+  assert.ok("hits" in result);
+  assert.deepEqual(result.hits.map(h => h.path.split("/").at(-1)), ["a.md", "b.md"]);
+  assert.equal(result.limited, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 8192);
+  const last = reads.at(-1);
+  assert.ok(last?.tool === "search_workspace");
+  assert.deepEqual(last.hits, result.hits);
+  assert.doesNotMatch(JSON.stringify(result), /근거|excerpt/);
+});
 
 test("폴더 읽기 범위는 프로젝트의 연결과 서버 실행 기간에 속한다", async t => {
   const dir = await mkdtemp(join(tmpdir(), "ags-read-registration-"));
