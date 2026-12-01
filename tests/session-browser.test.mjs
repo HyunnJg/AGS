@@ -878,7 +878,7 @@ test(
     // The file moved on after preview. A fresh attachment needs a fresh version, while the earlier snapshot stays intact.
     await writeFile(join(folder, "INDEX.md"), `변경된 줄\n${notes}`);
     await sourceStatus.getByRole("button", { name: "원본 다시 확인" }).click();
-    await sourceStatus.getByText(/원본 변경됨/).waitFor();
+    await sourceStatus.getByText(/원본 변경됨 · 같은 줄의 내용은 발췌와 일치합니다/).waitFor();
     assert.ok((await previewRefs()).messages.some(m => m.content.endsWith("근거 1\n근거 2")));
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByRole("button", { name: "최신 파일 다시 열기" }).waitFor();
@@ -983,7 +983,7 @@ test(
     await attached.getByText(/발췌 당시와 같은 버전/).waitFor();
     await writeFile(join(example, "notes", "register.md"), "새 원본 기록");
     await attached.getByRole("button", {name:"원본 다시 확인"}).click();
-    await attached.getByText(/원본 변경됨/).waitFor();
+    await attached.getByText(/원본 변경됨 · 같은 줄의 내용이 발췌와 다릅니다/).waitFor();
     assert.ok((await previewRefs()).messages.some(m => m.content.includes("11월 4일")));
     assert.ok(!(await previewRefs()).messages.some(m => m.content.includes("새 원본 기록")));
     await attached.locator("summary").click();

@@ -170,9 +170,15 @@ function ReferenceVersion({ token, route, checkOnOpen }: {
     return <button type="button" onClick={() => setRequest({ route })}>원본 확인</button>;
   }
   const busy = !result && !error;
+  let changedMessage = "원본 변경됨";
+  if (result?.linesMatch !== undefined) {
+    changedMessage += result.linesMatch
+      ? " · 같은 줄의 내용은 발췌와 일치합니다."
+      : " · 같은 줄의 내용이 발췌와 다릅니다.";
+  }
   const labels = {
     current: "발췌 당시와 같은 버전",
-    changed: "원본 변경됨 · 대화에는 저장한 발췌를 사용합니다.",
+    changed: `${changedMessage} 대화에는 저장한 발췌를 사용합니다.`,
     unavailable: "현재 연결 폴더에서 원본을 확인할 수 없습니다.",
   };
   return (
