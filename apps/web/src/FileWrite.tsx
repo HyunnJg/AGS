@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Project, WritePreview } from "../../../packages/contracts/src/workspace.ts";
 import { FileDiff } from "./FileDiff.tsx";
+import { RecentSaveFolders } from "./RecentProjectLocations.tsx";
 import { api, WriteConflict } from "./api.ts";
 
 export function FileWrite({
@@ -42,7 +43,8 @@ export function FileWrite({
   const directory = savingCopy ? parts.slice(0, -1).join("/") : path;
   const target = creating ? [directory, name].filter(Boolean).join("/") : path;
   const invalidCopyName = savingCopy && (/[/\\]/.test(name) || name.toLowerCase() === originalName.toLowerCase());
-  const invalidName = creating && (!name.trim() || invalidCopyName);
+  const filename = name.slice(name.lastIndexOf("/") + 1);
+  const invalidName = creating && (!filename.trim() || invalidCopyName);
   const route = `/api/projects/${project.id}`;
   function beginCopy() {
     const dot = originalName.lastIndexOf(".");
@@ -201,6 +203,12 @@ export function FileWrite({
                   <input value={name} onChange={(e) => setName(e.target.value)} />
                   {savingCopy && <small>같은 폴더에 저장할 새 파일 이름을 입력하세요.</small>}
                 </label>
+              )}
+              {initialFile && (
+                <RecentSaveFolders token={token} project={project.id} select={folder => {
+                  setName(folder ? `${folder}/${filename}` : filename);
+                  setError("");
+                }} />
               )}
               {session && (
                 <button type="button" onClick={() => void loadReply()}>

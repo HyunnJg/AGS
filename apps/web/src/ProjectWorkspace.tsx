@@ -1,6 +1,6 @@
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
-import { RecentAttachments } from "./RecentAttachments.tsx";
+import { RecentAttachments } from "./RecentProjectLocations.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
