@@ -20,7 +20,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { encodeEvent, isChatRequest, type ChatEvent } from "../../../packages/contracts/src/chat.ts";
 import { type Session, maxTurnSearchQuery, validSessionTitle, isPreset, isCustomPresetId, isPresetDraft } from "../../../packages/contracts/src/sessions.ts";
-import { isFolderProvider, folderShareFlags, searchShareFor, candidateShareFor, lineShareFor, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isFolderProvider, folderShareFlags, searchShareFor, candidateShareFor, contextShareFor, lineShareFor, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, ProviderError } from "../../../packages/providers/src/compatible.ts";
 import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -653,11 +653,12 @@ export function createChatServer(
     if (body.workspaceScope && (!scope || scope.scope !== body.workspaceScope))
       throw new RequestError(409, "workspace_read_unavailable");
     const folderProvider = scope && isFolderProvider(session?.provider) ? session.provider : undefined;
-    const allowLine = body.workspaceShare !== undefined && body.workspaceShare === lineShareFor(folderProvider);
-    const candidates = body.workspaceShare !== undefined && body.workspaceShare === candidateShareFor(folderProvider);
-    const searchAllowed = candidates || allowLine || (body.workspaceShare !== undefined && body.workspaceShare === searchShareFor(folderProvider));
-    const tool = searchAllowed ? "search_workspace" : "list_entries";
-    if (!searchAllowed && body.workspaceShare !== (folderProvider ? folderShareFlags[folderProvider] : undefined))
+    const share = body.workspaceShare;
+    const searchMode = !share ? undefined : share === contextShareFor(folderProvider) ? "context"
+      : share === candidateShareFor(folderProvider) ? "candidates" : share === lineShareFor(folderProvider) ? "line"
+      : share === searchShareFor(folderProvider) ? "location" : undefined;
+    const tool = searchMode ? "search_workspace" : "list_entries";
+    if (!searchMode && share !== (folderProvider ? folderShareFlags[folderProvider] : undefined))
       throw new RequestError(409, "workspace_read_unavailable");
     const offerCost = folderProvider ? folderOfferCost(folderProvider, tool) : 0;
     if (folderProvider && context && (!folderOutputFits(folderProvider, context.outputBudget) ||
@@ -739,7 +740,7 @@ export function createChatServer(
         capture?.workspaceRead(read);
       }
       const reply = folderProvider && context && session && store && scope
-        ? providerFolderTurn(admittedProviders, session, context, scope.root, tool, candidates ? "candidates" : allowLine ? "line" : "location", signal, () => timer.refresh(),
+        ? providerFolderTurn(admittedProviders, session, context, scope.root, tool, searchMode ?? "location", signal, () => timer.refresh(),
             checkWorkspace, recordRead, capture, (extraInput, extraMessages) => {
               capture?.finish("completed");
               capture = store.startCall("chat", session, session.id, folderCallBudget(context, extraInput, extraMessages));

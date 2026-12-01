@@ -104,6 +104,39 @@ export async function readSearchLine(root: RegisteredRoot, search: SearchResult 
   return result;
 }
 
+export async function readSearchContext(root: RegisteredRoot, search: CandidateResult, candidates: number[],
+  check: () => void, record: (row: WorkspaceRead) => void) {
+  if (!candidates.length || candidates.length > 2 || new Set(candidates).size !== candidates.length)
+    throw new WorkspaceError(400, "invalid_search_candidate");
+  const selected = candidates.map(id => {
+    const hit = search.hits[id - 1];
+    if (!hit) throw new WorkspaceError(400, "invalid_search_candidate");
+    return hit;
+  });
+  const excerpts: { path: string; version: string; line: number; start: number; end: number; totalLines: number;
+    truncated: boolean; nextStart: number | null; text: string }[] = [];
+  const searchBytes = Buffer.byteLength(JSON.stringify(search));
+  for (const hit of selected) {
+    const start = Math.max(1, hit.line - 2);
+    let end = hit.line;
+    try {
+      check();
+      const page = await readLines(root, hit.path, start, hit.version, hit.line + 3 - start);
+      check();
+      end = page.end;
+      excerpts.push({ ...hit, start, end, totalLines: page.total, truncated: start > 1 || end < page.total,
+        nextStart: end < page.total ? end + 1 : null, text: page.text });
+      if (page.clipped || searchBytes + Buffer.byteLength(JSON.stringify({ excerpts })) > maxToolResultBytes)
+        throw new WorkspaceError(413, "tool_result_limit");
+    } catch (error) {
+      record({ tool: "read_file", path: hit.path, version: hit.version, start, end, failed: true });
+      throw error;
+    }
+  }
+  for (const { path, version, start, end } of excerpts) record({ tool: "read_file", path, version, start, end });
+  return { excerpts };
+}
+
 // A mock turn performs one directory listing, or a search followed by one version-pinned read.
 export async function* mockWorkspaceReply(root: RegisteredRoot, request: MockWorkspaceRequest, check: () => void,
   record: (row: WorkspaceRead) => void) {

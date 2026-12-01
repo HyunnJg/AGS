@@ -2,7 +2,7 @@ import type { CallCapture } from "./capture.ts";
 import { ProviderError } from "./errors.ts";
 import type { Decision, FolderFollowup } from "./folder-tools.ts";
 import type { FolderTool } from "../../contracts/src/providers.ts";
-import { folderQuery } from "./folder-arguments.ts";
+import { folderArguments, type FolderArguments } from "./folder-arguments.ts";
 import type { Message } from "../../contracts/src/context.ts";
 
 export function geminiPayload(messages: Message[], outputBudget?: number | null) {
@@ -56,7 +56,7 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, tool: Folder
     throw new Error("invalid_gemini_folder_response");
 
   let call: { id?: string; name: string } | undefined;
-  let query: string | undefined;
+  let args: FolderArguments = {};
   const visible: string[] = [];
   for (const part of parts) {
     if (!part || typeof part !== "object" || Array.isArray(part) ||
@@ -73,7 +73,7 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, tool: Folder
         Object.keys(fn).some(k => !["id", "name", "args"].includes(k)) ||
         ("id" in fn && (typeof fn.id !== "string" || !fn.id.trim())))
       throw new Error("invalid_gemini_folder_response");
-    query = folderQuery(tool, "args" in fn ? fn.args : {});
+    args = folderArguments(tool, "args" in fn ? fn.args : {});
     call = fn;
   }
   if (!call) {
@@ -87,7 +87,7 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, tool: Folder
   const candidates = usage?.candidatesTokenCount;
   const thoughts = usage?.thoughtsTokenCount === undefined ? 0 : usage.thoughtsTokenCount;
   const used = validCount(candidates) && validCount(thoughts) ? candidates + thoughts : null;
-  return { ...(query !== undefined && { query }), used: validCount(used) ? used : null, followup: result => ({
+  return { ...args, used: validCount(used) ? used : null, followup: result => ({
     provider: "gemini", tool, ...(id && { callId: id }), contents: [
       ...(prior?.contents ?? []),
       { role: "model", parts },

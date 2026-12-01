@@ -6,7 +6,43 @@ import test from "node:test";
 import type { WorkspaceRead } from "../packages/contracts/src/workspace.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 import { listToolEntries, registerFolder } from "../apps/server/src/workspace-files.ts";
-import { mockWorkspaceReply, mockWorkspaceRequest, workspaceScope, workspaceSearchLocation } from "../apps/server/src/workspace-tools.ts";
+import { mockWorkspaceReply, mockWorkspaceRequest, readSearchContext, workspaceScope, workspaceSearchLocation } from "../apps/server/src/workspace-tools.ts";
+import { folderArguments } from "../packages/providers/src/folder-arguments.ts";
+
+test("주변 원문은 선택한 후보와 검색 버전, 합산 한도를 모두 확인한 뒤 반환한다", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "ags-read-context-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const root = await registerFolder(folder, "");
+  const reads: WorkspaceRead[] = [];
+  const record = (row: WorkspaceRead) => { reads.push(row); };
+  for (const args of [{}, { path: "a.md" }, { candidates: [] }, { candidates: [1, 1] },
+    { candidates: [0] }, { candidates: ["1"] }, { candidates: [1, 2, 3] }])
+    assert.throws(() => folderArguments("read_search_context", args), /provider_failed/);
+  const first = join(folder, "a.md");
+  const second = join(folder, "b.md");
+  async function search() {
+    const result = await workspaceSearchLocation(root, "개막", () => {}, record, "documents");
+    assert.ok("hits" in result);
+    reads.length = 0;
+    return result;
+  }
+  await writeFile(first, "개막\n초안");
+  await writeFile(second, "개막\n확정");
+  const found = await search();
+  await assert.rejects(readSearchContext(root, found, [3], () => {}, record), /invalid_search_candidate/);
+  const result = await readSearchContext(root, found, [2], () => {}, record);
+  assert.deepEqual(result.excerpts, [{ ...found.hits[1], start: 1, end: 2, totalLines: 2, truncated: false, nextStart: null, text: "개막\n확정" }]);
+  reads.length = 0;
+  await writeFile(second, "개막\n수정");
+  await assert.rejects(readSearchContext(root, found, [1, 2], () => {}, record), /search_result_changed/);
+  assert.deepEqual(reads.map(r => [r.path, r.failed]), [["b.md", true]]);
+  for (const path of [first, second]) await writeFile(path, `개막\n${"가".repeat(1400)}`);
+  const large = await search();
+  await assert.rejects(readSearchContext(root, large, [1, 2], () => {}, record), /tool_result_limit/);
+  assert.deepEqual(reads.map(r => [r.path, r.failed]), [["b.md", true]]);
+  const abort = AbortSignal.abort();
+  await assert.rejects(readSearchContext(root, large, [1], () => abort.throwIfAborted(), record), { name: "AbortError" });
+});
 
 test("문서 후보는 원문 없이 UTF-8 JSON 한도까지 기록하고 기존 검색은 한 위치만 반환한다", async t => {
   const folder = await mkdtemp(join(tmpdir(), "ags-search-candidates-"));
