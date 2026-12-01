@@ -11,6 +11,57 @@ import { registerFolder } from "../apps/server/src/workspace-files.ts";
 import { configureProviders } from "../packages/providers/src/compatible.ts";
 import type { CheckpointDraft } from "../packages/contracts/src/checkpoints.ts";
 
+test("긴 질문과 답변의 끝을 같은 출처로 전송하고 승인한 결정을 새 대화에서 읽는다", async t => {
+  const base = await mkdtemp(join(tmpdir(), "ags-checkpoint-tail-"));
+  const folder = join(base, "project"), privateDir = join(base, "private");
+  const store = new SessionStore(":memory:");
+  t.after(async () => { store.close(); await rm(base, { recursive: true, force: true }); });
+  await mkdir(folder);
+  await mkdir(privateDir);
+  const project = store.addProject("게임 설계");
+  const section = store.addSection(project, "전투");
+  store.linkRoot(project, null, await registerFolder(folder, privateDir), true);
+  const model = { provider: "openai", model: "fixture-model" } as const;
+  const session = store.create(model, section);
+  const proposed = "초기 제안은 재도전 5회다.";
+  const final = "최종 결정: 재도전은 2회로 확정한다.";
+  const pending = "미해결: 재도전 대기 시간은 추가 측정한다.";
+  const reply = [proposed, "🧩".repeat(1800), "중간에만 있는 비교표", "🧩".repeat(1800), final, pending].join("\n");
+  assert.ok(!Array.from(reply).slice(0, 3000).join("").includes(final));
+  const boundary = "🧩".repeat(3000);
+  const messages = [boundary, `${boundary}끝`];
+  for (const question of messages) {
+    const id = randomUUID();
+    store.begin(session, id, question);
+    store.append(id, reply);
+    store.finish(id, "completed");
+  }
+  let sent: { 번호: number; 질문: string; 답변: string }[] = [];
+  const providers = configureProviders({ AGS_OPENAI_API_KEY: "fixture-only" }, async (_url, init) => {
+    sent = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    const summary = sent[0]?.답변.split("\n").filter(line => /^(최종 결정|미해결):/.test(line)).join("\n");
+    const frame = JSON.stringify({ choices: [{ delta: { content: summary } }] });
+    return new Response(`data: ${frame}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  const service = new CheckpointService();
+  const run = (body: unknown) => service.run(store, session, body, providers, privateDir, new AbortController().signal);
+  const draft = await run({ action: "draft", ...model }) as CheckpointDraft;
+  assert.deepEqual(sent, draft.sources.map((s, i) => ({ 번호: i + 1, 질문: s.question, 답변: s.reply })));
+  assert.equal(sent[0]?.질문, boundary);
+  assert.ok(sent[1]?.질문.endsWith("끝") && sent[1].질문.includes("[중간 생략]"));
+  for (const { 질문, 답변 } of sent) {
+    assert.ok(질문.isWellFormed() && 답변.isWellFormed());
+    assert.equal(Array.from(질문).length, 3000);
+    assert.equal(Array.from(답변).length, 3000);
+    assert.ok(답변.startsWith(proposed) && 답변.endsWith(pending) && !답변.includes("비교표"));
+  }
+  assert.equal(draft.summary, `${final}\n${pending}`);
+  await run({ ...draft, action: "save", approved: true });
+  const fresh = store.create(model, section);
+  const [memory] = await loadCheckpoints(store, fresh.sectionId);
+  assert.ok(memory?.text.includes(draft.summary));
+});
+
 test("체크포인트는 완료 턴 8개 단위로 전진하고 중복 승인과 발행 중단을 복구한다", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "ags-checkpoint-")),
     dir = join(base, "private"),

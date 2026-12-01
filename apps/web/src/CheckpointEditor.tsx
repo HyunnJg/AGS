@@ -111,10 +111,10 @@ export function CheckpointEditor({ session, token, references }: { session: Sess
           </>
         ) : (
           <small>
-            기록하지 않은 완료 턴을 앞에서 최대 8개 읽습니다.{" "}
+            기록하지 않은 완료 턴을 앞에서 최대 8개 읽습니다. 질문과 답변은 각각 3,000자를 넘으면 앞뒤를 발췌하고 중간 생략을 표시합니다.{" "}
             {session.provider === "mock"
               ? "로컬 mock은 요청에 적힌 결정과 할 일을 발췌합니다."
-              : `${session.model}에 질문·답변을 각각 앞 3,000자까지 보내 요약합니다. API 사용료가 발생할 수 있습니다.`}
+              : `${session.model}에 이 범위를 보내 요약합니다. API 사용료가 발생할 수 있습니다.`}
           </small>
         )}
         <button type="button" disabled={!!draft && !draft.summary.trim()} onClick={() => void run()}>

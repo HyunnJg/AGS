@@ -2,9 +2,9 @@ import { callStatus } from "../../../packages/providers/src/capture.ts";
 import type { ContextLimits } from "../../../packages/contracts/src/context.ts";
 import { messageCost } from "./context.ts";
 import { createHash } from "node:crypto";
-import { maxCheckpointTurns, maxSummary } from "../../../packages/contracts/src/checkpoints.ts";
+import { maxCheckpointTurns, maxSummary, type CheckpointDraft } from "../../../packages/contracts/src/checkpoints.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
-import type { Session, Turn } from "../../../packages/contracts/src/sessions.ts";
+import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WritePreview } from "../../../packages/contracts/src/workspace.ts";
 import { ProviderError, type configureProviders } from "../../../packages/providers/src/compatible.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -14,27 +14,22 @@ import { workspaceWrite } from "./workspace-writes.ts";
 function digest(text: string) {
   return createHash("sha256").update(text).digest("hex");
 }
-type Excerpt = Pick<Turn, "id" | "message" | "reply">;
-function sample(text: string) {
-  const chars = Array.from(text);
-  return chars.length > 3000 ? `${chars.slice(0, 3000).join("")} [이후 생략]` : text;
-}
 async function summarize(
   store: SessionStore,
   session: Session,
-  turns: Excerpt[],
+  sources: CheckpointDraft["sources"],
   limits: ContextLimits,
   providers: ReturnType<typeof configureProviders>,
   signal: AbortSignal,
 ) {
   if (session.provider === "mock") {
-    const result = turns
+    const result = sources
       .map((t, i) => {
-        const lines = t.message
+        const lines = t.question
           .split(/\r?\n/)
           .map((l) => l.trim())
           .filter((l) => /^(결정|목표|다음|미해결|완료)\s*[:：]/.test(l));
-        return `- [${i + 1}] ${(lines.length ? lines.join(" / ") : t.message.trim()).slice(0, 230)}`;
+        return `- [${i + 1}] ${(lines.length ? lines.join(" / ") : t.question.trim()).slice(0, 230)}`;
       })
       .join("\n");
     const capture = store.startCall("checkpoint", session, session.id);
@@ -51,7 +46,7 @@ async function summarize(
     {
       role: "user" as const,
       content: JSON.stringify(
-        turns.map((t, i) => ({ 번호: i + 1, 질문: sample(t.message), 답변: sample(t.reply) })),
+        sources.map((t, i) => ({ 번호: i + 1, 질문: t.question, 답변: t.reply })),
       ),
     },
   ];
@@ -134,13 +129,14 @@ export class CheckpointService {
         const first = turns[0]?.id,
           last = turns.at(-1)?.id;
         if (!first || !last) throw new WorkspaceError(409, "no_checkpoint_turns");
-        const summary = await summarize(store, session, turns, store.limits(session.id), providers, signal);
+        const sources = turns.map(t => ({ id: t.id, question: t.message, reply: t.reply }));
+        const summary = await summarize(store, session, sources, store.limits(session.id), providers, signal);
         check();
         return {
           first,
           last,
           binding,
-          sources: turns.map((t) => ({ id: t.id, question: sample(t.message), reply: sample(t.reply) })),
+          sources,
           count: turns.length,
           path: `AGS-기억-${first}.md`,
           summary,

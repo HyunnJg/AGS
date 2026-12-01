@@ -985,9 +985,13 @@ test(
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
     await checkpointUI.getByText("구간 요약",{exact:true}).click();
+    await checkpointUI.getByText(/3,000자를 넘으면 앞뒤를 발췌/).waitFor();
     const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint"));
     await checkpointUI.getByRole("button",{name:/요약 초안 만들기/}).click();
     const checkpoint=await (await draftResponse).json();
+    await checkpointUI.getByText("요약에 사용한 대화", { exact: true }).click();
+    assert.deepEqual(await checkpointUI.locator("details p").allTextContents(),
+      checkpoint.sources.flatMap(source => [source.question, source.reply]));
     const summaryBox = checkpointUI.getByLabel("구간 요약 초안");
     const summary = "[1] 결정: 연표 초안을 보존한다. 다음: 자료 대조.";
     await summaryBox.fill(summary);
