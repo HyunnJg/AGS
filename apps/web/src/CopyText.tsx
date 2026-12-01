@@ -5,24 +5,26 @@ const titles = {
   "답변 복사": "현재 답변의 Markdown 텍스트 복사",
   "인계문 복사": "편집한 인계문을 Markdown으로 복사",
   "상대 경로 복사": "작업 폴더 기준 파일 경로 복사",
+  "첨부 위치 복사": "프로젝트 이름, 상대 경로, 줄 범위와 첨부 당시 버전을 한 줄로 복사",
 };
 
 export function CopyText({ text, label }: { text: string; label: keyof typeof titles }) {
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
+  const [status, setStatus] = useState<"copied" | "denied">();
+  const showManualLocation = status === "denied" && label === "첨부 위치 복사";
   useEffect(() => {
-    if (!message) return;
-    const timeout = setTimeout(() => setMessage(""), 4000);
+    if (!status || showManualLocation) return;
+    const timeout = setTimeout(() => setStatus(undefined), 4000);
     return () => clearTimeout(timeout);
-  }, [message]);
+  }, [status, showManualLocation]);
   async function copy() {
-    setMessage("");
+    setStatus(undefined);
     setPending(true);
     try {
       await navigator.clipboard.writeText(text);
-      setMessage("복사했습니다.");
+      setStatus("copied");
     } catch {
-      setMessage("클립보드에 복사할 수 없습니다. 텍스트를 선택해 직접 복사하세요.");
+      setStatus("denied");
     } finally {
       setPending(false);
     }
@@ -32,7 +34,11 @@ export function CopyText({ text, label }: { text: string; label: keyof typeof ti
       <button className="raw-reply" type="button" title={titles[label]} disabled={pending} onClick={() => void copy()}>
         {label}
       </button>
-      <output>{message}</output>
+      <output>
+        {status === "copied" && "복사했습니다."}
+        {status === "denied" && "클립보드에 복사할 수 없습니다. 텍스트를 선택해 직접 복사하세요."}
+      </output>
+      {showManualLocation && <input aria-label="복사할 첨부 위치" readOnly value={text} onFocus={e => e.currentTarget.select()} />}
     </>
   );
 }
