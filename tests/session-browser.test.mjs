@@ -7,6 +7,80 @@ import { join } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인한 후 새 대화에 첨부한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  await page.setViewportSize({ width: 900, height: 800 });
+  const folder = await mkdtemp(join(tmpdir(), "ags-recent-attachment-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, "자료", "기록"), { recursive: true });
+  const file = join(folder, "자료", "기록", "검토 문서.md");
+  await writeFile(file, "제목\n초안 날짜\n미결정\n끝");
+  const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+  const launch = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const button = name => panel.getByRole("button", { name, exact: true });
+  const recent = panel.getByText("최근 첨부 위치", { exact: true });
+  const location = button("자료/기록/검토 문서.md · 2–3줄");
+  const start = panel.getByLabel("첨부 시작 줄"), end = panel.getByLabel("첨부 끝 줄");
+  async function newChat() {
+    const created = page.waitForResponse(r => r.url() === `${base}/api/sessions` && r.request().method() === "POST");
+    await button("섹션에서 새 대화").click();
+    const { id } = await (await created).json();
+    await panel.waitFor({ state: "hidden" });
+    await launch.click();
+    return id;
+  }
+  const refs = async id => (await page.request.get(`${base}/api/sessions/${id}/references`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })).json();
+  await launch.click();
+  await panel.getByLabel("프로젝트 이름").fill("자료 대조");
+  await button("프로젝트 만들기").click();
+  await panel.getByLabel("작업 폴더 절대 경로").fill(folder);
+  await button("읽기 전용 연결").click();
+  await button("자료/").waitFor();
+  const first = await newChat();
+  await recent.click();
+  await panel.getByText("최근 프로젝트 활동에 첨부 기록이 없습니다.").waitFor();
+  for (const name of ["자료/", "기록/", "검토 문서.md"]) await button(name).click();
+  await start.fill("2");
+  await end.fill("3");
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("2–3줄을 첨부했습니다.").waitFor();
+  await writeFile(file, "제목\n승인 날짜\n완료\n끝");
+  const second = await newChat();
+  await recent.click();
+  await location.click();
+  await panel.locator("pre").filter({ hasText: "승인 날짜" }).waitFor();
+  assert.deepEqual([await start.inputValue(), await end.inputValue()], ["2", "3"]);
+  assert.deepEqual(await refs(second), []);
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("2–3줄을 첨부했습니다.").waitFor();
+  const [oldRef] = await refs(first), [newRef] = await refs(second);
+  assert.equal(oldRef.text, "초안 날짜\n미결정");
+  assert.equal(newRef.text, "승인 날짜\n완료");
+  assert.notEqual(oldRef.version, newRef.version);
+
+  await writeFile(file, "축약한 한 줄");
+  const third = await newChat();
+  await recent.click();
+  await location.waitFor();
+  assert.equal(await location.count(), 1);
+  await location.click();
+  await button("최신 파일 1줄부터 열기").click();
+  await panel.locator("pre").filter({ hasText: "축약한 한 줄" }).waitFor();
+  assert.deepEqual(await refs(third), []);
+
+  await panel.getByText("새 프로젝트", { exact: true }).click();
+  await panel.getByLabel("프로젝트 이름").fill("별도 검토");
+  await button("프로젝트 만들기").click();
+  await panel.getByLabel("작업 폴더 절대 경로").fill(folder);
+  await button("읽기 전용 연결").click();
+  await recent.click();
+  await panel.getByText("최근 프로젝트 활동에 첨부 기록이 없습니다.").waitFor();
+  assert.equal(await location.count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보관된 지침을 확인한다", { timeout: 60_000 }, async t => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { Authorization: `Bearer ${token}` };
