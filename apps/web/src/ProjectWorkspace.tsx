@@ -196,6 +196,7 @@ function FileBrowser({
                 path: hit.path,
                 folder: false,
                 position: hit.line,
+                end: hit.line,
                 version: hit.version,
                 excerpt: hit.excerpt,
               });
