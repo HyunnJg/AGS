@@ -25,9 +25,9 @@ jobs:
         run: |
           $package = Join-Path $env:RUNNER_TEMP "AGS-Windows"
           New-Item -ItemType Directory "$package/scripts" -Force | Out-Null
-          Copy-Item dist,examples -Destination $package -Recurse
+          Copy-Item dist,examples,docs -Destination $package -Recurse
           if (!(Test-Path "$package/examples/P2-workspace/notes/intro.md")) { throw "Missing P2 example" }
-          Copy-Item Start-AGS.cmd,README.md -Destination $package
+          Copy-Item Start-AGS.cmd,README.md,AGENTS.md -Destination $package
           Copy-Item scripts/open-windows.mjs -Destination "$package/scripts"
           '{"type":"module"}' | Set-Content "$package/package.json" -Encoding utf8
           New-Item -ItemType Directory "$package/licenses" -Force | Out-Null
@@ -51,11 +51,11 @@ jobs:
           if (!(Test-Path "$env:AGS_STATE_DIR/sessions.sqlite")) { throw "Missing restored database" }
           & "$package/Start-AGS.cmd" --check
           exit $LASTEXITCODE
-      - name: Verify workspace read example in staged Windows package
+      - name: Verify README links and workspace examples in staged Windows package
         if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}/AGS-Windows
         shell: pwsh
-        run: node --test "$env:GITHUB_WORKSPACE/tests/workspace-read-example.test.mjs"
+        run: node --test "$env:GITHUB_WORKSPACE/tests/package-readme-links.test.mjs" "$env:GITHUB_WORKSPACE/tests/workspace-read-example.test.mjs"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
