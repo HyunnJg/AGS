@@ -5,6 +5,47 @@ import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 
+test("월간 사용량은 종료 월과 시작 프로젝트로 합산하고 상세 기록 교체 후에도 유지한다", t => {
+  const folder = mkdtempSync(join(tmpdir(), "ags-monthly-"));
+  let db = new SessionStore(join(folder, "sessions.sqlite"));
+  t.after(() => { db.close(); rmSync(folder, { recursive: true, force: true }); });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-30T23:59:59Z") });
+  const model = { provider: "custom", model: "fixture" } as const;
+  const project = db.addProject("전시");
+  const section = db.addSection(project, "검토");
+  const session = db.create(model, section);
+  const paid = db.startCall("review", model, session.id);
+  assert.ok(paid);
+  paid.recordTokens("cachedInputTokens", 0);
+  paid.recordTokens("inputTokens", Number.MAX_SAFE_INTEGER);
+  db.changeSessionSection(session.id, null, section, 0);
+  t.mock.timers.tick(2000);
+  paid.finish("completed");
+  paid.finish("completed");
+  db.changeSessionSection(session.id, section, null, 1);
+  const next = db.startCall("review", model, session.id);
+  next?.recordTokens("inputTokens", 2);
+  next?.finish("cancelled");
+  for (let i = 0; i < 101; i++) db.startCall("chat", model, null)?.finish("completed");
+  db.startCall("catalog", model, null)?.finish("completed");
+  db.startCall("chat", { provider: "mock", model: "" }, null)?.finish("completed");
+  db.setLogsEnabled(false);
+  assert.equal(db.startCall("chat", model, session.id), undefined);
+  db.close();
+  db = new SessionStore(join(folder, "sessions.sqlite"));
+  assert.deepEqual(db.monthlyUsage("2026-11"), []);
+  const totals = db.monthlyUsage("2026-12");
+  assert.equal(totals.length, 2);
+  assert.deepEqual(totals.find(row => row.projectId === project), {
+    ...model, kind: "review", calls: 2, projectId: project, projectName: "전시",
+    tokens: { inputTokens: { total: "9007199254740993", reports: 2 }, cachedInputTokens: { total: "0", reports: 1 } },
+  });
+  assert.equal(totals.find(row => row.projectId === "")?.calls, 101);
+  assert.equal(db.callList().length, 100);
+  db.clearCallLogs();
+  assert.deepEqual(db.monthlyUsage("2026-12"), []);
+});
+
 test("호출별 본문과 답변은 독립적으로 제한되며 비밀값 제거 후 재시작까지 유지된다", (t) => {
   const folder = mkdtempSync(join(tmpdir(), "ags-logs-"));
   const path = join(folder, "sessions.sqlite");

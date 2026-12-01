@@ -160,6 +160,7 @@ async function restoreInto(file: string, stage: string) {
         if (value === 7) remaining.set("custom_presets", ["id", "name", "instructions"]);
         if (value < 10) remaining.delete("archived_sessions");
         if (value < 12) remaining.delete("turn_workspace_reads");
+        if (value < 13) remaining.delete("monthly_usage");
         legacySections = value < 11;
         if (legacySections) {
           remaining.set("sessions", ["id", "title", "preset", "provider", "model", "sectionId"]);

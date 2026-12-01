@@ -1,4 +1,5 @@
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
+import { MonthlyUsage } from "./MonthlyUsage.tsx";
 import { downloadBlob } from "./download.ts";
 import { useEffect, useId, useState } from "react";
 import { callKinds, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
@@ -221,6 +222,7 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
   const [error, setError] = useState("");
   const [query, refresh] = useState({ path: usageListPath });
   const [loading, setLoading] = useState(true);
+  const [monthlyOpen, setMonthlyOpen] = useState(false);
   useEffect(() => {
     const c = new AbortController();
     Promise.all([
@@ -251,7 +253,7 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
   async function action(command: "download" | "filtered" | "toggle" | "clear") {
     if (
       command === "clear" &&
-      !window.confirm("현재 저장된 호출 로그를 모두 비울까요? 대화 기록은 유지됩니다.")
+      !window.confirm("호출 상세 로그와 모든 월간 사용량 집계를 비울까요? 대화 기록은 유지됩니다.")
     )
       return;
     setBusy(true);
@@ -297,6 +299,10 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
         새 호출 기록
       </label>
       <small>최근 종료된 호출 100건을 이 PC에 보관합니다.</small>
+      <details className="usage-totals" onToggle={e => setMonthlyOpen(e.currentTarget.open)}>
+        <summary>프로젝트별 월간 API 사용량</summary>
+        {monthlyOpen && <MonthlyUsage token={token} refreshKey={query} />}
+      </details>
       <div>
         <button type="button" disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
@@ -310,7 +316,7 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
         </button>{" "}
         <button
           type="button"
-          disabled={busy || loading || !rows?.length}
+          disabled={busy || loading}
           onClick={() => void action("clear")}
         >
           로그 전체 비우기

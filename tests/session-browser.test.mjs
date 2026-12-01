@@ -1165,6 +1165,18 @@ test(
       (row) => row.kind === "chat" && row.provider === "custom" && row.status === "completed",
     );
     const logPicker = page.getByLabel("호출 선택");
+    const monthlyToggle = page.getByText("프로젝트별 월간 API 사용량", { exact: true });
+    assert.equal((await page.request.get(`${base}/api/usage/monthly?month=2026-13`, { headers })).status(), 400);
+    await monthlyToggle.click();
+    const monthly = page.getByRole("region", { name: "월간 API 사용량" });
+    await monthly.getByLabel("조회 월 (UTC)").fill(new Date(sample.started + sample.durationMs).toISOString().slice(0, 7));
+    const monthlyChat = monthly.locator("summary").filter({ hasText: projectName }).filter({ hasText: /ui\/test-model · 채팅 · \d+건$/ });
+    await monthlyChat.click();
+    await monthly.getByRole("row", { name: /^캐시 읽기 0 / }).waitFor();
+    await monthly.getByRole("row", { name: /^도구 입력 미보고 / }).waitFor();
+    await monthly.getByLabel("조회 월 (UTC)").fill("2000-01");
+    await monthly.getByText("이 달에 집계된 모델 API 호출이 없습니다.").waitFor();
+    await monthlyToggle.click();
     const filters = page.getByRole("group", { name: "호출 필터" });
     const providerFilter = filters.getByLabel("공급자", { exact: true });
     const modelFilter = filters.getByLabel("모델 ID", { exact: true });
