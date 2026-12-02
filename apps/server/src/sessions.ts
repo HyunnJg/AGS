@@ -671,7 +671,6 @@ export class SessionStore {
   }
   private deletionState(id: string) {
     const session = this.requireSession(id);
-    if (!session.archived) throw new WorkspaceError(409, "delete_requires_archive");
     const activeReview = this.db.prepare(`SELECT 1 FROM reviews JOIN turns ON turns.id=reviews.id
       WHERE requester=? AND status='streaming' LIMIT 1`).get(id);
     if (this.isStreaming(id) || activeReview)
@@ -693,7 +692,7 @@ export class SessionStore {
     this.deleteConfirmations.set(id, { token, snapshot });
     return { title, turns, savedSummaries, confirmation: token };
   }
-  deleteArchivedSession(id: string, token: string) {
+  deleteSession(id: string, token: string) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const { snapshot } = this.deletionState(id);
