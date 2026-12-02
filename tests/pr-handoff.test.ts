@@ -39,3 +39,30 @@ test("선택한 이슈 조회에 실패하면 불완전한 결과를 저장하�
   }), /issue unavailable/);
   assert.deepEqual(await readdir(directory), []);
 });
+
+test("같은 PR에서 고른 대화 댓글 하나의 원문과 수정 시각을 근거 파일에 남긴다", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "ags-pr-comment-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const link = "https://github.com/owner/repo/pull/7#issuecomment-12";
+  const other = link.replace("comment-12", "comment-11");
+  const updated = "2026-11-20T15:40:00Z";
+  function read(args: string[]) {
+    if (!args.includes("--jq")) return "";
+    assert.ok(args.includes("repos/owner/repo/issues/7/comments?per_page=100"));
+    assert.ok(args.includes("--paginate"));
+    return [
+      JSON.stringify({ created_at: updated, html_url: other }),
+      JSON.stringify({ created_at: updated, html_url: link, updated_at: updated, body: "검토한 커밋\r\n\r\n# 결론" }),
+    ].join("\n");
+  }
+  for (const issue of [[], ["9"]]) {
+    const path = exportPrEvidence(["owner/repo", "7", ...issue, "--comment", link], dir, read);
+    const report = await readFile(path, "utf8");
+    assert.ok(report.includes(other));
+    assert.ok(report.includes(`### 선택한 댓글 원문\n${link}\n마지막 수정 UTC ${updated}\n\n> 검토한 커밋\n> \n> # 결론`));
+    await rm(path);
+  }
+  assert.throws(() => exportPrEvidence(["owner/repo", "7", "--comment", link.replace("/7#", "/8#")], dir, read), /찾을 수 없습니다/);
+  assert.throws(() => exportPrEvidence(["owner/repo", "7", "--comment"], dir, read), /사용법/);
+  assert.deepEqual(await readdir(dir), []);
+});
