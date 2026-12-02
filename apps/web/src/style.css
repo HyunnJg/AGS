@@ -368,13 +368,18 @@ header h2 {
 }
 .settings-center {
   padding: 0;
-  width: min(810px, 95vw);
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
   color: inherit;
-  border: 1px solid #bccabe;
-  border-radius: 16px;
+  border: 0;
+  border-radius: 0;
   background: #fbfcf9;
   box-shadow: 0 18px 75px #142b2540;
-  max-height: 90dvh;
+  max-height: 100dvh;
 }
 .settings-center::backdrop {
   background: #23342c66;
@@ -391,8 +396,10 @@ header h2 {
 }
 .settings-layout {
   display: grid;
-  grid-template-columns: 145px minmax(0, 1fr);
-  min-height: min(420px, 60dvh);
+  grid-template-columns: clamp(165px, 21vw, 265px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 .settings-rail {
   margin: 0;
@@ -417,8 +424,11 @@ header h2 {
   color: #174a36;
 }
 .settings-detail {
-  padding: 18px 24px;
+  padding: clamp(18px, 3.5vw, 54px);
+  width: 100%;
+  max-width: 1050px;
   min-width: 0;
+  margin-inline: auto;
 }
 .settings-detail h3 {
   font-size: 1.12rem;
@@ -456,7 +466,7 @@ header h2 {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 25dvh;
+  max-height: 38dvh;
   overflow: auto;
   border: 1px solid #d6ded4;
   border-radius: 8px;
@@ -478,7 +488,8 @@ header h2 {
   font-size: 0.88rem;
 }
 .catalog .pin {
-  font-size: 1.15rem;
+  font-size: .86rem;
+  white-space: nowrap;
 }
 .catalog-error {
   font-size: 0.85rem;
@@ -707,7 +718,35 @@ header h2 {
   overflow: auto;
 }
 .project-launcher { margin-bottom: 12px; text-align: left; }
-.project-workspace { width: min(650px, 95vw); }
+.settings-center:modal { display: flex; flex-direction: column; }
+.settings-center > header { flex: none; background: #fbfcf9; }
+.settings-center > header h2 { margin: 0; }
+.settings-detail .catalog { gap: .8rem; margin-block: 1.5rem; }
+.settings-detail .catalog h3 { margin-bottom: 0; }
+.workspace-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.workspace-size { display: none; }
+.manage-models { margin-top: 1rem; }
+.project-body { min-height: 0; overflow: auto; }
+.project-content, .project-navigation { min-width: 0; }
+@media (min-width: 760px) {
+  .project-workspace:modal .project-body {
+    display: grid; grid-template-columns: minmax(200px, 26%) minmax(0, 1fr);
+    align-items: start; align-content: start; gap: 1rem clamp(24px, 4vw, 70px);
+    width: min(100%, 1400px); margin-inline: auto; padding: clamp(20px, 3vw, 48px);
+  }
+  .project-workspace:modal .project-body > [role=alert],
+  .project-workspace:modal .project-body > small { grid-column: 1 / -1; }
+  .project-navigation { padding-block: 8px; }
+  .project-workspace:modal .project-navigation { border-right: 1px solid #d6ded4; padding-right: 1.4rem; }
+  .settings-center:modal .file-browser pre { max-height: 56dvh; }
+}
+@media (min-width: 1000px) {
+  .workspace-size { display: inline-block; }
+}
+@media (max-width: 680px) {
+  .settings-layout { display: block; }
+  .settings-center > header { padding: 12px 16px; }
+}
 .project-body { padding: 14px 22px; }
 .project-body label { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: .2rem; font-size: .9rem; }
 .project-body input, .project-body select { width: 100%; min-width: 0; padding: .35rem; }
@@ -742,6 +781,7 @@ header h2 {
 .workspace-search li span { display: block; color: #53665a; white-space: pre-wrap; }
 
 .workspace-views { margin:0; border:0; display:flex; gap:.4rem; padding:.6rem 0; }
+.project-content > .workspace-views { margin-bottom: 1rem; border-bottom: 1px solid #d6ded4; }
 .workspace-views [aria-pressed="true"] { background:#204d3d; color:white; }
 .activity-list ol { padding:0; list-style:none; }
 .activity-list li { padding:.5rem 0; border-bottom:1px solid #d5ddd4; overflow-wrap:anywhere; }
@@ -751,7 +791,7 @@ header h2 {
 @media (min-width:1000px) {
   .layout.with-workspace { grid-template-columns:clamp(175px,18vw,245px) minmax(0,1fr) clamp(335px,32vw,560px); }
   .with-workspace > .conversation, .with-workspace > .empty { grid-column:2; grid-row:1; }
-  .project-workspace[open] { position:static; grid-column:3; grid-row:1; margin:0; width:100%; height:100%; max-height:100%; max-width:none; border:0; border-left:1px solid #c7d0c5; border-radius:0; box-shadow:none; overflow:auto; }
+  .project-workspace[open]:not(:modal) { position:static; grid-column:3; grid-row:1; margin:0; width:100%; height:100%; max-height:100%; max-width:none; border:0; border-left:1px solid #c7d0c5; border-radius:0; box-shadow:none; overflow:auto; }
 }
 
 .attach-lines { border-top: 1px solid #d5ddd4; margin-top: .5rem; }

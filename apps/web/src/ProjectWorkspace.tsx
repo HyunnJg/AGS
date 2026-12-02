@@ -400,12 +400,14 @@ function IndexLinks({
   );
 }
 function ProjectFolder({
+  pickerEnabled,
   section,
   current,
   token,
   project,
   refresh,
 }: {
+  pickerEnabled: boolean;
   section: Section | undefined;
   token: string;
   project: Project;
@@ -416,6 +418,23 @@ function ProjectFolder({
   const [writable, setWritable] = useState(Boolean(project.writable));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const picker = useRef<AbortController | null>(null);
+  useEffect(() => () => picker.current?.abort(), []);
+  async function browse() {
+    const controller = new AbortController();
+    picker.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await api(token, "/api/projects/pick-folder", "POST", undefined, controller.signal);
+      const result: { path: string | null } = await response.json();
+      if (result.path && !controller.signal.aborted) setPath(result.path);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(message(e));
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
   async function link(path: string | null) {
     setBusy(true);
     setError("");
@@ -449,8 +468,9 @@ function ProjectFolder({
         >
           <label>
             작업 폴더 절대 경로
-            <input required value={path} onChange={(e) => setPath(e.target.value)} />
+            <input required disabled={busy} value={path} onChange={(e) => setPath(e.target.value)} />
           </label>
+          {pickerEnabled && <button type="button" disabled={busy} onClick={() => void browse()}>폴더 찾아보기…</button>}
           <label className="match-case">
             <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} />
             승인형 저장 허용
@@ -474,6 +494,8 @@ function ProjectFolder({
 }
 
 export function ProjectWorkspace({
+  side,
+  toggleSide,
   token,
   providers,
   customPresets,
@@ -485,6 +507,8 @@ export function ProjectWorkspace({
   streaming,
 }: {
   token: string;
+  side: boolean;
+  toggleSide: () => void;
   providers: ProviderOption[];
   customPresets: CustomPresetSummary[];
   sessions: Session[];
@@ -508,7 +532,7 @@ export function ProjectWorkspace({
     const media = window.matchMedia("(min-width: 1000px)");
     const layout = () => {
       if (el.open) el.close();
-      if (media.matches) el.show();
+      if (side && media.matches) el.show();
       else el.showModal();
     };
     layout();
@@ -517,7 +541,7 @@ export function ProjectWorkspace({
       media.removeEventListener("change", layout);
       el.close();
     };
-  }, []);
+  }, [side]);
   useEffect(() => {
     let alive = true;
     api(token, route)
@@ -601,91 +625,102 @@ export function ProjectWorkspace({
     >
       <header>
         <h2 id="workspace-heading">프로젝트 · 파일</h2>
-        <button type="button" aria-label="작업공간 닫기" onClick={close}>
-          닫기
-        </button>
+        <div className="workspace-actions">
+          <button type="button" className="workspace-size" onClick={toggleSide}>
+            {side ? "넓게 보기" : "대화와 나란히 보기"}
+          </button>
+          <button type="button" aria-label="작업공간 닫기" onClick={close}>
+            대화로 돌아가기
+          </button>
+        </div>
       </header>
       <div className="project-body">
         {error && <p role="alert">{error}</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
-        {catalog && (
-          <>
-            {!!catalog.projects.length && (
+        <div className="project-navigation">
+          {catalog && (
+            <>
+              {!!catalog.projects.length && (
+                <label>
+                  프로젝트 선택
+                  <select value={project?.id} onChange={(e) => choose(e.target.value)}>
+                    {catalog.projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <details
+                key={catalog.projects.length === 0 ? "initial" : "existing"}
+                open={!catalog.projects.length}
+              >
+                <summary>새 프로젝트</summary>
+                <NameForm
+                  label="프로젝트"
+                  save={async (name) => {
+                    const p = await (await api(token, route, "POST", { name })).json();
+                    await refresh(p.id);
+                  }}
+                />
+              </details>
+            </>
+          )}
+          {project && (
+            <section key={project.id}>
               <label>
-                프로젝트 선택
-                <select value={project?.id} onChange={(e) => choose(e.target.value)}>
-                  {catalog.projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
+                섹션 선택
+                <select value={section?.id} onChange={(e) => setSection(e.target.value)}>
+                  {sections.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
                     </option>
                   ))}
                 </select>
               </label>
-            )}
-            <details
-              key={catalog.projects.length === 0 ? "initial" : "existing"}
-              open={!catalog.projects.length}
-            >
-              <summary>새 프로젝트</summary>
-              <NameForm
-                label="프로젝트"
-                save={async (name) => {
-                  const p = await (await api(token, route, "POST", { name })).json();
-                  await refresh(p.id);
-                }}
-              />
-            </details>
-          </>
-        )}
-        {project && (
-          <section key={project.id}>
-            <label>
-              섹션 선택
-              <select value={section?.id} onChange={(e) => setSection(e.target.value)}>
-                {sections.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <details>
-              <summary>새 섹션</summary>
-              <NameForm
-                label="섹션"
-                save={async (name) => {
-                  const s = await (
-                    await api(token, `${route}/${project.id}/sections`, "POST", { name })
-                  ).json();
-                  await refresh(project.id);
-                  setSection(s.id);
-                }}
-              />
-            </details>
-            {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
-              current={current} providers={providers} customPresets={customPresets} openSession={openSession} />}
-            <div className="section-sessions">
-              <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
-                섹션에서 새 대화
-              </button>
-              {current && !current.sectionId && section && (
-                <button type="button" disabled={busy || streaming} onClick={() => void changeCurrentSection(section.id)}>
-                  현재 대화를 ‘{section.name}’ 섹션에 연결
+              <details>
+                <summary>새 섹션</summary>
+                <NameForm
+                  label="섹션"
+                  save={async (name) => {
+                    const s = await (
+                      await api(token, `${route}/${project.id}/sections`, "POST", { name })
+                    ).json();
+                    await refresh(project.id);
+                    setSection(s.id);
+                  }}
+                />
+              </details>
+              {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
+                current={current} providers={providers} customPresets={customPresets} openSession={openSession} />}
+              <div className="section-sessions">
+                <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
+                  섹션에서 새 대화
                 </button>
-              )}
-              {current?.sectionId && current.sectionId === section?.id && (
-                <button type="button" disabled={busy || streaming} onClick={() => void changeCurrentSection(null)}>
-                  현재 대화의 섹션 연결 해제
-                </button>
-              )}
-              {sessions
-                .filter((s) => s.sectionId === section?.id && !s.archived)
-                .map((s) => (
-                  <button type="button" key={s.id} onClick={() => openSession(s)}>
-                    {s.title}
+                {current && !current.sectionId && section && (
+                  <button type="button" disabled={busy || streaming} onClick={() => void changeCurrentSection(section.id)}>
+                    현재 대화를 ‘{section.name}’ 섹션에 연결
                   </button>
-                ))}
-            </div>
+                )}
+                {current?.sectionId && current.sectionId === section?.id && (
+                  <button type="button" disabled={busy || streaming} onClick={() => void changeCurrentSection(null)}>
+                    현재 대화의 섹션 연결 해제
+                  </button>
+                )}
+                {sessions
+                  .filter((s) => s.sectionId === section?.id && !s.archived)
+                  .map((s) => (
+                    <button type="button" key={s.id} onClick={() => openSession(s)}>
+                      {s.title}
+                    </button>
+                  ))}
+              </div>
+            </section>
+          )}
+        </div>
+        {project && (
+          <section className="project-content" key={project.id}>
             <fieldset className="workspace-views" aria-label="작업공간 보기">
               <button type="button" aria-pressed={tab === "files"} onClick={() => setTab("files")}>
                 파일
@@ -699,6 +734,7 @@ export function ProjectWorkspace({
             </fieldset>
             <div hidden={tab !== "files"}>
               <ProjectFolder
+                pickerEnabled={Boolean(catalog?.folderPicker)}
                 section={section}
                 current={current}
                 key={project.root ?? ""}

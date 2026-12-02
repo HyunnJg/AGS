@@ -636,7 +636,7 @@ test(
     await page.getByLabel("모델 검색").fill("Second");
     await page.getByRole("button", { name: "목록 새로고침" }).click();
     await page.getByRole("button", { name: /Second model/ }).click();
-    await page.getByRole("button", { name: "ui/test-model 즐겨찾기" }).click();
+    await page.getByRole("button", { name: "ui/test-model 사용 목록" }).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     await page.getByRole("button", { name: "적용", exact: true }).click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -944,6 +944,7 @@ test(
     const headers = { authorization: `Bearer ${token}` };
     // Resize the open mobile dialog and edit a chat draft with the desktop panel still open.
     await page.setViewportSize({ width: 1010, height: 800 });
+    await page.getByRole("button", { name: "대화와 나란히 보기" }).click();
     await page.waitForFunction(() =>
       document.querySelector("#project-workspace")?.matches("[open]:not(:modal)"),
     );
@@ -1807,7 +1808,7 @@ test(
     await page.getByLabel("기본 모델 ID").fill("gemini-fixture");
     await page.getByRole("button", {name:"연결 저장"}).click();
     await page.getByRole("button", {name:/Gemini Fixture.*gemini-fixture/i}).click();
-    await page.getByRole("button", {name:"gemini-fixture 즐겨찾기"}).click();
+    await page.getByRole("button", {name:"gemini-fixture 사용 목록"}).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     await page.getByRole("button", {name:"적용",exact:true}).click();
     await page.getByRole("dialog").waitFor({state:"hidden"});
@@ -1873,7 +1874,7 @@ test(
     await page.getByLabel("기본 모델 ID").fill("claude-fixture");
     await page.getByRole("button", {name:"연결 저장"}).click();
     await page.getByRole("button", {name:/Claude Fixture.*claude-fixture/i}).click();
-    await page.getByRole("button", {name:"claude-fixture 즐겨찾기"}).click();
+    await page.getByRole("button", {name:"claude-fixture 사용 목록"}).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     await page.getByRole("button", {name:"적용",exact:true}).click();
     await page.getByRole("dialog").waitFor({state:"hidden"});
@@ -2859,29 +2860,78 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   assert.deepEqual(pageErrors, []);
 });
 
-test("대화 입력창에서 두 연결의 기본값과 즐겨찾기 밖 모델을 함께 검색한다", { timeout: 60_000 }, async t => {
+test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { timeout: 60_000 }, async t => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { Authorization: `Bearer ${token}` };
+  let catalogs = 0;
   for (const provider of ["openai", "gemini"]) {
-    const configured = await page.request.put(base + "/api/settings/connections/" + provider, {
+    const configured = await page.request.put(`${base}/api/settings/connections/${provider}`, {
       headers, data: {revision: 0, baseUrl: "", defaultModel: "default-fixture", key: "fixture-only"}
     });
     assert.ok(configured.ok(), await configured.text());
-    await page.route("**/api/providers/" + provider + "/models", route => route.fulfill({
-      json: [{id: provider + "-extra", name: "추가 모델 " + provider}]
-    }));
+    await page.route(`**/api/providers/${provider}/models`, route => {
+      catalogs++;
+      return route.fulfill({json: [{id: `${provider}-extra`, name: "추가 모델"}, {id: "unused", name: "미사용"}]});
+    });
   }
   await page.reload();
   await page.getByRole("button", {name:"첫 대화 시작"}).click();
-  await page.getByRole("button", {name:"등록 모델 선택"}).click();
+  const quick = page.getByRole("button", {name:"등록 모델 선택"});
+  await quick.click();
   const picker = page.getByRole("dialog", {name:"대화 모델 선택"});
-  await picker.getByLabel("전체 모델 검색").fill("추가 모델");
-  await picker.locator('[data-model="openai-extra"]').waitFor();
+  assert.equal(await picker.locator('[data-model="default-fixture"]').count(), 2);
+  assert.equal(catalogs, 0);
+  await picker.getByRole("button", {name:"사용할 모델 관리"}).click();
+  const settings = page.getByRole("dialog", {name:"설정", exact:true});
+  const rect = await settings.boundingBox();
+  assert.equal(rect.width, page.viewportSize().width);
+  assert.equal(rect.height, page.viewportSize().height);
+  await settings.getByRole("button", {name:"Google Gemini", exact:true}).click();
+  const saved = page.waitForResponse(r => r.url().endsWith("/favorites") && r.request().method() === "PUT");
+  await settings.getByRole("button", {name:"gemini-extra 사용 목록"}).click();
+  assert.ok((await saved).ok());
+  const catalogRequestsInSettings = catalogs;
+  assert.ok(catalogRequestsInSettings >= 1);
+  await settings.getByLabel("설정 닫기").click();
+  await quick.click();
+  await picker.locator('[data-provider="gemini"][data-model="gemini-extra"]').waitFor();
+  assert.equal(await picker.locator('[data-model="unused"], [data-model="openai-extra"]').count(), 0);
+  await picker.getByLabel("등록 모델 검색").fill("gemini-extra");
+  assert.equal(await picker.getByRole("heading", {level:3}).count(), 1);
   await picker.locator('[data-model="gemini-extra"]').click();
   await picker.waitFor({state:"hidden"});
   await page.reload();
-  const choice = page.getByRole("button",{name:"등록 모델 선택"});
-  await choice.waitFor();
-  assert.match(await choice.textContent(), /gemini-extra/);
+  await quick.waitFor();
+  assert.match(await quick.textContent(), /gemini-extra/);
+  assert.equal(catalogs, catalogRequestsInSettings);
   assert.deepEqual(pageErrors, []);
+});
+
+
+test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", async t => {
+  const { page, token, base } = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(), "ags-selected-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const headers = { Authorization: `Bearer ${token}` };
+  await page.request.post(base + "/api/projects", {headers, data: {name: "전시 기록"}});
+  const projects = () => page.request.get(base + "/api/projects", {headers}).then(r => r.json());
+  await page.route("**/api/projects", async route =>
+    route.fulfill({json: {...await projects(), folderPicker: true}}));
+  let selected = null;
+  await page.route("**/api/projects/pick-folder", route => route.fulfill({json: {path: selected}}));
+  await page.getByRole("button", {name: "프로젝트 · 파일"}).click();
+  const panel = page.getByRole("dialog", {name: "프로젝트 · 파일"});
+  const field = panel.getByLabel("작업 폴더 절대 경로");
+  const browse = panel.getByRole("button", {name: "폴더 찾아보기…"});
+  await field.fill("기존 입력");
+  await browse.click();
+  await field.focus();
+  assert.equal(await field.inputValue(), "기존 입력");
+  selected = folder;
+  await browse.click();
+  await page.waitForFunction(value => document.querySelector(".project-content input[required]")?.value === value, folder);
+  assert.equal((await projects()).projects[0].root, null);
+  await panel.getByRole("button", {name: "읽기 전용 연결"}).click();
+  await panel.getByText("연결 폴더 변경", {exact:true}).waitFor();
+  assert.equal((await projects()).projects[0].root, folder);
 });

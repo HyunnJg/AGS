@@ -75,7 +75,7 @@ export function createChatServer(
   timeoutMs = 60_000,
   store?: SessionStore,
   providers = configureProviders({}),
-  { totalTimeoutMs = 600_000, stateDirectory = "", connections }: { totalTimeoutMs?: number; stateDirectory?: string; connections?: Connections } = {},
+  { totalTimeoutMs = 600_000, stateDirectory = "", connections, pickFolder }: { totalTimeoutMs?: number; stateDirectory?: string; connections?: Connections; pickFolder?: (signal: AbortSignal) => Promise<string | null> } = {},
 ) {
   if (!/^[A-Za-z0-9._~-]{32,256}$/.test(token)) throw new Error("invalid_local_token");
   if (connections) providers = connections.adapters;
@@ -84,6 +84,7 @@ export function createChatServer(
       capture.protect(token);
       providers.protect(capture);
     };
+  let pickerOpen = false;
   const authorization = Buffer.from(`Bearer ${token}`);
   const active = new Map<string, AbortController>();
 
@@ -364,6 +365,26 @@ export function createChatServer(
       store.setFavorite(body, body.pinned);
       return json(store.favorites());
     }
+    if (store && path === "/api/projects/pick-folder") {
+      if (req.method !== "POST") return allow("POST");
+      if (!pickFolder) throw new RequestError(404, "folder_picker_unavailable");
+      if (pickerOpen) throw new RequestError(409, "folder_picker_open");
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
+      pickerOpen = true;
+      try {
+        return json({ path: await pickFolder(controller.signal) });
+      } catch {
+        if (!res.destroyed) throw new RequestError(503, "folder_picker_unavailable");
+        return;
+      } finally {
+        res.off("close", cancel);
+        pickerOpen = false;
+      }
+    }
+    if (pickFolder && store && path === "/api/projects" && req.method === "GET")
+      return json({ ...store.catalog(), folderPicker: true });
     if ((path === "/api/projects" || path.startsWith("/api/projects/")) && store)
       return workspaceApi(path, req, store, stateDirectory, readBody, json, allow);
     if (path === "/api/sessions/search" && store) {

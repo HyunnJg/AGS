@@ -65,7 +65,7 @@ function ModelList({
         if (current) setFavorites(data);
       })
       .catch(() => {
-        if (current) setPinError("즐겨찾기를 읽지 못했습니다.");
+        if (current) setPinError("사용 목록을 읽지 못했습니다.");
       })
       .finally(() => {
         if (current) setPinning(false);
@@ -91,13 +91,15 @@ function ModelList({
         ).json(),
       );
     } catch {
-      setPinError("즐겨찾기를 저장하지 못했습니다.");
+      setPinError("사용 목록을 저장하지 못했습니다.");
     } finally {
       setPinning(false);
     }
   }
   return (
     <div className="catalog">
+      <h3>대화에서 사용할 모델</h3>
+      <small>자주 쓰는 모델을 목록에 추가하세요. 공급자 기본 모델도 함께 표시됩니다.</small>
       {provider === "anthropic" && <small>Claude API의 워크스페이스 전용 키를 사용하세요. 최대 출력을 비워 두면 채팅당 4,096토큰을 요청합니다.</small>}
       {provider === "gemini" && <small>Gemini Developer API의 콘텐츠 생성 모델입니다. 텍스트 응답을 지원하는 모델을 선택하세요.</small>}
       {provider === "openai" && <small>계정에서 사용할 수 있는 모델 목록입니다. 텍스트 채팅에는 Chat Completions 지원 모델을 선택하세요.</small>}
@@ -145,12 +147,12 @@ function ModelList({
               <button
                 type="button"
                 className="pin"
-                aria-label={`${row.id} 즐겨찾기`}
+                aria-label={`${row.id} 사용 목록`}
                 aria-pressed={pins.has(row.id)}
-                disabled={pinning}
+                disabled={pinning || !isModelSelection({ provider, model: row.id })}
                 onClick={() => void toggle(row.id)}
               >
-                {pins.has(row.id) ? "★" : "☆"}
+                {pins.has(row.id) ? "✓ 추가됨" : "＋ 추가"}
               </button>
             </li>
           ))}
@@ -162,7 +164,7 @@ function ModelList({
       </label>
       {!all.has(model.trim()) && isModelSelection({ provider, model: model.trim() }) && (
         <button type="button" disabled={pinning} onClick={() => void toggle(model.trim())}>
-          이 ID 즐겨찾기
+          이 ID를 사용 목록에 추가
         </button>
       )}
       {pinError && <small role="alert">{pinError}</small>}
@@ -267,18 +269,16 @@ export function SettingsCenter({
       <header>
         <h2 id="settings-heading">설정</h2>
         <button type="button" disabled={saving} aria-label="설정 닫기" onClick={close}>
-          닫기
+          대화로 돌아가기
         </button>
       </header>
       <div className="settings-layout">
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["모델", "임베딩", "이미지", "TTS", "언어 지원", "고급 기능", "플러그인", "토글형 모듈", "호출 로그"].map(
+          {["모델", "언어 지원", "토글형 모듈", "호출 로그", "고급 기능"].map(
             (item) => (
               <button
                 type="button"
                 key={item}
-                disabled={!["모델", "언어 지원", "고급 기능", "토글형 모듈", "호출 로그"].includes(item)}
-                title={["모델", "언어 지원", "고급 기능", "토글형 모듈", "호출 로그"].includes(item) ? undefined : "연결 예정"}
                 aria-pressed={section === item}
                 onClick={() => setSection(item)}
               >

@@ -96,6 +96,7 @@ function Conversation({
   session,
   update,
   activity,
+  openModelSettings,
   favorites,
   customPresets,
   displayRules,
@@ -114,6 +115,7 @@ function Conversation({
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
   visible: boolean;
+  openModelSettings: () => void;
   favorites: ModelSelection[];
   customPresets: CustomPresetSummary[];
   displayRules: DisplayRule[];
@@ -133,12 +135,14 @@ function Conversation({
       models.add(option.defaultModel);
     }
     for (const pin of favorites) if (pin.provider === option.id) models.add(pin.model);
-    if (session.provider === option.id) models.add(session.model);
+    if (!option.enabled && session.provider === option.id) models.add(session.model);
     for (const model of models) choices.push({ provider: option.id, model });
   }
   const toolMode = workspaceToolModes[session.provider];
   const providerEnabled = options.some(option => option.id === session.provider && option.enabled);
   const reviewChoices = choices.filter(choice => options.some(o => o.id === choice.provider && o.enabled));
+  if (providerEnabled && !reviewChoices.some(c => c.provider === session.provider && c.model === session.model))
+    reviewChoices.push({provider: session.provider, model: session.model});
   const references = useFileReferences(token, session.id);
   const path = `/api/sessions/${session.id}`;
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -393,7 +397,7 @@ function Conversation({
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
-      {visible && tool === "model" && <ChatModelPicker token={token} options={options} saved={choices} current={session}
+      {visible && tool === "model" && <ChatModelPicker manage={() => { setTool(null); openModelSettings(); }} options={options} saved={choices} current={session}
         disabled={!ready || busy || remoteStreaming || savingPreset} choose={changeSettings} close={() => setTool(null)} />}
       <div className="messages">
         <div className="column">
@@ -580,7 +584,7 @@ function Workspace({ token }: { token: string }) {
     }
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
-  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState<false | "full" | "side">(false);
   const [settings, setSettings] = useState(false);
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);
@@ -711,7 +715,7 @@ function Workspace({ token }: { token: string }) {
     }
   }
   return (
-    <main className={projectsOpen ? "layout with-workspace" : "layout"}>
+    <main className={projectsOpen === "side" ? "layout with-workspace" : "layout"}>
       <aside>
         <div className="brand">
           <Mark />
@@ -720,10 +724,10 @@ function Workspace({ token }: { token: string }) {
         <button
           type="button"
           className="project-launcher"
-          aria-expanded={projectsOpen}
+          aria-expanded={Boolean(projectsOpen)}
           aria-controls="project-workspace"
           disabled={!ready}
-          onClick={() => setProjectsOpen((open) => !open)}
+          onClick={() => setProjectsOpen(open => open ? false : "full")}
         >
           프로젝트 · 파일
         </button>
@@ -796,6 +800,8 @@ function Workspace({ token }: { token: string }) {
       </aside>
       {projectsOpen && (
         <ProjectWorkspace
+          side={projectsOpen === "side"}
+          toggleSide={() => setProjectsOpen(mode => mode === "side" ? "full" : "side")}
           token={token}
           providers={options}
           customPresets={customPresets}
@@ -808,7 +814,7 @@ function Workspace({ token }: { token: string }) {
           openSession={(s) => {
             setSessions((prev) => (prev.some((item) => item.id === s.id) ? prev : [s, ...prev]));
             select(s.id);
-            if (!window.matchMedia("(min-width: 1000px)").matches) setProjectsOpen(false);
+            if (projectsOpen !== "side" || !window.matchMedia("(min-width: 1000px)").matches) setProjectsOpen(false);
           }}
         />
       )}
@@ -856,6 +862,7 @@ function Workspace({ token }: { token: string }) {
             }}
             onRemoteActivity={onRemoteActivity}
             displayRules={displayRules}
+            openModelSettings={() => setSettings(true)}
             favorites={favorites}
             customPresets={customPresets}
             options={options}
