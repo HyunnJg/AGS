@@ -48,13 +48,13 @@ export function ConversationTitle({ token, id, title, onTitle }: {
   }
 
   if (editing) return (
-    <form className="rename-conversation" onSubmit={save}>
+    <form className="rename-conversation" onSubmit={save} onKeyDown={e => {
+      if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      close();
+    }}>
       <input ref={input} aria-label="대화 이름" value={draft} maxLength={maxSessionTitle} disabled={saving}
-        onChange={e => setDraft(e.target.value)}
-        onKeyDown={e => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "Escape") close();
-        }} />
+        onChange={e => setDraft(e.target.value)} />
       <button type="submit" disabled={saving || !validSessionTitle(draft)}>저장</button>
       <button type="button" disabled={saving} onClick={close}>취소</button>
       {error && <small role="alert">{error}</small>}

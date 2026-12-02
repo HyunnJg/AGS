@@ -738,7 +738,11 @@ test(
     await editTitle.click();
     await titleBox.fill("취소할 이름");
     await titleBox.press("Escape");
-    if (await page.getByRole("dialog",{name:"대화 관리"}).isVisible()) await page.getByLabel("대화 관리 닫기").click();
+    const manageDialog = page.getByRole("dialog", { name: "대화 관리" });
+    await manageDialog.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
+    await manageDialog.locator("button:focus").filter({hasText: "이름 변경"}).waitFor();
+    await page.keyboard.press("Escape");
+    await manageDialog.waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
     await manageCurrent(page);
     await editTitle.click();
