@@ -184,6 +184,8 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 각 출처의 `question`과 `reply`는 각각 최대 3,000 유니코드 코드 포인트다. 한도를 넘으면 앞뒤를 절반씩 담고 두 구간 사이에 줄바꿈으로 구분한 `[중간 생략]`을 넣는다. 표시는 한도에 포함한다. 외부 모델에 전달하는 질문·답변과 초안의 출처 발췌는 동일하다.
 
+`GET /api/sessions/{id}/checkpoint`는 인증된 대화에서 마지막 승인 구간 뒤의 미기록 완료 턴 수를 `{pending}`으로 돌려준다. 조회는 본문을 읽거나 공급자를 호출하지 않는다.
+
 `POST /api/sessions/{id}/checkpoint`에 `{action:"draft",provider,model}`을 보내면 선택 모델과 승인형 작업 폴더를 확인한 뒤, 이 세션의 미기록 완료 턴을 오래된 순으로 최대 8개 사용한다. 생성 결과에는 편집할 summary, 출처 발췌(sources), 대상 파일(path), 원본 턴 식별자(first, last), 폴더 연결 식별값(binding)이 있다. 실패·초안 취소는 원본 턴과 진행 위치를 보존한다. `{action:"save",approved:true,first,last,binding,summary}`로 승인한다. 생성된 파일과 일치하는 저장 기록이 있어야 해당 구간을 처리한 것으로 본다.
 
 `GET/PUT /api/settings/memory-update`는 독립적인 전역 갱신 토글이며 `{enabled}`를 사용한다. 참조가 켜졌을 때 최근 승인된 파일 최대 3개의 버전을 확인하고 각각 독립된 memory 블록으로 예산에 포함한다. 미리보기의 memoryUse와 섹션 채팅 응답 헤더 x-ags-memory-use에는 상태 파일 포함 여부와 포함·원본 변경·예산 제외 건수가 있다. 각 요약 원본을 수정하거나 삭제하면 해당 버전은 입력에서 빠진다.

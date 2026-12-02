@@ -42,6 +42,9 @@ export function migrateCheckpointSections(db: DatabaseSync) {
 // chat or checkpoint uses an external provider; the user can explicitly attach the source.
 const historyReply = `CASE WHEN EXISTS(SELECT 1 FROM turn_workspace_reads r WHERE r.turn=turns.id)
   THEN '로컬 작업 폴더 조회 결과는 대화 화면에 보관했습니다.' ELSE reply END`;
+const pendingCheckpointTurns = `FROM turns WHERE session_id=? AND status='completed'
+  AND rowid > COALESCE((SELECT MAX(t.rowid) FROM turns t
+  JOIN checkpoints c ON c.last=t.id WHERE c.session=? AND c.saved=1),0)`;
 const displayedTitle = `COALESCE(NULLIF(sessions.title,''),'${defaultSessionTitle}')`;
 // SQLite counts text positions in Unicode code points and returns only the selected excerpts.
 function checkpointExcerpt(column: "message" | "reply") {
@@ -489,12 +492,15 @@ export class SessionStore {
       | string
       | undefined;
   }
+  pendingCheckpointCount(session: string) {
+    const row = this.db.prepare(`SELECT COUNT(*) AS pending ${pendingCheckpointTurns}`).get(session, session);
+    return Number(row?.pending);
+  }
   checkpointTurns(session: string, limit: number) {
     return this.db
       .prepare(`SELECT id,${checkpointExcerpt("message")} AS message,${checkpointExcerpt("reply")} AS reply
-      FROM (SELECT rowid AS turnOrder,id,message,${historyReply} AS reply FROM turns
-      WHERE session_id=? AND status='completed' AND rowid > COALESCE((SELECT MAX(t.rowid) FROM turns t
-      JOIN checkpoints c ON c.last=t.id WHERE c.session=? AND c.saved=1),0) ORDER BY rowid LIMIT ?)
+      FROM (SELECT rowid AS turnOrder,id,message,${historyReply} AS reply
+      ${pendingCheckpointTurns} ORDER BY rowid LIMIT ?)
       ORDER BY turnOrder`)
       .all(session, session, limit) as unknown as Pick<Turn, "id" | "message" | "reply">[];
   }
