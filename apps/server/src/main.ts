@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { pickWindowsFolder } from "./windows-folder.ts";
 import { Connections } from "./connections.ts";
 import { localPort } from "./port.ts";
 import { createChatServer } from "./server.ts";
@@ -25,7 +26,8 @@ try {
     timeoutValue(process.env.AGS_IDLE_TIMEOUT_MS, 60_000),
     store,
     connections.adapters,
-    { totalTimeoutMs: timeoutValue(process.env.AGS_TIMEOUT_MS, 600_000), stateDirectory: directory, connections },
+    { totalTimeoutMs: timeoutValue(process.env.AGS_TIMEOUT_MS, 600_000), stateDirectory: directory, connections,
+      ...(process.platform === "win32" && process.env.AGS_DESKTOP_PICKER === "1" && { pickFolder: pickWindowsFolder }) },
   );
   server.once("error", () => {
     store.close();

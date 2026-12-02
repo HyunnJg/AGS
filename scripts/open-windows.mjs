@@ -22,7 +22,7 @@ const check = process.argv.includes("--check");
 const token = process.env.AGS_LOCAL_TOKEN || randomBytes(32).toString("hex");
 const server = spawn(process.execPath, [entry], {
   cwd: root,
-  env: { ...process.env, AGS_LOCAL_TOKEN: token },
+  env: { ...process.env, AGS_LOCAL_TOKEN: token, AGS_DESKTOP_PICKER: "1" },
   stdio: ["ignore", "pipe", "inherit"],
 });
 const lines = createInterface({ input: server.stdout });

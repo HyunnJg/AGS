@@ -17,6 +17,8 @@ import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
 const workspaceMessages: Record<string, string> = {
+  folder_picker_open: "이미 열린 Windows 폴더 선택 창을 확인하세요.",
+  folder_picker_unavailable: "폴더 선택 창을 열 수 없습니다. 경로를 직접 입력하세요.",
   preset_unavailable: "분야 지침이 보관되었거나 삭제됐습니다. 설정에서 복원하거나 다른 조합을 선택하세요.",
   provider_unavailable: "이 조합의 모델 공급자 연결을 확인하세요.",
   unknown_project_preset: "이 프로젝트에서 조합을 찾을 수 없습니다. 작업환경 프리셋을 다시 열어 주세요.",

@@ -13,6 +13,7 @@ export interface Section {
   name: string;
 }
 export interface WorkspaceCatalog {
+  folderPicker?: boolean;
   projects: Project[];
   sections: Section[];
 }
