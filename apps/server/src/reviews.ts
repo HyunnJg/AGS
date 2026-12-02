@@ -7,6 +7,7 @@ import {
   reviewInputLimit,
   reviewMessage,
   reviewOutputTokens,
+  type Review,
 } from "../../../packages/contracts/src/reviews.ts";
 import { ProviderError, type configureProviders } from "../../../packages/providers/src/compatible.ts";
 import { streamMock } from "../../../packages/providers/src/mock.ts";
@@ -94,10 +95,12 @@ export async function runReview(
   const capture = db.startCall("review", target, requester);
   try {
     started?.(id);
+    let finishReason: Review["finishReason"] = null;
     const stream =
       target.provider === "mock"
         ? streamMock(message, signal)
-        : providers.stream(target, messages, signal, undefined, reviewOutputTokens, capture);
+        : providers.stream(target, messages, signal, undefined, reviewOutputTokens, capture, undefined,
+            () => { finishReason = "output_limit"; });
     let result = "";
     for await (const part of stream) {
       capture?.answer(part);
@@ -106,7 +109,7 @@ export async function runReview(
     }
     signal.throwIfAborted();
     if (!result.trim()) throw new WorkspaceError(502, "review_empty");
-    db.finishReview(id, result);
+    db.finishReview(id, result, finishReason);
     capture?.finish("completed");
   } catch (error) {
     capture?.finish(callStatus(signal));

@@ -3,11 +3,11 @@ import type { Turn } from "./sessions.ts";
 
 export const reviewInputLimit = 8000;
 export const reviewOutputTokens = 4096;
-export interface Review extends Pick<Turn, "id" | "provider" | "model" | "message" | "reply" | "status"> {
+export interface Review extends Pick<Turn, "id" | "provider" | "model" | "message" | "reply" | "status" | "finishReason"> {
   reviewer: string;
 }
 
-export interface ReviewHistoryItem extends Pick<Review, "id" | "reviewer" | "model" | "provider" | "status"> {
+export interface ReviewHistoryItem extends Pick<Review, "id" | "reviewer" | "model" | "provider" | "status" | "finishReason"> {
   title: string;
 }
 

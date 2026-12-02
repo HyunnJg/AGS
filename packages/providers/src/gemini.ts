@@ -96,7 +96,7 @@ export function geminiDecision(body: ReturnType<typeof JSON.parse>, tool: Folder
   }) };
 }
 
-export async function* geminiReply(events: AsyncIterable<string>, capture?: CallCapture, finalFolderRound = false) {
+export async function* geminiReply(events: AsyncIterable<string>, capture?: CallCapture, finalFolderRound = false, onOutputLimit?: () => void) {
   let finishReason: string | undefined;
   let hasText = false;
   for await (const data of events) {
@@ -124,4 +124,5 @@ export async function* geminiReply(events: AsyncIterable<string>, capture?: Call
   }
   if (!hasText && finishReason === "MAX_TOKENS") throw new ProviderError("provider_output_budget");
   if (!finishReason || !hasText) throw new Error("incomplete_gemini_reply");
+  if (finishReason === "MAX_TOKENS") onOutputLimit?.();
 }

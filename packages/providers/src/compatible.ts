@@ -75,12 +75,13 @@ async function* eventData(body: ReadableStream<Uint8Array>, onActivity?: () => v
   }
 }
 
-async function* compatibleReply(events: AsyncIterable<string>, capture?: CallCapture) {
+async function* compatibleReply(events: AsyncIterable<string>, capture?: CallCapture, _finalRound?: boolean, onOutputLimit?: () => void) {
   let hasText = false;
   let reachedLimit = false;
   for await (const data of events) {
     if (data.trim() === "[DONE]") {
       if (reachedLimit && !hasText) throw new ProviderError("provider_output_budget");
+      if (reachedLimit) onOutputLimit?.();
       return;
     }
     const chunk = JSON.parse(data);
@@ -138,6 +139,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
     outputBudget?: number | null,
     capture?: CallCapture,
     folderResult?: FolderFollowup,
+    onOutputLimit?: () => void,
   ) {
     const { url, key } = endpoint(selection.provider);
     protect(capture);
@@ -148,7 +150,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
       if (folderResult && provider !== folderResult.provider) throw new ProviderError("provider_failed");
       let path = "chat/completions";
       let payload: Record<string, unknown>;
-      let reply: (events: AsyncIterable<string>, capture?: CallCapture, finalRound?: boolean) => AsyncIterable<string> = compatibleReply;
+      let reply: typeof compatibleReply = compatibleReply;
       if (provider === "anthropic") {
         path = "messages";
         outputBudget ??= defaultClaudeOutput;
@@ -198,7 +200,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
         throw await responseError(provider, response, capture);
       }
       const events = eventData(response.body, onActivity, capture);
-      yield* reply(events, capture, !!folderResult);
+      yield* reply(events, capture, !!folderResult, onOutputLimit);
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ProviderError) throw error;
