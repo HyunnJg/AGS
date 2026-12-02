@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile, cp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -2933,5 +2933,5 @@ test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", as
   assert.equal((await projects()).projects[0].root, null);
   await panel.getByRole("button", {name: "읽기 전용 연결"}).click();
   await panel.getByText("연결 폴더 변경", {exact:true}).waitFor();
-  assert.equal((await projects()).projects[0].root, folder);
+  assert.equal((await projects()).projects[0].root, await realpath(folder));
 });
