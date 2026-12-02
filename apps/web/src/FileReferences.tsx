@@ -9,7 +9,7 @@ import {
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api, SearchResultChanged } from "./api.ts";
 import { CopyText } from "./CopyText.tsx";
-import { referenceLocation } from "./reference-location.ts";
+import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 
 const changed = "ags-file-references";
 
@@ -270,10 +270,11 @@ export function AttachedReferences({ token, session, references }: {
             <div key={r.id}>
               <strong>
                 {r.project} / {r.path} · {r.start}–{r.end}줄
+                {r.kind === "file" && referenceVersionLabel(r, refs)}
               </strong>
               {r.kind === "knowledge" && (
                 <small>
-                  지식 발췌 · 원본 버전 {r.version.slice(0, 8)}
+                  지식 발췌{referenceVersionLabel(r, refs, true)}
                   {r.paused ? " · 참조 꺼짐" : ""}
                 </small>
               )}

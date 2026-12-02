@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { referenceVersionLabel } from "./reference-location.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import {
   reviewInputLimit,
@@ -363,7 +364,7 @@ export function ReviewEditor({
                   }
                 />{" "}
                 {ref.kind === "knowledge" ? "지식 발췌" : "파일"} · {ref.project} / {ref.path} · {ref.start}–
-                {ref.end}줄{ref.paused && " · 참조 꺼짐"}
+                {ref.end}줄{referenceVersionLabel(ref, references)}{ref.paused && " · 참조 꺼짐"}
               </label>
             ))}
           </fieldset>
