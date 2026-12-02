@@ -1,6 +1,6 @@
 import { CopyText } from "./CopyText.tsx";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
-import { SessionActions } from "./SessionActions.tsx";
+import { SessionRow } from "./SessionRow.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
@@ -553,8 +553,6 @@ function Workspace({ token }: { token: string }) {
     }
   }, [sectionOptions, sectionFilter]);
   const terms = sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
-  const [manageId, setManageId] = useState("");
-  const managed = sessions.find(item => item.id === manageId);
   const [showArchived, setShowArchived] = useState(false);
   const visibleSessions = sessions.filter(session => {
     if (Boolean(session.archived) !== showArchived) return false;
@@ -771,21 +769,22 @@ function Workspace({ token }: { token: string }) {
         <nav aria-label="대화 목록">
           {(terms.length > 0 || sectionFilter || showArchived) && visibleSessions.length === 0 && <output>일치하는 대화가 없습니다.</output>}
           {visibleSessions.map((s) => (
-            <div className="session-row" key={s.id}><button className="session-link"
-              type="button"
-              disabled={locked}
-              aria-current={s.id === id ? "page" : undefined}
-              onClick={() => select(s.id, true)}
-            >
-              {s.title}
-              {running.includes(s.id) && <small> · 응답 중</small>}
-              {terms.length > 0 && <small className="session-match-detail">
-                {[s.sectionLabel, providerNames[s.provider], s.model].filter(Boolean).join(" · ")}
-              </small>}
-            </button>
-              <button className="manage-session" type="button" aria-label="대화 관리" title={`${s.title} 관리`} aria-description={s.title}
-                aria-haspopup="dialog" onClick={() => setManageId(s.id)}>⋯</button>
-            </div>
+            <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
+              update={patch => setSessions(prev => prev.map(item => item.id === s.id ? {...item, ...patch} : item))}
+              deleted={key => { forgetSession(key); deletedChannel.current?.postMessage(key); }}>
+              <button className="session-link"
+                type="button"
+                disabled={locked}
+                aria-current={s.id === id ? "page" : undefined}
+                onClick={() => select(s.id, true)}
+              >
+                {s.title}
+                {running.includes(s.id) && <small> · 응답 중</small>}
+                {terms.length > 0 && <small className="session-match-detail">
+                  {[s.sectionLabel, providerNames[s.provider], s.model].filter(Boolean).join(" · ")}
+                </small>}
+              </button>
+            </SessionRow>
           ))}
         </nav>
         {error && <p role="alert">{error}</p>}
@@ -818,10 +817,6 @@ function Workspace({ token }: { token: string }) {
           }}
         />
       )}
-      {managed && <SessionActions key={managed.id} token={token} session={managed} close={() => setManageId("")}
-        running={running.includes(managed.id) || remoteId === managed.id}
-        update={patch => setSessions(prev => prev.map(s => s.id === managed.id ? {...s, ...patch} : s))}
-        deleted={key => { setManageId(""); forgetSession(key); deletedChannel.current?.postMessage(key); }} />}
       {settings && (
         <SettingsCenter
           token={token}
