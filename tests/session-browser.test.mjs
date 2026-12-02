@@ -7,8 +7,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
-test("두 구간의 요약 분량을 미리 확인하고 승인한 만큼 남은 턴 수가 줄어든다", { timeout: 60_000 }, async t => {
-  const { page, token, base } = await openBrowserWorkspace(t);
+test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만 결정과 근거를 복원한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, stop, start } = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(), "ags-long-checkpoint-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const headers = { Authorization: `Bearer ${token}` };
@@ -20,8 +20,14 @@ test("두 구간의 요약 분량을 미리 확인하고 승인한 만큼 남은
     headers, data: { path: folder, previous: null, writable: true },
   })).ok());
   const { id } = await (await post("/api/sessions", { sectionId })).json();
+  const proposal = "검토 중인 안: 전시를 토요일에 연다.";
+  const decision = "결정: 개막은 일요일로 확정한다.";
+  const followup = "미해결: 자료/일정.md에서 개막 시각을 확인한다.";
   for (let i = 1; i <= 9; i++) {
-    const response = await post(`/api/sessions/${id}/chat`, { message: `결정: 작업 ${i} 확정` });
+    let message = `작업 메모 ${i}`;
+    if (i === 1) message = proposal;
+    if (i === 9) message = `${decision}\n${followup}`;
+    const response = await post(`/api/sessions/${id}/chat`, { message });
     assert.match(await response.text(), /event: done/);
   }
   await page.reload();
@@ -34,6 +40,26 @@ test("두 구간의 요약 분량을 미리 확인하고 승인한 만큼 남은
     await checkpoint.getByRole("button", { name: "승인하고 요약 저장" }).click();
   }
   await checkpoint.getByText(/요약할 완료 턴이 없습니다/).waitFor();
+  await stop();
+  await start(new URL(base).port);
+  const other = await (await post(`/api/projects/${project}/sections`, { name: "별도 작업" })).json();
+  for (const target of [sectionId, other.id]) {
+    const fresh = await (await post("/api/sessions", { sectionId: target })).json();
+    const response = await post(`/api/sessions/${fresh.id}/context-preview`, {
+      message: "개막 일정과 다음 확인 사항은?", limits: { turns: 0, inputBudget: null, outputBudget: null },
+    });
+    assert.equal(response.status(), 200);
+    const preview = await response.json();
+    assert.equal(preview.includedTurns, 0);
+    assert.equal(preview.memoryUse.summaries, target === sectionId ? 2 : 0);
+    const messages = preview.messages.map(m => m.content);
+    if (target === sectionId) {
+      assert.ok(messages.some(text => text.includes(proposal) && !text.includes(decision)));
+      assert.ok(messages.some(text => text.includes(decision) && text.includes(followup) && !text.includes(proposal)));
+    } else {
+      for (const text of [proposal, decision, followup]) assert.ok(!messages.some(m => m.includes(text)));
+    }
+  }
 });
 
 test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인한 후 새 대화에 첨부한다", { timeout: 60_000 }, async t => {
