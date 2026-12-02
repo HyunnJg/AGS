@@ -1,49 +1,41 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { exportPrEvidence } from "../examples/export-pr-evidence.ts";
 
-test("Windows PowerShell 5.1에서 PR 인계 예시의 템플릿과 결과 파일을 보존한다", {
-  skip: process.platform !== "win32",
-}, async (t) => {
-  const guide = await readFile("docs/PR_REVIEW_HANDOFF.md", "utf8");
-  const example = /^`{3}powershell\r?\n([\s\S]*?)^`{3}/m.exec(guide)?.[1];
-  assert.ok(example, "인계 문서의 PowerShell 예시");
-  const folder = await mkdtemp(join(tmpdir(), "ags-handoff-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+test("PR 근거 파일에 댓글과 제출된 리뷰를 구분하고 선택한 이슈의 줄을 보존한다", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "ags-pr-evidence-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const issue of [[], ["9"]]) {
+    const calls: string[][] = [];
+    function read(args: string[]) {
+      calls.push(args);
+      if (args[0] === "pr") return "# PR 7\nHead: fixture\n";
+      if (args[0] === "issue") return "## Issue #9\n\n첫 줄\n둘째 줄\n";
+      assert.ok(args.includes("--paginate"));
+      if (args.includes("repos/owner/repo/issues/7/comments?per_page=100")) return "comment-url\n";
+      assert.ok(args.includes("repos/owner/repo/pulls/7/reviews?per_page=100"));
+      return "";
+    }
+    const file = exportPrEvidence(["owner/repo", "7", ...issue], directory, read);
+    const report = await readFile(file, "utf8");
+    assert.equal(calls.length, 3 + issue.length);
+    assert.match(report, /조회 시작 UTC .*Z\n\n# PR 7/);
+    assert.match(report, /## PR 대화 댓글\ncomment-url\n\n## 제출된 리뷰\n조회된 리뷰 없음/);
+    assert.equal(report.includes("## Issue #9\n\n첫 줄\n둘째 줄"), issue.length === 1);
+    // Each mode can run in the same millisecond on a fast filesystem.
+    await rm(file);
+  }
+});
 
-  // Forward the arguments through a real native executable. A PowerShell-only
-  // mock would still see quotes that legacy native argument passing strips.
-  const fixture = `
-$ErrorActionPreference = 'Stop'
-function gh {
-  $index = [Array]::IndexOf($args, '--template')
-  if ($index -lt 0) { throw 'Missing template argument' }
-  $env:AGS_TEST_TEMPLATE = $args[$index + 1]
-  $probe = "process.argv[process.argv.indexOf('--template') + 1] === process.env.AGS_TEST_TEMPLATE"
-  $intact = & $env:AGS_TEST_NODE -p $probe -- @args
-  if ($LASTEXITCODE -ne 0 -or $intact -ne 'true') { throw 'Native template argument changed' }
-  if ($args[0] -eq 'pr') { return 'fixture-head' }
-  if ($args -match '/comments\\?') { return 'fixture-comment' }
-  if ($args -match '/reviews\\?') { return 'fixture-review' }
-  throw 'Unexpected GitHub request'
-}
-`;
-  // Pass the pasted example as Unicode, including its multiline here-string.
-  const command = Buffer.from(fixture + example, "utf16le").toString("base64");
-  const result = spawnSync("powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", command],
-    { cwd: folder, env: { ...process.env, AGS_TEST_NODE: process.execPath }, windowsHide: true, encoding: "utf8" });
-  if (result.error) throw result.error;
-  assert.equal(result.status, 0, result.stderr);
-  const files = await readdir(folder);
-  assert.equal(files.length, 1);
-  const [name = ""] = files;
-  assert.match(name, /\.md$/);
-  const report = await readFile(join(folder, name), "utf8");
-  assert.match(report, /fixture-head/);
-  assert.match(report, /## PR 대화 댓글\r?\nfixture-comment/);
-  assert.match(report, /## 제출된 리뷰\r?\nfixture-review/);
+test("선택한 이슈 조회에 실패하면 불완전한 결과를 저장하지 않는다", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "ags-pr-failure-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  assert.throws(() => exportPrEvidence(["owner/repo", "7", "404"], directory, args => {
+    if (args[0] === "issue") throw new Error("issue unavailable");
+    return "";
+  }), /issue unavailable/);
+  assert.deepEqual(await readdir(directory), []);
 });

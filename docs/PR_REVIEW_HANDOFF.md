@@ -6,42 +6,15 @@
 
 1. 승인형 저장으로 연결한 프로젝트의 섹션에서 대화 응답이 끝나면 **구간 요약 → 요약 초안 만들기 → 외부 작업 인계**를 선택하세요.
 2. 인계문에 대상과 기대 결과를 적으세요. 예를 들어 “HyunnJg/AGS #105의 리뷰가 현재 커밋을 대상으로 하는지, 보류 의견이 있는지, CI가 끝났는지 확인해 주세요. 결과 파일과 결론 한 줄을 돌려주세요.”라고 요청할 수 있습니다. 검토자에게 파일로 전달하려면 **인계문 Markdown 다운로드**를 눌러 받은 `.md` 파일을 건네세요. 대화 입력창에 붙여넣으려면 **인계문 복사**를 사용하세요.
-3. 검토자는 PR에서 의견 본문과 검토 대상 커밋을 확인합니다. 아래 PowerShell 예시는 GitHub CLI로 PR 상태, 검사 결과, PR 대화 댓글과 제출된 리뷰의 원문 링크를 Markdown에 저장합니다. **AGS에 연결한 작업 폴더**에서 실행하고 저장소와 PR 번호를 인계문에 맞게 바꾸세요.
+3. 검토자는 PR에서 의견 본문과 검토 대상 커밋을 확인합니다. 조회 결과를 보관하려면 GitHub CLI로 대상 저장소를 읽을 수 있는 환경에서 [PR 근거 파일 만들기](../examples/export-pr-evidence.ts)를 실행하세요. AGS 소스와 Windows 배포 폴더의 `examples`에 들어 있습니다.
+
+PowerShell에서 **AGS에 연결한 작업 폴더**로 이동하세요. 아래 명령에서 스크립트 경로는 AGS 설치 위치로, 저장소와 번호는 인계 대상으로 바꾸세요.
 
 ```powershell
-$repo = 'HyunnJg/AGS'
-$pr = 105
-$template = @'
-# PR {{.number}}
-{{.url}}
-
-PR state: {{.state}}
-Head: {{.headRefOid}}
-
-## Checks
-{{range .statusCheckRollup}}{{if .name}}- {{.name}}: {{.status}} {{.conclusion}}{{with .detailsUrl}} · {{.}}{{end}}
-{{else}}- {{.context}}: {{.state}}{{with .targetUrl}} · {{.}}{{end}}
-{{end}}{{else}}- No checks reported
-{{end}}
-'@
-$report = gh pr view $pr --repo $repo --json number,url,state,headRefOid,statusCheckRollup --template $template
-if ($LASTEXITCODE -ne 0) { throw 'PR 조회에 실패했습니다. 저장소, PR 번호와 GitHub 로그인 상태를 확인하세요.' }
-$comments = gh api --paginate "repos/$repo/issues/$pr/comments?per_page=100" --template '{{range .}}- {{.created_at}} · {{.html_url}}{{println}}{{end}}'
-if ($LASTEXITCODE -ne 0) { throw 'PR 대화 댓글을 조회하지 못했습니다.' }
-$reviews = gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" --template '{{range .}}{{if .submitted_at}}- {{.submitted_at}} · {{.state}}{{with .commit_id}} · {{.}}{{end}} · {{.html_url}}{{println}}{{end}}{{end}}'
-if ($LASTEXITCODE -ne 0) { throw '제출된 리뷰를 조회하지 못했습니다.' }
-$report = @(
-    $report
-    ''
-    '## PR 대화 댓글'
-    if ($comments) { $comments } else { '조회된 댓글 없음' }
-    ''
-    '## 제출된 리뷰'
-    if ($reviews) { $reviews } else { '조회된 리뷰 없음' }
-)
-$file = 'pr-{0}-{1}.md' -f $pr, (Get-Date -Format 'yyyyMMdd-HHmmss')
-New-Item -ItemType File -Path $file -Value ($report -join "`n") -ErrorAction Stop
+node 'F:\AGS\examples\export-pr-evidence.ts' HyunnJg/AGS 130 124
 ```
+
+마지막 인수인 이슈 번호는 생략할 수 있습니다. 모든 조회가 끝나면 현재 폴더에 만든 Markdown 파일의 절대 경로가 표시됩니다. 한 파일에서 PR 상태, 전체 커밋 해시, 검사별 링크, 댓글과 제출된 리뷰 링크, 선택한 이슈의 상태와 본문을 확인할 수 있습니다. 조회 시작 시각은 UTC입니다. 이슈의 후속 댓글과 PR의 인라인 의견은 GitHub 원문에서 확인하세요.
 
 ## 섹션 재개
 
@@ -59,4 +32,16 @@ Gemini 의견이 **PR 대화 댓글**에 올라왔다면 링크를 열어 본문
 
 AGS에서 결과 파일을 다시 열고 상대 경로·검토 의견 링크·결론을 요약으로 승인했습니다. 같은 섹션의 새 대화에서 이전 턴을 제외한 전송 미리보기에도 이 세 항목이 들어왔습니다. 결론을 이어갈 때는 승인한 요약만으로 충분했고, 개별 검사 로그를 찾을 때는 요약에 적힌 결과 파일을 사용했습니다.
 
-#120에서는 Gemini 의견이 PR 대화 댓글 한 건으로 등록됐습니다. 위 명령으로 만든 결과 파일을 AGS에서 열어 댓글 원문 링크, `b3c32dc` 커밋과 검사 링크 네 개를 확인했습니다. 제출된 리뷰는 0건이었습니다. 정식 리뷰가 있는 GitHub CLI 프로젝트의 PR에서도 명령을 실행해 결과 파일의 리뷰 링크와 대상 커밋 `0a8c297`을 GitHub 기록과 대조했습니다. [AGS #120 댓글](https://github.com/HyunnJg/AGS/pull/120#issuecomment-7335880933) · [GitHub CLI #15205 리뷰](https://github.com/cli/cli/pull/15205#pullrequestreview-6133382309)
+#120에서는 Gemini 의견이 PR 대화 댓글 한 건으로 등록됐습니다. 당시 만든 결과 파일을 AGS에서 열어 댓글 원문 링크, `b3c32dc` 커밋과 검사 링크 네 개를 확인했습니다. 제출된 리뷰는 0건이었습니다. 정식 리뷰가 있는 GitHub CLI 프로젝트의 PR에서도 명령을 실행해 결과 파일의 리뷰 링크와 대상 커밋 `0a8c297`을 GitHub 기록과 대조했습니다. [AGS #120 댓글](https://github.com/HyunnJg/AGS/pull/120#issuecomment-7335880933) · [GitHub CLI #15205 리뷰](https://github.com/cli/cli/pull/15205#pullrequestreview-6133382309)
+
+### PR과 관련 이슈를 함께 넘긴 경우
+
+#130과 #124를 대상으로 PR 기록과 이슈 본문을 각각 저장한 방식과 위 명령을 비교했습니다. 조회 시각을 제외한 PR·이슈 내용이 일치했습니다. 두 방식 모두 내부적으로 GitHub CLI 조회 4회가 필요했습니다.
+
+| AGS에서 확인한 항목 | 개별 파일 | 한 파일 |
+| --- | ---: | ---: |
+| 대화에 고른 근거 파일 | 2개 | 1개 |
+| 구간 요약에 남긴 근거 경로 | 2개 | 1개 |
+| 같은 섹션의 새 대화에서 복원한 요약 | 1건 | 1건 |
+
+같은 질문의 전송 미리보기에서 두 방식 모두 커밋, 검사 링크, 리뷰 댓글 링크, 이슈의 남은 확인 항목을 찾았습니다. 같은 결론과 근거 경로를 각각 승인한 뒤 이전 대화를 제외해도 새 대화에 들어왔습니다. 이 비교는 로컬 AGS API와 mock으로 진행했습니다. 사람이 파일을 찾는 데 걸린 시간은 측정하지 않았습니다.
