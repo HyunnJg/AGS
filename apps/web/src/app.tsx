@@ -823,6 +823,7 @@ function Workspace({ token }: { token: string }) {
       {projectsOpen && (
         <ProjectWorkspace
           token={token}
+          providers={options}
           customPresets={customPresets}
           current={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
