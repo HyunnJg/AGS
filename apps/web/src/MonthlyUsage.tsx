@@ -7,7 +7,7 @@ export function MonthlyUsage({ token, refreshKey }: { token: string; refreshKey:
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [rows, setRows] = useState<UsageRow[]>();
   const [error, setError] = useState("");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The call log refresh action also refreshes the selected month.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh the selected month when the user reloads usage.
   useEffect(() => {
     const controller = new AbortController();
     setRows(undefined);

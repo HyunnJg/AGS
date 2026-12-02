@@ -1087,6 +1087,11 @@ test(
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     await page.getByRole("button", {name:"설정",exact:true}).click();
     await page.getByRole("button", {name:"토글형 모듈"}).click();
+    for (const label of await page.locator(".module-setting label").all()) {
+      const box = await label.locator("input").boundingBox();
+      const textBox = await label.locator("span").boundingBox();
+      assert.ok(box && textBox && Math.abs((box.y + box.height / 2) - (textBox.y + textBox.height / 2)) <= 1);
+    }
     const knowledgeToggle = page.getByLabel("외부 지식 참조");
     await page.waitForFunction(() => Array.from(document.querySelectorAll("dialog label"))
       .find(label => label.textContent.trim() === "외부 지식 참조")?.querySelector("input:checked:enabled"));
@@ -1544,9 +1549,13 @@ test(
       (row) => row.kind === "chat" && row.provider === "custom" && row.status === "completed",
     );
     const logPicker = page.getByLabel("호출 선택");
-    const monthlyToggle = page.getByText("프로젝트별 월간 API 사용량", { exact: true });
+    const usageMenu = page.getByRole("button", {name:"API 사용량", exact:true});
+    const logMenu = page.getByRole("button", {name:"호출 로그", exact:true});
+    const recentUsage = page.getByText("최근 100건의 필터별 토큰 사용량", {exact:true});
+    assert.equal(await recentUsage.count(), 0);
     assert.equal((await page.request.get(`${base}/api/usage/monthly?month=2026-13`, { headers })).status(), 400);
-    await monthlyToggle.click();
+    await usageMenu.click();
+    assert.equal(await logPicker.count(), 0);
     const monthly = page.getByRole("region", { name: "월간 API 사용량" });
     await monthly.getByLabel("조회 월 (UTC)").fill(new Date(sample.started + sample.durationMs).toISOString().slice(0, 7));
     const monthlyChat = monthly.locator("summary").filter({ hasText: projectName }).filter({ hasText: /ui\/test-model · 채팅 · \d+건$/ });
@@ -1555,7 +1564,7 @@ test(
     await monthly.getByRole("row", { name: /^도구 입력 미보고 / }).waitFor();
     await monthly.getByLabel("조회 월 (UTC)").fill("2000-01");
     await monthly.getByText("이 달에 집계된 모델 API 호출이 없습니다.").waitFor();
-    await monthlyToggle.click();
+    await logMenu.click();
     const filters = page.getByRole("group", { name: "호출 필터" });
     const providerFilter = filters.getByLabel("공급자", { exact: true });
     const modelFilter = filters.getByLabel("모델 ID", { exact: true });
@@ -1584,9 +1593,10 @@ test(
     await page.getByRole("button", { name: "필터 결과 JSON 다운로드" }).click();
     const modelData = JSON.parse(await readFile(await (await modelFile).path(), "utf8"));
     assert.deepEqual(modelData.map(row => row.id), modelCalls.map(row => row.id));
-    await page.getByText("필터 결과 토큰 사용량", { exact: true }).click();
+    await usageMenu.click();
+    await recentUsage.click();
     await page.getByText(`모델 API 호출 ${modelCalls.length}건 중 0건에서 사용량을 보고했습니다.`, { exact: true }).waitFor();
-    await page.getByText("필터 결과 토큰 사용량", { exact: true }).click();
+    await logMenu.click();
 
     const sessionNames = await (await page.request.get(`${base}/api/sessions`, { headers })).json();
     const sameTitle = "같은 작업명".repeat(12);
@@ -1628,10 +1638,16 @@ test(
     const memoryRow = loggedBudget.getByRole("row", { name: /장기기억/ });
     assert.equal(await memoryRow.getByRole("cell").nth(1).innerText(),
       String(restored.blockUsage.find((row) => row.block === "memory").includedMessages));
+    assert.equal(await detail.locator("pre:visible").count(), 0);
+    await detail.getByText("응답 본문", {exact:true}).click();
     await detail.locator("pre").filter({ hasText: "[DONE]" }).waitFor();
+    assert.equal(await detail.locator("pre:visible").count(), 1);
+    await detail.getByText("응답 본문", {exact:true}).click();
+    await detail.getByText("응답 헤더", {exact:true}).click();
+    await detail.getByText("최종 답변", {exact:true}).click();
+    assert.equal(await detail.locator("pre:visible").count(), 2);
     assert.match(await detail.locator("pre").nth(0).innerText(), /text\/event-stream/);
     assert.equal(await detail.locator("pre").nth(2).innerText(), "복원 확인");
-    await page.getByText("필터 결과 토큰 사용량", { exact: true }).click();
     const totalsTable = page.getByRole("table", { name: "필터 결과 토큰 사용량" });
     const filteredButton = page.getByRole("button", { name: "필터 결과 JSON 다운로드" });
     for (const button of ["이 호출 JSON 다운로드", "필터 결과 JSON 다운로드", "전체 JSON 다운로드"]) {
@@ -1642,12 +1658,15 @@ test(
       if (button === "필터 결과 JSON 다운로드") {
         assert.match(downloaded.suggestedFilename(), /^AGS-calls-filtered-/);
         assert.ok(Array.isArray(data));
+        await usageMenu.click();
+        await recentUsage.click();
         for (const [key, label] of [["totalTokens", "합계"], ["cachedInputTokens", "캐시 읽기"]]) {
           const values = data.map(item => item.usage?.[key]).filter(n => n !== undefined);
           const row = totalsTable.getByRole("row").filter({ has: page.getByRole("rowheader", { name: label, exact: true }) });
           assert.equal(await row.getByRole("cell").nth(0).innerText(), values.reduce((a, b) => a + b, 0).toLocaleString());
           assert.equal(await row.getByRole("cell").nth(1).innerText(), `${values.length} / ${data.length}건`);
         }
+        await logMenu.click();
       }
       const row = Array.isArray(data) ? data.find((item) => item.id === sample.id) : data;
       assert.equal(row.answer, "복원 확인");
@@ -1670,8 +1689,11 @@ test(
     await providerFilter.selectOption("mock");
     assert.equal(await modelFilter.inputValue(), "");
     assert.equal(await modelFilter.locator("option").count(), 1);
+    await usageMenu.click();
+    await recentUsage.click();
     await page.getByText("이 조건에 해당하는 모델 API 호출이 없습니다.").waitFor();
     assert.equal(await totalsTable.count(), 0);
+    await logMenu.click();
     await statusFilter.selectOption("timeout");
     await page.getByText("조건에 맞는 호출이 없습니다.").waitFor();
     assert.ok(await filteredButton.isDisabled());
@@ -2871,7 +2893,8 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
     assert.ok(configured.ok(), await configured.text());
     await page.route(`**/api/providers/${provider}/models`, route => {
       catalogs++;
-      return route.fulfill({json: [{id: `${provider}-extra`, name: "추가 모델"}, {id: "unused", name: "미사용"}]});
+      const catalog = Array.from({length: 80}, (_, i) => ({id: `model-${i}`, name: `Model ${i}`}));
+      return route.fulfill({json: [...catalog, {id: `${provider}-extra`, name: "Model Z"}, {id: "unused", name: "미사용"}]});
     });
   }
   await page.reload();
@@ -2887,9 +2910,23 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
   assert.equal(rect.width, page.viewportSize().width);
   assert.equal(rect.height, page.viewportSize().height);
   await settings.getByRole("button", {name:"Google Gemini", exact:true}).click();
-  const saved = page.waitForResponse(r => r.url().endsWith("/favorites") && r.request().method() === "PUT");
-  await settings.getByRole("button", {name:"gemini-extra 사용 목록"}).click();
-  assert.ok((await saved).ok());
+  const pin = settings.getByRole("button", {name:"gemini-extra 사용 목록"});
+  await pin.scrollIntoViewIfNeeded();
+  await pin.focus();
+  const position = () => pin.evaluate(button => ({
+    listScroll: button.closest("ul").scrollTop,
+    top: Math.round(button.getBoundingClientRect().top),
+    focused: document.activeElement === button,
+  }));
+  const before = await position();
+  assert.ok(before.listScroll > 0 && before.focused);
+  for (const pressed of [true, false, true]) {
+    const saved = page.waitForResponse(r => r.url().endsWith("/favorites") && r.request().method() === "PUT");
+    await pin.press("Space");
+    assert.ok((await saved).ok());
+    await settings.getByRole("button", {name:"gemini-extra 사용 목록", pressed}).waitFor();
+    assert.deepEqual(await position(), before);
+  }
   const catalogRequestsInSettings = catalogs;
   assert.ok(catalogRequestsInSettings >= 1);
   await settings.getByLabel("설정 닫기").click();
