@@ -1,0 +1,39 @@
+import { useEffect, useRef, type ReactNode } from "react";
+
+export function ChatDialog({
+  title,
+  close,
+  children,
+  pending = false,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+  pending?: boolean;
+}) {
+  const panel = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = panel.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      ref={panel}
+      className="chat-dialog"
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!pending) close();
+      }}
+    >
+      <div className="dialog-top">
+        <h2>{title}</h2>
+        <button type="button" disabled={pending} aria-label={`${title} 닫기`} onClick={close}>
+          닫기
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}

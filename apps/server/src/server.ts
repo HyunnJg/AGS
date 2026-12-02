@@ -483,7 +483,7 @@ export function createChatServer(
       if (!data || typeof data !== "object" || !("confirmation" in data) || typeof data.confirmation !== "string")
         throw new RequestError(400, "invalid_delete");
       if (checkpoints.isBusy(session.id)) throw new RequestError(409, "delete_busy");
-      store.deleteArchivedSession(session.id, data.confirmation);
+      store.deleteSession(session.id, data.confirmation);
       return json({ deleted: session.id });
     }
     if (session && store && route?.[2] === "/section") {

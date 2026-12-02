@@ -1,8 +1,9 @@
 import { CopyText } from "./CopyText.tsx";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
-import { DeleteConversation } from "./DeleteConversation.tsx";
+import { SessionActions } from "./SessionActions.tsx";
+import { ChatModelPicker } from "./ChatModelPicker.tsx";
+import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
-import { ConversationTitle } from "./ConversationTitle.tsx";
 import { ReviewEditor } from "./ReviewEditor.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
@@ -101,7 +102,7 @@ function Conversation({
   options,
   onRemoteActivity,
   onReviewer,
-  onDeleted,
+  onPresetSaved,
   text,
   setText,
   draftUnsaved,
@@ -117,7 +118,7 @@ function Conversation({
   customPresets: CustomPresetSummary[];
   displayRules: DisplayRule[];
   options: ProviderOption[];
-  onDeleted: (id: string) => void;
+  onPresetSaved: (preset: CustomPresetSummary) => void;
   onReviewer: (id: string, open?: boolean) => void;
   onRemoteActivity: (id: string, active: boolean) => void;
   text: string;
@@ -350,46 +351,23 @@ function Conversation({
       setError(problem(e));
     }
   }
-  const [savingArchive, setSavingArchive] = useState(false);
-  async function changeArchive() {
-    const archived = !session.archived;
-    setSavingArchive(true);
-    setError("");
-    try {
-      await api(token, `${path}/archive`, "PUT", { archived });
-      update({ id: session.id, archived });
-    } catch (e) {
-      setError(problem(e));
-      try {
-        const data = await (await api(token, path)).json();
-        update({ id: session.id, archived: data.session.archived });
-      } catch { /* Keep the original error visible. */ }
-    } finally {
-      setSavingArchive(false);
-    }
-  }
+  const [tool, setTool] = useState<"model" | "preset" | null>(null);
   const selectablePresets = customPresets.filter((item) => !item.archived || item.id === session.preset);
   return (
     <section className="conversation" hidden={!visible}>
       <header>
         <div className="conversation-title">
           {session.sectionLabel && <small>{session.sectionLabel}</small>}
-          <ConversationTitle token={token} id={session.id} title={session.title}
-            onTitle={title => update({ id: session.id, title })} />
-          <button type="button" disabled={savingArchive || busy || remoteStreaming || !ready} onClick={() => void changeArchive()}>
-            {session.archived ? "보관함에서 복원" : "대화 보관"}
-          </button>
-          {session.archived && <DeleteConversation token={token} id={session.id} onDeleted={onDeleted}
-            onRestored={() => update({ id: session.id, archived: false })}
-            disabled={savingArchive || busy || remoteStreaming || !ready} />}
+          <h2 title={session.title}>{session.title}</h2>
+          {session.archived && <small>보관된 대화</small>}
         </div>
-        <label className="preset">
+        <div className="preset-controls"><label className="preset">
           프리셋{" "}
           <select
             aria-label="프리셋"
             value={session.preset}
             disabled={busy || remoteStreaming || savingPreset || !ready}
-            onChange={(e) => void changeSettings({ preset: e.target.value as Preset })}
+            onChange={e => void changeSettings({ preset: e.target.value as Preset })}
           >
             {Object.entries(presets).map(([k, v]) => (
               <option key={k} value={k}>
@@ -406,7 +384,17 @@ function Conversation({
             </optgroup>}
           </select>
         </label>
+          <button type="button" disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("preset")}>지침 편집</button>
+          {isCustomPresetId(session.preset) && <output>내 프리셋 적용됨</output>}
+        </div>
       </header>
+      {visible && tool === "preset" && <ChatPresetEditor token={token} preset={session.preset} close={() => setTool(null)}
+        disabled={!ready || busy || remoteStreaming || savingPreset} apply={async saved => {
+          onPresetSaved(saved);
+          return changeSettings({preset: saved.id});
+        }} />}
+      {visible && tool === "model" && <ChatModelPicker token={token} options={options} saved={choices} current={session}
+        disabled={!ready || busy || remoteStreaming || savingPreset} choose={changeSettings} close={() => setTool(null)} />}
       <div className="messages">
         <div className="column">
           {ready && !turns.length && (
@@ -497,28 +485,10 @@ function Conversation({
           {draftUnsaved && <small role="alert">초안을 탭에 저장하지 못했습니다. 새로고침 전에 복사해 두세요.</small>}
           {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
-            <select
-              className="quick-model"
-              aria-label="등록 모델 선택"
-              title="공급자 기본 모델과 즐겨찾기"
-              value={JSON.stringify([session.provider, session.model])}
-              disabled={!ready || busy || remoteStreaming || savingPreset}
-              onChange={(e) => {
-                const [provider, model] = JSON.parse(e.target.value);
-                void changeSettings({ provider, model });
-              }}
-            >
-              {choices.map((choice) => (
-                <option
-                  key={JSON.stringify([choice.provider, choice.model])}
-                  value={JSON.stringify([choice.provider, choice.model])}
-                  disabled={!options.find((o) => o.id === choice.provider)?.enabled}
-                >
-                  {providerNames[choice.provider]}
-                  {choice.model && ` · ${choice.model}`}
-                </option>
-              ))}
-            </select>
+            <button type="button" className="quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
+              disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
+              <span>모델</span> {session.model || providerNames[session.provider]} ▾
+            </button>
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단
@@ -579,6 +549,8 @@ function Workspace({ token }: { token: string }) {
     }
   }, [sectionOptions, sectionFilter]);
   const terms = sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
+  const [manageId, setManageId] = useState("");
+  const managed = sessions.find(item => item.id === manageId);
   const [showArchived, setShowArchived] = useState(false);
   const visibleSessions = sessions.filter(session => {
     if (Boolean(session.archived) !== showArchived) return false;
@@ -745,9 +717,6 @@ function Workspace({ token }: { token: string }) {
           <Mark />
           <span>AI General Staff</span>
         </div>
-        <button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
-          ＋ 새 대화
-        </button>
         <button
           type="button"
           className="project-launcher"
@@ -758,7 +727,9 @@ function Workspace({ token }: { token: string }) {
         >
           프로젝트 · 파일
         </button>
-        <h2 className="nav-label">대화 목록</h2>
+        <div className="list-heading"><h2 className="nav-label">대화 목록</h2><button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
+          ＋ 새 대화
+        </button></div>
         {sessions.length > 0 && (
           <input
             className="session-search"
@@ -796,9 +767,8 @@ function Workspace({ token }: { token: string }) {
         <nav aria-label="대화 목록">
           {(terms.length > 0 || sectionFilter || showArchived) && visibleSessions.length === 0 && <output>일치하는 대화가 없습니다.</output>}
           {visibleSessions.map((s) => (
-            <button
+            <div className="session-row" key={s.id}><button className="session-link"
               type="button"
-              key={s.id}
               disabled={locked}
               aria-current={s.id === id ? "page" : undefined}
               onClick={() => select(s.id, true)}
@@ -809,6 +779,9 @@ function Workspace({ token }: { token: string }) {
                 {[s.sectionLabel, providerNames[s.provider], s.model].filter(Boolean).join(" · ")}
               </small>}
             </button>
+              <button className="manage-session" type="button" aria-label="대화 관리" title={`${s.title} 관리`} aria-description={s.title}
+                aria-haspopup="dialog" onClick={() => setManageId(s.id)}>⋯</button>
+            </div>
           ))}
         </nav>
         {error && <p role="alert">{error}</p>}
@@ -839,6 +812,10 @@ function Workspace({ token }: { token: string }) {
           }}
         />
       )}
+      {managed && <SessionActions key={managed.id} token={token} session={managed} close={() => setManageId("")}
+        running={running.includes(managed.id) || remoteId === managed.id}
+        update={patch => setSessions(prev => prev.map(s => s.id === managed.id ? {...s, ...patch} : s))}
+        deleted={key => { setManageId(""); forgetSession(key); deletedChannel.current?.postMessage(key); }} />}
       {settings && (
         <SettingsCenter
           token={token}
@@ -865,10 +842,7 @@ function Workspace({ token }: { token: string }) {
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}
             setText={value => saveDraft(current.id, value)}
-            onDeleted={deleted => {
-              forgetSession(deleted);
-              deletedChannel.current?.postMessage(deleted);
-            }}
+            onPresetSaved={saved => setCustomPresets(prev => [...prev.filter(p => p.id !== saved.id), saved])}
             onReviewer={async (reviewer, open) => {
               try {
                 const data = await (await api(token,`/api/sessions/${reviewer}`)).json();

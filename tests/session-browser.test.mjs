@@ -7,6 +7,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+async function chooseChatModel(page, provider, model) {
+  await page.getByRole("button", {name:"등록 모델 선택"}).click();
+  await page.locator(`[data-provider="${provider}"][data-model="${model}"]`).click();
+  await page.getByRole("dialog", {name:"대화 모델 선택"}).waitFor({state:"hidden"});
+}
+
+async function manageCurrent(page) {
+  await page.locator(".session-row:has([aria-current]) .manage-session").click();
+}
+
 test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만 결정과 근거를 복원한다", { timeout: 60_000 }, async t => {
   const { page, token, base, stop, start } = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(), "ags-long-checkpoint-"));
@@ -171,7 +181,7 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
   const picker = page.getByRole("combobox", { name: "프리셋", exact: true });
   await picker.selectOption(custom.id);
-  await page.getByLabel("등록 모델 선택").selectOption(JSON.stringify([favorite.provider, favorite.model]));
+  await chooseChatModel(page, favorite.provider, favorite.model);
   const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   await openProject.click();
@@ -630,15 +640,18 @@ test(
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     await page.getByRole("button", { name: "적용", exact: true }).click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
-    assert.match(await page.getByLabel("등록 모델 선택").inputValue(), /ui\/test-model/);
+    assert.match(await page.getByLabel("등록 모델 선택").textContent(), /ui\/test-model/);
     const quick = page.getByLabel("등록 모델 선택");
     const switchModel = async (provider, model) => {
       const patched = page.waitForResponse((r) => r.request().method() === "PATCH" && r.status() === 200);
-      await quick.selectOption(JSON.stringify([provider, model]));
+      await chooseChatModel(page, provider, model);
       await patched;
     };
     await switchModel("mock", "");
-    assert.equal(await quick.getByRole("option", {name: "사용자 지정 API · ui/test-model", exact: true}).count(), 1);
+    await quick.click();
+    await page.locator('[data-model="ui/test-model"]').waitFor();
+    assert.equal(await page.locator('[data-model="ui/test-model"]').count(), 1);
+    await page.keyboard.press("Escape");
     await switchModel("custom", "ui/test-model");
     assert.equal(await page.getByRole("dialog").count(), 0);
     await page.getByLabel("메시지").fill("오래 걸리는 요청");
@@ -656,9 +669,12 @@ test(
     await page.getByRole("heading", { name: "새 대화", exact: true }).waitFor();
     const editTitle = page.getByRole("button", { name: "대화 이름 변경" });
     const titleBox = page.getByRole("textbox", { name: "대화 이름", exact: true });
+    await manageCurrent(page);
     await editTitle.click();
     await titleBox.fill("대조: 초안/검토?");
     await titleBox.press("Enter");
+    await titleBox.waitFor({state:"hidden"});
+    await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
     await page.getByRole("textbox", { name: "메시지" }).fill("별도 세션");
     await page.getByRole("button", { name: "전송" }).click();
@@ -718,10 +734,13 @@ test(
     assert.equal(await draftBox.inputValue(), "다시 돌아와서 쓸 초안");
     const titleUrl = `${base}/api/sessions/${activeId}/title`;
     const titleHeaders = { authorization: `Bearer ${token}` };
+    await manageCurrent(page);
     await editTitle.click();
     await titleBox.fill("취소할 이름");
     await titleBox.press("Escape");
+    if (await page.getByRole("dialog",{name:"대화 관리"}).isVisible()) await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
+    await manageCurrent(page);
     await editTitle.click();
     await titleBox.fill("사료 대조");
     const setTitle = (title, previous) => page.request.put(titleUrl, { headers: titleHeaders, data: {title, previous} });
@@ -732,9 +751,11 @@ test(
     await page.getByRole("alert").filter({ hasText: "다른 창의 제목" }).waitFor();
     assert.equal(await titleBox.inputValue(), "사료 대조");
     await titleBox.press("Enter");
+    await titleBox.waitFor({state:"hidden"});
+    await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("heading", { name: "사료 대조", exact: true }).waitFor();
     assert.ok((await setTitle("사료 대조", "대조: 초안/검토?")).ok());
-    const navTitles = await sessionNav.getByRole("button").allTextContents();
+    const navTitles = await sessionNav.locator(".session-link").allTextContents();
     await sessionSearch.fill("사료 mock");
     await sessionNav.getByRole("button", { name: /사료 대조/ }).waitFor();
     assert.equal(await draftBox.inputValue(), "다시 돌아와서 쓸 초안");
@@ -743,23 +764,25 @@ test(
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), activeId);
     assert.equal(await draftBox.inputValue(), "다시 돌아와서 쓸 초안");
     await sessionSearch.fill("  UI/TEST-MODEL   첫 ");
-    assert.equal(await sessionNav.getByRole("button").count(), 1);
+    assert.equal(await sessionNav.locator(".session-link").count(), 1);
     await sessionNav.getByRole("button", { name: /첫 작업 · 응답 중.*ui\/test-model/ }).click();
     assert.equal(await sessionSearch.inputValue(), "  UI/TEST-MODEL   첫 ");
     await sessionSearch.fill("");
-    assert.deepEqual(await sessionNav.getByRole("button").allTextContents(), navTitles);
+    assert.deepEqual(await sessionNav.locator(".session-link").allTextContents(), navTitles);
     await page.getByRole("button", { name: "중단" }).click();
     await page.getByText("중단됨", { exact: true }).waitFor();
     await page.reload();
     await page.getByLabel("등록 모델 선택").waitFor();
     await sessionNav.getByRole("button", { name: "사료 대조", exact: true }).waitFor();
-    assert.match(await page.getByLabel("등록 모델 선택").inputValue(), /ui\/test-model/);
+    assert.match(await page.getByLabel("등록 모델 선택").textContent(), /ui\/test-model/);
     await page.getByText("독립 세션 응답", { exact: true }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await manageCurrent(page);
     await editTitle.click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.getByRole("button", { name: "취소", exact: true }).click();
+    await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("button", { name: "설정", exact: true }).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     assert.match(await page.getByRole("listitem").first().innerText(), /ui\/test-model/);
@@ -898,7 +921,7 @@ test(
     await page.getByText("[mock] 수신한 메시지: 연표 확인", { exact: true }).waitFor();
     await sessionSearch.fill("역사   사료 MOCK");
     await sessionNav.getByRole("button", { name: /연표 확인.*사료 검토.*mock/ }).waitFor();
-    assert.equal(await sessionNav.getByRole("button").count(), 1);
+    assert.equal(await sessionNav.locator(".session-link").count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await stop();
     await start(new URL(base).port);
@@ -1667,7 +1690,7 @@ test(
     await page.getByRole("button", { name: "OpenAI", exact: true }).click();
     await page.getByLabel("API 키", { exact: true }).fill("openai-ui-fixture");
     assert.equal(await page.getByLabel("API 기본 주소").count(), 0);
-    const previousSelection = await quick.inputValue();
+    const previousSelection = await quick.textContent();
     await page.route("**/api/settings/connections/openai", route =>
       route.fulfill({ status: 503, json: { error: "key_storage_failed" } }), { times: 1 });
     await page.getByRole("button", { name: "연결 저장" }).click();
@@ -1688,8 +1711,11 @@ test(
     await page.getByRole("button", { name: "선택 모델을 기본값으로 저장" }).click();
     await page.getByText("공급자 기본 모델 · ui/openai-text", {exact: true}).waitFor();
     await page.getByRole("button", { name: "설정 닫기" }).click();
-    assert.equal(await quick.inputValue(), previousSelection);
-    assert.equal(await quick.getByRole("option", {name:"OpenAI · ui/openai-text",exact:true}).count(), 1);
+    assert.equal(await quick.textContent(), previousSelection);
+    await quick.click();
+    await page.locator('[data-model="ui/openai-text"]').waitFor();
+    assert.equal(await page.locator('[data-model="ui/openai-text"]').count(), 1);
+    await page.keyboard.press("Escape");
     await switchModel("openai", "ui/openai-text");
     await page.getByLabel("메시지", { exact: true }).fill("직접 연결 테스트");
     await page.getByRole("button", {name:"전송"}).click();
@@ -1718,9 +1744,11 @@ test(
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     }
     await returnToChat();
-    const alternate = quick.getByRole("option", {name:"OpenAI · ui/alternate", exact:true});
-    await alternate.waitFor({state:"attached"});
-    assert.equal(await quick.inputValue(), JSON.stringify(["mock", ""]));
+    await quick.click();
+    const alternate = page.locator('[data-provider="openai"][data-model="ui/alternate"]');
+    await alternate.waitFor();
+    await page.keyboard.press("Escape");
+    assert.match(await quick.textContent(), /mock/);
     assert.equal(await reviewTarget.inputValue(), "");
     assert.equal(await reviewTarget.locator("option:checked").textContent(), "검토 모델을 다시 선택하세요");
     assert.ok(await editor.getByRole("button", {name:"승인하고 검토 요청"}).isDisabled());
@@ -1733,11 +1761,12 @@ test(
     await other.getByRole("button", {name:"연결 저장"}).click();
     await other.getByText("연결 설정을 저장했습니다.", {exact:true}).waitFor();
     await returnToChat();
-    await page.waitForFunction(() => Array.from(document.querySelector(".quick-model").options)
-      .some(option => option.value === JSON.stringify(["openai", "ui/alternate"]) && option.disabled));
+    await quick.click();
+    await page.waitForFunction(() => document.querySelector('[data-model="ui/alternate"]')?.disabled);
+    await page.keyboard.press("Escape");
     assert.equal(await reviewTarget.inputValue(), "");
     assert.equal(await reviewTarget.getByRole("option", {name:/ui\/alternate/}).count(), 0);
-    assert.equal(await quick.inputValue(), JSON.stringify(["openai", "ui/alternate"]));
+    assert.match(await quick.textContent(), /ui\/alternate/);
     assert.ok(await page.getByRole("button", {name:"전송 ↑", exact:true}).isDisabled());
     assert.equal(await chatDraft.inputValue(), "탭 전환 전 채팅 초안");
     assert.equal(await reviewDraft.inputValue(), "탭 전환 전 검토 초안");
@@ -1778,7 +1807,7 @@ test(
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     await page.getByRole("button", {name:"적용",exact:true}).click();
     await page.getByRole("dialog").waitFor({state:"hidden"});
-    assert.equal(await quick.inputValue(), JSON.stringify(["gemini","gemini-fixture"]));
+    assert.match(await quick.textContent(), /gemini-fixture/);
     await page.getByLabel("메시지", {exact:true}).fill("Gemini 채팅 확인");
     await page.getByRole("button", {name:"전송"}).click();
     await page.getByText("Gemini 대화 응답", {exact:true}).waitFor();
@@ -1860,7 +1889,7 @@ test(
     await editor.getByText("검토 이력 1건",{exact:true}).click();
     await editor.getByRole("button",{name:/Claude 독립 검토 확인.*대화 열기/}).click();
     await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, claudeReview.reviewer);
-    await page.getByRole("button", {name:"보관함에서 복원"}).waitFor();
+    await page.getByText("보관된 대화",{exact:true}).waitFor();
     const claudeLogs = await (await page.request.get(`${base}/api/call-logs/export`, {headers})).json();
     const logged = claudeLogs.find(row => row.provider === "anthropic" && row.kind === "review");
     assert.deepEqual(logged.usage, {outputTokens: 7});
@@ -1962,14 +1991,15 @@ test(
     assert.equal((await page.request.put(sectionUrl, {headers, data:{sectionId:otherSection}})).status(), 409);
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     assert.equal(await composer.inputValue(), "보관한 초안");
+    await manageCurrent(page);
     await archive.click();
-    await restore.waitFor();
+    await page.getByText("보관된 대화",{exact:true}).waitFor();
     assert.equal(await sessionNav.getByRole("button", {name:literal, exact:true}).count(), 0);
     assert.equal((await page.request.put(archiveUrl, { headers, data:{archived:true} })).status(), 409);
     await stop();
     await start(new URL(base).port);
     await page.reload();
-    await restore.waitFor();
+    await page.getByText("보관된 대화",{exact:true}).waitFor();
     await page.getByRole("button", {name:"보관함 보기"}).click();
     await sessionNav.getByRole("button", {name:literal, exact:true}).click();
     await page.locator(".conversation:visible header").getByText(linked.session.sectionLabel, {exact:true}).waitFor();
@@ -1984,8 +2014,9 @@ test(
     const archivedFile = await readMarkdownDownload();
     assert.ok(archivedFile.content.includes(literal));
     await page.keyboard.press("Escape");
+    await manageCurrent(page);
     await restore.click();
-    await archive.waitFor();
+    await page.getByText("보관된 대화",{exact:true}).waitFor({state:"hidden"});
     await page.getByRole("button", {name:"일반 대화 보기"}).click();
     await sessionNav.getByRole("button", {name:literal, exact:true}).waitFor();
     assert.equal(await composer.inputValue(), "보관한 초안");
@@ -2078,7 +2109,7 @@ test("대화 목록에서 프로젝트 섹션·미소속·검색어·보관함�
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
   await draft.fill("이어서 쓸 메모");
   await filter.selectOption({ label: "기록 조사 / 일반" });
-  assert.deepEqual(await nav.getByRole("button").allTextContents(), ["첫 자료"]);
+  assert.deepEqual(await nav.locator(".session-link").allTextContents(), ["첫 자료"]);
   assert.equal(await draft.inputValue(), "이어서 쓸 메모");
   await search.fill("둘째");
   await nav.getByText("일치하는 대화가 없습니다.").waitFor();
@@ -2090,7 +2121,7 @@ test("대화 목록에서 프로젝트 섹션·미소속·검색어·보관함�
   await filter.selectOption(first.id);
   await page.getByRole("button", { name: "보관함 보기" }).click();
   await nav.getByRole("button", { name: /지난 자료/ }).waitFor();
-  assert.equal(await nav.getByRole("button").count(), 1);
+  assert.equal(await nav.locator(".session-link").count(), 1);
   await filter.selectOption({ label: "미소속 대화" });
   await nav.getByText("일치하는 대화가 없습니다.").waitFor();
   await page.setViewportSize({ width: 375, height: 740 });
@@ -2102,11 +2133,11 @@ test("대화 목록에서 프로젝트 섹션·미소속·검색어·보관함�
   await nav.getByRole("button", { name: "새 대화", exact: true }).waitFor();
   assert.equal(await filter.inputValue(), "");
   assert.equal(await search.inputValue(), "");
-  assert.equal(await nav.getByRole("button").count(), 4);
+  assert.equal(await nav.locator(".session-link").count(), 4);
   assert.deepEqual(pageErrors, []);
 });
 
-test("보관한 대화를 확인 후 삭제하면 두 탭의 초안과 재시작 후 목록에서도 사라진다", { timeout: 60_000 }, async t => {
+test("일반 목록에서 대화를 확인 후 삭제하면 두 탭의 초안과 재시작 후 목록에서도 사라진다", { timeout: 60_000 }, async t => {
   const { page, context, token, base, start, stop, pageErrors } = await openBrowserWorkspace(t);
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
   const composer = page.getByRole("textbox", { name: "메시지", exact: true });
@@ -2116,15 +2147,14 @@ test("보관한 대화를 확인 후 삭제하면 두 탭의 초안과 재시작
   const id = await page.evaluate(() => sessionStorage.getItem("ags-session"));
   const path = `${base}/api/sessions/${id}`;
   const headers = { authorization: `Bearer ${token}` };
-  assert.equal((await page.request.post(`${path}/delete-preview`, { headers })).status(), 409);
+  assert.ok((await page.request.post(`${path}/delete-preview`, { headers })).ok());
   const other = await context.newPage();
   await other.goto(base);
   await other.getByLabel("로컬 인증 토큰").fill(token);
   await other.getByRole("button", { name: "작업실 열기" }).click();
   await other.getByRole("textbox", { name: "메시지", exact: true }).fill("다른 탭 초안");
   await composer.fill("삭제할 초안");
-  await page.getByRole("button", { name: "대화 보관", exact: true }).click();
-  await page.getByRole("button", { name: "보관함 보기" }).click();
+  await manageCurrent(page);
   const remove = page.getByRole("button", { name: "대화 영구 삭제", exact: true });
   await remove.click();
   await page.getByText(/‘삭제 연습’의 1개 턴/).waitFor();
@@ -2267,7 +2297,7 @@ test("자동 조회를 지원하지 않는 연결에서 수동 첨부 방법을 
   await page.reload();
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   for (const [provider, label] of [["openrouter", "OpenRouter"], ["custom", "사용자 지정 API"]]) {
-    await page.getByLabel("등록 모델 선택").selectOption(JSON.stringify([provider, "fixture"]));
+    await chooseChatModel(page, provider, "fixture");
     await page.getByText(`${label} 연결에서는 작업 폴더 자동 조회`, { exact: false }).filter({ hasText: "현재 대화에 첨부" }).waitFor();
     assert.equal(await page.getByRole("checkbox", { name: /이번 요청에서/ }).count(), 0);
     const response = await req.get(`${base}/api/sessions/${session.id}/workspace-read`, { headers });
@@ -2782,5 +2812,72 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   assert.equal(requests.length, beforeUnlink + 1);
   const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
   assert.equal(activity.filter(row => row.action === "tool_list").length, 1);
+  assert.deepEqual(pageErrors, []);
+});
+test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다른 대화는 목록에서 바로 관리한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { Authorization: `Bearer ${token}` };
+  const oldResponse = await page.request.post(base + "/api/sessions", { headers });
+  assert.ok(oldResponse.ok(), await oldResponse.text());
+  const old = await oldResponse.json();
+  await page.request.put(base + "/api/sessions/" + old.id + "/title", { headers, data: { previous: old.title, title: "이전 기록" } });
+  await page.reload();
+  await page.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
+  await page.waitForFunction(oldId => { const id = sessionStorage.getItem("ags-session"); return id && id !== oldId; }, old.id);
+  const active = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.fill("이어서 작성");
+  await page.getByRole("button", { name: "지침 편집" }).click();
+  const editor = page.getByRole("dialog", { name: "프리셋 지침 편집" });
+  await editor.getByLabel("분야 지침").waitFor();
+  await page.waitForFunction(() => document.querySelector(".preset-editor-form textarea")?.value.length > 0);
+  await editor.getByLabel("프리셋 이름").fill("내 회의록");
+  await editor.getByLabel("분야 지침").fill("합의된 결정만 기록하세요.");
+  await editor.getByRole("button", { name: "저장하고 적용" }).click();
+  await editor.waitFor({ state:"hidden" });
+  await page.getByText("내 프리셋 적용됨").waitFor();
+  assert.equal(await page.getByLabel("프리셋", {exact:true}).locator("option:checked").textContent(), "내 회의록");
+  const previewResponse = await page.request.post(base + "/api/sessions/" + active + "/context-preview", {
+    headers, data: { message: "기록", limits: { turns: 0, inputBudget: null, outputBudget: null } }
+  });
+  assert.ok(previewResponse.ok(),await previewResponse.text());
+  assert.ok((await previewResponse.json()).messages.some(m => m.content.includes("합의된 결정만 기록하세요.")));
+  const row = page.locator(".session-row").filter({has:page.getByRole("button", {name:"이전 기록",exact:true})});
+  await row.getByRole("button", {name:"대화 관리"}).click();
+  await page.getByRole("button", {name:"대화 영구 삭제",exact:true}).click();
+  await page.getByRole("button", {name:"영구 삭제 확인"}).click();
+  await row.waitFor({state:"detached"});
+  assert.equal(await draft.inputValue(), "이어서 작성");
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), active);
+  await page.reload();
+  await page.getByRole("button", {name:"지침 편집"}).click();
+  await page.waitForFunction(() => document.querySelector(".preset-editor-form textarea")?.value === "합의된 결정만 기록하세요.");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("대화 입력창에서 두 연결의 기본값과 즐겨찾기 밖 모델을 함께 검색한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { Authorization: `Bearer ${token}` };
+  for (const provider of ["openai", "gemini"]) {
+    const configured = await page.request.put(base + "/api/settings/connections/" + provider, {
+      headers, data: {revision: 0, baseUrl: "", defaultModel: "default-fixture", key: "fixture-only"}
+    });
+    assert.ok(configured.ok(), await configured.text());
+    await page.route("**/api/providers/" + provider + "/models", route => route.fulfill({
+      json: [{id: provider + "-extra", name: "추가 모델 " + provider}]
+    }));
+  }
+  await page.reload();
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  await page.getByRole("button", {name:"등록 모델 선택"}).click();
+  const picker = page.getByRole("dialog", {name:"대화 모델 선택"});
+  await picker.getByLabel("전체 모델 검색").fill("추가 모델");
+  await picker.locator('[data-model="openai-extra"]').waitFor();
+  await picker.locator('[data-model="gemini-extra"]').click();
+  await picker.waitFor({state:"hidden"});
+  await page.reload();
+  const choice = page.getByRole("button",{name:"등록 모델 선택"});
+  await choice.waitFor();
+  assert.match(await choice.textContent(), /gemini-extra/);
   assert.deepEqual(pageErrors, []);
 });
