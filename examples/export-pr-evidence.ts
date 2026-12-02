@@ -1,0 +1,54 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const prTemplate = `# PR {{.number}}
+{{.url}}
+
+PR state: {{.state}}
+Head: {{.headRefOid}}
+
+## Checks
+{{range .statusCheckRollup}}{{if .name}}- {{.name}}: {{.status}} {{.conclusion}}{{with .detailsUrl}} · {{.}}{{end}}
+{{else}}- {{.context}}: {{.state}}{{with .targetUrl}} · {{.}}{{end}}
+{{end}}{{else}}- No checks reported
+{{end}}`;
+const commentsTemplate = "{{range .}}- {{.created_at}} · {{.html_url}}{{println}}{{end}}";
+const reviewsTemplate = "{{range .}}{{if .submitted_at}}- {{.submitted_at}} · {{.state}}{{with .commit_id}} · {{.}}{{end}} · {{.html_url}}{{println}}{{end}}{{end}}";
+const issueTemplate = "## Issue #{{.number}} · {{.title}}{{println}}{{.url}}{{println}}State: {{.state}}{{println}}{{println}}{{.body}}";
+
+function readGitHub(args: string[]) {
+  return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 8 * 1024 * 1024 });
+}
+
+export function exportPrEvidence(args: string[], directory = ".", read = readGitHub) {
+  const [repo, pr, issue] = args;
+  if (args.length > 3 || !repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !pr || !/^[1-9]\d*$/.test(pr) ||
+      (issue !== undefined && !/^[1-9]\d*$/.test(issue))) {
+    throw new Error("사용법: node export-pr-evidence.ts 소유자/저장소 PR번호 [관련이슈번호]");
+  }
+  const started = new Date().toISOString();
+  const prInfo = read(["pr", "view", pr, "--repo", repo, "--json", "number,url,state,headRefOid,statusCheckRollup", "--template", prTemplate]);
+  const comments = read(["api", "--paginate", `repos/${repo}/issues/${pr}/comments?per_page=100`, "--template", commentsTemplate]);
+  const reviews = read(["api", "--paginate", `repos/${repo}/pulls/${pr}/reviews?per_page=100`, "--template", reviewsTemplate]);
+  const sections = [
+    `조회 시작 UTC ${started}`, prInfo.trimEnd(),
+    "## PR 대화 댓글\n" + (comments.trimEnd() || "조회된 댓글 없음"),
+    "## 제출된 리뷰\n" + (reviews.trimEnd() || "조회된 리뷰 없음"),
+  ];
+  if (issue) {
+    sections.push(read(["issue", "view", issue, "--repo", repo, "--json", "number,title,state,url,body", "--template", issueTemplate]).trimEnd());
+  }
+  const path = resolve(directory, `pr-${pr}-${started.replaceAll(":", "-")}.md`);
+  writeFileSync(path, sections.join("\n\n") + "\n", { flag: "wx" });
+  return path;
+}
+
+if (import.meta.main) {
+  try {
+    console.log(exportPrEvidence(process.argv.slice(2)));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "GitHub 자료 수집에 실패했습니다.");
+    process.exitCode = 1;
+  }
+}
