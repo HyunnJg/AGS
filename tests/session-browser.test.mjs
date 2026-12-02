@@ -7,6 +7,35 @@ import { join } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("두 구간의 요약 분량을 미리 확인하고 승인한 만큼 남은 턴 수가 줄어든다", { timeout: 60_000 }, async t => {
+  const { page, token, base } = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(), "ags-long-checkpoint-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const headers = { Authorization: `Bearer ${token}` };
+  const post = (path, data) => page.request.post(base + path, { headers, data });
+  const { id: project } = await (await post("/api/projects", { name: "장시간 작업" })).json();
+  const catalog = await (await page.request.get(`${base}/api/projects`, { headers })).json();
+  const sectionId = catalog.sections.find(section => section.projectId === project).id;
+  assert.ok((await page.request.put(`${base}/api/projects/${project}/root`, {
+    headers, data: { path: folder, previous: null, writable: true },
+  })).ok());
+  const { id } = await (await post("/api/sessions", { sectionId })).json();
+  for (let i = 1; i <= 9; i++) {
+    const response = await post(`/api/sessions/${id}/chat`, { message: `결정: 작업 ${i} 확정` });
+    assert.match(await response.text(), /event: done/);
+  }
+  await page.reload();
+  const checkpoint = page.locator(".checkpoint-editor:visible");
+  await checkpoint.getByText("구간 요약", { exact: true }).click();
+  for (const [pending, batch] of [[9, 8], [1, 1]]) {
+    await checkpoint.getByText(`미기록 완료 턴 ${pending}개 · 이번 초안에 오래된 순서로 ${batch}개 포함`, { exact: false }).waitFor();
+    await checkpoint.getByRole("button", { name: /요약 초안 만들기/ }).click();
+    await checkpoint.getByText(new RegExp(`완료 턴 ${batch}개 · AGS-기억`)).waitFor();
+    await checkpoint.getByRole("button", { name: "승인하고 요약 저장" }).click();
+  }
+  await checkpoint.getByText(/요약할 완료 턴이 없습니다/).waitFor();
+});
+
 test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인한 후 새 대화에 첨부한다", { timeout: 60_000 }, async t => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   await page.setViewportSize({ width: 900, height: 800 });
@@ -1113,7 +1142,7 @@ test(
     const checkpointUI=page.locator(".checkpoint-editor:visible");
     await checkpointUI.getByText("구간 요약",{exact:true}).click();
     await checkpointUI.getByText(/3,000자를 넘으면 앞뒤를 발췌/).waitFor();
-    const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint"));
+    const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint") && r.request().method()==="POST");
     await checkpointUI.getByRole("button",{name:/요약 초안 만들기/}).click();
     const checkpoint=await (await draftResponse).json();
     await checkpointUI.getByText("요약에 사용한 대화", { exact: true }).click();

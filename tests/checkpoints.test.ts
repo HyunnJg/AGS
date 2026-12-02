@@ -93,6 +93,7 @@ test("체크포인트는 완료 턴 8개 단위로 전진하고 중복 승인과
   db.linkRoot(project, null, root);
   await assert.rejects(draft(), /write_disabled/);
   db.linkRoot(project, root.path, root, true);
+  assert.equal(db.pendingCheckpointCount(session.id), 9);
   const a = await draft();
   assert.equal(a.count, 8);
   assert.equal(a.sources[1]?.question, "결정: 일정 2");
@@ -103,6 +104,7 @@ test("체크포인트는 완료 턴 8개 단위로 전진하고 중복 승인과
   db.setUpdateMemoryEnabled(true);
   await save(a);
   await save(a);
+  assert.equal(db.pendingCheckpointCount(session.id), 1);
   const file = await readFile(join(folder, a.path), "utf8");
   assert.match(file, /첫 턴/);
   assert.equal(db.recentCheckpoints(section).length, 1);

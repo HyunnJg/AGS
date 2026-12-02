@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
-import { maxSummary, type CheckpointDraft } from "../../../packages/contracts/src/checkpoints.ts";
+import { maxCheckpointTurns, maxSummary, type CheckpointDraft } from "../../../packages/contracts/src/checkpoints.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { CopyText } from "./CopyText.tsx";
@@ -53,10 +53,29 @@ function CheckpointHandoff({ section, summary, references }: { section: string; 
   );
 }
 
-export function CheckpointEditor({ session, token, references }: { session: Session; token: string; references: FileReference[] }) {
+function CheckpointCount({ path, token }: { path: string; token: string }) {
+  const [pending, setPending] = useState<number>();
+  useEffect(() => {
+    const controller = new AbortController();
+    api(token, path, "GET", undefined, controller.signal)
+      .then(response => response.json())
+      .then(data => { if (!controller.signal.aborted) setPending(data.pending); })
+      .catch(() => { /* The draft action remains available when the count cannot be loaded. */ });
+    return () => controller.abort();
+  }, [path, token]);
+  if (pending === undefined) return `기록하지 않은 완료 턴을 앞에서 최대 ${maxCheckpointTurns}개 읽습니다.`;
+  if (!pending) return "요약할 완료 턴이 없습니다.";
+  return `미기록 완료 턴 ${pending}개 · 이번 초안에 오래된 순서로 ${Math.min(pending, maxCheckpointTurns)}개 포함`;
+}
+
+export function CheckpointEditor({ session, token, references, lastCompleted }: {
+  session: Session; token: string; references: FileReference[]; lastCompleted: string | undefined;
+}) {
   const [draft, setDraft] = useState<CheckpointDraft>();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const path = `/api/sessions/${session.id}/checkpoint`;
   async function run() {
     setBusy(true);
     setNotice("");
@@ -71,7 +90,7 @@ export function CheckpointEditor({ session, token, references }: { session: Sess
             approved: true,
           }
         : { action: "draft", provider: session.provider, model: session.model };
-      const result = await (await api(token, `/api/sessions/${session.id}/checkpoint`, "POST", body)).json();
+      const result = await (await api(token, path, "POST", body)).json();
       if (draft) {
         setNotice(`구간 요약을 저장했습니다 · ${result.path}`);
         setDraft(undefined);
@@ -83,7 +102,9 @@ export function CheckpointEditor({ session, token, references }: { session: Sess
     }
   }
   return (
-    <details className="checkpoint-editor">
+    <details className="checkpoint-editor" onToggle={e => {
+      if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
+    }}>
       <summary>구간 요약</summary>
       <fieldset disabled={busy}>
         {draft ? (
@@ -115,7 +136,8 @@ export function CheckpointEditor({ session, token, references }: { session: Sess
           </>
         ) : (
           <small>
-            기록하지 않은 완료 턴을 앞에서 최대 8개 읽습니다. 질문과 답변은 각각 3,000자를 넘으면 앞뒤를 발췌하고 중간 생략을 표시합니다.{" "}
+            {open && !busy && <CheckpointCount key={lastCompleted} path={path} token={token} />}
+            {" "}질문과 답변은 각각 3,000자를 넘으면 앞뒤를 발췌하고 중간 생략을 표시합니다.{" "}
             {session.provider === "mock"
               ? "로컬 mock은 요청에 적힌 결정과 할 일을 발췌합니다."
               : `${session.model}에 이 범위를 보내 요약합니다. API 사용료가 발생할 수 있습니다.`}
