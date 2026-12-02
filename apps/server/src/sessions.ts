@@ -26,7 +26,7 @@ import type { ModelSelection } from "../../../packages/contracts/src/providers.t
 import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
-export const sessionSchemaVersion = 14;
+export const sessionSchemaVersion = 15;
 
 // Before v9, an untouched session stored its placeholder as a real title.
 export function migrateUntitledSessions(db: DatabaseSync) {
@@ -213,6 +213,9 @@ export class SessionStore {
         this.db.exec(`CREATE TABLE IF NOT EXISTS project_chat_presets(id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
           name TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, preset TEXT NOT NULL, UNIQUE(project,name));
           PRAGMA user_version=14`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 14) {
+        this.db.exec("ALTER TABLE turns ADD COLUMN finishReason TEXT CHECK (finishReason='output_limit'); PRAGMA user_version=15");
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -450,12 +453,12 @@ export class SessionStore {
     this.db.prepare("UPDATE collaboration_setting SET enabled=? WHERE id=1").run(Number(enabled));
   }
   review(requester: string, id?: string) {
-    return this.db.prepare(`SELECT t.id,t.session_id AS reviewer,t.message,t.reply,t.status,t.provider,t.model
+    return this.db.prepare(`SELECT t.id,t.session_id AS reviewer,t.message,t.reply,t.status,t.finishReason,t.provider,t.model
       FROM reviews r JOIN turns t ON r.id=t.id WHERE r.requester=? AND (? IS NULL OR r.id=?)
       ORDER BY r.rowid DESC LIMIT 1`).get(requester,id ?? null,id ?? null) as unknown as Review | undefined;
   }
   reviewHistory(requester: string) {
-    return this.db.prepare(`SELECT t.id,t.session_id AS reviewer,substr(t.message,1,48) AS title,t.status,t.provider,t.model
+    return this.db.prepare(`SELECT t.id,t.session_id AS reviewer,substr(t.message,1,48) AS title,t.status,t.finishReason,t.provider,t.model
       FROM reviews r JOIN turns t ON r.id=t.id WHERE r.requester=? ORDER BY r.rowid DESC`)
       .all(requester) as unknown as ReviewHistoryItem[];
   }
@@ -478,8 +481,8 @@ export class SessionStore {
       throw error;
     }
   }
-  finishReview(id: string, reply: string) {
-    this.db.prepare("UPDATE turns SET reply=?,status='completed' WHERE id=? AND status='streaming'").run(reply,id);
+  finishReview(id: string, reply: string, finishReason: Review["finishReason"] = null) {
+    this.db.prepare("UPDATE turns SET reply=?,status='completed',finishReason=? WHERE id=? AND status='streaming'").run(reply,finishReason,id);
   }
   updateMemoryEnabled() {
     return this.db.prepare("SELECT enabled FROM checkpoint_setting WHERE id=1").get()?.enabled === 1;
@@ -733,7 +736,7 @@ export class SessionStore {
   turns(id: string) {
     const turns = this.db
       .prepare(
-        "SELECT id,message,reply,status,preset,provider,model FROM turns WHERE session_id=? ORDER BY rowid",
+        "SELECT id,message,reply,status,finishReason,preset,provider,model FROM turns WHERE session_id=? ORDER BY rowid",
       )
       .all(id) as unknown as Turn[];
     const byId = new Map(turns.map(turn => [turn.id, turn]));

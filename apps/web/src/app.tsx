@@ -12,7 +12,7 @@ import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { turnStatusLabels, presets, isCustomPresetId, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
+import { turnStatusLabel, presets, isCustomPresetId, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
 import { api, chatEvents, outputBudgetMessage } from "./api.ts";
 import {
   isModelSelection,
@@ -429,10 +429,10 @@ function Conversation({
                 {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
               </> : <ReplyText text={t.reply} rules={displayRules} finished={t.status !== "streaming" && visible} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
-              {t.status !== "completed" && (
+              {(t.status !== "completed" || t.finishReason === "output_limit") && (
                 <div className="turn-status">
-                  <small className="status">{turnStatusLabels[t.status]}</small>
-                  {t.status !== "streaming" && (
+                  <small className="status">{turnStatusLabel(t)}</small>
+                  {t.status !== "streaming" && t.status !== "completed" && (
                     <button type="button" onClick={() => restoreQuestion(t.message)}>
                       {text ? "초안 끝에 질문 추가" : "질문 다시 편집"}
                     </button>

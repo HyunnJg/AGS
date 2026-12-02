@@ -300,8 +300,8 @@ test(
           }
           assert.deepEqual(request.contents, [{role:"user", parts:[{text:"선택한 문단 검토\n\n공유할 문단"}]}]);
         }
-        const text = review ? "선택 문단 검토 완료" : "Gemini 대화 응답";
-        const frame = { candidates:[{content:{role:"model", parts:[{text}]}, finishReason:"STOP"}],usageMetadata:{totalTokenCount:29} };
+        const text = review ? "선택 문단 검토 중간까지" : "Gemini 대화 응답";
+        const frame = { candidates:[{content:{role:"model", parts:[{text}]}, finishReason:review ? "MAX_TOKENS" : "STOP"}],usageMetadata:{totalTokenCount:29} };
         res.writeHead(200, {"content-type":"text/event-stream"}).end(`data: ${JSON.stringify(frame)}\n\n`);
         return;
       }
@@ -1811,11 +1811,14 @@ test(
     await editor.getByRole("button", {name:"승인하고 검토 요청"}).click();
     const independent = await (await approved).json();
     assert.equal(independent.provider, "gemini");
-    assert.equal(independent.reply, "선택 문단 검토 완료");
+    assert.equal(independent.reply, "선택 문단 검토 중간까지");
+    assert.equal(independent.finishReason, "output_limit");
+    await editor.locator("section > small").filter({ hasText: "gemini-fixture · 부분 답변 · 출력 한도 도달" }).waitFor();
     await editor.getByText("검토 이력 3건", {exact:true}).click();
-    await editor.getByRole("button", {name:/선택한 문단 검토.*대화 열기/}).click();
+    await editor.getByRole("button", {name:/선택한 문단 검토.*부분 답변 · 출력 한도 도달.*대화 열기/}).click();
     await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, independent.reviewer);
-    await page.getByText("선택 문단 검토 완료", {exact:true}).waitFor();
+    await page.getByText("선택 문단 검토 중간까지", {exact:true}).waitFor();
+    await page.getByRole("article").getByText("부분 답변 · 출력 한도 도달", {exact:true}).waitFor();
     const nativeLogs = await (await page.request.get(`${base}/api/call-logs/export`, {headers})).json();
     for (const kind of ["catalog", "chat", "review"])
       assert.ok(nativeLogs.some(row => row.provider === "gemini" && row.kind === kind && row.status === "completed"));

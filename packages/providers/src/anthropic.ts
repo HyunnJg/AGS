@@ -25,7 +25,7 @@ export function recordClaudeUsage(capture?: CallCapture, usage?: {
   capture.recordTokens("outputTokens", usage?.output_tokens);
 }
 
-export async function* anthropicReply(events: AsyncIterable<string>, capture?: CallCapture, finalFolderRound = false) {
+export async function* anthropicReply(events: AsyncIterable<string>, capture?: CallCapture, finalFolderRound = false, onOutputLimit?: () => void) {
   let started = false;
   let hasText = false;
   let reason: string | undefined;
@@ -51,8 +51,10 @@ export async function* anthropicReply(events: AsyncIterable<string>, capture?: C
         ["end_turn", "max_tokens", "stop_sequence", "refusal", "model_context_window_exceeded"].includes(
           reason ?? "",
         )
-      )
+      ) {
+        if (reason === "max_tokens") onOutputLimit?.();
         return;
+      }
       throw new Error("incomplete_anthropic_message");
     }
     const block = event.content_block;

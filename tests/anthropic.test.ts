@@ -18,10 +18,11 @@ const complete = [
   { type: "message_stop" },
 ];
 test("Claude는 전용 키·버전·출력 예산을 보내고 완결된 텍스트와 부분 실패를 구분한다", async () => {
-  let events = complete,
-    status = 200;
+  let events: Record<string, unknown>[] = complete;
+  let status = 200;
   const logs: CallLog[] = [];
   let budget: number | undefined;
+  let limitsReported = 0;
   const api = configureProviders(env, async (url, init) => {
     assert.equal(url, "https://api.anthropic.com/v1/messages");
     assert.equal(init?.redirect, "error");
@@ -66,6 +67,8 @@ test("Claude는 전용 키·버전·출력 예산을 보내고 완결된 텍스�
         undefined,
         budget,
         capture,
+        undefined,
+        () => { limitsReported++; },
       ))
         capture.answer(part);
       capture.finish("completed");
@@ -80,6 +83,10 @@ test("Claude는 전용 키·버전·출력 예산을 보내고 완결된 텍스�
   assert.deepEqual(logs.at(-1)?.usage, {
     uncachedInputTokens: 8, cachedInputTokens: 48, cacheWriteTokens: 0, outputTokens: 4,
   });
+  assert.equal(limitsReported, 0);
+  events = complete.map(event => event.type === "message_delta" ? { ...event, delta: { stop_reason: "max_tokens" } } : event);
+  await run();
+  assert.equal(limitsReported, 1);
   budget = 1200;
   events = [
     { type: "message_start" },

@@ -8,7 +8,7 @@ import {
   reviewOutputTokens,
   type Review,
 } from "../../../packages/contracts/src/reviews.ts";
-import type { Session, Turn } from "../../../packages/contracts/src/sessions.ts";
+import { turnStatusLabel, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { FileReference, Project, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { FileWrite } from "./FileWrite.tsx";
@@ -37,7 +37,7 @@ function ReviewResult({
   return (
     <section>
       <small>
-        {providerNames[review.provider]} {review.model} · {states[review.status]}
+        {providerNames[review.provider]} {review.model} · {turnStatusLabel(review, states)}
       </small>
       <details>
         <summary>보낸 요청</summary>
@@ -74,7 +74,7 @@ function ReviewResult({
               session={undefined}
               initialFile={{
                 name: `AGS-검토-${review.id}.md`,
-                text: `# 검토 결과\n\n요청 ID: ${review.id}\n검토 대화: ${review.reviewer}\n모델: ${providerNames[review.provider]} ${review.model}\n\n## 요청\n\n${review.message}\n\n## 결과\n\n${review.reply}\n`,
+                text: `# 검토 결과\n\n요청 ID: ${review.id}\n검토 대화: ${review.reviewer}\n모델: ${providerNames[review.provider]} ${review.model}${review.finishReason ? `\n${turnStatusLabel(review, states)}` : ""}\n\n## 요청\n\n${review.message}\n\n## 결과\n\n${review.reply}\n`,
               }}
               saved={(path) => setNotice(`작업 폴더에 저장했습니다 · ${path}`)}
             />
@@ -426,7 +426,7 @@ export function ReviewEditor({
               <li key={item.id}>
                 <button type="button" disabled={busy} onClick={() => onCreated(item.reviewer, true)}>
                   {item.title.split("\n")[0]} · {providerNames[item.provider]} {item.model} ·{" "}
-                  {states[item.status]} · 대화 열기
+                  {turnStatusLabel(item, states)} · 대화 열기
                 </button>
                 {item.status === "completed" && item.id !== review?.id && (
                   <PastReview token={token} path={`${route}/${item.id}`} project={project} insert={insert} />

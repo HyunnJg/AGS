@@ -60,6 +60,7 @@ export interface Session extends ModelSelection {
 }
 
 export interface Turn extends ModelSelection {
+  finishReason?: "output_limit" | null;
   workspaceReads?: WorkspaceRead[];
   id: string;
   message: string;
@@ -90,3 +91,7 @@ export const turnStatusLabels = {
   failed: "응답 실패",
   interrupted: "연결 종료로 중단됨",
 } satisfies Record<Turn["status"], string>;
+
+export function turnStatusLabel(turn: Pick<Turn, "status" | "finishReason">, labels = turnStatusLabels) {
+  return turn.finishReason === "output_limit" ? "부분 답변 · 출력 한도 도달" : labels[turn.status];
+}

@@ -162,6 +162,7 @@ async function restoreInto(file: string, stage: string) {
         if (value < 12) remaining.delete("turn_workspace_reads");
         if (value < 13) remaining.delete("monthly_usage");
         if (value < 14) remaining.delete("project_chat_presets");
+        if (value < 15) remaining.set("turns", remaining.get("turns")?.filter(column => column !== "finishReason") ?? []);
         legacySections = value < 11;
         if (legacySections) {
           remaining.set("sessions", ["id", "title", "preset", "provider", "model", "sectionId"]);

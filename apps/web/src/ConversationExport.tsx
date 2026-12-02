@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
-import { turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
+import { turnStatusLabel, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
 import { downloadMarkdown } from "./download.ts";
 
@@ -10,7 +10,7 @@ function transcript(session: Session, turns: Turn[], firstNumber: number) {
   for (const [index, turn] of turns.entries()) {
     const model = [providerNames[turn.provider], turn.model].filter(Boolean).join(" · ");
     sections.push(`## ${index + firstNumber}. 사용자`, turn.message,
-      `### 답변 · ${model} · ${turnStatusLabels[turn.status]}`, turn.reply);
+      `### 답변 · ${model} · ${turnStatusLabel(turn)}`, turn.reply);
   }
   return `${sections.join("\n\n")}\n`;
 }

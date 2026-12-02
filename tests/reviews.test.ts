@@ -29,6 +29,7 @@ test("독립 검토는 승인한 내용만 한 번 보내며 실패·취소·재
     target: { provider: "custom", model: "fixture" },
     message: "이 문장만 검토",
   };
+  let limited = false;
   let count = 0,
     fail = false;
   const adapters = configureProviders({ AGS_CUSTOM_BASE_URL: "http://localhost/v1" }, async (_url, init) => {
@@ -39,7 +40,8 @@ test("독립 검토는 승인한 내용만 한 번 보내며 실패·취소·재
     assert.ok(!JSON.stringify(payload).includes("비공개"));
     assert.equal(payload.max_tokens, 4096);
     if (fail) return new Response("", { status: 503 });
-    return new Response('data: {"choices":[{"delta":{"content":"검토 의견"}}]}\n\ndata: [DONE]\n\n', {
+    const frame = { choices: [{ delta: { content: "검토 의견" }, finish_reason: limited ? "length" : "stop" }] };
+    return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, {
       headers: { "content-type": "text/event-stream" },
     });
   });
@@ -59,11 +61,18 @@ test("독립 검토는 승인한 내용만 한 번 보내며 실패·취소·재
   assert.ok(review);
   assert.notEqual(review.reviewer, source.id);
   assert.equal(review.reply, "검토 의견");
+  assert.equal(review.finishReason, null);
   assert.equal(db.get(review.reviewer)?.sectionId, null);
   assert.equal(db.turns(review.reviewer).length, 1);
   assert.equal((await run(body))?.id, body.id);
   await assert.rejects(run({ ...body, message: "다른 검토" }), /review_id_conflict/);
   assert.equal(count, 1);
+  db.setLogsEnabled(false);
+  limited = true;
+  const partial = await run({ ...body, id: randomUUID() });
+  assert.equal(partial?.finishReason, "output_limit");
+  assert.equal(partial?.reply, "검토 의견");
+  assert.equal(db.reviewHistory(source.id)[0]?.finishReason, "output_limit");
   fail = true;
   const failed = { ...body, id: randomUUID() };
   await assert.rejects(run(failed), /provider_failed/);
@@ -80,7 +89,7 @@ test("독립 검토는 승인한 내용만 한 번 보내며 실패·취소·재
   db.close();
   // A v4 database already contained standalone reviews, without a selection key.
   const old = new DatabaseSync(path);
-  old.exec("DROP TRIGGER clear_checkpoints; ALTER TABLE checkpoints DROP COLUMN sectionId; ALTER TABLE sessions DROP COLUMN sectionRevision; DROP TABLE custom_presets; ALTER TABLE shared_prompt DROP COLUMN responseLanguage; ALTER TABLE reviews DROP COLUMN selectionKey; PRAGMA user_version=4");
+  old.exec("ALTER TABLE turns DROP COLUMN finishReason; DROP TRIGGER clear_checkpoints; ALTER TABLE checkpoints DROP COLUMN sectionId; ALTER TABLE sessions DROP COLUMN sectionRevision; DROP TABLE custom_presets; ALTER TABLE shared_prompt DROP COLUMN responseLanguage; ALTER TABLE reviews DROP COLUMN selectionKey; PRAGMA user_version=4");
   old.close();
   db = new SessionStore(path);
   assert.ok(db.reviewHistory(source.id).some(item => item.id === body.id));
