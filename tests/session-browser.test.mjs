@@ -54,8 +54,10 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
     assert.equal(preview.memoryUse.summaries, target === sectionId ? 2 : 0);
     const messages = preview.messages.map(m => m.content);
     if (target === sectionId) {
-      assert.ok(messages.some(text => text.includes(proposal) && !text.includes(decision)));
-      assert.ok(messages.some(text => text.includes(decision) && text.includes(followup) && !text.includes(proposal)));
+      const memory = messages.filter((_, i) => preview.blocks[i] === "memory");
+      assert.equal(memory.length, 2);
+      assert.ok(memory[0].includes(proposal) && !memory[0].includes(decision));
+      assert.ok(memory[1].includes(decision) && memory[1].includes(followup) && !memory[1].includes(proposal));
     } else {
       for (const text of [proposal, decision, followup]) assert.ok(!messages.some(m => m.includes(text)));
     }

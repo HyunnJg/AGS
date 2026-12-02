@@ -65,6 +65,23 @@ test("예산은 가장 최근의 완결된 턴부터 포함하고 지침·현재
   assert.equal(isLimits({ ...defaultLimits, inputBudget: 0 }), false);
 });
 
+test("구간 요약은 최신 것부터 예산을 확보하고 채택한 요약은 승인 순서로 전달한다", () => {
+  const sources = { memory: "장기 메모", retrieval: "", revision: 0 };
+  const make = (summaries: string[], inputBudget: number | null = null) =>
+    assembleContext("general", "", { ...defaultLimits, inputBudget }, [], "재개", null,
+      defaultOrder, sources, [], "현재 상태", summaries);
+  const memory = (preview: ReturnType<typeof make>) =>
+    preview.messages.filter((_, i) => preview.blocks[i] === "memory").map(m => m.content);
+  const prefix = memory(make([]));
+  const middle = "중간 검토".repeat(50);
+  const summaries = ["최종 결정", middle, "초기 제안"];
+  assert.deepEqual(memory(make(summaries)), [...prefix, "초기 제안", middle, "최종 결정"]);
+  const limited = make(summaries, make(["최종 결정", "초기 제안"]).estimatedInput);
+  assert.deepEqual(memory(limited), [...prefix, "초기 제안", "최종 결정"]);
+  assert.equal(limited.blockUsage.find(row => row.block === "memory")?.omittedMessages, 1);
+  assert.deepEqual(memory(make(summaries, make(["최종 결정"]).estimatedInput)), [...prefix, "최종 결정"]);
+});
+
 test("공용 지침과 대화별 예산은 재시작 뒤에도 복원된다", () => {
   const dir = mkdtempSync(join(tmpdir(), "ags-settings-"));
   const file = join(dir, "test.sqlite");
