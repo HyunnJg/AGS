@@ -57,10 +57,10 @@ function CallDetail({ token, id, sessionTitle }: { token: string; id: string; se
   return (
     <section className="call-detail" aria-label="호출 상세">
       <p>
-        {new Date(log.started).toLocaleString()} · {statuses[log.status]} · {log.durationMs}ms ·{" "}
-        {log.httpStatus ? `HTTP ${log.httpStatus}` : noHttp}
+        <strong>{statuses[log.status]} · {log.httpStatus ? `HTTP ${log.httpStatus}` : noHttp}</strong>
+        {" · "}{callKinds[log.kind]} · {providerNames[log.provider]} {log.model} · {log.durationMs}ms
       </p>
-      <small>호출 ID {log.id}{log.session && <> · 대화 {sessionTitle && `${sessionTitle} · `}{log.session}</>}</small>
+      <small>{new Date(log.started).toLocaleString()} · 호출 ID {log.id}{log.session && <> · 대화 {sessionTitle && `${sessionTitle} · `}{log.session}</>}</small>
       <button type="button" onClick={() => download(log, `AGS-call-${id}.json`)}>
         이 호출 JSON 다운로드
       </button>
@@ -110,14 +110,20 @@ function CallDetail({ token, id, sessionTitle }: { token: string; id: string; se
         </>
       )}
       {log.workspaceReads && <WorkspaceReadDetails reads={log.workspaceReads} />}
-      <h4>응답 헤더</h4>
-      <pre>{log.httpStatus ? JSON.stringify(log.headers, null, 2) : noHttp}</pre>
-      <h4>응답 본문</h4>
-      <pre>{log.body || (log.httpStatus ? "수신한 본문 없음" : noHttp)}</pre>
-      {log.bodyLimited && <small>본문 일부만 기록했습니다.</small>}
-      <h4>{log.status === "completed" ? "최종 답변" : "종료 전까지 받은 답변"}</h4>
-      <pre>{log.answer || (log.kind === "catalog" ? "모델 목록 조회" : "수신한 답변 없음")}</pre>
-      {log.answerLimited && <small>답변 일부만 기록했습니다.</small>}
+      <details>
+        <summary>응답 헤더</summary>
+        <pre>{log.httpStatus ? JSON.stringify(log.headers, null, 2) : noHttp}</pre>
+      </details>
+      <details>
+        <summary>응답 본문</summary>
+        <pre>{log.body || (log.httpStatus ? "수신한 본문 없음" : noHttp)}</pre>
+        {log.bodyLimited && <small>본문 일부만 기록했습니다.</small>}
+      </details>
+      <details>
+        <summary>{log.status === "completed" ? "최종 답변" : "종료 전까지 받은 답변"}</summary>
+        <pre>{log.answer || (log.kind === "catalog" ? "모델 목록 조회" : "수신한 답변 없음")}</pre>
+        {log.answerLimited && <small>답변 일부만 기록했습니다.</small>}
+      </details>
     </section>
   );
 }
@@ -138,8 +144,7 @@ function UsageTotals({ rows }: { rows: CallSummary[] }) {
     return count ? [{ key, sum, count }] : [];
   });
   return (
-    <details className="usage-totals">
-      <summary>필터 결과 토큰 사용량</summary>
+    <div className="usage-totals">
       {calls.length === 0 ? <p>이 조건에 해당하는 모델 API 호출이 없습니다.</p> : (
         <>
           <p>모델 API 호출 {calls.length}건 중 {reported.length}건에서 사용량을 보고했습니다.</p>
@@ -159,7 +164,7 @@ function UsageTotals({ rows }: { rows: CallSummary[] }) {
           )}
         </>
       )}
-    </details>
+    </div>
   );
 }
 
@@ -167,7 +172,11 @@ const usageListPath = "/api/call-logs?usage=1";
 const noSession = "unassigned";
 const emptyFilters = { session: "", provider: "", model: "", kind: "", status: "" };
 
-export function CallLogs({ token, currentSession }: { token: string; currentSession?: Session }) {
+export function CallHistory({ token, currentSession, view }: {
+  token: string;
+  currentSession?: Session;
+  view: "logs" | "usage";
+}) {
   const [rows, setRows] = useState<CallSummary[]>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [enabled, setEnabled] = useState<boolean>();
@@ -222,7 +231,6 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
   const [error, setError] = useState("");
   const [query, refresh] = useState({ path: usageListPath });
   const [loading, setLoading] = useState(true);
-  const [monthlyOpen, setMonthlyOpen] = useState(false);
   useEffect(() => {
     const c = new AbortController();
     Promise.all([
@@ -287,6 +295,41 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
       setBusy(false);
     }
   }
+  const filterBar = (
+    <>
+      <fieldset className="call-log-filters" aria-label="호출 필터">
+        <LogFilter label="대화" options={sessionOptions} value={filters.session} change={v => changeFilter("session", v)} />
+        <LogFilter label="공급자" options={providerNames} value={filters.provider} change={(v) => changeFilter("provider", v)} />
+        <LogFilter label="모델 ID" options={modelOptions} value={filters.model} change={v => changeFilter("model", v)} />
+        <LogFilter label="호출 종류" options={callKinds} value={filters.kind} change={(v) => changeFilter("kind", v)} />
+        <LogFilter label="종료 상태" options={statuses} value={filters.status} change={(v) => changeFilter("status", v)} />
+      </fieldset>
+      {rows && Object.values(filters).some(Boolean) && (
+        <div>
+          <output>{rows.length}건 중 {visibleRows.length}건</output>{" "}
+          {view === "logs" && <button type="button" disabled={busy || loading || visibleRows.length === 0}
+            onClick={() => void action("filtered")}>필터 결과 JSON 다운로드</button>}{" "}
+          <button type="button" onClick={() => {
+            setId(selectedId ?? "");
+            setFilters(emptyFilters);
+          }}>필터 초기화</button>
+        </div>
+      )}
+    </>
+  );
+  if (view === "usage") return (
+    <div className="call-logs usage-totals">
+      <button type="button" className="usage-refresh" onClick={() => reload()}>사용량 새로고침</button>
+      <h4>프로젝트별 월간 API 사용량</h4>
+      <MonthlyUsage token={token} refreshKey={query} />
+      <details>
+        <summary>최근 100건의 필터별 토큰 사용량</summary>
+        {error && <p role="alert">{error}</p>}
+        {!rows && !error && <output>목록을 읽는 중…</output>}
+        {rows && <>{filterBar}<UsageTotals rows={visibleRows} /></>}
+      </details>
+    </div>
+  );
   return (
     <div className="call-logs">
       <label className="match-case">
@@ -299,10 +342,6 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
         새 호출 기록
       </label>
       <small>최근 종료된 호출 100건을 이 PC에 보관합니다.</small>
-      <details className="usage-totals" onToggle={e => setMonthlyOpen(e.currentTarget.open)}>
-        <summary>프로젝트별 월간 API 사용량</summary>
-        {monthlyOpen && <MonthlyUsage token={token} refreshKey={query} />}
-      </details>
       <div>
         <button type="button" disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
@@ -326,34 +365,14 @@ export function CallLogs({ token, currentSession }: { token: string; currentSess
       {!rows && !error && <output>목록을 읽는 중…</output>}
       {rows && rows.length > 0 && (
         <>
-          <fieldset className="call-log-filters" aria-label="호출 필터">
-            <LogFilter label="대화" options={sessionOptions} value={filters.session} change={v => changeFilter("session", v)} />
-            <LogFilter label="공급자" options={providerNames} value={filters.provider} change={(v) => changeFilter("provider", v)} />
-            <LogFilter label="모델 ID" options={modelOptions} value={filters.model} change={v => changeFilter("model", v)} />
-            <LogFilter label="호출 종류" options={callKinds} value={filters.kind} change={(v) => changeFilter("kind", v)} />
-            <LogFilter label="종료 상태" options={statuses} value={filters.status} change={(v) => changeFilter("status", v)} />
-          </fieldset>
-          {Object.values(filters).some(Boolean) && (
-            <div>
-              <output>{rows.length}건 중 {visibleRows.length}건</output>{" "}
-              <button type="button" disabled={busy || loading || visibleRows.length === 0}
-                onClick={() => void action("filtered")}>필터 결과 JSON 다운로드</button>{" "}
-              <button type="button" onClick={() => {
-                setId(selectedId ?? "");
-                setFilters(emptyFilters);
-              }}>필터 초기화</button>
-            </div>
-          )}
-          <UsageTotals rows={visibleRows} />
+          {filterBar}
           {selectedId ? (
             <label>
               호출 선택
               <select value={selectedId} onChange={(e) => setId(e.target.value)}>
                 {visibleRows.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {new Date(r.started).toLocaleString()} · {callKinds[r.kind]} · {providerNames[r.provider]}{" "}
-                    {r.model} · {statuses[r.status]}
-                    {r.httpStatus ? ` · ${r.httpStatus}` : ""}
+                    {new Date(r.started).toLocaleString()} · {providerNames[r.provider]} {r.model || callKinds[r.kind]} · {statuses[r.status]}
                   </option>
                 ))}
               </select>

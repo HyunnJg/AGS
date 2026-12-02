@@ -1,7 +1,7 @@
 import { ConversationExport } from "./ConversationExport.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
-import { CallLogs } from "./CallLogs.tsx";
+import { CallHistory } from "./CallHistory.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
 import { SectionMemorySetting } from "./SectionMemory.tsx";
 import { DisplayRules } from "./DisplayRules.tsx";
@@ -33,6 +33,7 @@ function ModelList({
 }) {
   const [rows, setRows] = useState<CatalogModel[]>([]);
   const [favorites, setFavorites] = useState<ModelSelection[]>([]);
+  const [initialPins, setInitialPins] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"loading" | "failed" | "ready">("loading");
   const [catalogError, setCatalogError] = useState("");
@@ -62,7 +63,10 @@ function ModelList({
     api(token, "/api/settings/favorites")
       .then((r) => r.json())
       .then((data) => {
-        if (current) setFavorites(data);
+        if (!current) return;
+        setFavorites(data);
+        setInitialPins(new Set(data.filter((item: ModelSelection) => item.provider === provider)
+          .map((item: ModelSelection) => item.model)));
       })
       .catch(() => {
         if (current) setPinError("사용 목록을 읽지 못했습니다.");
@@ -73,15 +77,17 @@ function ModelList({
     return () => {
       current = false;
     };
-  }, [token]);
+  }, [token, provider]);
   const pins = new Set(favorites.filter((f) => f.provider === provider).map((f) => f.model));
   const all = new Map(rows.map((r) => [r.id, r]));
-  for (const id of pins) if (!all.has(id)) all.set(id, { id, name: id });
+  for (const id of new Set([...initialPins, ...pins])) if (!all.has(id)) all.set(id, { id, name: id });
   const search = query.trim().toLowerCase();
   const matches = [...all.values()]
     .filter((r) => `${r.name} ${r.id}`.toLowerCase().includes(search))
-    .sort((a, b) => Number(pins.has(b.id)) - Number(pins.has(a.id)) || a.name.localeCompare(b.name));
+    .sort((a, b) => Number(initialPins.has(b.id)) - Number(initialPins.has(a.id)) ||
+      a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   async function toggle(id: string) {
+    if (pinning) return;
     setPinning(true);
     setPinError("");
     try {
@@ -149,7 +155,8 @@ function ModelList({
                 className="pin"
                 aria-label={`${row.id} 사용 목록`}
                 aria-pressed={pins.has(row.id)}
-                disabled={pinning || !isModelSelection({ provider, model: row.id })}
+                disabled={!isModelSelection({ provider, model: row.id })}
+                aria-disabled={pinning}
                 onClick={() => void toggle(row.id)}
               >
                 {pins.has(row.id) ? "✓ 추가됨" : "＋ 추가"}
@@ -162,9 +169,9 @@ function ModelList({
         모델 ID
         <input form="apply-chat-model" required maxLength={256} value={model} onChange={(e) => choose(e.target.value)} />
       </label>
-      {!all.has(model.trim()) && isModelSelection({ provider, model: model.trim() }) && (
-        <button type="button" disabled={pinning} onClick={() => void toggle(model.trim())}>
-          이 ID를 사용 목록에 추가
+      {!rows.some(row => row.id === model.trim()) && isModelSelection({ provider, model: model.trim() }) && (
+        <button type="button" aria-disabled={pinning} aria-pressed={pins.has(model.trim())} onClick={() => void toggle(model.trim())}>
+          {pins.has(model.trim()) ? "이 ID를 사용 목록에서 제거" : "이 ID를 사용 목록에 추가"}
         </button>
       )}
       {pinError && <small role="alert">{pinError}</small>}
@@ -274,7 +281,7 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout">
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["모델", "언어 지원", "토글형 모듈", "호출 로그", "고급 기능"].map(
+          {["모델", "언어 지원", "토글형 모듈", "호출 로그", "API 사용량", "고급 기능"].map(
             (item) => (
               <button
                 type="button"
@@ -384,8 +391,8 @@ export function SettingsCenter({
             </>
           ) : section === "언어 지원" ? (
             <LanguageSetting token={token} />
-          ) : section === "호출 로그" ? (
-            <CallLogs token={token} currentSession={session} />
+          ) : section === "호출 로그" || section === "API 사용량" ? (
+            <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />
           ) : section === "토글형 모듈" ? (
             <SectionMemorySetting token={token} />
           ) : (

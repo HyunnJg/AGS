@@ -152,7 +152,7 @@ function MemoryToggle({
     }
   }
   return (
-    <>
+    <div className="module-setting">
       <label>
         <input
           type="checkbox"
@@ -160,10 +160,10 @@ function MemoryToggle({
           disabled={enabled === undefined || busy}
           onChange={() => void toggle()}
         />
-        {label}
+        <span>{label}</span>
       </label>
       <p>{detail}</p>
       {error && <p role="alert">{error}</p>}
-    </>
+    </div>
   );
 }

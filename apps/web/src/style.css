@@ -488,6 +488,7 @@ header h2 {
   font-size: 0.88rem;
 }
 .catalog .pin {
+  min-inline-size: 6em;
   font-size: .86rem;
   white-space: nowrap;
 }
@@ -847,6 +848,13 @@ header h2 {
 .call-logs, .call-detail { display: grid; gap: 10px; min-width: 0; }
 .call-log-filters { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 8px; }
 .call-log-filters > div { min-width: 0; }
+.call-detail > details { border-top: 1px solid #d6ded4; padding-block: .55rem; }
+.call-detail summary, .usage-totals summary { cursor: pointer; }
+.usage-refresh { justify-self: start; }
+.module-setting { padding: .75rem 0; border-bottom: 1px solid #d6ded4; }
+.settings-detail .module-setting label { display: flex; align-items: center; gap: .6rem; }
+.settings-detail .module-setting input { flex: none; width: 1.1rem; height: 1.1rem; margin: 0; }
+.module-setting p { margin: .25rem 0 0 1.7rem; }
 .call-detail small { overflow-wrap: anywhere; }
 .call-logs .match-case { display: flex; align-items: center; gap: 6px; }
 .call-logs .match-case input { width: auto; }
