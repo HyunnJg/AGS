@@ -6,6 +6,7 @@ import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { CopyText } from "./CopyText.tsx";
 import { downloadMarkdown } from "./download.ts";
+import { referenceLocation } from "./reference-location.ts";
 
 const sourceHeading = "## 참고할 파일·줄";
 
@@ -32,8 +33,7 @@ function CheckpointHandoff({ section, summary, references }: { section: string; 
         {references.length > 0 && <fieldset className="handoff-locations">
           <legend>첨부 자료 위치 추가</legend>
           {references.map(ref => {
-            const location = `${ref.project.replace(/[\r\n]+/g, " ")} / ${ref.path}#L${ref.start}${ref.end === ref.start ? "" : `-L${ref.end}`}`;
-            const line = `- ${location} (첨부 당시 버전 ${ref.version})`;
+            const { location, line } = referenceLocation(ref);
             return <button key={ref.id} type="button" disabled={ref.paused || lines.includes(line)}
               onClick={() => setText(addLocation(text, line))}>
               {location}{ref.paused && " · 참조 꺼짐"}

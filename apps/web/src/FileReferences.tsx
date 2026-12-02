@@ -8,6 +8,8 @@ import {
 } from "../../../packages/contracts/src/workspace.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api, SearchResultChanged } from "./api.ts";
+import { CopyText } from "./CopyText.tsx";
+import { referenceLocation } from "./reference-location.ts";
 
 const changed = "ags-file-references";
 
@@ -278,6 +280,7 @@ export function AttachedReferences({ token, session, references }: {
               {expanded && (
                 <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={r.kind === "knowledge"} />
               )}
+              {expanded && !r.paused && <CopyText label="첨부 위치 복사" text={referenceLocation(r).line} />}
               <button type="button" onClick={() => void remove(r.id)}>
                 첨부 빼기
               </button>
