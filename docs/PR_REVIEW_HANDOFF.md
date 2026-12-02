@@ -26,9 +26,9 @@ Head: {{.headRefOid}}
 '@
 $report = gh pr view $pr --repo $repo --json number,url,state,headRefOid,statusCheckRollup --template $template
 if ($LASTEXITCODE -ne 0) { throw 'PR 조회에 실패했습니다. 저장소, PR 번호와 GitHub 로그인 상태를 확인하세요.' }
-$comments = gh api --paginate "repos/$repo/issues/$pr/comments?per_page=100" --template '{{range .}}- {{.created_at}} · {{.html_url}}{{"\n"}}{{end}}'
+$comments = gh api --paginate "repos/$repo/issues/$pr/comments?per_page=100" --template '{{range .}}- {{.created_at}} · {{.html_url}}{{println}}{{end}}'
 if ($LASTEXITCODE -ne 0) { throw 'PR 대화 댓글을 조회하지 못했습니다.' }
-$reviews = gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" --template '{{range .}}{{if .submitted_at}}- {{.submitted_at}} · {{.state}}{{with .commit_id}} · {{.}}{{end}} · {{.html_url}}{{"\n"}}{{end}}{{end}}'
+$reviews = gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" --template '{{range .}}{{if .submitted_at}}- {{.submitted_at}} · {{.state}}{{with .commit_id}} · {{.}}{{end}} · {{.html_url}}{{println}}{{end}}{{end}}'
 if ($LASTEXITCODE -ne 0) { throw '제출된 리뷰를 조회하지 못했습니다.' }
 $report = @(
     $report
