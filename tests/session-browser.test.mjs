@@ -1097,6 +1097,18 @@ test(
     await panel.getByLabel("첨부 끝 줄").fill("1");
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
+    const statusFile = join(example, "STATUS.md");
+    const originalStatus = await readFile(statusFile, "utf8");
+    async function attachStatusRevision(text) {
+      await writeFile(statusFile, text);
+      await panel.getByRole("button", { name: "상위 폴더" }).click();
+      await panel.getByRole("button", { name: "STATUS.md", exact: true }).click();
+      await panel.getByLabel("첨부 끝 줄").fill("1");
+      await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
+      await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
+    }
+    await attachStatusRevision(`${originalStatus}\n다른 줄만 변경`);
+    await writeFile(statusFile, originalStatus);
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
     await checkpointUI.getByText("구간 요약",{exact:true}).click();
@@ -1119,7 +1131,19 @@ test(
       assert.ok(template.includes(`## ${heading}\n`));
     const attachedSources = await refs();
     const reference = attachedSources.find(ref => ref.path === "notes/register.md");
-    const statusSource = attachedSources.find(ref => ref.path === "STATUS.md");
+    const statusSources = attachedSources.filter(ref => ref.path === "STATUS.md");
+    assert.equal(statusSources.length, 2);
+    assert.equal(statusSources[0].text, statusSources[1].text);
+    if (!(await attached.evaluate(el => el.open))) await attached.locator("summary").click();
+    for (const ref of statusSources) {
+      const row = attached.locator("div").filter({has: page.getByText(
+        `${projectName} / STATUS.md · 1–1줄 · 원본 버전 ${ref.version.slice(0, 8)}`, {exact:true})});
+      await row.getByRole("button", {name:"첨부 위치 복사"}).click();
+      await row.getByText("복사했습니다.", {exact:true}).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+        `- ${projectName} / STATUS.md#L1 (첨부 당시 버전 ${ref.version})`);
+    }
+    await attached.locator("summary").click();
     const location = `${projectName} / notes/register.md#L3-L4`;
     const locationButton = checkpointUI.getByRole("button", { name: location, exact: true });
     const sourceLine = `- ${location} (첨부 당시 버전 ${reference.version})`;
@@ -1129,8 +1153,13 @@ test(
     assert.equal(await handoffBox.inputValue(), template.replace("## 참고할 파일·줄\n", `## 참고할 파일·줄\n${sourceLine}\n`));
     assert.ok(await locationButton.isDisabled());
     const statusLocation = `${projectName} / STATUS.md#L1`;
-    await checkpointUI.getByRole("button", { name: statusLocation, exact: true }).click();
-    assert.ok((await handoffBox.inputValue()).includes(`${sourceLine}\n- ${statusLocation} (첨부 당시 버전 ${statusSource.version})`));
+    for (const ref of statusSources.toReversed()) {
+      const choice = checkpointUI.getByRole("button", {name: `${statusLocation} · 원본 버전 ${ref.version.slice(0, 8)}`, exact: true});
+      await choice.click();
+      assert.ok(await choice.isDisabled());
+    }
+    const selectedLines = statusSources.toReversed().map(ref => `- ${statusLocation} (첨부 당시 버전 ${ref.version})`);
+    assert.ok((await handoffBox.inputValue()).includes([sourceLine, ...selectedLines].join("\n")));
     const custom = "# 연표 검토\n\n- 목적: 자료실 이관 일자 확인\n- 결정: 연표 초안 보존\n- 기대 결과: 날짜와 근거 한 줄";
     await handoffBox.fill(custom);
     await locationButton.click();
@@ -1258,17 +1287,20 @@ test(
     await panel.getByLabel("첨부 끝 줄").fill("1");
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
+    await attachStatusRevision("검토용 두 번째 판본");
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
-    await writeFile(join(example,"STATUS.md"), "확인하지 않은 새 내용");
+    await writeFile(statusFile, "확인하지 않은 새 내용");
     const editor = page.locator("details:visible").filter({has:page.locator("summary").filter({hasText:/^다른 모델에 검토 요청$/})}).last();
     await editor.locator("summary").first().click();
     await editor.getByLabel("검토 모델에 보낼 내용").fill("안내문 표현을 검토해 주세요.");
-    const chooseRef = editor.getByRole("checkbox", { name: /STATUS.md/ });
+    const chooseRef = editor.getByRole("checkbox", { name: new RegExp(`STATUS\\.md .*원본 버전 ${statusSources[0].version.slice(0, 8)}$`) });
+    assert.equal(await editor.getByRole("checkbox", { name: /STATUS\.md .*원본 버전/ }).count(), 2);
     assert.equal(await chooseRef.isChecked(), false);
     await chooseRef.check();
     await editor.getByText(/보낼 내용 미리보기/).click();
     const approvedText = await editor.locator(".review-preview").textContent();
     assert.ok(approvedText.includes("STATUS.md · 1–1줄 · 버전"));
+    assert.ok(!approvedText.includes("검토용 두 번째 판본"));
     assert.ok(!approvedText.includes("확인하지 않은 새 내용"));
     await editor.getByRole("button",{name:"승인하고 검토 요청"}).click();
     const excerpt = editor.getByLabel("반영할 검토 내용");
