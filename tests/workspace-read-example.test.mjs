@@ -640,10 +640,9 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
     await row.getByText("notes/register.md · 5–5줄", { exact: true }).waitFor();
   }
   await project.getByRole("button", { name: "작업공간 닫기" }).click();
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  await page.getByRole("button", { name: "호출 로그", exact: true }).click();
+  await page.getByRole("button", { name: "기록", exact: true }).click();
   await checkReads(page.getByRole("region", { name: "호출 상세" }));
-  await page.getByRole("button", {name:"설정 닫기"}).click();
+  await page.getByRole("button", {name:"기록 닫기"}).click();
   await grant.click();
   await page.getByText(/문구 검색은 “검색어”/).waitFor();
   await input.fill("“어느 문서에도 없는 표식”을 찾아줘");

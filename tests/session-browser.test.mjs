@@ -44,7 +44,11 @@ test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 
   const keyInput = page.getByLabel("API 키", {exact:true});
   await keyInput.fill("fixture-draft");
   const shortcut = page.getByRole("button", {name:"OpenAI 최근 호출 보기"});
+  await shortcut.scrollIntoViewIfNeeded();
+  const settingsLayout = page.getByRole("dialog", {name:"설정", exact:true}).locator(".settings-layout");
+  const scrollBefore = await settingsLayout.evaluate(el => el.scrollTop);
   await shortcut.click();
+  await page.getByRole("dialog", {name:"기록", exact:true}).waitFor();
   const picker = page.getByLabel("호출 선택");
   await picker.waitFor();
   const detail = page.getByRole("region", {name:"호출 상세"});
@@ -57,6 +61,7 @@ test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 
   await page.getByRole("button", {name:"OpenAI 설정으로 돌아가기"}).click();
   assert.equal(await keyInput.inputValue(), "fixture-draft");
   assert.ok(await shortcut.evaluate(el => el === document.activeElement));
+  assert.equal(await settingsLayout.evaluate(el => el.scrollTop), scrollBefore);
   assert.equal(requests, 1);
   await page.getByRole("button", {name:"Google Gemini", exact:true}).click();
   await page.getByRole("button", {name:"Google Gemini 최근 호출 보기"}).click();
@@ -66,8 +71,15 @@ test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 
   await page.getByRole("button", {name:"Google Gemini 최근 호출 보기"}).click();
   await page.getByRole("button", {name:"호출 로그", exact:true}).click();
   await detail.getByText(/실패 · HTTP 401/).waitFor();
-  assert.equal(await page.getByLabel("공급자", {exact:true}).inputValue(), "");
+  assert.equal(await page.getByRole("dialog", {name:"기록", exact:true}).getByLabel("공급자", {exact:true}).inputValue(), "");
+  await page.getByRole("button", {name:"Google Gemini 설정으로 돌아가기"}).click();
   await page.getByRole("button", {name:"설정 닫기"}).click();
+  assert.equal(await message.inputValue(), "돌아와서 이어 쓸 초안");
+  const records = page.getByRole("button", {name:"기록", exact:true});
+  await records.click();
+  await detail.getByText(/실패 · HTTP 401/).waitFor();
+  await page.keyboard.press("Escape");
+  assert.ok(await records.evaluate(el => el === document.activeElement));
   assert.equal(await message.inputValue(), "돌아와서 이어 쓸 초안");
   assert.deepEqual(pageErrors, []);
 });
@@ -1639,8 +1651,7 @@ test(
     assert.equal(await page.locator(".conversation:visible .user-message").first().textContent(), approvedText);
     await page.getByRole("button", { name: "첫 작업", exact: true }).click();
     await page.getByText(original, { exact: true }).waitFor();
-    await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "호출 로그", exact: true }).click();
+    await page.getByRole("button", { name: "기록", exact: true }).click();
     const list = await (await page.request.get(`${base}/api/call-logs`, { headers })).json();
     for (const kind of ["chat", "review", "checkpoint", "catalog"])
       assert.ok(list.some((row) => row.kind === kind));
@@ -1710,7 +1721,7 @@ test(
       await sessionFilter.getByRole("option", {name: new RegExp(`${sameTitle}.*${key}`)}).waitFor({state:"attached"});
     assert.equal(await sessionFilter.inputValue(), freshId);
     assert.equal(await modelFilter.inputValue(), "ui/other-model");
-    assert.ok(await page.getByRole("dialog", { name: "설정", exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.getByRole("dialog", { name: "기록", exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth));
     await sessionFilter.selectOption(sample.session);
     await modelFilter.selectOption(sample.model);
     await providerFilter.selectOption("custom");
@@ -1812,7 +1823,8 @@ test(
     assert.equal(await detail.count(), 0);
     assert.ok(await page.getByLabel("새 호출 기록").isChecked());
     assert.deepEqual(await (await page.request.get(`${base}/api/call-logs/export`, { headers })).json(), []);
-    await page.getByRole("button", { name: "AI 제공자", exact: true }).click();
+    await page.getByRole("button", { name: "기록 닫기" }).click();
+    await page.getByRole("button", { name: "설정", exact: true }).click();
     await page.getByRole("button", { name: "OpenAI", exact: true }).click();
     await page.getByLabel("API 키", { exact: true }).fill("openai-ui-fixture");
     assert.equal(await page.getByLabel("API 기본 주소").count(), 0);
