@@ -32,8 +32,10 @@ import {
   lineShareFor,
   isFolderProvider,
   type ProviderOption,
+  type ProviderId,
   type ModelSelection,
 } from "../../../packages/contracts/src/providers.ts";
+import { RecordsCenter } from "./RecordsCenter.tsx";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import "./style.css";
 
@@ -637,6 +639,7 @@ function Workspace({ token }: { token: string }) {
   const openReview = () => setPanel(previous => ({ ...previous, review: true }));
   const showFiles = () => setPanel({ files: "side", review: false });
   const [settings, setSettings] = useState(false);
+  const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
   const [handoffSession,setHandoffSession] = useState("");
@@ -854,14 +857,10 @@ function Workspace({ token }: { token: string }) {
           ))}
         </nav>
         {error && <p role="alert">{error}</p>}
-        <button
-          type="button"
-          className="settings-launcher"
-          disabled={!ready || locked}
-          onClick={() => setSettings(true)}
-        >
-          설정
-        </button>
+        <div className="sidebar-tools">
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
+        </div>
       </aside>
       {panel.files && (
         <ProjectWorkspace
@@ -889,6 +888,7 @@ function Workspace({ token }: { token: string }) {
         <SettingsCenter
           token={token}
           extensions={extensions}
+          openProviderHistory={setRecords}
           openHandoff={()=>{setSettings(false); setHandoffSession(id);}}
           selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
@@ -901,6 +901,8 @@ function Workspace({ token }: { token: string }) {
           save={applyModel}
         />
       )}
+      {records && <RecordsCenter token={token} session={currentSession} provider={records === "all" ? undefined : records}
+        close={() => setRecords(null)} />}
       {mounted.length ? (
         mounted.map((current) => (
           <Conversation

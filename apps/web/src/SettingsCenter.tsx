@@ -3,7 +3,6 @@ import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
 import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./LocalExtensions.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
-import { CallHistory } from "./CallHistory.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
 import { EmbeddingSettings } from "./EmbeddingSearch.tsx";
 import { CollaborationSetting, SectionMemorySetting } from "./SectionMemory.tsx";
@@ -219,6 +218,7 @@ function Runtime({ token }: { token: string }) {
 
 export function SettingsCenter({
   openHandoff,
+  openProviderHistory,
   token,
   extensions,
   selection,
@@ -234,6 +234,7 @@ export function SettingsCenter({
   token: string;
   extensions: ReturnType<typeof useLocalExtensions>;
   openHandoff:()=>void;
+  openProviderHistory: (provider: ProviderId) => void;
   selection: ModelSelection;
   options: ProviderOption[];
   onOptions: (options: ProviderOption[]) => void;
@@ -251,30 +252,17 @@ export function SettingsCenter({
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available);
   const extension = enabledExtensions.find(item => item.id === selected);
   const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
-  const [providerHistory, setProviderHistory] = useState(false);
   const layout = useRef<HTMLDivElement>(null);
-  const historyButton = useRef<HTMLButtonElement>(null);
-  const backButton = useRef<HTMLButtonElement>(null);
-  const providerScroll = useRef<number | null>(null);
-  const activePage = providerHistory ? "호출 로그" : section;
   const [provider, setProvider] = useState(selection.provider);
   const [model, setModel] = useState(selection.model);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [catalogVersion, refreshCatalog] = useState(0);
   const enabled = options.some((o) => o.id === provider && o.enabled);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset the shared scroll area when the visible category changes.
   useLayoutEffect(() => {
-    if (!layout.current) return;
-    if (providerHistory) {
-      backButton.current?.focus({ preventScroll: true });
-      layout.current.scrollTop = 0;
-    } else {
-      const returning = section === "AI 제공자" && providerScroll.current !== null;
-      if (returning) historyButton.current?.focus({ preventScroll: true });
-      layout.current.scrollTop = returning ? providerScroll.current ?? 0 : 0;
-      providerScroll.current = null;
-    }
-  }, [section, providerHistory]);
+    if (layout.current) layout.current.scrollTop = 0;
+  }, [section]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -299,8 +287,7 @@ export function SettingsCenter({
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        if (providerHistory) setProviderHistory(false);
-        else if (!saving) close();
+        if (!saving) close();
       }}
     >
       <header>
@@ -311,13 +298,13 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["AI 제공자", "화면 환경", "대화 설정", "기억·지식 검색", "토글형 모듈", "호출 로그", "API 사용량", "개발자 API", "고급 기능", "확장 관리", ...enabledExtensions.map(item => item.id)].map(
+          {["AI 제공자", "화면 환경", "대화 설정", "기억·지식 검색", "토글형 모듈", "개발자 API", "고급 기능", "확장 관리", ...enabledExtensions.map(item => item.id)].map(
             (item) => (
               <button
                 type="button"
                 key={item}
-                aria-pressed={activePage === item}
-                onClick={() => { setProviderHistory(false); setSection(item); }}
+                aria-pressed={section === item}
+                onClick={() => setSection(item)}
               >
                 {item.startsWith("user-") && "사용자 · "}{enabledExtensions.find(plugin => plugin.id === item)?.title ?? item}
               </button>
@@ -325,7 +312,7 @@ export function SettingsCenter({
           )}
         </fieldset>
         <section className="settings-detail">
-          <h3>{providerHistory ? `${providerNames[provider]} 최근 호출` : section === "고급 기능" ? "로컬 서버" : extension?.title ?? section}</h3>
+          <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? section}</h3>
           {section === "대화 설정" && (
             <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
               {["컨텍스트 제어", "공용 프롬프트", "분야 프리셋", "응답 언어"].map((item) => (
@@ -350,7 +337,7 @@ export function SettingsCenter({
               <small>대화를 시작하면 이 대화의 컨텍스트를 설정할 수 있습니다.</small>
             )
           ) : section === "AI 제공자" ? (
-            <div hidden={providerHistory}>
+            <div>
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
                 <legend>공급자</legend>
@@ -369,10 +356,7 @@ export function SettingsCenter({
                   </button>
                 ))}
               </fieldset>
-              <button type="button" ref={historyButton} disabled={saving} onClick={() => {
-                providerScroll.current = layout.current?.scrollTop ?? 0;
-                setProviderHistory(true);
-              }}>{providerNames[provider]} 최근 호출 보기</button>
+              <button type="button" aria-haspopup="dialog" disabled={saving} onClick={() => openProviderHistory(provider)}>{providerNames[provider]} 최근 호출 보기</button>
               {provider !== "mock" && (
                 <ProviderConnection
                   key={provider}
@@ -424,8 +408,6 @@ export function SettingsCenter({
                 </footer>
               </form>}
             </div>
-          ) : section === "호출 로그" || section === "API 사용량" ? (
-            <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />
           ) : section === "기억·지식 검색" ? (
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} /></>
           ) : section === "확장 관리" ? (
@@ -447,12 +429,6 @@ export function SettingsCenter({
               {session && <ConversationExport key={session.id} token={token} session={session} />}
             </>
           )}
-          {providerHistory && <>
-            <button type="button" ref={backButton} onClick={() => setProviderHistory(false)}>
-              {providerNames[provider]} 설정으로 돌아가기
-            </button>
-            <CallHistory token={token} view="logs" currentSession={session} providerScope={provider} />
-          </>}
         </section>
       </div>
     </dialog>

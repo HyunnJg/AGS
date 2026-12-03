@@ -344,7 +344,7 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
         새 호출 기록
       </label>}
       <small>{providerScope ? `최근 기록 100건 중 ${providerNames[providerScope]} 호출을 표시합니다.` : "최근 종료된 호출 100건을 이 PC에 보관합니다."}</small>
-      {providerScope && enabled === false && <p>새 호출 기록이 꺼져 있습니다. 설정 → 호출 로그에서 켤 수 있습니다.</p>}
+      {providerScope && enabled === false && <p>새 호출 기록이 꺼져 있습니다. 기록 → 호출 로그에서 켤 수 있습니다.</p>}
       <div>
         <button type="button" disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
