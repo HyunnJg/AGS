@@ -1,6 +1,9 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
+import { ChatDialog } from "./ChatDialog.tsx";
+import { ExtensionForm, useLocalExtensions } from "./LocalExtensions.tsx";
+import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
@@ -95,6 +98,7 @@ function Login({ enter }: { enter: (token: string) => void }) {
 
 function Conversation({
   token,
+  replyActions,
   session,
   update,
   activity,
@@ -117,6 +121,7 @@ function Conversation({
   openFiles,
 }: {
   token: string;
+  replyActions: LocalExtension[];
   session: Session;
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
@@ -366,6 +371,9 @@ function Conversation({
     }
   }
   const [tool, setTool] = useState<"model" | "preset" | null>(null);
+  const [action, setAction] = useState<{turn: string; extension: string}>();
+  const actionItem = replyActions.find(item => item.id === action?.extension);
+  const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
   const selectablePresets = customPresets.filter((item) => !item.archived || item.id === session.preset);
   return (
     <>
@@ -433,6 +441,9 @@ function Conversation({
               </> : <ReplyText text={t.reply} rules={displayRules} finished={t.status !== "streaming" && visible} />}
               {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
+              {t.status === "completed" && t.reply.trim() && replyActions.map(item =>
+                <button key={item.id} type="button" aria-haspopup="dialog"
+                  onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
               {(t.status !== "completed" || t.finishReason === "output_limit") && (
                 <div className="turn-status">
                   <small className="status">{turnStatusLabel(t)}</small>
@@ -448,6 +459,11 @@ function Conversation({
           <div ref={end} />
         </div>
       </div>
+      {visible && actionItem && actionTurn && <ChatDialog title={`답변에서 ${actionItem.name}`} close={() => setAction(undefined)}>
+        <ExtensionForm key={actionTurn.id + actionItem.digest} token={token} session={session.id} item={actionItem}
+          refs={references.refs} initialInput={actionTurn.reply} />
+        {references.error && <p role="alert">{references.error}</p>}
+      </ChatDialog>}
       <div className="composer">
         <button type="button" className="review-launcher" aria-haspopup="dialog" aria-expanded={reviewOpen}
           id={`review-launcher-${session.id}`} aria-controls={`review-panel-${session.id}`}
@@ -606,6 +622,8 @@ function Workspace({ token }: { token: string }) {
   const openReview = () => setPanel(previous => ({ ...previous, review: true }));
   const showFiles = () => setPanel({ files: "side", review: false });
   const [settings, setSettings] = useState(false);
+  const extensions = useLocalExtensions(token, settings);
+  const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);
   const [favorites, setFavorites] = useState<ModelSelection[]>([]);
@@ -845,6 +863,7 @@ function Workspace({ token }: { token: string }) {
       {settings && (
         <SettingsCenter
           token={token}
+          extensions={extensions}
           selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
           draft={drafts[id]?.text ?? ""}
@@ -860,6 +879,7 @@ function Workspace({ token }: { token: string }) {
         mounted.map((current) => (
           <Conversation
             key={current.id}
+            replyActions={replyActions}
             token={token}
             session={current}
             activity={activity}

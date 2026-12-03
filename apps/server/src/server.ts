@@ -13,7 +13,7 @@ import { developerExcerptsPath } from "../../../packages/contracts/src/developer
 import { memoryCandidates, compareMemory } from "./memory-comparison.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
-import { WorkspaceError } from "./workspace-files.ts";
+import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
@@ -198,10 +198,18 @@ export function createChatServer(
       const disconnected = () => controller.abort();
       res.once("close", disconnected);
       try {
-        return json(await extensions.run(extensionRun[2], body, () => {
+        const result = await extensions.run(extensionRun[2], body, () => {
           store.requireSession(id);
           return store.references(id);
-        }, controller.signal));
+        }, controller.signal);
+        const sources: Record<string, {project: string; rootKey: string}> = {};
+        for (const {id: refId} of result.rows) {
+          const ref = store.referenceSource(id, refId);
+          const project = ref && store.project(ref.project);
+          if (ref && project?.root && project.identity)
+            sources[refId] = {project: ref.project, rootKey: sourceRootKey({path: project.root, identity: project.identity})};
+        }
+        return json({...result, sources});
       } finally { res.off("close", disconnected); }
     }
     if (store && path === "/api/settings/developer-keys") {
