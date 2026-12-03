@@ -1,11 +1,12 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
-export function WorkspacePanel({ id, title, open, side, actions, close, closeLabel, children }: {
+export function WorkspacePanel({ id, title, open, side, pages, actions, close, closeLabel, children }: {
   id: string;
   title: string;
   open: boolean;
   side: boolean;
-  actions: ReactNode;
+  pages?: Record<"프로젝트 파일" | "첨부 자료" | "독립 검토", (() => void) | null> | undefined;
+  actions?: ReactNode;
   close: () => void;
   closeLabel: string;
   children: ReactNode;
@@ -30,9 +31,14 @@ export function WorkspacePanel({ id, title, open, side, actions, close, closeLab
 
   return (
     <dialog id={id} ref={dialog} className="settings-center workspace-panel" aria-label={title}
-      onCancel={event => { event.preventDefault(); close(); }}
+      onCancel={event => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        close();
+      }}
       onKeyDown={event => {
-        if (event.key === "Escape" && !event.defaultPrevented && !event.currentTarget.matches(":modal")) {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.currentTarget.matches(":modal")
+          && event.target instanceof Element && event.target.closest("dialog") === event.currentTarget) {
           event.preventDefault();
           close();
         }
@@ -44,6 +50,12 @@ export function WorkspacePanel({ id, title, open, side, actions, close, closeLab
           <button type="button" aria-label={closeLabel} onClick={close}>대화로 돌아가기</button>
         </div>
       </header>
+      {pages && <fieldset aria-label="작업 패널 전환" className="panel-pages">
+        {(["프로젝트 파일", "첨부 자료", "독립 검토"] as const).map(label => (
+          <button type="button" key={label} aria-current={pages[label] ? undefined : "page"}
+            onClick={pages[label] ?? undefined}>{label}</button>
+        ))}
+      </fieldset>}
       {children}
     </dialog>
   );
