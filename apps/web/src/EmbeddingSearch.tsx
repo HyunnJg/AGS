@@ -8,7 +8,7 @@ import { ChatDialog } from "./ChatDialog.tsx";
 import { SourceDialog } from "./GroundingSources.tsx";
 
 const settingsPath = "/api/settings/embeddings";
-function useTargets(token: string) {
+export function useTargets(token: string) {
   const [targets, setTargets] = useState<EmbeddingTarget[]>([]);
   const [error, setError] = useState("");
   const [requestPath, setRequestPath] = useState({ path: settingsPath });
@@ -58,7 +58,7 @@ export function EmbeddingSettings({ token }: { token: string }) {
   }
   return <section className="embedding-setting">
     <h3>임베딩 전용 모델</h3>
-    <p>AI 제공자에 등록한 API 연결을 사용합니다. 여기서 저장한 모델은 첨부 자료의 의미 검색에 사용합니다.</p>
+    <p>AI 제공자에 등록한 API 연결을 사용합니다. 저장한 모델로 첨부 자료와 구간 요약의 의미를 비교할 수 있습니다.</p>
     <label>임베딩 공급자<select value={selected} disabled={busy} onChange={e => {
       setSelected(e.target.value); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }}>{targets.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]}</option>)}</select></label>
@@ -77,6 +77,17 @@ export function EmbeddingSettings({ token }: { token: string }) {
     <button type="button" disabled={busy || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
     {notice && <output>{notice}</output>}{error && <p role="alert">{error}</p>}
   </section>;
+}
+
+export function ComparisonModel({ usable, target, select }: {
+  usable: EmbeddingTarget[]; target: EmbeddingTarget | undefined; select: (provider: string) => void;
+}) {
+  return <>
+    <label>비교에 사용할 모델<select value={target?.provider ?? ""} onChange={e => select(e.target.value)}>
+      {usable.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]} · {t.model}</option>)}
+    </select></label>
+    {target ? <small>전송 주소 · {target.baseUrl}</small> : <p>설정 → 기억·지식 검색에서 연결된 공급자의 임베딩 모델을 등록하세요.</p>}
+  </>;
 }
 
 export function EmbeddingComparison({ token, session, refs, close }: {
@@ -125,10 +136,7 @@ export function EmbeddingComparison({ token, session, refs, close }: {
     <div className="embedding-compare">
       <fieldset disabled={busy}>
         <label>비교 질문<input maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setResult(undefined); }} /></label>
-        <label>비교에 사용할 모델<select value={target?.provider ?? ""} onChange={e => { setProvider(e.target.value); setResult(undefined); }}>
-          {usable.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]} · {t.model}</option>)}
-        </select></label>
-        {target ? <small>전송 주소 · {target.baseUrl}</small> : <p>설정 → 기억·지식 검색에서 연결된 공급자의 임베딩 모델을 등록하세요.</p>}
+        <ComparisonModel usable={usable} target={target} select={value => { setProvider(value); setResult(undefined); }} />
         <strong>함께 보낼 발췌</strong>
         {refs.map(ref => <div key={ref.id}>
           <label className="match-case"><input type="checkbox" checked={ids.includes(ref.id)} disabled={ref.paused}

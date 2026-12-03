@@ -28,7 +28,7 @@ export async function loadSectionState(store: SessionStore, sectionId?: string |
   }
 }
 
-async function verifiedCheckpoint(root: RegisteredRoot, ref: { path: string; version: string }) {
+export async function verifiedCheckpoint(root: RegisteredRoot, ref: { path: string; version: string }) {
   try {
     const file = await readSnapshot(root, ref.path);
     if (createHash("sha256").update(file.text).digest("hex") === ref.version) return file.text;

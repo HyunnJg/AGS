@@ -17,6 +17,8 @@ import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
 const workspaceMessages: Record<string, string> = {
+  memory_comparison_unavailable: "작업 폴더를 연결하고 설정에서 섹션 기억 참조를 켜세요.",
+  memory_candidates_changed: "선택한 기억이나 섹션 연결이 바뀌었습니다. 비교 창을 다시 열고 요약을 확인하세요.",
   checkpoint_source_unavailable: "이 기억의 출처를 열 수 없습니다. 섹션과 기억 참조 설정, 요약 파일의 현재 버전을 확인하세요.",
   invalid_embedding_model: "공급자와 임베딩 모델 ID를 확인하세요.",
   invalid_comparison: "비교할 질문과 발췌를 선택하고 전송을 승인하세요.",
@@ -134,12 +136,12 @@ export async function api(
       const { title } = await res.json();
       throw new TitleConflict(title);
     }
-    if (path === "/api/settings/embeddings" || path.endsWith("/search-comparison")) {
+    if (path === "/api/settings/embeddings" || path.endsWith("/search-comparison") || path.endsWith("/memory-comparison")) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "settings_changed") throw new SettingsConflict();
       throw new Error(workspaceMessages[body.error] ?? "검색 비교 설정 또는 요청을 확인하세요.");
     }
-    if (path.startsWith("/api/projects") || path.endsWith("/checkpoint") || path.endsWith("/review") ||
+    if (path.startsWith("/api/projects") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
       (path === "/api/sessions" && value && typeof value === "object" && "projectPresetId" in value)) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);

@@ -27,3 +27,19 @@ export interface SearchComparison {
   semantic: { id: string; score: number }[];
   sources: Record<string, { project: string; rootKey: string }>;
 }
+
+export interface MemoryCandidate {
+  id: string;
+  version: string;
+  summary: string;
+  savedAt: number | null;
+}
+export interface MemoryCandidates {
+  scope: string;
+  candidates: MemoryCandidate[];
+}
+export interface MemoryComparison {
+  semantic: { id: string; score: number }[];
+  recent: { id: string; score: number; bonus: number }[];
+}
+export const memoryRecency = { halfLifeDays: 7, maxBonus: 0.2 };

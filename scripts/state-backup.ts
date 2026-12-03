@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { SessionStore, migrateCheckpointSections, migrateUntitledSessions, sessionSchemaVersion } from "../apps/server/src/sessions.ts";
+import { SessionStore, migrateCheckpointSections, recoverCheckpointTimes, migrateUntitledSessions, sessionSchemaVersion } from "../apps/server/src/sessions.ts";
 import { isConnectionId, isModelSelection } from "../packages/contracts/src/providers.ts";
 import { customEndpoint, officialBaseUrls } from "../packages/providers/src/compatible.ts";
 
@@ -148,6 +148,7 @@ async function restoreInto(file: string, stage: string) {
     const hash = createHash("sha256");
     let legacyTitles = false;
     let legacySections = false;
+    let legacyCheckpointTimes = false;
     let header = false,
       verified = false;
     let insert: StatementSync | undefined;
@@ -169,6 +170,8 @@ async function restoreInto(file: string, stage: string) {
         if (value < 14) remaining.delete("project_chat_presets");
         if (value < 15) remaining.set("turns", remaining.get("turns")?.filter(column => column !== "finishReason") ?? []);
         legacySections = value < 11;
+        legacyCheckpointTimes = value < 16;
+        if (legacyCheckpointTimes) remaining.set("checkpoints", remaining.get("checkpoints")?.filter(column => column !== "savedAt") ?? []);
         if (legacySections) {
           remaining.set("sessions", ["id", "title", "preset", "provider", "model", "sectionId"]);
           remaining.set("checkpoints", ["session", "first", "last", "path", "version", "saved"]);
@@ -222,6 +225,7 @@ async function restoreInto(file: string, stage: string) {
     )
       throw invalid();
     if (legacySections) migrateCheckpointSections(db);
+    if (legacyCheckpointTimes) recoverCheckpointTimes(db);
     if (legacyTitles) migrateUntitledSessions(db);
     db.exec("COMMIT");
   } finally {

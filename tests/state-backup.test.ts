@@ -44,6 +44,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   db.append("turn-1", "초안 내용");
   db.reserveCheckpoint(session.id, "turn-1", "turn-1", "saved.md", "fixture-version");
   db.finishCheckpoint("saved.md", true);
+  db.finishApprovedWrite(db.beginApprovedWrite(project, "create", "saved.md"), null, null);
+  const loggedTime = db.fileActivity(project).find(row => row.path === "saved.md")?.time;
+  assert.ok(loggedTime);
   const profile = db.addPreset("실험", "Compare evidence.");
   db.setPreset(session.id, profile.id);
   const savedPreset = db.addProjectChatPreset(project, "전시 검토", session, profile.id);
@@ -168,7 +171,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
       return JSON.stringify(row);
     }).join("\n");
   }
-  const preReviewFinish = withoutLastColumn(payload, ["turns"]);
+  const preCheckpointTimes = withoutLastColumn(payload, ["checkpoints"]);
+  const v15 = preCheckpointTimes.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,15]');
+  const preReviewFinish = withoutLastColumn(preCheckpointTimes, ["turns"]);
   const preProjectPresets = preReviewFinish.replace(/^\["table","project_chat_presets",.*\n(?:\["row",.*\n)*/m, "");
   const preMonthly = preProjectPresets.replace(/^\["table","monthly_usage",.*\n(?:\["row",.*\n)*/m, "");
   const preReads = preMonthly.replace(/^\["table","turn_workspace_reads",.*\n(?:\["row",.*\n)*/m, "");
@@ -186,7 +191,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -196,12 +201,13 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     try {
       assert.equal(legacy.get(session.id)?.preset, version >= 7 ? profile.id : "general");
       assert.deepEqual(legacy.projectChatPresets(project).map(p => ({ ...p })), version >= 14 ? [savedPreset] : []);
-      assert.equal(legacy.review(session.id, partialId)?.finishReason, null);
+      assert.equal(legacy.review(session.id, partialId)?.finishReason, version >= 15 ? "output_limit" : null);
       assert.equal(legacy.review(session.id, partialId)?.reply, "부분 본문");
       assert.deepEqual(legacy.monthlyUsage(usageMonth), version >= 13 ? monthlyUsage : []);
       assert.deepEqual(legacy.customPresets(), version === 7 ? [{ id: profile.id, name: profile.name }] : []);
       assert.equal(legacy.get(empty.id)?.archived, version >= 10);
       assert.equal(legacy.recentCheckpoints(sectionId)[0]?.path, "saved.md");
+      assert.equal(legacy.comparisonCheckpoints(sectionId)[0]?.savedAt, loggedTime);
       assert.ok(legacy.begin(empty, "first", "이전 빈 대화의 첫 메시지"));
       assert.equal(legacy.get(empty.id)?.title, version >= 9 ? "새 대화" : "이전 빈 대화의 첫 메시지");
       assert.equal(legacy.prompt(), version === 5 ? "기존 공용 지침" : "");

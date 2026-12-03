@@ -14,6 +14,10 @@ import { workspaceWrite } from "./workspace-writes.ts";
 function digest(text: string) {
   return createHash("sha256").update(text).digest("hex");
 }
+export const summaryHeading = "# 섹션 구간 요약\n\n";
+export function checkpointFooter(session: string, first: string, last: string) {
+  return `\n\n원본 대화: ${session}\n첫 턴: ${first}\n마지막 턴: ${last}\n`;
+}
 async function summarize(
   store: SessionStore,
   session: Session,
@@ -162,7 +166,7 @@ export class CheckpointService {
       const prior = store.checkpoint(session.id, data.first);
       const end = turns.findIndex((t) => t.id === data.last);
       // Use a stable header; repeated approval must describe the same range and summary.
-      const text = `# 섹션 구간 요약\n\n${data.summary.trim().replace(/\r\n?/g, "\n")}\n\n원본 대화: ${session.id}\n첫 턴: ${data.first}\n마지막 턴: ${data.last}\n`;
+      const text = summaryHeading + data.summary.trim().replace(/\r\n?/g, "\n") + checkpointFooter(session.id, data.first, data.last);
       const version = digest(text);
       if (prior?.saved && prior.version === version) return { path: prior.path };
       if (prior || turns[0]?.id !== data.first || end < 0)
