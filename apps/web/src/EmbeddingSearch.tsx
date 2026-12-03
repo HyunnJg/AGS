@@ -56,7 +56,7 @@ export function EmbeddingSettings({ token }: { token: string }) {
   }
   return <section className="embedding-setting">
     <h3>임베딩 전용 모델</h3>
-    <p>모델 설정에 등록한 API 연결을 사용합니다. 여기서 저장한 모델은 첨부 자료의 의미 검색에 사용합니다.</p>
+    <p>AI 제공자에 등록한 API 연결을 사용합니다. 여기서 저장한 모델은 첨부 자료의 의미 검색에 사용합니다.</p>
     <label>임베딩 공급자<select value={selected} disabled={busy} onChange={e => {
       setSelected(e.target.value); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }}>{targets.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]}</option>)}</select></label>
@@ -71,7 +71,7 @@ export function EmbeddingSettings({ token }: { token: string }) {
     </select></label> : <p>조회된 임베딩 모델이 없습니다. 모델 ID를 직접 입력할 수 있습니다.</p>)}
     <label>임베딩 모델 ID<input value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
       onChange={e => { setDraft(e.target.value); setNotice(""); }} /></label>
-    {target && !target.enabled && <small>사용하려면 설정 → 모델에서 이 공급자의 API 연결을 등록하세요.</small>}
+    {target && !target.enabled && <small>사용하려면 설정 → AI 제공자에서 이 공급자의 API 연결을 등록하세요.</small>}
     <button type="button" disabled={busy || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
     {notice && <output>{notice}</output>}{error && <p role="alert">{error}</p>}
   </section>;

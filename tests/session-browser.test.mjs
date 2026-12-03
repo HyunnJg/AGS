@@ -17,6 +17,61 @@ async function manageCurrent(page) {
   await page.locator(".session-row:has([aria-current]) .manage-session").click();
 }
 
+test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 설정과 대화로 돌아온다", async t => {
+  let requests = 0;
+  const fixture = createServer((req, res) => {
+    assert.equal(req.url, "/openai/v1/models");
+    requests++;
+    res.writeHead(401, {"content-type":"application/json"}).end(JSON.stringify({error:{message:"fixture permission denied"}}));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const {base, token, page, pageErrors} = await openBrowserWorkspace(t, fixture.address().port);
+  const headers = {authorization:`Bearer ${token}`};
+  const connection = `${base}/api/settings/connections/openai`;
+  const view = await (await page.request.get(connection, {headers})).json();
+  assert.ok((await page.request.put(connection, {headers, data:{...view, key:"fixture-original"}})).ok());
+  assert.ok((await page.request.put(`${base}/api/settings/call-logs`, {headers, data:{enabled:true}})).ok());
+  await page.reload();
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const message = page.getByLabel("메시지", {exact:true});
+  await message.fill("돌아와서 이어 쓸 초안");
+  await page.getByRole("button", {name:"설정", exact:true}).click();
+  await page.getByRole("button", {name:"OpenAI", exact:true}).click();
+  await page.getByText("공급자 키와 접근 권한을 확인하세요.", {exact:false}).first().waitFor();
+  await page.getByText("연결 설정", {exact:true}).click();
+  const keyInput = page.getByLabel("API 키", {exact:true});
+  await keyInput.fill("fixture-draft");
+  const shortcut = page.getByRole("button", {name:"OpenAI 최근 호출 보기"});
+  await shortcut.click();
+  const picker = page.getByLabel("호출 선택");
+  await picker.waitFor();
+  const detail = page.getByRole("region", {name:"호출 상세"});
+  await detail.getByText(/실패 · HTTP 401/).waitFor();
+  await detail.getByText("응답 본문", {exact:true}).click();
+  await detail.locator("pre").filter({hasText:"fixture permission denied"}).waitFor();
+  await page.getByLabel("종료 상태").selectOption("failed");
+  await page.getByRole("button", {name:"필터 초기화"}).click();
+  assert.equal(await page.getByRole("button", {name:"로그 전체 비우기"}).count(), 0);
+  await page.getByRole("button", {name:"OpenAI 설정으로 돌아가기"}).click();
+  assert.equal(await keyInput.inputValue(), "fixture-draft");
+  assert.ok(await shortcut.evaluate(el => el === document.activeElement));
+  assert.equal(requests, 1);
+  await page.getByRole("button", {name:"Google Gemini", exact:true}).click();
+  await page.getByRole("button", {name:"Google Gemini 최근 호출 보기"}).click();
+  await page.getByText("이 공급자의 최근 호출 기록이 없습니다.").waitFor();
+  assert.equal(await detail.count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name:"Google Gemini 최근 호출 보기"}).click();
+  await page.getByRole("button", {name:"호출 로그", exact:true}).click();
+  await detail.getByText(/실패 · HTTP 401/).waitFor();
+  assert.equal(await page.getByLabel("공급자", {exact:true}).inputValue(), "");
+  await page.getByRole("button", {name:"설정 닫기"}).click();
+  assert.equal(await message.inputValue(), "돌아와서 이어 쓸 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만 결정과 근거를 복원한다", { timeout: 60_000 }, async t => {
   const { page, token, base, stop, start } = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(), "ags-long-checkpoint-"));
@@ -228,6 +283,7 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   assert.equal((await data(sessions)).length, 2);
   await panel.getByRole("button", { name: "작업공간 닫기" }).click();
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("button", { name: "대화 설정", exact: true }).click();
   await page.getByRole("button", { name: "분야 프리셋", exact: true }).click();
   await page.getByText("자료 조사 (보관됨)", { exact: true }).click();
   await page.getByRole("button", { name: "선택 목록에 복원" }).click();
@@ -414,7 +470,7 @@ test(
       const file = await pending;
       return { name: file.suggestedFilename(), content: await readFile(await file.path(), "utf8") };
     }
-    await page.getByRole("button", {name: "모델", exact: true}).click();
+    await page.getByRole("button", {name: "대화 설정", exact: true}).click();
     await page.getByRole("button", {name: "분야 프리셋"}).click();
     const registeredPresets = page.getByRole("region", {name: "등록된 프리셋"});
     await registeredPresets.getByText("등록된 프리셋이 없습니다.").waitFor();
@@ -443,7 +499,7 @@ test(
     assert.equal(response.status(), 200);
     assert.equal(response.request().postDataJSON().instructions, instructions);
     assert.equal(await registeredPresets.locator("summary").count(), 1);
-    await page.getByRole("button", { name: "언어 지원" }).click();
+    await page.getByRole("button", { name: "응답 언어" }).click();
     const language = page.getByLabel("기본 응답 언어");
     await language.selectOption("ko");
     await page.getByRole("button", {name: "저장", exact: true}).click();
@@ -547,6 +603,7 @@ test(
     const settingsButton = page.getByRole("button", { name: "설정", exact: true });
     const presetTab = page.getByRole("button", { name: "분야 프리셋" });
     await settingsButton.click();
+    await page.getByRole("button", {name:"대화 설정", exact:true}).click();
     await presetTab.click();
     await savedProfile.click();
     await registeredPresets.getByRole("button", { name: "프리셋 보관" }).click();
@@ -559,6 +616,7 @@ test(
     assert.equal(await picker.inputValue(), "general");
     assert.equal(await picker.locator(`option[value="${profileId}"]`).count(), 0);
     await settingsButton.click();
+    await page.getByRole("button", {name:"대화 설정", exact:true}).click();
     await presetTab.click();
     await registeredPresets.getByText(archivedName, { exact: true }).click();
     await registeredPresets.getByRole("button", { name: "선택 목록에 복원" }).click();
@@ -572,6 +630,7 @@ test(
     assert.equal(await page.locator("article").count(), 1);
     await page.getByLabel("메시지").fill("오래 걸리는 요청");
     await page.getByRole("button", { name: "설정", exact: true }).click();
+    await page.getByRole("button", {name:"대화 설정", exact:true}).click();
     await page.getByRole("button", { name: "공용 프롬프트" }).click();
     await page.getByText("고정 지침 미리보기", {exact: true}).click();
     await page.locator(".context-preview pre").filter({hasText: "한국어로 답하세요."}).waitFor();
@@ -624,7 +683,7 @@ test(
     assert.deepEqual(await memoryCells.allTextContents(), ["0", "0", "1"]);
     const inputCells = budgetTable.getByRole("row", {name:/현재 입력/}).getByRole("cell");
     assert.deepEqual((await inputCells.allTextContents()).slice(1), ["1", "0"]);
-    await page.getByRole("button", { name: "공급사 · 모델" }).click();
+    await page.getByRole("button", { name: "AI 제공자" }).click();
     await page.getByRole("button", { name: "사용자 지정 API", exact: true }).click();
     await page.getByLabel("API 기본 주소").fill(`http://127.0.0.1:${fake.address().port}/v1`);
     await page.getByLabel("기본 모델 ID").fill("ui/test-model");
@@ -792,7 +851,7 @@ test(
     assert.ok(await page.getByRole("dialog", { name: "설정", exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth));
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "정규식", exact: true }).click();
+    await page.getByRole("button", { name: "화면 환경", exact: true }).click();
     await page.getByRole("button", { name: "규칙 추가" }).click();
     await page.getByLabel("이름", { exact: true }).fill("응답 머리말");
     await page.getByLabel("패턴", { exact: true }).fill("수신한 (메시지)");
@@ -865,7 +924,7 @@ test(
       .waitFor();
     await page.getByText(original, { exact: true }).waitFor();
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "정규식", exact: true }).click();
+    await page.getByRole("button", { name: "화면 환경", exact: true }).click();
     await page.getByLabel("사용", { exact: true }).uncheck();
     const disabledRule = page.waitForResponse(
       (r) => r.url().endsWith("/display-rules") && r.request().method() === "PUT" && r.ok(),
@@ -1737,7 +1796,7 @@ test(
     assert.equal(await detail.count(), 0);
     assert.ok(await page.getByLabel("새 호출 기록").isChecked());
     assert.deepEqual(await (await page.request.get(`${base}/api/call-logs/export`, { headers })).json(), []);
-    await page.getByRole("button", { name: "모델", exact: true }).click();
+    await page.getByRole("button", { name: "AI 제공자", exact: true }).click();
     await page.getByRole("button", { name: "OpenAI", exact: true }).click();
     await page.getByLabel("API 키", { exact: true }).fill("openai-ui-fixture");
     assert.equal(await page.getByLabel("API 기본 주소").count(), 0);
