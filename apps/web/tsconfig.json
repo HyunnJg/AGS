@@ -2,7 +2,7 @@
   "compilerOptions": {
     "strict": true, "target": "ES2024", "module": "ESNext", "moduleResolution": "Bundler",
     "jsx": "react-jsx", "allowImportingTsExtensions": true, "noEmit": true,
-    "lib": ["DOM", "DOM.Iterable", "ES2024"], "types": ["react", "react-dom"]
+    "lib": ["DOM", "DOM.Iterable", "ES2024", "ESNext.Disposable"], "types": ["react", "react-dom"]
   },
   "include": ["src"]
 }

@@ -1,0 +1,113 @@
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { ExtensionArg, ExtensionManifest } from "../../../packages/contracts/src/extensions.ts";
+import { WorkspaceError } from "./workspace-files.ts";
+
+export const maxPluginBytes = 32_768;
+const idPattern = /^user-[a-z][a-z0-9-]{0,39}$/;
+const invalid = () => new WorkspaceError(400, "plugin_manifest");
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
+  return value as Record<string, unknown>;
+}
+function fields(value: Record<string, unknown>, allowed: string[]) {
+  if (Object.keys(value).some(key => !allowed.includes(key))) throw invalid();
+}
+function label(value: unknown, max: number) {
+  if (typeof value !== "string" || !value.trim() || value.length > max || /[\p{Cc}\p{Cf}]/u.test(value)) throw invalid();
+  return value;
+}
+function argument(raw: unknown): ExtensionArg {
+  const arg = record(raw);
+  const key = label(arg.key,32);
+  if (!/^[a-z][a-zA-Z0-9]*$/.test(key) || key in Object.prototype || key === "prototype") throw invalid();
+  const base = {key, label:label(arg.label,64), description:label(arg.description,240)};
+  const keys = ["key","label","description","type","default"];
+  switch (arg.type) {
+    case "boolean":
+      fields(arg,keys);
+      if (typeof arg.default !== "boolean") throw invalid();
+      return {...base,type:"boolean",default:arg.default};
+    case "string": {
+      fields(arg,[...keys,"maxLength"]);
+      const limit = arg.maxLength;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 512 ||
+        typeof arg.default !== "string" || arg.default.length > limit) throw invalid();
+      return {...base,type:"string",default:arg.default,maxLength:limit};
+    }
+    case "number": {
+      fields(arg,[...keys,"min","max"]);
+      const {min,max,default:value} = arg;
+      if (typeof min !== "number" || typeof max !== "number" || typeof value !== "number" ||
+          ![min,max,value].every(Number.isSafeInteger) || value < min || value > max) throw invalid();
+      return {...base,type:"number",default:value,min,max};
+    }
+    case "select": {
+      fields(arg,[...keys,"options"]);
+      if (!Array.isArray(arg.options) || !arg.options.length || arg.options.length > 16) throw invalid();
+      const options = arg.options.map(raw => {
+        const entry = record(raw);
+        fields(entry,["value","label"]);
+        return {value:label(entry.value,64),label:label(entry.label,64)};
+      });
+      const value = arg.default;
+      if (typeof value !== "string" || !options.some(o => o.value === value) ||
+          new Set(options.map(o => o.value)).size !== options.length) throw invalid();
+      return {...base,type:"select",default:value,options};
+    }
+    default: throw invalid();
+  }
+}
+
+export function inspectPlugin(raw: unknown) {
+  if (typeof raw !== "string" || !raw || raw.includes("\0")) throw invalid();
+  if (Buffer.byteLength(raw) > maxPluginBytes) throw new WorkspaceError(413,"extension_size");
+  const source = raw.replace(/^\uFEFF/,"").replaceAll("\r\n","\n");
+  const header = /^\/\* @ags-plugin\s+([\s\S]*?)\*\//.exec(source);
+  if (!header || !source.slice(header[0].length).trim()) throw invalid();
+  let parsed: unknown;
+  try { parsed = JSON.parse(header[1] ?? ""); } catch { throw invalid(); }
+  const meta = record(parsed);
+  fields(meta,["id","name","description","version","slots","permissions","args"]);
+  const id = label(meta.id,45);
+  if (!idPattern.test(id)) throw invalid();
+  if (!Array.isArray(meta.slots) || meta.slots.length !== 1 || meta.slots[0] !== "display" ||
+      !Array.isArray(meta.permissions) || meta.permissions.length !== 1 || meta.permissions[0] !== "reply-display:read")
+    throw new WorkspaceError(400,"plugin_permissions");
+  if (!Array.isArray(meta.args) || meta.args.length > 12) throw invalid();
+  const args = meta.args.map(argument);
+  if (new Set(args.map(a => a.key)).size !== args.length) throw invalid();
+  const digest = createHash("sha256").update(source).digest("hex");
+  const manifest: ExtensionManifest = {id,name:label(meta.name,64),description:label(meta.description,320),
+    version:label(meta.version,32),inputLabel:"답변 표시문",runtime:"Browser JavaScript",slots:["display"],
+    permissions:["reply-display:read"],args,sourceDigest:digest};
+  return {manifest,digest,source};
+}
+export function pluginFile(directory: string, id: string) {
+  if (!directory || !idPattern.test(id)) throw new WorkspaceError(404,"unknown_extension");
+  return join(directory,"plugin-" + id + ".js");
+}
+export function pluginIds(directory: string) {
+  if (!directory || !existsSync(directory)) return [];
+  return readdirSync(directory).filter(name => name.startsWith("plugin-") && name.endsWith(".js"))
+    .map(name => name.slice(7,-3)).filter(id => idPattern.test(id)).sort();
+}
+export function installedPlugin(directory: string, id: string) {
+  const path = pluginFile(directory,id);
+  const stat = lstatSync(path,{throwIfNoEntry:false});
+  if (!stat) throw new WorkspaceError(404,"unknown_extension");
+  const script = pathToFileURL(path);
+  if (stat.isFile() && stat.size <= maxPluginBytes) {
+    try {
+      const {manifest,digest} = inspectPlugin(readFileSync(path,"utf8"));
+      if (manifest.id === id) return {manifest,digest,script};
+    } catch { /* Keep the damaged registration removable from settings. */ }
+  }
+  const digest = createHash("sha256").update([id,stat.size,stat.mtimeMs,stat.ino].join("/")).digest("hex");
+  const manifest: ExtensionManifest = {id,name:id,version:"?",description:"등록한 파일이 바뀌어 읽을 수 없습니다. 삭제 후 다시 등록하세요.",
+    inputLabel:"",runtime:"Browser JavaScript",slots:[],permissions:[],args:[],sourceDigest:""};
+  return {manifest,digest,script};
+}

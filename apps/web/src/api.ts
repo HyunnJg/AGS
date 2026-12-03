@@ -128,9 +128,13 @@ export async function api(
         throw new Error("이미 삭제된 대화입니다.");
       }
     }
-    if (path.includes("/extensions")) {
+    if (path.includes("/extensions") || path.startsWith("/api/settings/plugins")) {
       const { error } = await res.json().catch(() => ({}));
       const messages: Record<string, string> = {
+        plugin_manifest: "파일 첫 주석의 AGS 플러그인 선언과 전역 설정 형식을 확인하세요.",
+        plugin_permissions: "사용자 JS는 답변 표시 기능과 완료된 답변 표시문 읽기 권한만 요청할 수 있습니다.",
+        plugin_exists: "같은 ID가 이미 등록되어 있습니다. 교체하려면 기존 등록을 먼저 삭제하세요.",
+        plugin_limit: "사용자 플러그인은 최대 16개까지 등록할 수 있습니다.",
         extension_integrity: "배포 파일의 지문이 달라 실행을 막았습니다.",
         extension_args: "확장에 선언된 설정 값과 범위를 확인하세요.",
         extension_settings_changed: "다른 곳에서 설정이나 버전이 바뀌었습니다. 설정을 다시 열어 확인하세요.",

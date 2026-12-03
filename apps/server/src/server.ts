@@ -16,6 +16,7 @@ import { checkReferenceSource } from "./reference-source.ts";
 import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
 import { serveDisplayFrame } from "./display-frame.ts";
+import { inspectPlugin } from "./user-plugins.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
 import { assembleContext } from "./context.ts";
@@ -164,8 +165,15 @@ export function createChatServer(
       throw new RequestError(403, "invalid_origin");
     }
     const path = req.url ?? "";
-    const frame = /^\/display-frame\/([a-z-]+)\/([a-f0-9-]{36})$/.exec(path);
-    if (req.method === "GET" && frame?.[1] && frame[2]) return serveDisplayFrame(res, extensions.displaySource(frame[1], frame[2]));
+    const frame = /^\/display-(frame|script)\/([a-z0-9-]+)\/([a-f0-9-]{36})$/.exec(path);
+    if (req.method === "GET" && frame?.[2] && frame[3]) {
+      const userScript = frame[1] === "script";
+      const source = extensions.displaySource(frame[2],frame[3],userScript);
+      if (!userScript) return serveDisplayFrame(res,source);
+      res.writeHead(200,{"content-type":"application/json","cache-control":"no-store","x-content-type-options":"nosniff",
+        "content-security-policy":"sandbox; default-src 'none'","referrer-policy":"no-referrer"}).end(JSON.stringify({source}));
+      return;
+    }
     if (req.method === "GET" && (await serveWeb(path, res))) return;
     if (store && path === developerExcerptsPath) {
       if (req.method !== "GET") return allow("GET");
@@ -186,7 +194,21 @@ export function createChatServer(
     }
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");
-    const extensionSettings = /^\/api\/settings\/extensions\/([a-z-]+)(\/args)?$/.exec(path);
+    if (store && (path === "/api/settings/plugins/preview" || path === "/api/settings/plugins")) {
+      if (req.method !== "POST") return allow("POST");
+      const body = await readBody(req,200_000);
+      if (path.endsWith("/preview")) {
+        const {manifest,digest} = inspectPlugin(body && typeof body === "object" && "source" in body ? body.source : undefined);
+        return json({manifest,digest});
+      }
+      return json(extensions.install(body),201);
+    }
+    const pluginRemoval = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)$/.exec(path);
+    if (store && pluginRemoval?.[1]) {
+      if (req.method !== "DELETE") return allow("DELETE");
+      return json(extensions.remove(pluginRemoval[1],await readBody(req)));
+    }
+    const extensionSettings = /^\/api\/settings\/extensions\/([a-z0-9-]+)(\/args)?$/.exec(path);
     if (store && extensionSettings?.[1]) {
       if (req.method !== "PUT") return allow("PUT");
       const body = await readBody(req);

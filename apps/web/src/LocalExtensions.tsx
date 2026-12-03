@@ -4,6 +4,7 @@ import { SourceDialog } from "./GroundingSources.tsx";
 import type { MemoryCandidate } from "../../../packages/contracts/src/embeddings.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
+import { PluginRegistration } from "./PluginRegistration.tsx";
 
 const path = "/api/settings/extensions";
 const catalogChannel = "ags-extension-catalog";
@@ -91,6 +92,15 @@ export function ExtensionManager({ token, catalog }: {
   token: string; catalog: ReturnType<typeof useLocalExtensions>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState("");
+  async function remove(item: LocalExtension) {
+    setBusy(true); catalog.setError("");
+    try {
+      const response = await api(token,`/api/settings/plugins/${item.id}`,"DELETE",{digest:item.digest});
+      catalog.setItems(await response.json()); setRemoving("");
+    } catch (e) { catalog.setError(e instanceof Error ? e.message : "플러그인을 삭제하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
   async function toggle(item: LocalExtension) {
     setBusy(true); catalog.setError("");
     try {
@@ -102,12 +112,13 @@ export function ExtensionManager({ token, catalog }: {
     finally { setBusy(false); }
   }
   return <div className="developer-api">
+    <PluginRegistration token={token} update={catalog.setItems} />
     <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 확장마다 실행 방식과 허용할 자료를 확인하세요.</p>
     {catalog.items.map(item => <section key={item.id}>
-      <h4>{item.title} · {item.runtime}</h4>
+      <h4>{item.title} · {item.id.startsWith("user-") ? "사용자 JS" : item.runtime}</h4>
       <p>{item.description}</p>
-      <details><summary>배포본 확인 정보</summary><p>AGS 동봉본 v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")}</p>
-        <p>매니페스트 SHA-256</p><code>{item.digest}</code></details>
+      <details><summary>배포본 확인 정보</summary><p>{item.id.startsWith("user-") ? "사용자 파일" : "AGS 동봉본"} v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")} · {item.id}</p>
+        <p>승인 대상 SHA-256</p><code>{item.digest}</code></details>
       <p>허용 범위 · {item.permissions.map(permission => permissionNames[permission]).join(", ")}</p>
       {item.slots.includes("display") && <p>켜면 기존 답변과 새로 완료된 답변에 자동 적용됩니다. 끄면 이전 표시로 돌아갑니다.</p>}
       {item.args.length > 0 && <ExtensionPreferences key={item.digest} token={token} item={item} update={catalog.setItems} />}
@@ -115,6 +126,11 @@ export function ExtensionManager({ token, catalog }: {
       <button type="button" disabled={busy || (!item.available && !item.enabled)} onClick={() => void toggle(item)}>
         {item.title} {item.enabled ? "끄기" : "권한 확인하고 켜기"}
       </button>
+      {item.id.startsWith("user-") && (removing === item.digest ? <div>
+        <p>작업실에 등록한 사본과 전역 설정을 삭제합니다. 선택했던 원본 파일은 보관됩니다.</p>
+        <button type="button" disabled={busy} onClick={() => void remove(item)}>등록 사본 삭제 확인</button>
+        <button type="button" disabled={busy} onClick={() => setRemoving("")}>삭제 취소</button>
+      </div> : <button type="button" disabled={busy} onClick={() => setRemoving(item.digest)}>{item.title} 삭제</button>)}
     </section>)}
     {catalog.error && <p role="alert">{catalog.error}</p>}
   </div>;
