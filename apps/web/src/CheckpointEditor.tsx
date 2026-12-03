@@ -69,12 +69,12 @@ function CheckpointCount({ path, token }: { path: string; token: string }) {
   return `미기록 완료 턴 ${pending}개 · 이번 초안에 오래된 순서로 ${Math.min(pending, maxCheckpointTurns)}개 포함`;
 }
 
-export function CheckpointEditor({ session, token, references, lastCompleted }: {
+export function CheckpointEditor({ session, token, references, lastCompleted, open }: {
   session: Session; token: string; references: FileReference[]; lastCompleted: string | undefined;
+  open: boolean;
 }) {
   const [draft, setDraft] = useState<CheckpointDraft>();
   const [compare, setCompare] = useState(false);
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
   const path = `/api/sessions/${session.id}/checkpoint`;
@@ -104,10 +104,7 @@ export function CheckpointEditor({ session, token, references, lastCompleted }: 
     }
   }
   return (
-    <details className="checkpoint-editor" onToggle={e => {
-      if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
-    }}>
-      <summary>구간 요약</summary>
+    <div className="checkpoint-editor" hidden={!open}>
       <fieldset disabled={busy}>
         {draft ? (
           <>
@@ -161,9 +158,9 @@ export function CheckpointEditor({ session, token, references, lastCompleted }: 
         )}
       </fieldset>
       <button type="button" aria-haspopup="dialog" onClick={() => setCompare(true)}>장기기억 검색 비교</button>
-      {compare && <MemoryComparison token={token} session={session.id} close={() => setCompare(false)} />}
+      {open && compare && <MemoryComparison token={token} session={session.id} close={() => setCompare(false)} />}
       {busy && <output>처리 중…</output>}
       {notice && <output>{notice}</output>}
-    </details>
+    </div>
   );
 }

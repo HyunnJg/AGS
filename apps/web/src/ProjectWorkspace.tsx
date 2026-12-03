@@ -498,6 +498,7 @@ export function ProjectWorkspace({
   open,
   openReview,
   openReferences,
+  openCheckpoint,
   side,
   toggleSide,
   token,
@@ -514,6 +515,7 @@ export function ProjectWorkspace({
   open: boolean;
   openReview: () => void;
   openReferences: () => void;
+  openCheckpoint: () => void;
   side: boolean;
   toggleSide: () => void;
   providers: ProviderOption[];
@@ -601,7 +603,8 @@ export function ProjectWorkspace({
   }
   return (
     <WorkspacePanel id="project-workspace" title="프로젝트 · 파일" open={open} side={side}
-      pages={current ? {"프로젝트 파일":null, "첨부 자료":openReferences, "독립 검토":openReview} : undefined}
+      pages={current ? {"프로젝트 파일":null, "첨부 자료":openReferences, "독립 검토":openReview,
+        "구간 요약":current.sectionId ? openCheckpoint : undefined} : undefined}
       close={close} closeLabel="작업공간 닫기" actions={<>
         <button type="button" className="workspace-size" onClick={toggleSide}>
           {side ? "넓게 보기" : "대화와 나란히 보기"}

@@ -318,7 +318,7 @@ export function ReviewEditor({
     return true;
   }}));
   return (
-    <div className="review-editor">
+    <div className="review-editor" hidden={!open}>
       {!enabled && <small>설정 → 토글형 모듈에서 AI 협업 허용을 켜세요.</small>}
       <fieldset disabled={!enabled || pending}>
         <label>
