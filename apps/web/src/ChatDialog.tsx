@@ -23,6 +23,7 @@ export function ChatDialog({
       className="chat-dialog"
       aria-label={title}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         if (!pending) close();
       }}

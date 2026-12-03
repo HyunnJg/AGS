@@ -96,7 +96,11 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await action.getByRole("button",{name:"일치한 원문 열기"}).click();
   const source = page.getByRole("dialog",{name:"근거 원문"});
   assert.equal(await source.locator("pre").innerText(),"GARDEN");
-  await source.getByRole("button",{name:"근거 원문 닫기"}).click();
+  await page.keyboard.press("Escape");
+  await source.waitFor({state:"hidden"});
+  assert.equal(await action.isVisible(),true);
+  assert.equal(await field.inputValue(),"garden");
+  assert.equal(await action.getByRole("checkbox",{name:/일정.md/}).isChecked(),true);
   await writeFile(join(folder,path),"지금은 다른 기록");
   await action.getByRole("button",{name:"일치한 원문 열기"}).click();
   await source.getByRole("alert").filter({hasText:"원본이 변경"}).waitFor();
