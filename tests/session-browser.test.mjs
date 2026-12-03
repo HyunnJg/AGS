@@ -1537,6 +1537,11 @@ test(
     const chatBounds = await page.locator(".conversation:visible").boundingBox();
     const reviewBounds = await reviewPanel.boundingBox();
     assert.ok(chatBounds.x + chatBounds.width <= reviewBounds.x + 1);
+    await reviewPanel.getByRole("button", {name:"넓게 보기"}).click();
+    await reviewPanel.and(page.locator(":modal")).waitFor();
+    assert.equal(await editor.getByLabel("검토 모델에 보낼 내용").inputValue(), "안내문 표현을 검토해 주세요.");
+    assert.ok(await chooseRef.isChecked());
+    await reviewPanel.getByRole("button", {name:"대화와 나란히 보기"}).click();
     await reviewPanel.getByRole("button", {name:"프로젝트 파일"}).click();
     const fileBounds = await panel.boundingBox();
     assert.equal(fileBounds.x, reviewBounds.x);

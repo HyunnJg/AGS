@@ -59,7 +59,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await btn("요약의 원본 대화 닫기").click();
   await dialog.getByLabel("추가할 분류").selectOption("남은 일");
   await add.click();
-  await dialog.getByRole("textbox",{name:"내용",exact:true}).nth(2).fill("비공개 C");
+  await dialog.getByRole("textbox",{name:"내용",exact:true}).nth(2).fill("비공개 C\n".repeat(32).trim());
   await btn("노트 저장").click(); await dialog.getByText("노트를 저장했습니다.").waitFor();
   const note = await api("GET",route);
   assert.equal(note.items.length,3);
@@ -68,13 +68,35 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await page.reload();
   await btn("작업 인수인계 노트").click();
   await panel.getByLabel("전달할 항목 2").check();
+  async function checkNoteScroll() {
+    const tabs = panel.getByRole("group",{name:"작업 패널 전환"});
+    const before = await tabs.boundingBox();
+    const transfer = panel.getByRole("button",{name:"새 대화 초안으로"});
+    await transfer.scrollIntoViewIfNeeded();
+    const after = await tabs.boundingBox();
+    assert.ok(before && after && before.y === after.y && after.y >= 0);
+    assert.ok(await panel.getByRole("region",{name:"인수인계 항목"}).evaluate(el => el.scrollTop > 0));
+    assert.equal(await panel.evaluate(el => el.scrollTop),0);
+    const button = await transfer.boundingBox();
+    assert.ok(button && button.y + button.height <= page.viewportSize().height + 1);
+  }
+  await checkNoteScroll();
+  await btn("넓게 보기").click();
+  await panel.and(page.locator(":modal")).waitFor();
   await panel.getByRole("button",{name:"프로젝트 파일"}).click();
-  await btn("인수인계 노트").click();
+  const widePanel = name => page.getByRole("dialog",{name,exact:true}).and(page.locator(":modal"));
+  await widePanel("프로젝트 · 파일").getByRole("button",{name:"첨부 자료",exact:true}).click();
+  await widePanel("첨부 자료").getByRole("button",{name:"구간 요약",exact:true}).click();
+  await widePanel("구간 요약").getByRole("button",{name:"인수인계 노트",exact:true}).click();
+  await btn("대화와 나란히 보기").click();
+  await panel.and(page.locator(":not(:modal)")).waitFor();
   assert.ok(await panel.getByLabel("전달할 항목 2").isChecked());
   await panel.getByRole("button",{name:"답변 원문 열기"}).click();
   await page.setViewportSize({width:390,height:820});
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("dialog[aria-label='작업 인수인계 노트']")?.matches(":modal"));
+  assert.equal(await btn("넓게 보기").count(),0);
+  await checkNoteScroll();
   await page.setViewportSize({width:1280,height:800});
   await page.waitForFunction(() => document.querySelector("dialog[aria-label='작업 인수인계 노트']")?.matches("[open]:not(:modal)"));
   assert.ok(await panel.getByLabel("전달할 항목 2").isChecked());

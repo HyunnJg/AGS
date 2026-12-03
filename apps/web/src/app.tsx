@@ -100,6 +100,9 @@ function Login({ enter }: { enter: (token: string) => void }) {
 }
 
 type ConversationTool = "review" | "references" | "checkpoint" | "handoff";
+const closedPanel: { filesMounted: boolean; tool: ConversationTool | null; side: boolean } = {
+  filesMounted: false, tool: null, side: true,
+};
 
 function Conversation({
   handoffEnabled, newHandoffChat,
@@ -123,6 +126,8 @@ function Conversation({
   searchHit,
   visible,
   panelTool,
+  side,
+  toggleSide,
   openTool,
   dismissPanel,
   openFiles,
@@ -137,6 +142,8 @@ function Conversation({
   activity: (id: string, running: boolean) => void;
   visible: boolean;
   panelTool: ConversationTool | null;
+  side: boolean;
+  toggleSide: () => void;
   openTool: (tool: ConversationTool) => void;
   dismissPanel: () => void;
   openFiles: () => void;
@@ -571,7 +578,7 @@ function Conversation({
         {error && <p role="alert">{error}</p>}
       </div>
     </section>
-    <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side
+    <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side={side} toggleSide={toggleSide}
       close={closeTool} closeLabel={`${panelTitle} 닫기`}
       pages={{"프로젝트 파일":openFiles, "첨부 자료":referencesOpen ? null : () => openTool("references"),
         "독립 검토":reviewOpen ? null : () => openTool("review"),
@@ -661,16 +668,17 @@ function Workspace({ token }: { token: string }) {
     }
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
-  const [panel, setPanel] = useState<{ files: false | "full" | "side"; tool: ConversationTool | null }>({ files: false, tool: null });
-  const closePanel = () => setPanel({ files: false, tool: null });
+  const [panel, setPanel] = useState(closedPanel);
+  const closePanel = () => setPanel(closedPanel);
+  const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
   const openTool = (tool: ConversationTool) => setPanel(previous => ({ ...previous, tool }));
-  const showFiles = () => setPanel({ files: "side", tool: null });
+  const showFiles = () => setPanel(previous => ({ ...previous, filesMounted: true, tool: null }));
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
   useEffect(() => {
-    if (!handoffEnabled) setPanel(previous => previous.tool === "handoff" ? { files: false, tool: null } : previous);
+    if (!handoffEnabled) setPanel(previous => previous.tool === "handoff" ? closedPanel : previous);
   }, [handoffEnabled]);
   const displayExtensions = useMemo(() => extensions.items.filter(item => item.enabled && item.available &&
     (item.displayFrame || item.displayScript) && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
@@ -725,7 +733,7 @@ function Workspace({ token }: { token: string }) {
       setSessionQuery("");
       setSectionFilter("");
     }
-    setPanel(previous => previous.tool ? { files: false, tool: null } : previous);
+    setPanel(previous => previous.tool ? closedPanel : previous);
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
@@ -809,7 +817,7 @@ function Workspace({ token }: { token: string }) {
     }
   }
   return (
-    <main className={panel.tool || panel.files === "side" ? "layout with-workspace" : "layout"}>
+    <main className={panel.side && (panel.tool || panel.filesMounted) ? "layout with-workspace" : "layout"}>
       <aside>
         <div className="brand">
           <Mark />
@@ -818,10 +826,14 @@ function Workspace({ token }: { token: string }) {
         <button
           type="button"
           className="project-launcher"
-          aria-expanded={Boolean(panel.files) && !panel.tool}
+          aria-expanded={panel.filesMounted && !panel.tool}
           aria-controls="project-workspace"
           disabled={!ready}
-          onClick={() => panel.tool ? showFiles() : setPanel({ files: panel.files ? false : "full", tool: null })}
+          onClick={() => {
+            if (panel.tool) showFiles();
+            else if (panel.filesMounted) closePanel();
+            else setPanel({ filesMounted: true, tool: null, side: false });
+          }}
         >
           프로젝트 · 파일
         </button>
@@ -892,15 +904,15 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
-      {panel.files && (
+      {panel.filesMounted && (
         <ProjectWorkspace
           open={!panel.tool}
           openReview={() => openTool("review")}
           openReferences={() => openTool("references")}
           openCheckpoint={() => openTool("checkpoint")}
           openHandoff={handoffEnabled ? () => openTool("handoff") : undefined}
-          side={panel.files === "side"}
-          toggleSide={() => setPanel({ files: panel.files === "side" ? "full" : "side", tool: null })}
+          side={panel.side}
+          toggleSide={toggleSide}
           token={token}
           providers={options}
           customPresets={customPresets}
@@ -913,7 +925,7 @@ function Workspace({ token }: { token: string }) {
           openSession={(s) => {
             setSessions((prev) => (prev.some((item) => item.id === s.id) ? prev : [s, ...prev]));
             select(s.id);
-            if (panel.files !== "side" || !window.matchMedia("(min-width: 1000px)").matches) closePanel();
+            if (!panel.side || !window.matchMedia("(min-width: 1000px)").matches) closePanel();
           }}
         />
       )}
@@ -949,6 +961,8 @@ function Workspace({ token }: { token: string }) {
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
             panelTool={current.id === id ? panel.tool : null}
+            side={panel.side}
+            toggleSide={toggleSide}
             openTool={openTool}
             dismissPanel={closePanel}
             openFiles={showFiles}
