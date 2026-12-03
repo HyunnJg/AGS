@@ -530,6 +530,16 @@ export class SessionStore {
       WHERE sectionId=? AND saved=1 ORDER BY rowid DESC LIMIT 3`)
       .all(section) as unknown as { path: string; version: string }[];
   }
+  savedCheckpoint(section: string, version: string) {
+    return this.db.prepare(`SELECT session,first,last,path,version FROM checkpoints
+      WHERE sectionId=? AND version=? AND saved=1`).get(section, version) as
+      { session: string; first: string; last: string; path: string; version: string } | undefined;
+  }
+  savedCheckpointTurns(range: { session: string; first: string; last: string }) {
+    return this.db.prepare(`SELECT id,message,reply FROM turns WHERE session_id=? AND status='completed'
+      AND rowid BETWEEN (SELECT rowid FROM turns WHERE id=?) AND (SELECT rowid FROM turns WHERE id=?)
+      ORDER BY rowid`).all(range.session, range.first, range.last) as unknown as Pick<Turn, "id" | "message" | "reply">[];
+  }
   activeState(section: string) {
     return this.db
       .prepare(`SELECT f.key,f.path,f.version,p.root,p.identity FROM section_state_source f

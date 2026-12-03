@@ -123,7 +123,23 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
       assert.equal(memory.length, 2);
       assert.ok(memory[0].includes(proposal) && !memory[0].includes(decision));
       assert.ok(memory[1].includes(decision) && memory[1].includes(followup) && !memory[1].includes(proposal));
+      await page.evaluate(session => sessionStorage.setItem("ags-session", session), fresh.id);
+      await page.reload();
+      await page.getByRole("button", { name: "설정", exact: true }).click();
+      await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+      await page.getByRole("button", { name: "컨텍스트 제어" }).click();
+      await page.getByRole("button", { name: "전송 미리보기" }).click();
+      await page.getByText("장기기억 · 최근 1번째 구간 요약", {exact: true}).click();
+      await page.getByRole("button", {name: "원본 대화 구간 열기"}).click();
+      const source = page.getByRole("dialog", { name: "요약의 원본 대화" });
+      await source.getByRole("heading", {name: "출처 [1]"}).waitFor();
+      assert.equal(await source.locator("pre").first().textContent(), `${decision}\n${followup}`);
+      assert.equal(await source.getByRole("heading", {name: /출처/}).count(), 1);
+      await page.keyboard.press("Escape");
+      await source.waitFor({state: "hidden"});
+      await page.getByRole("button", {name: "설정 닫기"}).click();
     } else {
+      assert.deepEqual(preview.checkpointSources, []);
       for (const text of [proposal, decision, followup]) assert.ok(!messages.some(m => m.includes(text)));
     }
   }

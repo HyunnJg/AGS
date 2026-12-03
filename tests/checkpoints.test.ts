@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CheckpointService } from "../apps/server/src/checkpoints.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
-import { loadCheckpoints } from "../apps/server/src/section-state.ts";
+import { checkpointSource, loadCheckpoints } from "../apps/server/src/section-state.ts";
 import { registerFolder } from "../apps/server/src/workspace-files.ts";
 import { configureProviders } from "../packages/providers/src/compatible.ts";
 import type { CheckpointDraft } from "../packages/contracts/src/checkpoints.ts";
@@ -59,7 +59,10 @@ test("긴 질문과 답변의 끝을 같은 출처로 전송하고 승인한 결
   await run({ ...draft, action: "save", approved: true });
   const fresh = store.create(model, section);
   const [memory] = await loadCheckpoints(store, fresh.sectionId);
-  assert.ok(memory?.text.includes(draft.summary));
+  assert.ok(memory && memory.text.includes(draft.summary));
+  const { turns } = await checkpointSource(store, fresh.id, memory.version);
+  assert.deepEqual(turns.map(turn => turn.message), messages);
+  assert.ok(turns.every(turn => turn.reply === reply));
 });
 
 test("체크포인트는 완료 턴 8개 단위로 전진하고 중복 승인과 발행 중단을 복구한다", async (t) => {
@@ -112,6 +115,13 @@ test("체크포인트는 완료 턴 8개 단위로 전진하고 중복 승인과
   // Simulate shutdown between publishing the approved file and confirming its SQLite receipt.
   const entry = db.checkpoint(session.id, a.first);
   assert.ok(entry);
+  const viewer = db.create(undefined, section);
+  assert.deepEqual((await checkpointSource(db, viewer.id, entry.version)).turns.map(turn => turn.id),
+    a.sources.map(source => source.id));
+  await assert.rejects(checkpointSource(db, db.create(undefined, other).id, entry.version), /checkpoint_source_unavailable/);
+  db.setMemoryEnabled(false);
+  await assert.rejects(checkpointSource(db, viewer.id, entry.version), /checkpoint_source_unavailable/);
+  db.setMemoryEnabled(true);
   db.close();
   const { DatabaseSync } = await import("node:sqlite");
   const edit = new DatabaseSync(database);
@@ -128,6 +138,7 @@ test("체크포인트는 완료 턴 8개 단위로 전진하고 중복 승인과
   await assert.rejects(save(b), /write_conflict/);
   assert.equal(await readFile(join(folder, b.path), "utf8"), "별도 문서");
   await writeFile(join(folder, a.path), "미확인 변경");
+  await assert.rejects(checkpointSource(db, viewer.id, entry.version), /checkpoint_source_unavailable/);
   assert.equal((await loadCheckpoints(db, section))[0]?.text, "");
   db.setMemoryEnabled(false);
   assert.deepEqual(await loadCheckpoints(db, section), []);

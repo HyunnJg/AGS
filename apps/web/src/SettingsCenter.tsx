@@ -288,6 +288,7 @@ export function SettingsCenter({
       aria-labelledby="settings-heading"
       className="settings-center"
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (providerHistory) setProviderHistory(false);
         else if (!saving) close();

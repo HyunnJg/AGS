@@ -11,3 +11,7 @@ export interface CheckpointDraft extends CheckpointRange {
 }
 export const maxSummary = 2400;
 export const maxCheckpointTurns = 8;
+
+export interface CheckpointSource {
+  turns: { id: string; message: string; reply: string }[];
+}

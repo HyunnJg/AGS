@@ -3,7 +3,7 @@ import { callStatus } from "../../../packages/providers/src/capture.ts";
 import { runReview } from "./reviews.ts";
 import { type Connections, ConnectionError } from "./connections.ts";
 import { CheckpointService } from "./checkpoints.ts";
-import { loadSectionState, loadCheckpoints } from "./section-state.ts";
+import { loadSectionState, loadCheckpoints, checkpointSource } from "./section-state.ts";
 import { folderCallBudget, folderOutputFits, providerFolderTurn } from "./folder-turn.ts";
 import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts";
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
@@ -130,6 +130,12 @@ export function createChatServer(
     );
     return {
       ...assembled,
+      checkpointSources: pinned.flatMap(summary => {
+        const messageIndex = assembled.messages.findIndex((m, n) =>
+          assembled.blocks[n] === "memory" && m.content === summary.text);
+        const recentRank = refs.findIndex(ref => ref.version === summary.version) + 1;
+        return messageIndex < 0 ? [] : [{ messageIndex, version: summary.version, recentRank }];
+      }),
       stateStale: !!current?.stale,
       memoryUse: {
         enabled,
@@ -505,6 +511,11 @@ export function createChatServer(
       if (req.method !== "DELETE") return allow("DELETE");
       store.removeReference(sessionId, references[2]);
       return json(store.references(sessionId));
+    }
+    const checkpointLink = /^\/api\/sessions\/([a-f0-9-]{36})\/checkpoint-source\/([a-f0-9]{64})$/.exec(path);
+    if (checkpointLink && store) {
+      if (req.method !== "GET") return allow("GET");
+      return json(await checkpointSource(store, checkpointLink[1] as string, checkpointLink[2] as string));
     }
     const route =
       /^\/api\/sessions\/([a-f0-9-]{36})(\/workspace-read|\/chat|\/context|\/context-preview|\/delete-preview|\/checkpoint|\/sources|\/title|\/archive|\/section)?$/.exec(

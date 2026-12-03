@@ -17,6 +17,7 @@ import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
 const workspaceMessages: Record<string, string> = {
+  checkpoint_source_unavailable: "이 기억의 출처를 열 수 없습니다. 섹션과 기억 참조 설정, 요약 파일의 현재 버전을 확인하세요.",
   invalid_embedding_model: "공급자와 임베딩 모델 ID를 확인하세요.",
   invalid_comparison: "비교할 질문과 발췌를 선택하고 전송을 승인하세요.",
   embedding_source_changed: "발췌 원본이나 연결 상태가 바뀌었습니다. 최신 원문을 확인해 다시 첨부하세요.",
