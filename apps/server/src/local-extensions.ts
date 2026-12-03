@@ -11,7 +11,7 @@ const bundled = new URL(import.meta.url.endsWith(".ts") ? "../../../examples/ext
 // Only reviewed manifests can describe a process. Each manifest pins its script.
 const trusted = new Map([
   ["citation", "d562ecdd02a65d28dc3fe40e956a90e8e91fb1d5498d09a6517a836da5ae51fa"],
-  ["word-rank", "597aef75402bdad9d1587751c8a0f64cb6f875291f84890e792ab990bd6dcc21"],
+  ["word-rank", "505689a5bbf5e2459a5790f579889acd55ab86cb8ec6148b92a97515b07dcf77"],
 ]);
 
 function definition(id: string) {
@@ -34,9 +34,8 @@ export function verifiedSource(file: URL, digest: string) {
 }
 
 type Excerpt = Pick<FileReference, "id" | "text">;
-function selected(ids: unknown, refs: FileReference[]): Excerpt[] {
-  if (!Array.isArray(ids) || !ids.length || ids.length > maxReferences || new Set(ids).size !== ids.length)
-    throw new WorkspaceError(400, "extension_selection");
+type InputSource = (() => FileReference[]) | { summaries: (ids: string[]) => Promise<Excerpt[]> };
+function selected(ids: string[], refs: FileReference[]): Excerpt[] {
   return ids.map(id => {
     const ref = refs.find(row => row.id === id && !row.paused);
     if (!ref) throw new WorkspaceError(409, "extension_selection");
@@ -44,7 +43,7 @@ function selected(ids: unknown, refs: FileReference[]): Excerpt[] {
   });
 }
 
-function result(raw: string, ranked: boolean, excerpts: Excerpt[]): ExtensionResult {
+function result(raw: string, ranked: boolean, excerpts: Excerpt[], wire: Excerpt[]): ExtensionResult {
   const invalid = () => new WorkspaceError(502, "extension_output");
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw invalid(); }
@@ -53,7 +52,7 @@ function result(raw: string, ranked: boolean, excerpts: Excerpt[]): ExtensionRes
       (ranked && parsed.rows.length !== excerpts.length)) throw invalid();
   const rows: ExtensionResult["rows"] = [];
   for (const row of parsed.rows) {
-    const ref = excerpts.find(item => item.id === row?.id);
+    const ref = excerpts[wire.findIndex(item => item.id === row?.id)];
     if (!ref || rows.some(item => item.id === ref.id) || !Number.isFinite(row.value) || row.value < 0 ||
         (ranked ? row.value > 1 : !Number.isInteger(row.value) || row.value >= ref.text.split("\n").length))
       throw invalid();
@@ -125,7 +124,8 @@ export class LocalExtensions {
     if (this.directory && existsSync(path)) {
       try {
         const saved = JSON.parse(readFileSync(path, "utf8"));
-        if (saved.digest === digest) values = validatedValues(manifest.args, saved.values);
+        if (saved.digest === digest || manifest.compatibleSettingsDigests?.includes(saved.digest))
+          values = validatedValues(manifest.args, saved.values);
       } catch { throw new WorkspaceError(503, "extension_storage"); }
     }
     return {path, values, revision: createHash("sha256").update(JSON.stringify(values)).digest("hex")};
@@ -170,7 +170,7 @@ export class LocalExtensions {
     return this.list();
   }
   stop() { for (const controller of this.active.values()) controller.abort(); }
-  async run(key: string, body: unknown, references: () => FileReference[], signal: AbortSignal) {
+  async run(key: string, body: unknown, source: InputSource, signal: AbortSignal) {
     const {manifest, script, digest} = definition(key);
     const {id, runtime} = manifest;
     if (!this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
@@ -178,25 +178,39 @@ export class LocalExtensions {
         !("digest" in body) || body.digest !== digest || !("ids" in body) || !("input" in body) ||
         typeof body.input !== "string" || !body.input.trim() || body.input.length > 2000)
       throw new WorkspaceError(400, "extension_consent");
-    const excerpts = selected(body.ids, references());
-    const payload = JSON.stringify({protocol: 1, args: this.preferences(manifest, digest).values,
-      ...(manifest.permissions.includes("input:read") && {input: body.input}),
-      ...(manifest.permissions.includes("selected-excerpts:read") && {excerpts})});
-    if (Buffer.byteLength(payload) > 128 * 1024) throw new WorkspaceError(413, "extension_size");
-    const source = verifiedSource(script, manifest.sourceDigest);
+    const ids = body.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > maxReferences ||
+        !ids.every(id => typeof id === "string") || new Set(ids).size !== ids.length)
+      throw new WorkspaceError(400, "extension_selection");
+    const memory = typeof source !== "function";
+    if (memory && (!manifest.slots.includes("ranker") || !manifest.permissions.includes("selected-summaries:read")))
+      throw new WorkspaceError(403, "extension_scope");
+    const code = verifiedSource(script, manifest.sourceDigest);
     if (this.active.has(id)) throw new WorkspaceError(409, "extension_busy");
     const controller = new AbortController();
     this.active.set(id, controller);
     const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5000)]);
+    const checkActive = () => {
+      if (deadline.aborted || !this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
+    };
     try {
-      const args = runtime === "Python" ? ["-I", "-S", "-B", "-X", "utf8", "-c", source]
-        : ["--permission", "--input-type=module", "-e", source];
+      const excerpts = memory ? await source.summaries(ids) : selected(ids, source());
+      checkActive();
+      // A memory candidate ID contains turn and version metadata. Keep that mapping on the host.
+      const wire = memory ? excerpts.map((ref, i) => ({id: String(i), text: ref.text})) : excerpts;
+      const payload = JSON.stringify({protocol: 1, args: this.preferences(manifest, digest).values,
+        ...(manifest.permissions.includes("input:read") && {input: body.input}),
+        ...((memory || manifest.permissions.includes("selected-excerpts:read")) && {excerpts: wire})});
+      if (Buffer.byteLength(payload) > 128 * 1024) throw new WorkspaceError(413, "extension_size");
+      const args = runtime === "Python" ? ["-I", "-S", "-B", "-X", "utf8", "-c", code]
+        : ["--permission", "--input-type=module", "-e", code];
       const binary = runtime === "Python" ? this.python : process.execPath;
       if (!isAbsolute(binary)) throw new WorkspaceError(409, "extension_runtime");
       const raw = await runProcess(binary, args, payload, deadline);
-      if (deadline.aborted || !this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
-      selected(body.ids, references());
-      return result(raw, manifest.slots.includes("ranker"), excerpts);
+      if (memory) await source.summaries(ids);
+      else selected(ids, source());
+      checkActive();
+      return result(raw, manifest.slots.includes("ranker"), excerpts, wire);
     } finally { this.active.delete(id); }
   }
 }

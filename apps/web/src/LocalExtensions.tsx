@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ExtensionRunResponse, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { SourceDialog } from "./GroundingSources.tsx";
+import type { MemoryCandidate } from "../../../packages/contracts/src/embeddings.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
@@ -62,7 +63,8 @@ function ExtensionPreferences({item, token, update}: {
   </details>;
 }
 
-const permissionNames = {"input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기"};
+const permissionNames = {"input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기",
+  "selected-summaries:read": "선택한 구간 요약 본문 읽기"};
 const slotNames = {ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시"};
 
 export function ExtensionManager({ token, catalog }: {
@@ -80,7 +82,7 @@ export function ExtensionManager({ token, catalog }: {
     finally { setBusy(false); }
   }
   return <div className="developer-api">
-    <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 실행할 때마다 전달할 발췌를 직접 고릅니다.</p>
+    <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 실행할 때마다 전달할 자료를 직접 고릅니다.</p>
     {catalog.items.map(item => <section key={item.id}>
       <h4>{item.title} · {item.runtime}</h4>
       <p>{item.description}</p>
@@ -97,9 +99,27 @@ export function ExtensionManager({ token, catalog }: {
   </div>;
 }
 
-export function ExtensionRun({token, session, item, input, refs}: {
-  token: string; session: string; item: LocalExtension; input: string; refs: FileReference[];
-}) {
+type RunSelection = {refs: FileReference[]; memory?: never} | {refs?: never; memory: {
+  scope: string; candidates: MemoryCandidate[]; open: (version: string) => void;
+}};
+type RunProps = {token: string; session: string; input: string} & RunSelection;
+
+export function RankerActions(props: RunProps) {
+  const {items, error} = useLocalExtensions(props.token);
+  const permission = props.memory ? "selected-summaries:read" : "selected-excerpts:read";
+  const selected = props.memory?.candidates ?? props.refs ?? [];
+  const rankers = items.filter(item => item.enabled && item.available && item.slots.includes("ranker") && item.permissions.includes(permission));
+  if (error) return <p role="alert">{error}</p>;
+  if (!rankers.length) return null;
+  return <section aria-label="로컬 확장 순위"><h3>로컬 확장 순위</h3>
+    <small>선택한 자료로 이 PC에서 계산합니다. 임베딩 모델 없이 사용할 수 있습니다.</small>
+    {rankers.map(item => <ExtensionRun key={JSON.stringify([item.id,item.digest,item.revision,props.session,props.input,props.memory?.scope,selected.map(r => r.id)])}
+      {...props} item={item} />)}
+  </section>;
+}
+
+export function ExtensionRun({token, session, item, input, refs = [], memory}: RunProps & {item: LocalExtension}) {
+  const ids = (memory?.candidates ?? refs).map(row => row.id);
   const [result, setResult] = useState<ExtensionRunResponse>();
   const [opened, setOpened] = useState("");
   const openedRef = refs.find(ref => ref.id === opened && !ref.paused);
@@ -115,24 +135,29 @@ export function ExtensionRun({token, session, item, input, refs}: {
     request.current = controller;
     setBusy(true); setError(""); setResult(undefined); setOpened("");
     try {
-      const response = await api(token, `/api/sessions/${session}/extensions/${item.id}`, "POST",
-        {approved: true, digest: item.digest, input, ids: refs.map(r => r.id)}, controller.signal);
+      const response = await api(token, `/api/sessions/${session}/extensions/${item.id}${memory ? "/memory-rank" : ""}`, "POST",
+        {approved: true, digest: item.digest, input, ids, ...(memory && {scope: memory.scope})}, controller.signal);
       const data = await response.json();
       if (!controller.signal.aborted) setResult(data);
     } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "실행하지 못했습니다."); }
     finally { if (!controller.signal.aborted) setBusy(false); request.current = null; }
   }
   return <section>
-    <button type="button" disabled={busy || !input.trim() || input.length > 2000 || !refs.length || !item.available} onClick={() => void run()}>
-      {busy ? "실행 중…" : `선택한 발췌로 ${item.title} 실행`}
+    <button type="button" disabled={busy || !input.trim() || input.length > 2000 || !ids.length || !item.available} onClick={() => void run()}>
+      {busy ? "실행 중…" : `선택한 ${memory ? "요약으로" : "발췌로"} ${item.title} 실행`}
     </button>
     {error && <p role="alert">{error}</p>}
     {result && <div aria-live="polite">
       {item.slots.includes("message-action") && <strong>{result.rows.length ? "원문과 일치" : "선택한 발췌에 일치하는 문구가 없습니다."}</strong>}
       <ol>{result.rows.map(row => {
+        if (memory) {
+          const summary = memory.candidates.find(candidate => candidate.id === row.id);
+          return summary && <li key={row.id}>{summary.summary.slice(0, 80)} · 순위 점수 {Math.round(row.value * 100)}%
+            <button type="button" onClick={() => memory.open(summary.version)}>원본 대화 열기</button></li>;
+        }
         const ref = refs.find(r => r.id === row.id);
         return ref && <li key={row.id}><span>{ref.project} / {ref.path} · {item.slots.includes("message-action") ?
-          `${ref.start + row.value}줄` : `낱말 일치 ${Math.round(row.value * 100)}%`}</span>
+          `${ref.start + row.value}줄` : `순위 점수 ${Math.round(row.value * 100)}%`}</span>
           {item.slots.includes("message-action") && result.sources[row.id] &&
             <button type="button" aria-haspopup="dialog" onClick={() => setOpened(row.id)}>일치한 원문 열기</button>}
         </li>;

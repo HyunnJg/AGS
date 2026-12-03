@@ -26,6 +26,8 @@
 
 ## 동봉 확장과 전역 설정
 
+검색 비교 화면은 활성 매니페스트의 `ranker` 슬롯과 읽기 권한을 확인한다. 첨부 발췌와 구간 요약은 별도 권한이다. 구간 요약 권한이 추가된 낱말 순위 v1.2는 확장 관리에서 다시 켜야 한다. 매니페스트가 `compatibleSettingsDigests`에 지정한 버전의 전역 설정은 현재 스키마로 검증한 뒤 이어받는다. 실행 승인은 항상 현재 지문에만 유효하다.
+
 아래 경로는 작업실 로컬 토큰으로 인증한다. 활성화 승인은 특정 배포본에 묶이며, 실행할 때마다 해당 대화의 발췌 범위를 다시 승인한다.
 
 | 요청 | 본문과 응답 |
@@ -33,6 +35,7 @@
 | `GET /api/settings/extensions` | 동봉 확장 목록. 각 항목에 `id, name, title, description, inputLabel, version, runtime, slots, permissions, args, sourceDigest`, 승인용 매니페스트 지문 `digest`, 실행 환경 상태 `available`, 승인 상태 `enabled`, 전역 설정 `values`와 설정 수정용 `revision`이 있다. `title`은 기존 클라이언트용 이름이다. |
 | `PUT /api/settings/extensions/{id}` | 켜려면 `{enabled:true, approved:true, digest}`, 끄려면 `{enabled:false}`. 끄기는 실행 중인 작업도 중단한다. 응답은 갱신된 목록이다. |
 | `PUT /api/settings/extensions/{id}/args` | `{digest, revision, values}`로 그 확장의 설정 전체를 저장한다. 예를 들어 인용 검증기의 `values`는 `{"caseSensitive":false,"occurrence":"last"}`이다. 응답은 갱신된 목록이다. 설정 저장과 실행 승인은 독립적이다. |
+| `POST /api/sessions/{sessionId}/extensions/{id}/memory-rank` | `{approved:true, digest, input, scope, ids}`. `scope`와 1~8개의 요약 ID는 같은 세션의 `GET /api/sessions/{sessionId}/memory-comparison`에서 받는다. 서버가 실행 전후에 섹션·폴더 등록·기억 참조 상태·선택한 요약 파일의 버전을 확인한다. 확장은 이번 요청의 임시 ID와 요약 본문을 받고, 클라이언트에는 원래 요약 ID와 0~1 점수의 `rows`, `protocol:1`, 빈 `sources`가 돌아온다. 슬롯 또는 요약 권한이 없으면 403, 기억 범위·버전이 바뀌면 409다. |
 | `POST /api/sessions/{sessionId}/extensions/{id}` | `{approved:true, digest, input, ids}`. 문구는 공백 제외 내용이 있는 최대 2,000자, 발췌 ID는 중복 없이 1~8개다. 응답은 `{protocol:1, rows:[{id,value}]}`다. 인용 결과는 선택한 발췌 안에서 0부터 센 줄 위치, 순위 결과는 0~1 사이의 낱말 일치 비율이다. |
 
 `args`의 각 항목에는 키, 라벨, 설명, 자료형과 기본값이 들어 있다. `number`는 `min`~`max` 사이 정수, `string`은 `maxLength` 이하 문자열, `select`는 선언한 선택지의 값, `boolean`은 JSON 참·거짓을 받는다. 서버는 현재 확장에 저장된 값만 실행 입력으로 사용한다. 실행이 끝나면 선택한 발췌가 여전히 유효한지 확인한다.
