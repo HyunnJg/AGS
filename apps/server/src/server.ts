@@ -221,14 +221,18 @@ export function createChatServer(
       if (!entry) throw new RequestError(404, "unknown_call");
       return json(entry);
     }
-    const catalog = /^\/api\/providers\/([^/]+)\/models(\?refresh=1)?$/.exec(path);
+    const catalog = /^\/api\/providers\/([^/]+)\/(models|embedding-models)(\?refresh=1)?$/.exec(path);
     if (catalog && (catalog[1] === "mock" || isConnectionId(catalog[1]))) {
       if (req.method !== "GET") return allow("GET");
+      const embedding = catalog[2] === "embedding-models";
+      if (embedding && catalog[1] !== "openai" && catalog[1] !== "gemini")
+        throw new RequestError(400, "unsupported_embedding_catalog");
       const option = providers.options.find((item) => item.id === catalog[1]);
       if (!option?.enabled) throw new RequestError(400, "provider_unavailable");
       try {
+        const list = embedding ? providers.embeddingModels : providers.models;
         return json(
-          await providers.models(option.id, Boolean(catalog[2]), () =>
+          await list(option.id, Boolean(catalog[3]), () =>
             store?.startCall("catalog", { provider: option.id, model: "" }, null),
           ),
         );

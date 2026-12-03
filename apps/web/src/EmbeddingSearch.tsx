@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
-import { providerNames } from "../../../packages/contracts/src/providers.ts";
+import { providerNames, type CatalogModel } from "../../../packages/contracts/src/providers.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api, SettingsConflict } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { SourceDialog } from "./GroundingSources.tsx";
 
 const settingsPath = "/api/settings/embeddings";
 function useTargets(token: string) {
@@ -27,6 +28,19 @@ export function EmbeddingSettings({ token }: { token: string }) {
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [models, setModels] = useState<CatalogModel[]>();
+  const canList = selected === "openai" || selected === "gemini";
+  async function loadModels() {
+    if (!target?.enabled || !canList) return;
+    setBusy(true); setNotice(""); setError("");
+    try {
+      const response = await api(token, `/api/providers/${target.provider}/embedding-models?refresh=1`);
+      setModels(await response.json());
+    } catch (e) {
+      setModels(undefined);
+      setError(e instanceof Error ? e.message : "모델 목록을 불러오지 못했습니다.");
+    } finally { setBusy(false); }
+  }
   async function save() {
     if (!target || draft === undefined) return;
     setBusy(true); setError(""); setNotice("");
@@ -44,8 +58,17 @@ export function EmbeddingSettings({ token }: { token: string }) {
     <h3>임베딩 전용 모델</h3>
     <p>모델 설정에 등록한 API 연결을 사용합니다. 여기서 저장한 모델은 첨부 자료의 의미 검색에 사용합니다.</p>
     <label>임베딩 공급자<select value={selected} disabled={busy} onChange={e => {
-      setSelected(e.target.value); setDraft(undefined); setNotice(""); setError("");
+      setSelected(e.target.value); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }}>{targets.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]}</option>)}</select></label>
+    {canList && <button type="button" disabled={!target?.enabled || busy} onClick={() => void loadModels()}>
+      임베딩 모델 목록 불러오기
+    </button>}
+    {models && (models.length ? <label>조회한 임베딩 모델<select disabled={busy}
+      value={models.some(m => m.id === (draft ?? target?.model)) ? (draft ?? target?.model) : ""}
+      onChange={e => { setDraft(e.target.value); setNotice(""); }}>
+      <option value="" disabled>모델 선택</option>
+      {models.map(m => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} · ${m.id}`}</option>)}
+    </select></label> : <p>조회된 임베딩 모델이 없습니다. 모델 ID를 직접 입력할 수 있습니다.</p>)}
     <label>임베딩 모델 ID<input value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
       onChange={e => { setDraft(e.target.value); setNotice(""); }} /></label>
     {target && !target.enabled && <small>사용하려면 설정 → 모델에서 이 공급자의 API 연결을 등록하세요.</small>}
@@ -64,6 +87,9 @@ export function EmbeddingComparison({ token, session, refs, close }: {
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [result, setResult] = useState<SearchComparison>();
+  const [sourceId, setSourceId] = useState("");
+  const openedRef = refs.find(ref => ref.id === sourceId);
+  const openedSource = result?.sources[sourceId];
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -88,7 +114,12 @@ export function EmbeddingComparison({ token, session, refs, close }: {
     const ref = refs.find(item => item.id === id);
     return ref ? `${ref.project} / ${ref.path} · ${ref.start}–${ref.end}줄 · ${ref.version.slice(0, 8)}` : "제거된 발췌";
   }
-  return <ChatDialog title="문구·의미 검색 비교" close={close}>
+  function openSource(id: string) {
+    return <button type="button" aria-haspopup="dialog" aria-label={`${label(id)} 원문 열기`}
+      disabled={!refs.some(ref => ref.id === id && !ref.paused)}
+      onClick={() => setSourceId(id)}>원문 열기</button>;
+  }
+  return <><ChatDialog title="문구·의미 검색 비교" close={close}>
     <div className="embedding-compare">
       <fieldset disabled={busy}>
         <label>비교 질문<input maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setResult(undefined); }} /></label>
@@ -111,12 +142,15 @@ export function EmbeddingComparison({ token, session, refs, close }: {
       {error && <p role="alert">{error}</p>}
       {result && <div className="comparison-results" aria-live="polite">
         <section><h3>문구 일치</h3>
-        {result.literal.length ? <ul>{result.literal.map(id => <li key={id}>{label(id)}</li>)}</ul> : <p>질문과 일치하는 문구가 없습니다.</p>}
+        {result.literal.length ? <ul>{result.literal.map(id => <li key={id}>{label(id)} {openSource(id)}</li>)}</ul> : <p>질문과 일치하는 문구가 없습니다.</p>}
         </section><section><h3>의미 유사도순</h3>
         <small>선택한 모든 발췌를 질문과 가까운 순서로 표시합니다.</small>
-        <ol>{result.semantic.map(hit => <li key={hit.id}>{label(hit.id)} · 코사인 유사도 {hit.score.toFixed(3)}</li>)}</ol>
+        <ol>{result.semantic.map(hit => <li key={hit.id}>{label(hit.id)} · 코사인 유사도 {hit.score.toFixed(3)} {openSource(hit.id)}</li>)}</ol>
         </section>
       </div>}
     </div>
-  </ChatDialog>;
+  </ChatDialog>
+    {openedRef && !openedRef.paused && openedSource && <SourceDialog token={token} source={openedSource}
+      location={openedRef} close={() => setSourceId("")} />}
+  </>;
 }
