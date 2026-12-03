@@ -120,6 +120,9 @@ function Conversation({
   draftUnsaved,
   searchHit,
   visible,
+  referencesOpen,
+  openReferences,
+  closeReferences,
   reviewOpen,
   openReview,
   closeReview,
@@ -136,6 +139,9 @@ function Conversation({
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
   visible: boolean;
+  referencesOpen: boolean;
+  openReferences: () => void;
+  closeReferences: () => void;
   reviewOpen: boolean;
   openReview: () => void;
   closeReview: () => void;
@@ -483,7 +489,7 @@ function Conversation({
         {session.sectionId && <CheckpointEditor key={session.sectionRevision} token={token} session={session}
           references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
         {lastMemory && <small>{lastMemory}</small>}
-        <AttachedReferences token={token} session={session.id} references={references} />
+        {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         {session.sectionId && !toolMode && <small>{providerNames[session.provider]} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</small>}
         {session.sectionId && toolMode && <div>
           <label className="match-case"><input type="checkbox" checked={readGrant?.mode === "default"}
@@ -532,6 +538,11 @@ function Conversation({
               disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
               <span>모델</span> {session.model || providerNames[session.provider]} ▾
             </button>
+            {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
+              id={`references-launcher-${session.id}`} aria-haspopup="dialog" aria-expanded={referencesOpen}
+              aria-controls={`references-panel-${session.id}`} onClick={referencesOpen ? closeReferences : openReferences}>
+              첨부 자료 {references.refs.length}개
+            </button>}
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단
@@ -555,9 +566,14 @@ function Conversation({
         if (!reviewDraft.current?.prepare(value)) return false;
         openReview(); return true;
       }}/>}
+    <WorkspacePanel id={`references-panel-${session.id}`} title="첨부 자료" open={referencesOpen} side
+      close={closeReferences} closeLabel="첨부 자료 닫기"
+      pages={{"프로젝트 파일":openFiles, "첨부 자료":null, "독립 검토":openReview}}>
+      {referencesOpen && <AttachedReferences token={token} session={session.id} references={references} />}
+    </WorkspacePanel>
     <WorkspacePanel id={`review-panel-${session.id}`} title="독립 검토" open={reviewOpen} side
       close={closeReview} closeLabel="독립 검토 닫기"
-      actions={<button type="button" onClick={openFiles}>프로젝트 파일</button>}>
+      pages={{"프로젝트 파일":openFiles, "첨부 자료":openReferences, "독립 검토":null}}>
       <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
         insert={value => editDraft(text ? `${text}\n\n${value}` : value)} />
@@ -634,10 +650,11 @@ function Workspace({ token }: { token: string }) {
     }
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
-  const [panel, setPanel] = useState<{ files: false | "full" | "side"; review: boolean }>({ files: false, review: false });
-  const closePanel = () => setPanel({ files: false, review: false });
-  const openReview = () => setPanel(previous => ({ ...previous, review: true }));
-  const showFiles = () => setPanel({ files: "side", review: false });
+  const [panel, setPanel] = useState<{ files: false | "full" | "side"; tool: "review" | "references" | null }>({ files: false, tool: null });
+  const closePanel = () => setPanel({ files: false, tool: null });
+  const openReview = () => setPanel(previous => ({ ...previous, tool: "review" }));
+  const openReferences = () => setPanel(previous => ({ ...previous, tool: "references" }));
+  const showFiles = () => setPanel({ files: "side", tool: null });
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
@@ -696,7 +713,7 @@ function Workspace({ token }: { token: string }) {
       setSessionQuery("");
       setSectionFilter("");
     }
-    setPanel(previous => previous.review ? { files: false, review: false } : previous);
+    setPanel(previous => previous.tool ? { files: false, tool: null } : previous);
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
@@ -780,7 +797,7 @@ function Workspace({ token }: { token: string }) {
     }
   }
   return (
-    <main className={panel.review || panel.files === "side" ? "layout with-workspace" : "layout"}>
+    <main className={panel.tool || panel.files === "side" ? "layout with-workspace" : "layout"}>
       <aside>
         <div className="brand">
           <Mark />
@@ -789,10 +806,10 @@ function Workspace({ token }: { token: string }) {
         <button
           type="button"
           className="project-launcher"
-          aria-expanded={Boolean(panel.files) && !panel.review}
+          aria-expanded={Boolean(panel.files) && !panel.tool}
           aria-controls="project-workspace"
           disabled={!ready}
-          onClick={() => panel.review ? showFiles() : setPanel({ files: panel.files ? false : "full", review: false })}
+          onClick={() => panel.tool ? showFiles() : setPanel({ files: panel.files ? false : "full", tool: null })}
         >
           프로젝트 · 파일
         </button>
@@ -864,10 +881,11 @@ function Workspace({ token }: { token: string }) {
       </aside>
       {panel.files && (
         <ProjectWorkspace
-          open={!panel.review}
+          open={!panel.tool}
           openReview={openReview}
+          openReferences={openReferences}
           side={panel.files === "side"}
-          toggleSide={() => setPanel({ files: panel.files === "side" ? "full" : "side", review: false })}
+          toggleSide={() => setPanel({ files: panel.files === "side" ? "full" : "side", tool: null })}
           token={token}
           providers={options}
           customPresets={customPresets}
@@ -916,7 +934,16 @@ function Workspace({ token }: { token: string }) {
             activity={activity}
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
-            reviewOpen={current.id === id && panel.review}
+            referencesOpen={current.id === id && panel.tool === "references"}
+            openReferences={openReferences}
+            closeReferences={() => {
+              closePanel();
+              requestAnimationFrame(() => {
+                const launcher = document.getElementById(`references-launcher-${current.id}`);
+                (launcher ?? document.querySelector<HTMLElement>(".conversation:not([hidden]) .quick-model"))?.focus();
+              });
+            }}
+            reviewOpen={current.id === id && panel.tool === "review"}
             openReview={openReview}
             closeReview={() => {
               closePanel();

@@ -248,7 +248,6 @@ export function AttachedReferences({ token, session, references }: {
 }) {
   const route = `/api/sessions/${session}/references`;
   const { refs, error, setError } = references;
-  const [expanded, setExpanded] = useState(false);
   const [comparing, setComparing] = useState(false);
   async function remove(id: string) {
     try {
@@ -262,16 +261,12 @@ export function AttachedReferences({ token, session, references }: {
     <>
       {error && <p role="alert">{error}</p>}
       {comparing && <EmbeddingComparison token={token} session={session} refs={refs} close={() => setComparing(false)} />}
-      {refs.length > 0 && (
-        <details
-          className="attached-references"
-          open={expanded}
-          onToggle={(e) => setExpanded(e.currentTarget.open)}
-        >
-          <summary>첨부 자료 {refs.length}개</summary>
+      <div className="attached-references">
+        {!refs.length && !error && <p>프로젝트 파일에서 필요한 줄을 골라 이 대화에 첨부하세요.</p>}
+        {refs.length > 0 && <>
           <button type="button" onClick={() => setComparing(true)}>문구·의미 검색 비교</button>
           {refs.map((r) => (
-            <div key={r.id}>
+            <article key={r.id}>
               <strong>
                 {r.project} / {r.path} · {r.start}–{r.end}줄
                 {r.kind === "file" && referenceVersionLabel(r, refs)}
@@ -282,18 +277,16 @@ export function AttachedReferences({ token, session, references }: {
                   {r.paused ? " · 참조 꺼짐" : ""}
                 </small>
               )}
-              {expanded && (
-                <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={r.kind === "knowledge"} />
-              )}
-              {expanded && !r.paused && <CopyText label="첨부 위치 복사" text={referenceLocation(r).line} />}
+              <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={r.kind === "knowledge"} />
+              {!r.paused && <CopyText label="첨부 위치 복사" text={referenceLocation(r).line} />}
               <button type="button" onClick={() => void remove(r.id)}>
                 첨부 빼기
               </button>
               <pre>{r.text}</pre>
-            </div>
+            </article>
           ))}
-        </details>
-      )}
+        </>}
+      </div>
     </>
   );
 }

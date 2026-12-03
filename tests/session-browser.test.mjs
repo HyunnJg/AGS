@@ -1090,6 +1090,9 @@ test(
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fileCitation);
     assert.equal(await sourceStatus.getByLabel("복사할 첨부 위치").count(), 0);
     assert.ok((await previewRefs()).messages.some(m => m.content.endsWith("근거 1\n근거 2")));
+    await page.getByRole("dialog", {name:"첨부 자료", exact:true}).getByRole("button", {name:"프로젝트 파일"}).click();
+    assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "2");
+    assert.equal(await panel.getByLabel("첨부 끝 줄").inputValue(), "3");
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByRole("button", { name: "최신 파일 다시 열기" }).waitFor();
     assert.equal((await refs()).length, 1);
@@ -1117,6 +1120,7 @@ test(
     await page.getByText("첨부 자료 1개", { exact: true }).waitFor({ state: "hidden" });
     assert.deepEqual(await refs(), []);
     assert.ok(!(await previewRefs()).messages.some((m) => m.content.includes("첨부 파일")));
+    await page.getByRole("dialog", {name:"첨부 자료", exact:true}).getByRole("button", {name:"프로젝트 파일"}).click();
     await panel.getByRole("button", { name: "활동 기록", exact: true }).click();
     await panel.getByText("INDEX.md · 83–83줄", { exact: true }).waitFor();
     const history = await (await page.request.get(`${projectPath}/activity`, { headers })).json();
@@ -1188,9 +1192,12 @@ test(
     assert.equal((await refs())[0].paused, true);
     await page.getByRole("button", {name:"설정 닫기"}).click();
     const attached = page.locator(".attached-references:visible");
-    if (!(await attached.evaluate(el => el.open))) await attached.locator("summary").click();
+    const openAttachments = page.getByRole("button", {name:"첨부 자료 1개", exact:true});
+    await openAttachments.click();
     await attached.getByText(/참조 꺼짐/).waitFor();
     assert.equal(await attached.getByRole("button", {name:"첨부 위치 복사"}).count(), 0);
+    await page.keyboard.press("Escape");
+    assert.ok(await openAttachments.evaluate(el => el === document.activeElement));
     await page.getByRole("button", {name:"설정",exact:true}).click();
     await page.getByRole("button", {name:"기억·지식 검색"}).click();
     const toggleOn = page.waitForResponse(r => r.url().endsWith("/settings/knowledge") && r.request().method() === "PUT");
@@ -1200,6 +1207,7 @@ test(
     await toggleOn;
     assert.equal((await refs())[0].paused, false);
     await page.getByRole("button",{name:"설정 닫기"}).click();
+    await openAttachments.click();
     await attached.getByText(/발췌 당시와 같은 버전/).waitFor();
     await writeFile(join(example, "notes", "register.md"), "새 원본 기록");
     await attached.getByRole("button", {name:"원본 다시 확인"}).click();
@@ -1209,7 +1217,7 @@ test(
     const copiedKnowledgeLocation = await page.evaluate(() => navigator.clipboard.readText());
     assert.ok((await previewRefs()).messages.some(m => m.content.includes("11월 4일")));
     assert.ok(!(await previewRefs()).messages.some(m => m.content.includes("새 원본 기록")));
-    await attached.locator("summary").click();
+    await page.getByRole("button", {name:"첨부 자료 닫기"}).click();
     await openWorkspace();
     await panel.getByRole("button", { name: "INDEX.md", exact: true }).click();
     await panel.getByRole("button", { name: "전시 안내 초안 · notes/intro.md" }).click();
@@ -1337,16 +1345,16 @@ test(
     const statusSources = attachedSources.filter(ref => ref.path === "STATUS.md");
     assert.equal(statusSources.length, 2);
     assert.equal(statusSources[0].text, statusSources[1].text);
-    if (!(await attached.evaluate(el => el.open))) await attached.locator("summary").click();
+    await page.getByRole("button", {name:`첨부 자료 ${attachedSources.length}개`, exact:true}).click();
     for (const ref of statusSources) {
-      const row = attached.locator("div").filter({has: page.getByText(
+      const row = attached.getByRole("article").filter({has: page.getByText(
         `${projectName} / STATUS.md · 1–1줄 · 원본 버전 ${ref.version.slice(0, 8)}`, {exact:true})});
       await row.getByRole("button", {name:"첨부 위치 복사"}).click();
       await row.getByText("복사했습니다.", {exact:true}).waitFor();
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
         `- ${projectName} / STATUS.md#L1 (첨부 당시 버전 ${ref.version})`);
     }
-    await attached.locator("summary").click();
+    await page.getByRole("button", {name:"첨부 자료 닫기"}).click();
     const location = `${projectName} / notes/register.md#L3-L4`;
     const locationButton = checkpointUI.getByRole("button", { name: location, exact: true });
     const sourceLine = `- ${location} (첨부 당시 버전 ${reference.version})`;

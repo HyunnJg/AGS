@@ -497,6 +497,7 @@ function ProjectFolder({
 export function ProjectWorkspace({
   open,
   openReview,
+  openReferences,
   side,
   toggleSide,
   token,
@@ -512,6 +513,7 @@ export function ProjectWorkspace({
   token: string;
   open: boolean;
   openReview: () => void;
+  openReferences: () => void;
   side: boolean;
   toggleSide: () => void;
   providers: ProviderOption[];
@@ -599,8 +601,8 @@ export function ProjectWorkspace({
   }
   return (
     <WorkspacePanel id="project-workspace" title="프로젝트 · 파일" open={open} side={side}
+      pages={current ? {"프로젝트 파일":null, "첨부 자료":openReferences, "독립 검토":openReview} : undefined}
       close={close} closeLabel="작업공간 닫기" actions={<>
-        {current && <button type="button" onClick={openReview}>독립 검토</button>}
         <button type="button" className="workspace-size" onClick={toggleSide}>
           {side ? "넓게 보기" : "대화와 나란히 보기"}
         </button>
