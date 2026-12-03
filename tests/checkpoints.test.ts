@@ -59,7 +59,8 @@ test("긴 질문과 답변의 끝을 같은 출처로 전송하고 승인한 결
   await run({ ...draft, action: "save", approved: true });
   const fresh = store.create(model, section);
   const [memory] = await loadCheckpoints(store, fresh.sectionId);
-  assert.ok(memory && memory.text.includes(draft.summary));
+  assert.ok(memory);
+  assert.ok(memory.text.includes(draft.summary));
   const { turns } = await checkpointSource(store, fresh.id, memory.version);
   assert.deepEqual(turns.map(turn => turn.message), messages);
   assert.ok(turns.every(turn => turn.reply === reply));

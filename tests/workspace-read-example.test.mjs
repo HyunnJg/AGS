@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -6,6 +7,101 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
+
+test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를 한 번에 비교한다", {timeout:60_000}, async t => {
+  const query = "개막일 결정은?";
+  const old = "종전 기록은 토요일 개막이다.", fresh = "새 기록은 일요일 개막이다.";
+  const calls = [];
+  let beforeReply;
+  const fixture = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const {input} = JSON.parse(Buffer.concat(chunks));
+    calls.push(input);
+    await beforeReply?.();
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({data:input.map((text,index) => ({index, embedding:text === fresh ? [0.9, Math.sqrt(0.19)] : [1,0]}))}));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const port = fixture.address().port;
+  const {page, base, token, dir, stop, start, pageErrors} = await openBrowserWorkspace(t, port);
+  const folder = await mkdtemp(join(tmpdir(),"ags-memory-comparison-"));
+  t.after(() => rm(folder, {recursive:true,force:true}));
+  const headers = {authorization:`Bearer ${token}`};
+  const send = (method, path, data) => page.request.fetch(base + path,{method,headers,data});
+  async function api(method, path, data) {
+    const response = await send(method,path,data);
+    assert.ok(response.ok(), `${path} ${response.status()}`);
+    return response.json();
+  }
+  const connection = await api("PUT","/api/settings/connections/custom",{revision:0, defaultModel:"", baseUrl:`http://127.0.0.1:${port}/v1/`});
+  const targets = await api("PUT","/api/settings/embeddings",{provider:"custom",revision:connection.view.revision,model:"vector-test"});
+  const target = targets.find(model => model.provider === "custom");
+  const project = await api("POST","/api/projects",{name:"전시 기록"});
+  const section = (await api("GET","/api/projects")).sections.find(s => s.projectId === project.id);
+  await api("PUT",`/api/projects/${project.id}/root`,{previous:null,path:folder,writable:true});
+  const session = await api("POST","/api/sessions",{sectionId:section.id});
+  const path = `/api/sessions/${session.id}`;
+  const files = [];
+  for (const summary of [old, fresh, "선택하지 않은 기억"]) {
+    assert.match(await (await send("POST",`${path}/chat`,{message:"로컬 원본 질문"})).text(), /event: done/);
+    const draft = await api("POST",`${path}/checkpoint`,{action:"draft",provider:"mock",model:""});
+    await api("POST",`${path}/checkpoint`,{...draft,action:"save",approved:true,summary});
+    files.push(draft.path);
+  }
+  await stop();
+  const db = new DatabaseSync(join(dir,"sessions.sqlite"));
+  try { db.prepare("UPDATE checkpoints SET savedAt=? WHERE path=?").run(Date.now()-28*86_400_000,files[0]); }
+  finally { db.close(); }
+  await start(new URL(base).port);
+  const comparePath = `${path}/memory-comparison`;
+  const {scope,candidates} = await api("GET",comparePath);
+  const consent = {...target,approved:true,query,scope,ids:candidates.map(c => c.id)};
+  assert.equal((await send("POST",comparePath,{...consent,approved:false})).status(),400);
+  const other = await api("POST",`/api/projects/${project.id}/sections`,{name:"다른 섹션"});
+  const separate = await api("POST","/api/sessions",{sectionId:other.id});
+  assert.equal((await send("POST",`/api/sessions/${separate.id}/memory-comparison`,consent)).status(),409);
+  await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
+  await page.reload();
+  await page.locator(".checkpoint-editor:visible").getByText("구간 요약",{exact:true}).click();
+  await page.getByRole("button",{name:"장기기억 검색 비교"}).click();
+  const dialog = page.getByRole("dialog",{name:"장기기억 검색 비교"});
+  await dialog.getByLabel("비교 질문").fill(query);
+  await dialog.getByRole("checkbox",{name:new RegExp(old)}).check();
+  await dialog.getByRole("checkbox",{name:new RegExp(fresh)}).check();
+  assert.equal(calls.length,0);
+  const approve = dialog.getByRole("button",{name:"승인하고 기억 비교"});
+  const response = page.waitForResponse(r => r.url().endsWith(comparePath) && r.request().method() === "POST");
+  await approve.click();
+  const ranking = await (await response).json();
+  assert.ok(Math.abs(ranking.recent[0].bonus - 0.2) < 0.0001);
+  assert.ok(Math.abs(ranking.recent[1].bonus - 0.0125) < 0.0001);
+  const lists = dialog.locator(".comparison-results ol");
+  await lists.first().waitFor();
+  assert.match(await lists.first().locator("li").first().innerText(),/종전 기록/);
+  assert.match(await lists.last().locator("li").first().innerText(),/새 기록/);
+  assert.deepEqual(calls,[[query,fresh,old]]);
+  await lists.last().getByRole("button",{name:"원본 대화 열기"}).first().click();
+  const source = page.getByRole("dialog",{name:"요약의 원본 대화"});
+  await source.getByText("로컬 원본 질문",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await source.waitFor({state:"hidden"});
+  beforeReply = () => api("PUT","/api/settings/section-memory",{enabled:false});
+  await approve.click();
+  await dialog.getByRole("alert").filter({hasText:"섹션 기억 참조"}).waitFor();
+  assert.equal(await lists.count(),0);
+  beforeReply = undefined;
+  await api("PUT","/api/settings/section-memory",{enabled:true});
+  await writeFile(join(folder,files[0]),"다른 내용");
+  await approve.click();
+  await dialog.getByRole("alert").filter({hasText:"선택한 기억"}).waitFor();
+  await api("PUT","/api/settings/section-memory",{enabled:false});
+  assert.equal((await send("POST",comparePath,consent)).status(),409);
+  assert.deepEqual(calls,[[query,fresh,old],[query,fresh,old]]);
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요하면 범위를 늘린다", { timeout: 60_000 }, async t => {
   const { page, pageErrors } = await openBrowserWorkspace(t);

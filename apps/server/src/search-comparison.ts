@@ -1,11 +1,10 @@
-import { isEmbeddingProvider, type SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
+import { isEmbeddingProvider, type EmbeddingTarget, type SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
 import { maxReferences } from "../../../packages/contracts/src/workspace.ts";
 import { ConnectionError, type Connections } from "./connections.ts";
 import type { SessionStore } from "./sessions.ts";
 import { readLines, sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 
-export async function compareSearch(store: SessionStore, connections: Connections, session: string, body: unknown,
-  signal: AbortSignal): Promise<SearchComparison> {
+export function comparisonRequest(body: unknown) {
   if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
       !("provider" in body) || !isEmbeddingProvider(body.provider) || !("model" in body) || typeof body.model !== "string" ||
       !("revision" in body) || typeof body.revision !== "number" || !("baseUrl" in body) || typeof body.baseUrl !== "string" ||
@@ -14,10 +13,16 @@ export async function compareSearch(store: SessionStore, connections: Connection
       !("ids" in body) || !Array.isArray(body.ids) || !body.ids.length || body.ids.length > maxReferences ||
       !body.ids.every(id => typeof id === "string") || new Set(body.ids).size !== body.ids.length)
     throw new WorkspaceError(400, "invalid_comparison");
-  const { provider, model, revision, baseUrl } = body;
-  const query = body.query.trim();
+  const { provider, model, revision, baseUrl, ids } = body;
+  return { provider, model, revision, baseUrl, ids: ids as string[], query: body.query.trim() };
+}
+
+export async function compareSearch(store: SessionStore, connections: Connections, session: string, body: unknown,
+  signal: AbortSignal): Promise<SearchComparison> {
+  const request = comparisonRequest(body);
+  const { ids, query } = request;
   store.requireSession(session);
-  const sources = body.ids.map((id: string) => {
+  const sources = ids.map(id => {
     const ref = store.referenceSource(session, id);
     const project = ref && store.project(ref.project);
     if (!ref || !project?.root || !project.identity) throw new WorkspaceError(409, "embedding_source_changed");
@@ -30,8 +35,6 @@ export async function compareSearch(store: SessionStore, connections: Connection
       if (!available.some(item => item.id === id && !item.paused) || store.rootRegistration(ref.project) !== registration)
         throw new WorkspaceError(409, "embedding_source_changed");
     }
-    const target = connections.view(provider);
-    if (target.revision !== revision || target.baseUrl !== baseUrl) throw new WorkspaceError(409, "embedding_model_changed");
   }
   async function verifyFiles() {
     checkSelection();
@@ -45,8 +48,23 @@ export async function compareSearch(store: SessionStore, connections: Connection
     }
     checkSelection();
   }
-  async function embed(inputs: string[], inputType?: "query" | "document") {
+  const semantic = await semanticScores(store, connections, session, request, sources.map(s => ({ id:s.id, text:s.ref.text })), signal, verifyFiles);
+  const literal = sources.filter(s => s.ref.text.toLowerCase().includes(query.toLowerCase())).map(s => s.id);
+  return { literal, semantic, sources: Object.fromEntries(sources.map(({ id, ref, root }) =>
+    [id, { project: ref.project, rootKey: sourceRootKey(root) }])) };
+}
+
+export async function semanticScores(store: SessionStore, connections: Connections, session: string,
+  {provider, model, revision, baseUrl, query}: Omit<EmbeddingTarget, "enabled"> & { query: string },
+  sources: { id: string; text: string }[], signal: AbortSignal, verifyFiles: () => Promise<void>) {
+  async function verify() {
     await verifyFiles();
+    signal.throwIfAborted();
+    const target = connections.view(provider);
+    if (target.revision !== revision || target.baseUrl !== baseUrl) throw new WorkspaceError(409, "embedding_model_changed");
+  }
+  async function embed(inputs: string[], inputType?: "query" | "document") {
+    await verify();
     try {
       return await connections.embed(provider, model, revision, inputs, signal,
         () => store.startCall("embedding", {provider, model}, session), inputType);
@@ -55,7 +73,7 @@ export async function compareSearch(store: SessionStore, connections: Connection
       throw new WorkspaceError(502, "embedding_request_failed");
     }
   }
-  const texts = sources.map(s => s.ref.text);
+  const texts = sources.map(s => s.text);
   let vectors: number[][];
   if (provider === "voyage") {
     const questions = await embed([query], "query");
@@ -64,16 +82,13 @@ export async function compareSearch(store: SessionStore, connections: Connection
   } else {
     vectors = await embed([query, ...texts]);
   }
-  await verifyFiles();
+  await verify();
   const [question, ...documents] = vectors;
   if (!question) throw new WorkspaceError(502, "embedding_request_failed");
-  const literal = sources.filter(s => s.ref.text.toLowerCase().includes(query.toLowerCase())).map(s => s.id);
-  const semantic = sources.map(({ id }, i) => {
+  return sources.map(({ id }, i) => {
     const vector = documents[i];
     if (!vector || vector.length !== question.length) throw new WorkspaceError(502, "embedding_request_failed");
     const score = vector.reduce((sum, x, j) => sum + x * (question[j] ?? 0), 0);
     return { id, score: Math.max(-1, Math.min(1, score)) };
   }).sort((a, b) => b.score - a.score);
-  return { literal, semantic, sources: Object.fromEntries(sources.map(({ id, ref, root }) =>
-    [id, { project: ref.project, rootKey: sourceRootKey(root) }])) };
 }

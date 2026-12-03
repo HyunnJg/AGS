@@ -26,7 +26,14 @@ import type { ModelSelection } from "../../../packages/contracts/src/providers.t
 import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
-export const sessionSchemaVersion = 15;
+export const sessionSchemaVersion = 16;
+
+export function recoverCheckpointTimes(db: DatabaseSync) {
+  db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
+    JOIN sections s ON s.projectId=a.project WHERE s.id=checkpoints.sectionId
+    AND a.path=checkpoints.path AND a.action='create' AND a.error IS NULL)
+    WHERE saved=1 AND savedAt IS NULL`);
+}
 
 // Before v9, an untouched session stored its placeholder as a real title.
 export function migrateUntitledSessions(db: DatabaseSync) {
@@ -216,6 +223,11 @@ export class SessionStore {
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version === 14) {
         this.db.exec("ALTER TABLE turns ADD COLUMN finishReason TEXT CHECK (finishReason='output_limit'); PRAGMA user_version=15");
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 15) {
+        this.db.exec("ALTER TABLE checkpoints ADD COLUMN savedAt INTEGER");
+        recoverCheckpointTimes(this.db);
+        this.db.exec("PRAGMA user_version=16");
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -521,7 +533,7 @@ export class SessionStore {
     if (!result.changes) throw new WorkspaceError(409, "session_section_changed");
   }
   finishCheckpoint(path: string, saved: boolean) {
-    if (saved) this.db.prepare("UPDATE checkpoints SET saved=1 WHERE path=?").run(path);
+    if (saved) this.db.prepare("UPDATE checkpoints SET saved=1,savedAt=COALESCE(savedAt,?) WHERE path=? AND saved=0").run(Date.now(), path);
     else this.db.prepare("DELETE FROM checkpoints WHERE path=? AND saved=0").run(path);
   }
   recentCheckpoints(section: string) {
@@ -529,6 +541,11 @@ export class SessionStore {
       .prepare(`SELECT path,version FROM checkpoints
       WHERE sectionId=? AND saved=1 ORDER BY rowid DESC LIMIT 3`)
       .all(section) as unknown as { path: string; version: string }[];
+  }
+  comparisonCheckpoints(section: string) {
+    return this.db.prepare(`SELECT session,first,last,path,version,savedAt FROM checkpoints
+      WHERE sectionId=? AND saved=1 ORDER BY rowid DESC LIMIT ?`).all(section, maxReferences) as unknown as
+      { session: string; first: string; last: string; path: string; version: string; savedAt: number | null }[];
   }
   savedCheckpoint(section: string, version: string) {
     return this.db.prepare(`SELECT session,first,last,path,version FROM checkpoints

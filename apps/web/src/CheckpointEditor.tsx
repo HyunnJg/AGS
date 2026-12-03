@@ -5,6 +5,7 @@ import { maxCheckpointTurns, maxSummary, type CheckpointDraft } from "../../../p
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { CopyText } from "./CopyText.tsx";
+import { MemoryComparison } from "./MemoryComparison.tsx";
 import { downloadMarkdown } from "./download.ts";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 
@@ -72,6 +73,7 @@ export function CheckpointEditor({ session, token, references, lastCompleted }: 
   session: Session; token: string; references: FileReference[]; lastCompleted: string | undefined;
 }) {
   const [draft, setDraft] = useState<CheckpointDraft>();
+  const [compare, setCompare] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
@@ -158,6 +160,8 @@ export function CheckpointEditor({ session, token, references, lastCompleted }: 
           </button>
         )}
       </fieldset>
+      <button type="button" aria-haspopup="dialog" onClick={() => setCompare(true)}>장기기억 검색 비교</button>
+      {compare && <MemoryComparison token={token} session={session.id} close={() => setCompare(false)} />}
       {busy && <output>처리 중…</output>}
       {notice && <output>{notice}</output>}
     </details>

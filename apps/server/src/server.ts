@@ -9,6 +9,7 @@ import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { workspaceScope, mockWorkspaceReply, mockWorkspaceRequest } from "./workspace-tools.ts";
 import { compareSearch } from "./search-comparison.ts";
+import { memoryCandidates, compareMemory } from "./memory-comparison.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
 import { WorkspaceError } from "./workspace-files.ts";
@@ -133,7 +134,7 @@ export function createChatServer(
       checkpointSources: pinned.flatMap(summary => {
         const messageIndex = assembled.messages.findIndex((m, n) =>
           assembled.blocks[n] === "memory" && m.content === summary.text);
-        const recentRank = refs.findIndex(ref => ref.version === summary.version) + 1;
+        const recentRank = refs.findIndex(ref => ref.path === summary.path) + 1;
         return messageIndex < 0 ? [] : [{ messageIndex, version: summary.version, recentRank }];
       }),
       stateStale: !!current?.stale,
@@ -483,9 +484,11 @@ export function createChatServer(
       if (req.method !== "PUT") return allow("GET, PUT");
       return json(await connections.saveEmbedding(await readBody(req)));
     }
-    const comparison = /^\/api\/sessions\/([a-f0-9-]{36})\/search-comparison$/.exec(path);
+    const comparison = /^\/api\/sessions\/([a-f0-9-]{36})\/(search-comparison|memory-comparison)$/.exec(path);
     if (store && connections && comparison?.[1]) {
-      if (req.method !== "POST") return allow("POST");
+      const memory = comparison[2] === "memory-comparison";
+      if (memory && req.method === "GET") return json(await memoryCandidates(store, comparison[1]));
+      if (req.method !== "POST") return allow(memory ? "GET, POST" : "POST");
       const body = await readBody(req);
       if (res.destroyed) return;
       const controller = new AbortController();
@@ -493,7 +496,8 @@ export function createChatServer(
       res.once("close", cancel);
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
-        return json(await compareSearch(store, connections, comparison[1], body, signal));
+        const compare = memory ? compareMemory : compareSearch;
+        return json(await compare(store, connections, comparison[1], body, signal));
       } finally {
         res.off("close", cancel);
       }
