@@ -180,6 +180,7 @@ function ReplyExcerpt({ turns, draft, references, insert }: {
 }
 
 export function ReviewEditor({
+  open,
   token,
   session,
   choices,
@@ -194,10 +195,10 @@ export function ReviewEditor({
   references: FileReference[];
   turns: Turn[];
   insert: (value: string) => void;
+  open: boolean;
   onCreated: (id: string, open?: boolean) => void;
 }) {
   const route = `/api/sessions/${session.id}/review`;
-  const [open, setOpen] = useState(false);
   const [excerptOpen, setExcerptOpen] = useState(false);
   const lastReply = turns.findLast(turn => turn.status === "completed")?.reply ?? "";
   const [enabled, setEnabled] = useState(false);
@@ -309,8 +310,7 @@ export function ReviewEditor({
   }
   const pending = busy || review?.status === "streaming";
   return (
-    <details className="checkpoint-editor review-editor" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>다른 모델에 검토 요청</summary>
+    <div className="review-editor">
       {!enabled && <small>설정 → 토글형 모듈에서 AI 협업 허용을 켜세요.</small>}
       <fieldset disabled={!enabled || pending}>
         <label>
@@ -346,7 +346,7 @@ export function ReviewEditor({
         </button>
         <details onToggle={e => setExcerptOpen(e.currentTarget.open)}>
           <summary>대화 답변에서 발췌</summary>
-          {open && excerptOpen && <ReplyExcerpt turns={turns} draft={message} references={selected} insert={setMessage} />}
+          {excerptOpen && <ReplyExcerpt turns={turns} draft={message} references={selected} insert={setMessage} />}
         </details>
         {references.length > 0 && (
           <fieldset>
@@ -445,6 +445,6 @@ export function ReviewEditor({
           insert={insert}
         />
       )}
-    </details>
+    </div>
   );
 }

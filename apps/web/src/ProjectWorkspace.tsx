@@ -1,3 +1,4 @@
+import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
@@ -494,6 +495,8 @@ function ProjectFolder({
 }
 
 export function ProjectWorkspace({
+  open,
+  openReview,
   side,
   toggleSide,
   token,
@@ -507,6 +510,8 @@ export function ProjectWorkspace({
   streaming,
 }: {
   token: string;
+  open: boolean;
+  openReview: () => void;
   side: boolean;
   toggleSide: () => void;
   providers: ProviderOption[];
@@ -518,7 +523,6 @@ export function ProjectWorkspace({
   onSectionChanged: (session: Session) => void;
   streaming: boolean;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<"files" | "knowledge" | "activity">("files");
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [projectId, setProject] = useState(() => sessionStorage.getItem("ags-project") ?? ""),
@@ -526,22 +530,6 @@ export function ProjectWorkspace({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const route = "/api/projects";
-  useEffect(() => {
-    const el = dialog.current;
-    if (!el) return;
-    const media = window.matchMedia("(min-width: 1000px)");
-    const layout = () => {
-      if (el.open) el.close();
-      if (side && media.matches) el.show();
-      else el.showModal();
-    };
-    layout();
-    media.addEventListener("change", layout);
-    return () => {
-      media.removeEventListener("change", layout);
-      el.close();
-    };
-  }, [side]);
   useEffect(() => {
     let alive = true;
     api(token, route)
@@ -610,30 +598,13 @@ export function ProjectWorkspace({
     }
   }
   return (
-    <dialog
-      id="project-workspace"
-      ref={dialog}
-      className="settings-center project-workspace"
-      aria-labelledby="workspace-heading"
-      onCancel={close}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !dialog.current?.matches(":modal")) {
-          e.preventDefault();
-          close();
-        }
-      }}
-    >
-      <header>
-        <h2 id="workspace-heading">프로젝트 · 파일</h2>
-        <div className="workspace-actions">
-          <button type="button" className="workspace-size" onClick={toggleSide}>
-            {side ? "넓게 보기" : "대화와 나란히 보기"}
-          </button>
-          <button type="button" aria-label="작업공간 닫기" onClick={close}>
-            대화로 돌아가기
-          </button>
-        </div>
-      </header>
+    <WorkspacePanel id="project-workspace" title="프로젝트 · 파일" open={open} side={side}
+      close={close} closeLabel="작업공간 닫기" actions={<>
+        {current && <button type="button" onClick={openReview}>독립 검토</button>}
+        <button type="button" className="workspace-size" onClick={toggleSide}>
+          {side ? "넓게 보기" : "대화와 나란히 보기"}
+        </button>
+      </>}>
       <div className="project-body">
         {error && <p role="alert">{error}</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
@@ -763,6 +734,6 @@ export function ProjectWorkspace({
           </section>
         )}
       </div>
-    </dialog>
+    </WorkspacePanel>
   );
 }

@@ -730,15 +730,15 @@ header h2 {
 .project-body { min-height: 0; overflow: auto; }
 .project-content, .project-navigation { min-width: 0; }
 @media (min-width: 760px) {
-  .project-workspace:modal .project-body {
+  #project-workspace:modal .project-body {
     display: grid; grid-template-columns: minmax(200px, 26%) minmax(0, 1fr);
     align-items: start; align-content: start; gap: 1rem clamp(24px, 4vw, 70px);
     width: min(100%, 1400px); margin-inline: auto; padding: clamp(20px, 3vw, 48px);
   }
-  .project-workspace:modal .project-body > [role=alert],
-  .project-workspace:modal .project-body > small { grid-column: 1 / -1; }
+  #project-workspace:modal .project-body > [role=alert],
+  #project-workspace:modal .project-body > small { grid-column: 1 / -1; }
   .project-navigation { padding-block: 8px; }
-  .project-workspace:modal .project-navigation { border-right: 1px solid #d6ded4; padding-right: 1.4rem; }
+  #project-workspace:modal .project-navigation { border-right: 1px solid #d6ded4; padding-right: 1.4rem; }
   .settings-center:modal .file-browser pre { max-height: 56dvh; }
 }
 @media (min-width: 1000px) {
@@ -792,7 +792,7 @@ header h2 {
 @media (min-width:1000px) {
   .layout.with-workspace { grid-template-columns:clamp(175px,18vw,245px) minmax(0,1fr) clamp(335px,32vw,560px); }
   .with-workspace > .conversation, .with-workspace > .empty { grid-column:2; grid-row:1; }
-  .project-workspace[open]:not(:modal) { position:static; grid-column:3; grid-row:1; margin:0; width:100%; height:100%; max-height:100%; max-width:none; border:0; border-left:1px solid #c7d0c5; border-radius:0; box-shadow:none; overflow:auto; }
+  .workspace-panel[open]:not(:modal) { position:static; grid-column:3; grid-row:1; margin:0; width:100%; height:100%; max-height:100%; max-width:none; border:0; border-left:1px solid #c7d0c5; border-radius:0; box-shadow:none; overflow:auto; }
 }
 
 .attach-lines { border-top: 1px solid #d5ddd4; margin-top: .5rem; }
@@ -819,8 +819,18 @@ header h2 {
 .checkpoint-editor textarea { width: 100%; }
 .handoff-locations { min-width: 0; }
 .handoff-locations button { text-align: left; overflow-wrap: anywhere; }
-.review-editor select { max-width: 100%; }
-.review-editor[open] { max-height: 46dvh; overflow: auto; }
+.workspace-panel[open] { display: flex; flex-direction: column; }
+.workspace-panel > header { flex-wrap: wrap; gap: .6rem; }
+.review-launcher { align-self: start; margin-block: .25rem; }
+.review-editor { min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 1rem clamp(14px, 2vw, 28px); }
+.review-editor > * + * { margin-top: 1rem; }
+.review-editor fieldset { display: grid; gap: .75rem; min-width: 0; margin-inline: 0; padding: 0; border: 0; }
+.review-editor label { display: grid; gap: .35rem; }
+.review-editor label:has(input[type="checkbox"]) { display: block; }
+.review-editor select, .review-editor textarea { width: 100%; min-width: 0; }
+.review-editor summary { cursor: pointer; }
+.review-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-editor section { border-top: 1px solid #d6ded4; padding-top: .8rem; }
 .review-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 25dvh; overflow: auto; }
 .checkpoint-editor small, .checkpoint-editor output { overflow-wrap: anywhere; }
 
