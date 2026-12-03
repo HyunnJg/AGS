@@ -3,6 +3,7 @@ import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
 import { CallHistory } from "./CallHistory.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
+import { EmbeddingSettings } from "./EmbeddingSearch.tsx";
 import { CollaborationSetting, SectionMemorySetting } from "./SectionMemory.tsx";
 import { DisplayRules } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
@@ -394,7 +395,7 @@ export function SettingsCenter({
           ) : section === "호출 로그" || section === "API 사용량" ? (
             <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />
           ) : section === "기억·지식 검색" ? (
-            <SectionMemorySetting token={token} />
+            <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} /></>
           ) : section === "토글형 모듈" ? (
             <CollaborationSetting token={token} />
           ) : (

@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -116,5 +118,100 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await openSource.click();
   await source.getByRole("alert").filter({hasText:"연결 폴더가 바뀌었습니다"}).waitFor();
   assert.equal(await source.locator("pre").count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("등록된 임베딩 모델로 승인한 발췌만 비교하고 오래된 원본·모델을 거부한다", {timeout:60_000}, async t => {
+  const calls = [];
+  let beforeReply;
+  const fixture = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    calls.push({path:req.url, body});
+    await beforeReply?.();
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({usage:{prompt_tokens:12,total_tokens:12}, data:body.input.map((text, index) => ({
+      index, embedding: text.includes("온도") ? [0, 1] : [1, 0],
+    })).reverse()}));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const port = fixture.address().port;
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t, port);
+  const folder = await mkdtemp(join(tmpdir(), "ags-vector-"));
+  t.after(() => rm(folder, {recursive:true, force:true}));
+  const headers = {authorization:`Bearer ${token}`};
+  const api = async (method, path, data) => {
+    const r = await page.request.fetch(base + path, {method, headers, data});
+    assert.ok(r.ok(), `${method} ${path} ${r.status()}`);
+    return r.json();
+  };
+  await api("PUT", "/api/settings/connections/custom", {revision:0, defaultModel:"chat-only", baseUrl:`http://127.0.0.1:${port}/v1/`});
+  const project = await api("POST", "/api/projects", {name:"전시 비교"});
+  const path = `/api/projects/${project.id}`;
+  const {root} = await api("PUT", `${path}/root`, {path:folder, previous:null});
+  await api("PUT", "/api/settings/call-logs", {enabled:true});
+  const session = await api("POST", "/api/sessions", {provider:"mock", model:""});
+  for (const [file, text] of [["보관.md","인쇄본은 자료실로 이관했다."], ["냉장.md","냉장고 온도를 점검했다."], ["제외.md","공유하지 않는 메모"]]) {
+    await writeFile(join(folder, file), text);
+    const {version} = await api("POST", `${path}/file`, {path:file, root});
+    await api("POST", `${path}/attach`, {session:session.id, root, path:file, version, start:1, end:1});
+  }
+  await page.reload();
+  await page.getByRole("button", {name:"설정",exact:true}).click();
+  await page.getByRole("button", {name:"기억·지식 검색"}).click();
+  await page.getByLabel("임베딩 공급자").selectOption("custom");
+  await page.getByLabel("임베딩 모델 ID").fill("vector-a");
+  await page.getByRole("button", {name:"임베딩 모델 저장"}).click();
+  await page.getByText("임베딩 모델 설정을 저장했습니다.").waitFor();
+  assert.equal((await api("GET", "/api/settings/connections/custom")).defaultModel, "chat-only");
+  await page.getByRole("button", {name:"설정 닫기"}).click();
+  await page.getByText("첨부 자료 3개", {exact:true}).click();
+  const launch = page.getByRole("button", {name:"문구·의미 검색 비교"});
+  const dialog = page.getByRole("dialog", {name:"문구·의미 검색 비교"});
+  const approve = dialog.getByRole("button", {name:"승인하고 검색 비교"});
+  const query = "책자를 어디로 옮겼나요?";
+  async function prepare() {
+    await launch.click();
+    await dialog.getByLabel("비교 질문").fill(query);
+    await dialog.getByRole("checkbox", {name:/보관.md/}).check();
+    await dialog.getByRole("checkbox", {name:/냉장.md/}).check();
+  }
+  await prepare();
+  assert.equal(calls.length, 0);
+  await approve.click();
+  await dialog.getByText("질문과 일치하는 문구가 없습니다.").waitFor();
+  assert.match(await dialog.locator("ol li").first().innerText(), /보관.md.*1\.000/);
+  assert.deepEqual(calls, [{path:"/v1/embeddings", body:{model:"vector-a", encoding_format:"float",
+    input:[query, "인쇄본은 자료실로 이관했다.", "냉장고 온도를 점검했다."]}}]);
+  const [target] = (await api("GET", "/api/settings/embeddings")).filter(t => t.provider === "custom");
+  await api("PUT", "/api/settings/embeddings", {...target, model:"vector-b"});
+  await approve.click();
+  await dialog.getByRole("alert").filter({hasText:"모델 연결이 변경"}).waitFor();
+  assert.equal(calls.length, 1);
+  await dialog.getByRole("button", {name:"문구·의미 검색 비교 닫기"}).click();
+  await prepare();
+  await dialog.getByLabel("비교 질문").fill("인쇄본");
+  await approve.click();
+  assert.match(await dialog.locator("ul li").innerText(), /보관.md/);
+  assert.equal(calls[1].body.model, "vector-b");
+  const logs = await api("GET", "/api/call-logs/export");
+  const usage = logs.filter(row => row.kind === "embedding");
+  assert.equal(usage.length, 2);
+  assert.ok(usage.every(row => row.session === session.id && row.usage.totalTokens === 12 && row.request.messageCount === 3));
+  assert.ok(!JSON.stringify(usage).includes("인쇄본은 자료실로 이관했다."));
+  beforeReply = () => writeFile(join(folder, "보관.md"), "원문 변경");
+  await approve.click();
+  await dialog.getByRole("alert").filter({hasText:"발췌 원본이나 연결 상태가 바뀌었습니다"}).waitFor();
+  assert.equal(calls.length, 3);
+  assert.equal(await dialog.locator("ol li").count(), 0);
+  beforeReply = undefined;
+  const staleRequest = page.waitForResponse(r => r.url().endsWith("/search-comparison"));
+  await approve.click();
+  assert.equal((await staleRequest).status(), 409);
+  await dialog.getByRole("alert").filter({hasText:"발췌 원본이나 연결 상태가 바뀌었습니다"}).waitFor();
+  assert.equal(calls.length, 3);
   assert.deepEqual(pageErrors, []);
 });

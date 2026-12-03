@@ -8,6 +8,7 @@ import { folderCallBudget, folderOutputFits, providerFolderTurn } from "./folder
 import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts";
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { workspaceScope, mockWorkspaceReply, mockWorkspaceRequest } from "./workspace-tools.ts";
+import { compareSearch } from "./search-comparison.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
 import { WorkspaceError } from "./workspace-files.ts";
@@ -465,6 +466,26 @@ export function createChatServer(
       } finally {
         if (reviewId) active.delete(reviewId);
         res.off("close", abort);
+      }
+    }
+    if (connections && path === "/api/settings/embeddings") {
+      if (req.method === "GET") return json(connections.embeddingTargets());
+      if (req.method !== "PUT") return allow("GET, PUT");
+      return json(await connections.saveEmbedding(await readBody(req)));
+    }
+    const comparison = /^\/api\/sessions\/([a-f0-9-]{36})\/search-comparison$/.exec(path);
+    if (store && connections && comparison?.[1]) {
+      if (req.method !== "POST") return allow("POST");
+      const body = await readBody(req);
+      if (res.destroyed) return;
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
+        return json(await compareSearch(store, connections, comparison[1], body, signal));
+      } finally {
+        res.off("close", cancel);
       }
     }
     const references =

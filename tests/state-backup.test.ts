@@ -71,6 +71,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
       revision: 8,
       baseUrl: "https://api.openai.com/v1/",
       defaultModel: "fixture-model",
+      embeddingModel: "vector-model",
       source: "supplied",
       encrypted: "encrypted-fixture",
       key: "plaintext-fixture",
@@ -129,7 +130,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   } finally {
     detached.close();
   }
-  const view = new Connections(target, {}).view("openai");
+  const connections = new Connections(target, {});
+  assert.equal(connections.embeddingTargets().find(t => t.provider === "openai")?.model, "vector-model");
+  const view = connections.view("openai");
   assert.equal(view.defaultModel, "fixture-model");
   assert.equal(view.needsKey, true);
   assert.equal(view.hasKey, false);

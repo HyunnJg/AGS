@@ -97,7 +97,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/{id}/approve` | `{root,path,id,approved:true}`로 미리 본 변경을 저장한다. 원본이 달라지면 409다. 수정안은 최대 15분 동안 메모리에 보관하며 서버 재시작·폴더 재연결 후에는 다시 비교한다. |
 | `GET /api/projects/{id}/activity` | 프로젝트의 조회·생성·수정 활동 최대 100건을 최신순으로 반환한다. time은 Unix 밀리초다. 완료한 요청에는 action·상대 path·해당 시 start/end 줄, 실패한 요청에는 action·오류 코드가 남는다. 승인된 수정은 backup 필드에 직전 원본의 백업 파일명을 남긴다. 검색어·발췌·본문은 저장하지 않는다. |
 | `POST /api/projects/{id}/search` | `{path,query,root?,caseSensitive?}`로 하위 UTF-8 파일에서 1~120자의 한 줄 문구를 찾는다. hits에는 상대 경로·줄 번호·일치 주변 발췌·텍스트 버전이 포함된다. 기존 호출과의 호환을 위해 API는 caseSensitive 생략 시 true이며, 화면은 기본 false를 보낸다. files는 검색한 파일 수, skipped는 읽지 못해 건너뛴 항목 수다. |
-| `POST /api/projects/{id}/file` | `{path,start?}`로 1부터 시작하는 UTF-8 줄 범위를 읽는다. 검색 결과의 version을 함께 보내면 텍스트가 변경된 경우 409를 반환한다. 최대 1 MiB, 80줄이고 한 줄이 2,048자를 넘으면 clipped가 true다. |
+| `POST /api/projects/{id}/file` | `{path,start?,count?,rootKey?}`로 1부터 시작하는 UTF-8 줄 범위를 읽는다. count는 1~80(기본 80)이며, rootKey가 현재 물리적 폴더와 다르면 `409 folder_changed`다. 검색 결과의 version을 함께 보내면 텍스트가 변경된 경우 409를 반환한다. 최대 1 MiB, 80줄이고 한 줄이 2,048자를 넘으면 clipped가 true다. |
 | `POST /api/sessions` | 기존 형식에 sectionId를 추가할 수 있다. sectionId만 전달하면 일반 새 대화와 같은 공급자 기본값을 쓴다. |
 | `GET/POST /api/projects/{id}/chat-presets` | 프로젝트의 작업환경 목록을 조회하거나 `{name,provider,model,preset}`으로 등록한다. 이름은 프로젝트 안에서 고유하다. |
 | `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 조합을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
@@ -247,3 +247,10 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 `POST /api/call-logs/export`는 필터 결과의 `{ids: string[]}`를 받아 해당 호출 상세만 종료 최신순으로 반환한다. 1~100개의 서로 다른 호출 UUID가 필요하며 형식 오류는 400이다. 선택한 항목이 하나라도 사라졌으면 409(`call_selection_changed`)이며 부분 배열은 반환하지 않는다. 화면을 연 뒤 추가된 호출은 ID 목록에 들어 있지 않으므로 제외된다.
 
 인증된 `DELETE /api/call-logs`는 현재 저장된 호출 로그만 일괄 삭제하고 `{ deleted: 건수 }`를 반환한다. 빈 목록도 성공으로 처리한다. 진행 중인 호출은 시작 당시의 기록 설정에 따라 종료 시 저장된다.
+
+### 임베딩 모델과 발췌 검색 비교
+
+- `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled}`를 반환한다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.
+- `POST /api/sessions/{id}/search-comparison`은 `{approved:true,provider,model,revision,baseUrl,query,ids}`를 받는다. query는 최대 120자의 한 줄이며 ids는 그 대화에 첨부한 서로 다른 발췌 1~8개다. 일시 중지된 지식 참조, 원본 파일 버전 변경, 모델 연결 변경 시 결과를 거부한다.
+- 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. 공급자에는 질문과 승인한 발췌의 원문을 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}]}`다. score는 코사인 유사도이며 정답 확률이 아니다.
+- 벡터는 비교 요청 안에서만 사용한다. 서버는 전송 전과 결과 반환 전에 파일·첨부·연결을 재확인한다. 호출 기록이 켜져 있으면 `embedding` 종류로 메타데이터와 공급자가 보고한 사용량을 기록하고 원문과 벡터는 로그에서 제외한다.
