@@ -6,7 +6,7 @@ import type { FileReference } from "../../../packages/contracts/src/workspace.ts
 import { api, SettingsConflict } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { SourceDialog } from "./GroundingSources.tsx";
-import { ExtensionRun, useLocalExtensions } from "./LocalExtensions.tsx";
+import { RankerActions } from "./LocalExtensions.tsx";
 
 const settingsPath = "/api/settings/embeddings";
 export function useTargets(token: string) {
@@ -95,7 +95,6 @@ export function EmbeddingComparison({ token, session, refs, close }: {
   token: string; session: string; refs: FileReference[]; close: () => void;
 }) {
   const { targets, error, setError } = useTargets(token);
-  const ranker = useLocalExtensions(token).items.find(item => item.id === "word-rank" && item.available && item.enabled);
   const usable = targets.filter(t => t.enabled && t.model);
   const [provider, setProvider] = useState("");
   const target = usable.find(t => t.provider === provider) ?? usable[0];
@@ -151,8 +150,7 @@ export function EmbeddingComparison({ token, session, refs, close }: {
         <button type="button" disabled={!target || !query.trim() || !selected.length || selected.length !== ids.length}
           onClick={() => void compare()}>승인하고 검색 비교</button>
       </fieldset>
-      {ranker && <ExtensionRun key={JSON.stringify([query, selected.map(ref => ref.id)])}
-        token={token} session={session} item={ranker} input={query} refs={selected} />}
+      <RankerActions token={token} session={session} input={query} refs={selected} />
       {busy && <output>두 검색 결과를 비교하는 중…</output>}
       {error && <p role="alert">{error}</p>}
       {result && <div className="comparison-results" aria-live="polite">

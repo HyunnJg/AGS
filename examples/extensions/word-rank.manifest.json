@@ -1,16 +1,18 @@
 {
   "id": "word-rank",
   "name": "낱말 순위",
-  "description": "질문의 낱말이 얼마나 들어 있는지에 따라 선택한 발췌를 정렬합니다.",
+  "description": "질문 낱말의 일치 비율로 선택한 발췌나 구간 요약을 정렬합니다.",
   "inputLabel": "검색할 낱말",
-  "version": "1.1.0",
+  "version": "1.2.0",
+  "compatibleSettingsDigests": ["597aef75402bdad9d1587751c8a0f64cb6f875291f84890e792ab990bd6dcc21"],
   "runtime": "JavaScript",
   "slots": [
     "ranker"
   ],
   "permissions": [
     "input:read",
-    "selected-excerpts:read"
+    "selected-excerpts:read",
+    "selected-summaries:read"
   ],
   "args": [
     {

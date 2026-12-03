@@ -189,7 +189,7 @@ export function createChatServer(
       const body = await readBody(req);
       return json(extensionSettings[2] ? extensions.saveArgs(extensionSettings[1], body) : extensions.configure(extensionSettings[1], body));
     }
-    const extensionRun = /^\/api\/sessions\/([a-f0-9-]{36})\/extensions\/([a-z-]+)$/.exec(path);
+    const extensionRun = /^\/api\/sessions\/([a-f0-9-]{36})\/extensions\/([a-z-]+)(\/memory-rank)?$/.exec(path);
     if (store && extensionRun?.[1] && extensionRun[2]) {
       if (req.method !== "POST") return allow("POST");
       const id = extensionRun[1];
@@ -198,6 +198,16 @@ export function createChatServer(
       const disconnected = () => controller.abort();
       res.once("close", disconnected);
       try {
+        if (extensionRun[3]) {
+          if (!body || typeof body !== "object" || !("scope" in body) || typeof body.scope !== "string")
+            throw new WorkspaceError(400, "invalid_comparison");
+          const scope = body.scope;
+          const ranking = await extensions.run(extensionRun[2], body, {summaries: async ids => {
+            const {candidates} = await memoryCandidates(store, id, {scope, ids});
+            return candidates.map(c => ({id: c.id, text: c.summary}));
+          }}, controller.signal);
+          return json({...ranking, sources: {}});
+        }
         const result = await extensions.run(extensionRun[2], body, () => {
           store.requireSession(id);
           return store.references(id);

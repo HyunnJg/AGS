@@ -15,8 +15,9 @@ export interface ExtensionManifest {
   version: string;
   runtime: "Python" | "JavaScript";
   slots: ("ranker" | "message-action" | "display")[];
-  permissions: ("input:read" | "selected-excerpts:read")[];
+  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read")[];
   args: ExtensionArg[];
+  compatibleSettingsDigests?: string[];
   sourceDigest: string;
 }
 

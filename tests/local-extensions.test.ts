@@ -69,4 +69,30 @@ test("매니페스트 설정은 승인과 별도로 보관하고 오래된 수�
   assert.deepEqual(restored[1]?.values, values);
   assert.equal(restored[1]?.enabled, false);
   assert.deepEqual(restored[0]?.values, citation.values);
+  const previous = "597aef75402bdad9d1587751c8a0f64cb6f875291f84890e792ab990bd6dcc21";
+  writeFileSync(join(root,"extension-word-rank.approval"), previous);
+  writeFileSync(join(root,"extension-word-rank.settings.json"), JSON.stringify({digest:previous,values}));
+  const upgraded = new LocalExtensions(root, "").list()[1];
+  assert.deepEqual(upgraded?.values,values);
+  assert.equal(upgraded?.enabled,false);
+});
+
+test("요약은 허용된 순위 확장만 읽으며 결과 공개 전에도 선택을 재확인한다", async t => {
+  const root = mkdtempSync(join(tmpdir(), "ags-ranker-"));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const host = new LocalExtensions(root, process.execPath);
+  const [citation, ranker] = host.list();
+  assert.ok(citation && ranker);
+  for (const item of [citation, ranker]) host.configure(item.id, {enabled:true, approved:true, digest:item.digest});
+  const request = {ids:["one"], input:"정원", approved:true};
+  let reads = 0;
+  const source = {summaries: async () => {
+    if (++reads > 1) throw new Error("memory_candidates_changed");
+    return [{id:"one",text:"정원"}];
+  }};
+  const run = (item: typeof ranker) => host.run(item.id, {...request, digest:item.digest}, source, new AbortController().signal);
+  await assert.rejects(run(citation), /extension_scope/);
+  assert.equal(reads,0);
+  await assert.rejects(run(ranker), /memory_candidates_changed/);
+  assert.equal(reads,2);
 });

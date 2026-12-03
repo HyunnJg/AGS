@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
 import { ComparisonModel, useTargets } from "./EmbeddingSearch.tsx";
+import { RankerActions } from "./LocalExtensions.tsx";
 
 export function MemoryComparison({ token, session, close }: { token: string; session: string; close: () => void }) {
   const path = `/api/sessions/${session}/memory-comparison`;
@@ -57,6 +58,8 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
           "질문과 선택한 요약을 한 번에 보냅니다."} API 사용료가 발생할 수 있습니다.</p>
         <button type="button" disabled={!target || !ids.length || !query.trim()} onClick={() => void compare()}>승인하고 기억 비교</button>
       </fieldset>
+      {data && <RankerActions token={token} session={session} input={query} memory={{scope:data.scope,
+        candidates:data.candidates.filter(c => ids.includes(c.id)), open:setSource}} />}
       {error && <p role="alert">{error}</p>}
       {busy && <output>기억을 비교하는 중…</output>}
       {result && <>

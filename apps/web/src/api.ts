@@ -136,6 +136,7 @@ export async function api(
         extension_settings_changed: "다른 곳에서 설정이나 버전이 바뀌었습니다. 설정을 다시 열어 확인하세요.",
         extension_storage: "확장 설정 파일을 읽거나 저장할 수 없습니다.",
         extension_disabled: "꺼진 확장입니다. 확장 관리에서 사용 상태를 확인하세요.",
+        extension_scope: "이 확장에는 선택한 구간 요약을 읽고 순위를 계산할 권한이 없습니다.",
         extension_consent: "확장 버전과 전달할 문구를 확인하고 다시 승인하세요.",
         extension_selection: "선택한 발췌를 확인하세요. 첨부가 제거되거나 참조가 꺼졌을 수 있습니다.",
         extension_size: "선택한 자료가 큽니다. 발췌 수나 구간을 줄이세요.",
@@ -144,7 +145,7 @@ export async function api(
         extension_output: "확장 결과가 약속한 형식과 달라 표시할 수 없습니다.",
         extension_stopped: "실행이 중지되었습니다. 사용 상태와 실행 환경을 확인하세요.",
       };
-      throw new Error(messages[error] ?? "확장 설정 또는 실행 결과를 읽지 못했습니다.");
+      throw new Error(messages[error] ?? workspaceMessages[error] ?? "확장 설정 또는 실행 결과를 읽지 못했습니다.");
     }
     if (path.endsWith("/delete-preview") || (sessionId && method === "DELETE" && path === `/api/sessions/${sessionId}`)) {
       const body = await res.json().catch(() => ({}));

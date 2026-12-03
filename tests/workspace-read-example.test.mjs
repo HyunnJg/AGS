@@ -119,7 +119,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await page.getByLabel("비교 질문").fill("일정표 x 기타");
   await page.getByRole("checkbox",{name:/일정.md/}).check();
   await button("선택한 발췌로 낱말 순위 실행").click();
-  await page.getByText("검증 예제 / 일정.md · 낱말 일치 100%").waitFor();
+  await page.getByText("검증 예제 / 일정.md · 순위 점수 100%").waitFor();
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -236,10 +236,17 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   const comparePath = `${path}/memory-comparison`;
   const {scope,candidates} = await api("GET",comparePath);
   const consent = {...target,approved:true,query,scope,ids:candidates.map(c => c.id)};
+  const ranker = (await api("GET","/api/settings/extensions")).find(item => item.slots.includes("ranker"));
+  const rankPath = `${path}/extensions/${ranker.id}/memory-rank`;
+  const rankConsent = {scope,ids:candidates.filter(c => c.summary === old || c.summary === fresh).map(c => c.id),
+    input:"일요일",approved:true,digest:ranker.digest};
+  assert.equal((await send("POST",rankPath,rankConsent)).status(),403);
+  await api("PUT",`/api/settings/extensions/${ranker.id}`,{enabled:true,approved:true,digest:ranker.digest});
   assert.equal((await send("POST",comparePath,{...consent,approved:false})).status(),400);
   const other = await api("POST",`/api/projects/${project.id}/sections`,{name:"다른 섹션"});
   const separate = await api("POST","/api/sessions",{sectionId:other.id});
   assert.equal((await send("POST",`/api/sessions/${separate.id}/memory-comparison`,consent)).status(),409);
+  assert.equal((await send("POST",`/api/sessions/${separate.id}/extensions/${ranker.id}/memory-rank`,rankConsent)).status(),409);
   await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
   await page.reload();
   await page.locator(".checkpoint-editor:visible").getByText("구간 요약",{exact:true}).click();
@@ -250,6 +257,18 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   await dialog.getByRole("checkbox",{name:new RegExp(fresh)}).check();
   assert.equal(calls.length,0);
   const approve = dialog.getByRole("button",{name:"승인하고 기억 비교"});
+  await dialog.getByLabel("비교 질문").fill("일요일");
+  const local = dialog.getByRole("button",{name:"선택한 요약으로 낱말 순위 실행"});
+  await local.click();
+  const ranked = dialog.locator("li").filter({hasText:"순위 점수"});
+  assert.match(await ranked.first().innerText(),/새 기록.*100%/);
+  assert.equal(await ranked.count(),2);
+  assert.equal(calls.length,0);
+  await ranked.first().getByRole("button",{name:"원본 대화 열기"}).click();
+  await page.getByRole("dialog",{name:"요약의 원본 대화"}).getByText("로컬 원본 질문",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.getByLabel("비교 질문").fill(query);
+  assert.equal(await ranked.count(),0);
   const response = page.waitForResponse(r => r.url().endsWith(comparePath) && r.request().method() === "POST");
   await approve.click();
   const ranking = await (await response).json();
@@ -272,10 +291,12 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   beforeReply = undefined;
   await api("PUT","/api/settings/section-memory",{enabled:true});
   await writeFile(join(folder,files[0]),"다른 내용");
+  assert.equal((await send("POST",rankPath,rankConsent)).status(),409);
   await approve.click();
   await dialog.getByRole("alert").filter({hasText:"선택한 기억"}).waitFor();
   await api("PUT","/api/settings/section-memory",{enabled:false});
   assert.equal((await send("POST",comparePath,consent)).status(),409);
+  assert.equal((await send("POST",rankPath,rankConsent)).status(),409);
   assert.deepEqual(calls,[[query,fresh,old],[query,fresh,old]]);
   assert.deepEqual(pageErrors,[]);
 });
