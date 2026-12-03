@@ -1,3 +1,4 @@
+import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
@@ -109,12 +110,20 @@ function Conversation({
   draftUnsaved,
   searchHit,
   visible,
+  reviewOpen,
+  openReview,
+  closeReview,
+  openFiles,
 }: {
   token: string;
   session: Session;
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
   visible: boolean;
+  reviewOpen: boolean;
+  openReview: () => void;
+  closeReview: () => void;
+  openFiles: () => void;
   openModelSettings: () => void;
   favorites: ModelSelection[];
   customPresets: CustomPresetSummary[];
@@ -358,6 +367,7 @@ function Conversation({
   const [tool, setTool] = useState<"model" | "preset" | null>(null);
   const selectablePresets = customPresets.filter((item) => !item.archived || item.id === session.preset);
   return (
+    <>
     <section className="conversation" hidden={!visible}>
       <header>
         <div className="conversation-title">
@@ -437,10 +447,9 @@ function Conversation({
         </div>
       </div>
       <div className="composer">
-        <ReviewEditor token={token} session={session}
-          choices={reviewChoices} references={references.refs}
-          turns={turns}
-          insert={value=>editDraft(text ? `${text}\n\n${value}` : value)} onCreated={onReviewer} />
+        <button type="button" className="review-launcher" aria-haspopup="dialog" aria-expanded={reviewOpen}
+          id={`review-launcher-${session.id}`} aria-controls={`review-panel-${session.id}`}
+          onClick={reviewOpen ? closeReview : openReview}>다른 모델에 검토 요청</button>
         {session.sectionId && <CheckpointEditor key={session.sectionRevision} token={token} session={session}
           references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
         {lastMemory && <small>{lastMemory}</small>}
@@ -511,6 +520,14 @@ function Conversation({
         {error && <p role="alert">{error}</p>}
       </div>
     </section>
+    <WorkspacePanel id={`review-panel-${session.id}`} title="독립 검토" open={reviewOpen} side
+      close={closeReview} closeLabel="독립 검토 닫기"
+      actions={<button type="button" onClick={openFiles}>프로젝트 파일</button>}>
+      <ReviewEditor open={reviewOpen} token={token} session={session} choices={reviewChoices}
+        references={references.refs} turns={turns} onCreated={onReviewer}
+        insert={value => editDraft(text ? `${text}\n\n${value}` : value)} />
+    </WorkspacePanel>
+    </>
   );
 }
 
@@ -582,7 +599,10 @@ function Workspace({ token }: { token: string }) {
     }
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
-  const [projectsOpen, setProjectsOpen] = useState<false | "full" | "side">(false);
+  const [panel, setPanel] = useState<{ files: false | "full" | "side"; review: boolean }>({ files: false, review: false });
+  const closePanel = () => setPanel({ files: false, review: false });
+  const openReview = () => setPanel(previous => ({ ...previous, review: true }));
+  const showFiles = () => setPanel({ files: "side", review: false });
   const [settings, setSettings] = useState(false);
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);
@@ -634,6 +654,7 @@ function Workspace({ token }: { token: string }) {
       setSessionQuery("");
       setSectionFilter("");
     }
+    setPanel(previous => previous.review ? { files: false, review: false } : previous);
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
@@ -713,7 +734,7 @@ function Workspace({ token }: { token: string }) {
     }
   }
   return (
-    <main className={projectsOpen === "side" ? "layout with-workspace" : "layout"}>
+    <main className={panel.review || panel.files === "side" ? "layout with-workspace" : "layout"}>
       <aside>
         <div className="brand">
           <Mark />
@@ -722,10 +743,10 @@ function Workspace({ token }: { token: string }) {
         <button
           type="button"
           className="project-launcher"
-          aria-expanded={Boolean(projectsOpen)}
+          aria-expanded={Boolean(panel.files) && !panel.review}
           aria-controls="project-workspace"
           disabled={!ready}
-          onClick={() => setProjectsOpen(open => open ? false : "full")}
+          onClick={() => panel.review ? showFiles() : setPanel({ files: panel.files ? false : "full", review: false })}
         >
           프로젝트 · 파일
         </button>
@@ -797,10 +818,12 @@ function Workspace({ token }: { token: string }) {
           설정
         </button>
       </aside>
-      {projectsOpen && (
+      {panel.files && (
         <ProjectWorkspace
-          side={projectsOpen === "side"}
-          toggleSide={() => setProjectsOpen(mode => mode === "side" ? "full" : "side")}
+          open={!panel.review}
+          openReview={openReview}
+          side={panel.files === "side"}
+          toggleSide={() => setPanel({ files: panel.files === "side" ? "full" : "side", review: false })}
           token={token}
           providers={options}
           customPresets={customPresets}
@@ -809,11 +832,11 @@ function Workspace({ token }: { token: string }) {
           onSectionChanged={linked => setSessions(prev => prev.map(s => s.id === linked.id
             ? { ...s, ...sectionFields(s, linked) } : s))}
           sessions={sessions}
-          close={() => setProjectsOpen(false)}
+          close={closePanel}
           openSession={(s) => {
             setSessions((prev) => (prev.some((item) => item.id === s.id) ? prev : [s, ...prev]));
             select(s.id);
-            if (projectsOpen !== "side" || !window.matchMedia("(min-width: 1000px)").matches) setProjectsOpen(false);
+            if (panel.files !== "side" || !window.matchMedia("(min-width: 1000px)").matches) closePanel();
           }}
         />
       )}
@@ -840,6 +863,13 @@ function Workspace({ token }: { token: string }) {
             activity={activity}
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
+            reviewOpen={current.id === id && panel.review}
+            openReview={openReview}
+            closeReview={() => {
+              closePanel();
+              requestAnimationFrame(() => document.getElementById(`review-launcher-${current.id}`)?.focus());
+            }}
+            openFiles={showFiles}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}
             setText={value => saveDraft(current.id, value)}
