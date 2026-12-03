@@ -5,7 +5,7 @@ export function WorkspacePanel({ id, title, open, side, pages, actions, close, c
   title: string;
   open: boolean;
   side: boolean;
-  pages?: Partial<Record<"프로젝트 파일" | "첨부 자료" | "독립 검토" | "구간 요약", (() => void) | null | undefined>> | undefined;
+  pages?: Partial<Record<"프로젝트 파일" | "첨부 자료" | "독립 검토" | "구간 요약" | "인수인계 노트", (() => void) | null | undefined>> | undefined;
   actions?: ReactNode;
   close: () => void;
   closeLabel: string;
@@ -16,14 +16,27 @@ export function WorkspacePanel({ id, title, open, side, pages, actions, close, c
     const el = dialog.current;
     if (!open || !el) return;
     const media = window.matchMedia("(min-width: 1000px)");
+    // Keep the editor or source dialog on top if the viewport changes while reading it.
+    const nestedDialogs = new MutationObserver(() => layout());
     const layout = () => {
+      const modal = !(side && media.matches);
+      if (el.open && el.matches(":modal") === modal) {
+        nestedDialogs.disconnect();
+        return;
+      }
+      if (el.querySelector("dialog:modal")) {
+        nestedDialogs.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+        return;
+      }
+      nestedDialogs.disconnect();
       if (el.open) el.close();
-      if (side && media.matches) el.show();
-      else el.showModal();
+      if (modal) el.showModal();
+      else el.show();
     };
     layout();
     media.addEventListener("change", layout);
     return () => {
+      nestedDialogs.disconnect();
       media.removeEventListener("change", layout);
       el.close();
     };
@@ -51,7 +64,7 @@ export function WorkspacePanel({ id, title, open, side, pages, actions, close, c
         </div>
       </header>
       {pages && <fieldset aria-label="작업 패널 전환" className="panel-pages">
-        {(["프로젝트 파일", "첨부 자료", "독립 검토", "구간 요약"] as const).map(label => pages[label] !== undefined && (
+        {(["프로젝트 파일", "첨부 자료", "독립 검토", "구간 요약", "인수인계 노트"] as const).map(label => pages[label] !== undefined && (
           <button type="button" key={label} aria-current={pages[label] ? undefined : "page"}
             onClick={pages[label] ?? undefined}>{label}</button>
         ))}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { MemoryCandidates } from "../../../packages/contracts/src/embeddings.ts";
 import {
@@ -16,23 +16,25 @@ import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
 
-export function HandoffNotes({
-  token,
-  session,
-  title,
-  turns,
-  close,
-  toChat,
-  toReview,
-}: {
+interface NoteProps {
   token: string;
   session: string;
   title: string;
   turns: Turn[];
-  close: () => void;
   toChat: (text: string) => Promise<void>;
   toReview: (text: string) => boolean;
+}
+type Selection = { revision: number; ids: string[] };
+
+export function HandoffNotes({ open, ...props }: NoteProps & { open: boolean }) {
+  const selection = useRef<Selection | null>(null);
+  return open ? <NotePanel {...props} selection={selection} /> : null;
+}
+
+function NotePanel({ token, session, title, turns, toChat, toReview, selection }: NoteProps & {
+  selection: RefObject<Selection | null>;
 }) {
+  const [editing, setEditing] = useState(false);
   const path = "/api/sessions/" + session + "/handoff";
   const [saved, setSaved] = useState<HandoffNote>();
   const [items, setItems] = useState<HandoffItem[]>([]);
@@ -46,6 +48,7 @@ export function HandoffNotes({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const editButton = useRef<HTMLButtonElement>(null);
   const excerpt = useRef<HTMLTextAreaElement>(null);
   const lifecycle = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -55,6 +58,7 @@ export function HandoffNotes({
       .then((r) => r.json())
       .then((note: HandoffNote) => {
         if (!c.signal.aborted) {
+          setSelected(selection.current?.revision === note.revision ? selection.current.ids : []);
           setSaved(note);
           setItems(note.items);
         }
@@ -63,9 +67,9 @@ export function HandoffNotes({
         if (!c.signal.aborted) setError(e.message);
       });
     return () => c.abort();
-  }, [token, path]);
+  }, [token, path, selection]);
   useEffect(() => {
-    if (type !== "summary") return;
+    if (!editing || type !== "summary") return;
     const c = new AbortController();
     setMemory(undefined);
     setSourceError("");
@@ -78,7 +82,7 @@ export function HandoffNotes({
         if (!c.signal.aborted) setSourceError(e.message);
       });
     return () => c.abort();
-  }, [token, session, type]);
+  }, [token, session, type, editing]);
   const replies = turns.filter((t) => t.status === "completed" && t.reply.trim());
   const sources =
     type === "reply"
@@ -123,6 +127,7 @@ export function HandoffNotes({
       if (dirty) {
         current = await (await api(token, path, "PUT", { revision: saved.revision, items }, signal)).json();
         if (signal?.aborted) return;
+        selection.current = { revision: current.revision, ids: selected };
         setSaved(current);
         setItems(current.items);
       }
@@ -136,7 +141,7 @@ export function HandoffNotes({
       if (signal?.aborted) return;
       if (destination === "chat") await toChat(text);
       else if (!toReview(text)) return;
-      close();
+      selection.current = null;
     } catch (e) {
       if (!signal?.aborted) setError(e instanceof Error ? e.message : "노트 요청에 실패했습니다.");
     } finally {
@@ -144,13 +149,66 @@ export function HandoffNotes({
     }
   }
   const original = opened?.type === "reply" && replies.find((t) => t.id === opened.id);
-  return (
-    <ChatDialog
-      title="작업 인수인계 노트"
+  function chooseItem(item: HandoffItem, index: number) {
+    return (
+      <label className="match-case">
+        <input type="checkbox" checked={selected.includes(item.id)} onChange={event => {
+          const ids = event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id);
+          setSelected(ids);
+          if (!dirty && saved) selection.current = { revision: saved.revision, ids };
+        }} />
+        전달할 항목 {index + 1}
+      </label>
+    );
+  }
+  function sourceButton(item: HandoffItem) {
+    return <button type="button" onClick={() => setOpened(item.source)}>
+      {item.source.type === "summary" ? "요약의 원본 대화 열기" : "답변 원문 열기"}
+    </button>;
+  }
+  const transferButtons = <>
+    <button type="button" disabled={!outgoing || incomplete || chatTooLong} onClick={() => void commit("chat")}>
+      새 대화 초안으로
+    </button>
+    <button type="button" disabled={!outgoing || incomplete || outgoing.length > reviewInputLimit}
+      onClick={() => void commit("review")}>
+      독립 검토 초안으로
+    </button>
+    {chatTooLong && <small>새 대화에 담을 항목 수나 문구 길이를 줄이세요.</small>}
+    {outgoing.length > reviewInputLimit && <small>독립 검토는 8,000자까지 전달할 수 있습니다.</small>}
+  </>;
+  return <>
+    {!editing && <section className="handoff-overview" aria-label="인수인계 항목">
+      <button type="button" ref={editButton} disabled={!saved || busy} onClick={() => { setNotice(""); setEditing(true); }}>노트 편집</button>
+      {!saved && !error && <p>노트를 읽는 중…</p>}
+      {saved && !items.length && <p>아직 인수인계 항목이 없습니다. 노트 편집에서 답변이나 구간 요약을 추가하세요.</p>}
+      <fieldset disabled={busy}>
+        {items.map((item, index) => <div className="handoff-entry" key={item.id}>
+          <strong>{item.kind}</strong>
+          <p>{item.text}</p>
+          {chooseItem(item, index)}
+          {sourceButton(item)}
+        </div>)}
+        {items.length > 0 && <section><h3>선택한 내용 전달</h3>
+          {outgoing && <pre>{outgoing}</pre>}
+          {transferButtons}
+        </section>}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </section>}
+    {editing && <ChatDialog
+      title="인수인계 노트 편집"
       className="handoff-dialog"
       pending={busy}
       close={() => {
-        if (!dirty || window.confirm("저장하지 않은 노트 편집을 닫을까요?")) close();
+        if (dirty && !window.confirm("저장하지 않은 노트 편집을 닫을까요?")) return;
+        if (saved) {
+          setItems(saved.items);
+          setSelected(selection.current?.revision === saved.revision ? selection.current.ids : []);
+        }
+        setError("");
+        setEditing(false);
+        requestAnimationFrame(() => editButton.current?.focus());
       }}
     >
       <p>{title}</p>
@@ -242,9 +300,7 @@ export function HandoffNotes({
                 />
               </label>
               <div>
-                <button type="button" onClick={() => setOpened(item.source)}>
-                  {item.source.type === "summary" ? "요약의 원본 대화 열기" : "답변 원문 열기"}
-                </button>
+                {sourceButton(item)}
                 <button
                   type="button"
                   onClick={() => {
@@ -255,18 +311,7 @@ export function HandoffNotes({
                   항목 빼기
                 </button>
               </div>
-              <label className="match-case">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(item.id)}
-                  onChange={(e) =>
-                    setSelected((ids) =>
-                      e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id),
-                    )
-                  }
-                />
-                전달할 항목 {i + 1}
-              </label>
+              {chooseItem(item, i)}
             </fieldset>
           ))}
         </section>
@@ -276,26 +321,12 @@ export function HandoffNotes({
           <button type="button" disabled={!dirty || incomplete} onClick={() => void commit()}>
             노트 저장
           </button>
-          <button
-            type="button"
-            disabled={!outgoing || incomplete || chatTooLong}
-            onClick={() => void commit("chat")}
-          >
-            새 대화 초안으로
-          </button>
-          <button
-            type="button"
-            disabled={!outgoing || incomplete || outgoing.length > reviewInputLimit}
-            onClick={() => void commit("review")}
-          >
-            독립 검토 초안으로
-          </button>
-          {chatTooLong && <small>새 대화에 담을 항목 수나 문구 길이를 줄이세요.</small>}
-          {outgoing.length > reviewInputLimit && <small>독립 검토는 8,000자까지 전달할 수 있습니다.</small>}
+          {transferButtons}
         </section>
       </fieldset>
       {notice && <output>{notice}</output>}
       {error && <p role="alert">{error}</p>}
+    </ChatDialog>}
       {opened?.type === "reply" && (
         <ChatDialog title="답변 원문" close={() => setOpened(undefined)}>
           <pre>{original ? original.reply : "원문을 찾을 수 없습니다."}</pre>
@@ -309,6 +340,5 @@ export function HandoffNotes({
           close={() => setOpened(undefined)}
         />
       )}
-    </ChatDialog>
-  );
+  </>;
 }

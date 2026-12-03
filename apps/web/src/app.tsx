@@ -99,10 +99,10 @@ function Login({ enter }: { enter: (token: string) => void }) {
   );
 }
 
-type ConversationTool = "review" | "references" | "checkpoint";
+type ConversationTool = "review" | "references" | "checkpoint" | "handoff";
 
 function Conversation({
-  handoffEnabled, handoffOpen, setHandoffOpen, newHandoffChat,
+  handoffEnabled, newHandoffChat,
   token,
   replyActions,
   displayExtensions,
@@ -130,8 +130,6 @@ function Conversation({
   token: string;
   replyActions: LocalExtension[];
   handoffEnabled:boolean;
-  handoffOpen:boolean;
-  setHandoffOpen:(open:boolean)=>void;
   newHandoffChat:(text:string)=>Promise<void>;
   displayExtensions: LocalExtension[];
   session: Session;
@@ -388,7 +386,8 @@ function Conversation({
   const referencesOpen = panelTool === "references";
   const checkpointOpen = panelTool === "checkpoint";
   const panelId = `conversation-panel-${session.id}`;
-  const panelTitle = checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
+  const handoffOpen = panelTool === "handoff";
+  const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   function closeTool() {
     dismissPanel();
     requestAnimationFrame(() => {
@@ -572,16 +571,17 @@ function Conversation({
         {error && <p role="alert">{error}</p>}
       </div>
     </section>
-    {handoffEnabled && handoffOpen && visible && <HandoffNotes token={token} session={session.id} title={session.title} turns={turns}
-      close={()=>setHandoffOpen(false)} toChat={newHandoffChat} toReview={value=>{
-        if (!reviewDraft.current?.prepare(value)) return false;
-        openTool("review"); return true;
-      }}/>}
     <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side
       close={closeTool} closeLabel={`${panelTitle} 닫기`}
       pages={{"프로젝트 파일":openFiles, "첨부 자료":referencesOpen ? null : () => openTool("references"),
         "독립 검토":reviewOpen ? null : () => openTool("review"),
-        "구간 요약":session.sectionId ? checkpointOpen ? null : () => openTool("checkpoint") : undefined}}>
+        "구간 요약":session.sectionId ? checkpointOpen ? null : () => openTool("checkpoint") : undefined,
+        "인수인계 노트":handoffEnabled ? handoffOpen ? null : () => openTool("handoff") : undefined}}>
+      {handoffEnabled && visible && <HandoffNotes open={handoffOpen} token={token} session={session.id} title={session.title} turns={turns}
+        toChat={newHandoffChat} toReview={value => {
+          if (!reviewDraft.current?.prepare(value)) return false;
+          openTool("review"); return true;
+        }} />}
       {referencesOpen && <AttachedReferences token={token} session={session.id} references={references} />}
       {session.sectionId && <CheckpointEditor key={session.sectionRevision} open={checkpointOpen} token={token} session={session}
         references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
@@ -669,7 +669,9 @@ function Workspace({ token }: { token: string }) {
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
-  const [handoffSession,setHandoffSession] = useState("");
+  useEffect(() => {
+    if (!handoffEnabled) setPanel(previous => previous.tool === "handoff" ? { files: false, tool: null } : previous);
+  }, [handoffEnabled]);
   const displayExtensions = useMemo(() => extensions.items.filter(item => item.enabled && item.available &&
     (item.displayFrame || item.displayScript) && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
   const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
@@ -824,7 +826,8 @@ function Workspace({ token }: { token: string }) {
           프로젝트 · 파일
         </button>
         {handoffEnabled && currentSession && <button type="button" className="project-launcher"
-          onClick={()=>setHandoffSession(id)}>작업 인수인계 노트</button>}
+          id={`handoff-launcher-${id}`} aria-controls={`conversation-panel-${id}`} aria-expanded={panel.tool === "handoff"}
+          onClick={() => openTool("handoff")}>작업 인수인계 노트</button>}
         <div className="list-heading"><h2 className="nav-label">대화 목록</h2><button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
           ＋ 새 대화
         </button></div>
@@ -895,6 +898,7 @@ function Workspace({ token }: { token: string }) {
           openReview={() => openTool("review")}
           openReferences={() => openTool("references")}
           openCheckpoint={() => openTool("checkpoint")}
+          openHandoff={handoffEnabled ? () => openTool("handoff") : undefined}
           side={panel.files === "side"}
           toggleSide={() => setPanel({ files: panel.files === "side" ? "full" : "side", tool: null })}
           token={token}
@@ -918,7 +922,7 @@ function Workspace({ token }: { token: string }) {
           token={token}
           extensions={extensions}
           openProviderHistory={setRecords}
-          openHandoff={()=>{setSettings(false); setHandoffSession(id);}}
+          openHandoff={()=>{setSettings(false); openTool("handoff");}}
           selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
           draft={drafts[id]?.text ?? ""}
@@ -937,8 +941,7 @@ function Workspace({ token }: { token: string }) {
           <Conversation
             key={current.id}
             replyActions={replyActions}
-            handoffEnabled={handoffEnabled} handoffOpen={handoffSession === current.id}
-            setHandoffOpen={open=>setHandoffSession(open ? current.id : "")} newHandoffChat={newChat}
+            handoffEnabled={handoffEnabled} newHandoffChat={newChat}
             displayExtensions={displayExtensions}
             token={token}
             session={current}
