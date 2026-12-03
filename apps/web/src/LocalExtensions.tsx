@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ExtensionResult, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionResult, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
@@ -16,6 +16,52 @@ export function useLocalExtensions(token: string) {
   }, [token]);
   return {items, setItems, error, setError};
 }
+
+function ExtensionPreferences({item, token, update}: {
+  item: LocalExtension; token: string; update: (items: LocalExtension[]) => void;
+}) {
+  const [values, setValues] = useState<ExtensionValues>(item.values);
+  const [revision, setRevision] = useState(item.revision);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  function change(key: string, value: string | number | boolean) {
+    setValues(current => ({...current, [key]: value}));
+    setSaved(false);
+  }
+  async function save() {
+    setBusy(true); setError("");
+    try {
+      const response = await api(token, `${path}/${item.id}/args`, "PUT", {values, digest: item.digest, revision});
+      const items: LocalExtension[] = await response.json();
+      const current = items.find(entry => entry.id === item.id);
+      if (current) setRevision(current.revision);
+      update(items); setSaved(true);
+    } catch (e) { setError(e instanceof Error ? e.message : "설정을 저장하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
+  return <details><summary>모든 대화에 적용할 설정</summary>
+    <form onSubmit={e => { e.preventDefault(); void save(); }}><fieldset disabled={busy}>
+      <legend>{item.name} 설정</legend>
+      {item.args.map(arg => <div key={arg.key}>
+        <label htmlFor={`${item.id}-${arg.key}`} className={arg.type === "boolean" ? "match-case" : undefined}>{arg.label}
+          {arg.type === "boolean" ? <input id={`${item.id}-${arg.key}`} type="checkbox" checked={values[arg.key] === true}
+            onChange={e => change(arg.key, e.target.checked)} /> :
+           arg.type === "select" ? <select id={`${item.id}-${arg.key}`} value={String(values[arg.key])} onChange={e => change(arg.key, e.target.value)}>
+             {arg.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select> :
+           arg.type === "number" ? <input id={`${item.id}-${arg.key}`} type="number" required min={arg.min} max={arg.max} step={1} value={String(values[arg.key])}
+             onChange={e => change(arg.key, e.target.value === "" ? "" : e.target.valueAsNumber)} /> :
+           <input id={`${item.id}-${arg.key}`} maxLength={arg.maxLength} value={String(values[arg.key])} onChange={e => change(arg.key, e.target.value)} />}
+        </label><small>{arg.description}</small>
+      </div>)}
+      <button type="submit" disabled={item.args.every(arg => values[arg.key] === item.values[arg.key])}>설정 저장</button>
+      {saved && <output>모든 대화에 적용했습니다.</output>}{error && <p role="alert">{error}</p>}
+    </fieldset></form>
+  </details>;
+}
+
+const permissionNames = {"input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기"};
+const slotNames = {ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시"};
 
 export function ExtensionManager({ token, catalog }: {
   token: string; catalog: ReturnType<typeof useLocalExtensions>;
@@ -35,10 +81,11 @@ export function ExtensionManager({ token, catalog }: {
     <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 실행할 때마다 전달할 발췌를 직접 고릅니다.</p>
     {catalog.items.map(item => <section key={item.id}>
       <h4>{item.title} · {item.runtime}</h4>
-      <p>{item.id === "citation" ? "인용문이 첨부한 원문에 그대로 있는지 찾아 첫 일치 줄을 표시합니다." :
-        "질문에 쓴 낱말이 얼마나 들어 있는지에 따라 발췌를 정렬합니다."}</p>
-      <details><summary>배포본 확인 정보</summary><p>AGS 동봉본 · 실행 전 SHA-256 대조</p><code>{item.digest}</code></details>
-      <p>허용 범위 · 이번에 입력한 문구와 선택한 발췌의 ID·본문 읽기</p>
+      <p>{item.description}</p>
+      <details><summary>배포본 확인 정보</summary><p>AGS 동봉본 v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")}</p>
+        <p>매니페스트 SHA-256</p><code>{item.digest}</code></details>
+      <p>허용 범위 · {item.permissions.map(permission => permissionNames[permission]).join(", ")}</p>
+      {item.args.length > 0 && <ExtensionPreferences key={item.digest} token={token} item={item} update={catalog.setItems} />}
       {!item.available && <output>배포 파일을 확인하세요.{item.runtime === "Python" && " 서버의 AGS_EXTENSION_PYTHON에 Python 3 실행 파일의 절대 경로가 필요합니다."}</output>}
       <button type="button" disabled={busy || (!item.available && !item.enabled)} onClick={() => void toggle(item)}>
         {item.title} {item.enabled ? "끄기" : "권한 확인하고 켜기"}
@@ -75,10 +122,10 @@ export function ExtensionRun({token, session, item, input, refs}: {
     </button>
     {error && <p role="alert">{error}</p>}
     {result && <div aria-live="polite">
-      {item.id === "citation" && <strong>{result.rows.length ? "원문과 일치" : "선택한 발췌에 일치하는 문구가 없습니다."}</strong>}
+      {item.slots.includes("message-action") && <strong>{result.rows.length ? "원문과 일치" : "선택한 발췌에 일치하는 문구가 없습니다."}</strong>}
       <ol>{result.rows.map(row => {
         const ref = refs.find(r => r.id === row.id);
-        return ref && <li key={row.id}>{ref.project} / {ref.path} · {item.id === "citation" ?
+        return ref && <li key={row.id}>{ref.project} / {ref.path} · {item.slots.includes("message-action") ?
           `${ref.start + row.value}줄` : `낱말 일치 ${Math.round(row.value * 100)}%`}</li>;
       })}</ol>
     </div>}
@@ -99,7 +146,7 @@ export function ExtensionPage({token, session, item}: {token: string; session: s
     return () => controller.abort();
   }, [session, token]);
   return <div className="developer-api">
-    <label>{item.id === "citation" ? "확인할 인용문" : "검색할 낱말"}<textarea value={input} maxLength={2000}
+    <label>{item.inputLabel}<textarea value={input} maxLength={2000}
       onChange={e => setInput(e.target.value)} /></label>
     {refs.length ? <fieldset><legend>검사할 발췌</legend>{refs.map(ref => <div key={ref.id}>
       <label className="match-case"><input type="checkbox" checked={ids.includes(ref.id)} disabled={ref.paused}

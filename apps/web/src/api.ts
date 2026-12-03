@@ -132,6 +132,9 @@ export async function api(
       const { error } = await res.json().catch(() => ({}));
       const messages: Record<string, string> = {
         extension_integrity: "배포 파일의 지문이 달라 실행을 막았습니다.",
+        extension_args: "확장에 선언된 설정 값과 범위를 확인하세요.",
+        extension_settings_changed: "다른 곳에서 설정이나 버전이 바뀌었습니다. 설정을 다시 열어 확인하세요.",
+        extension_storage: "확장 설정 파일을 읽거나 저장할 수 없습니다.",
         extension_disabled: "꺼진 확장입니다. 확장 관리에서 사용 상태를 확인하세요.",
         extension_consent: "확장 버전과 전달할 문구를 확인하고 다시 승인하세요.",
         extension_selection: "선택한 발췌를 확인하세요. 첨부가 제거되거나 참조가 꺼졌을 수 있습니다.",
