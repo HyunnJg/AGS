@@ -598,11 +598,12 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
   await review.getByRole("button", {name:"첨부 자료",exact:true}).click();
   await excerpts.filter({hasText:"튜토리얼 예외"}).waitFor();
   await page.setViewportSize({width:390,height:844});
-  assert.ok(await attachments.evaluate(el => el.matches(":modal") && el.scrollWidth <= el.clientWidth));
+  await attachments.and(page.locator("dialog:modal")).waitFor();
+  assert.ok(await attachments.evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.keyboard.press("Escape");
   await attachments.waitFor({state:"hidden"});
   assert.equal(await message.inputValue(),"원문을 확인하고 이어갈 초안");
-  assert.ok(await chip.evaluate(el => el === document.activeElement));
+  await chip.and(page.locator(":focus")).waitFor();
   assert.deepEqual(pageErrors, []);
 });
 
