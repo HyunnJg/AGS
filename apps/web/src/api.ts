@@ -17,6 +17,8 @@ import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
 const workspaceMessages: Record<string, string> = {
+  invalid_developer_key: "앱 이름과 공유할 발췌를 확인하세요.",
+  developer_scope_changed: "선택한 발췌가 삭제되었거나 참조가 꺼졌습니다. 설정을 다시 열어 확인하세요.",
   memory_comparison_unavailable: "작업 폴더를 연결하고 설정에서 섹션 기억 참조를 켜세요.",
   memory_candidates_changed: "선택한 기억이나 섹션 연결이 바뀌었습니다. 비교 창을 다시 열고 요약을 확인하세요.",
   checkpoint_source_unavailable: "이 기억의 출처를 열 수 없습니다. 섹션과 기억 참조 설정, 요약 파일의 현재 버전을 확인하세요.",
@@ -141,7 +143,7 @@ export async function api(
       if (body.error === "settings_changed") throw new SettingsConflict();
       throw new Error(workspaceMessages[body.error] ?? "검색 비교 설정 또는 요청을 확인하세요.");
     }
-    if (path.startsWith("/api/projects") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
+    if (path.startsWith("/api/projects") || path.startsWith("/api/settings/developer-keys") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
       (path === "/api/sessions" && value && typeof value === "object" && "projectPresetId" in value)) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);

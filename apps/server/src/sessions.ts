@@ -22,11 +22,12 @@ import { defaultLimits, type ContextLimits } from "../../../packages/contracts/s
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToServer } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
+import { DeveloperKeys } from "./developer-keys.ts";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
-export const sessionSchemaVersion = 16;
+export const sessionSchemaVersion = 17;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -78,8 +79,10 @@ export class SessionStore {
   private deleteConfirmations = new Map<string, { token: string; snapshot: string }>();
   protectCall?: (target: Pick<CallLogRedactor, "protect">) => void;
 
+  readonly developerKeys: DeveloperKeys;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    this.developerKeys = new DeveloperKeys(this.db);
     try {
       // A second server must not mark the first server's live turns as interrupted.
       this.db.exec(`
@@ -228,6 +231,13 @@ export class SessionStore {
         this.db.exec("ALTER TABLE checkpoints ADD COLUMN savedAt INTEGER");
         recoverCheckpointTimes(this.db);
         this.db.exec("PRAGMA user_version=16");
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 16) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS developer_keys(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL,
+          name TEXT NOT NULL, session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, createdAt INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS developer_key_refs(keyId TEXT NOT NULL REFERENCES developer_keys(id) ON DELETE CASCADE,
+          ref TEXT NOT NULL REFERENCES file_references(id) ON DELETE CASCADE, PRIMARY KEY(keyId,ref));
+          PRAGMA user_version=17`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -705,9 +715,10 @@ export class SessionStore {
     const details = this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM turns WHERE session_id=?) AS turns,
       (SELECT group_concat(id) FROM file_references WHERE session=?) AS attachments,
+      (SELECT group_concat(id) FROM developer_keys WHERE session=?) AS developerKeys,
       (SELECT group_concat(path) FROM checkpoints WHERE session=?) AS summaries,
       (SELECT count(*) FROM checkpoints WHERE session=? AND saved=1) AS savedSummaries,
-      (SELECT group_concat(id) FROM reviews WHERE requester=?) AS reviews`).get(id, id, id, id, id);
+      (SELECT group_concat(id) FROM reviews WHERE requester=?) AS reviews`).get(id, id, id, id, id, id);
     return {
       title: session.title, turns: Number(details?.turns), savedSummaries: Number(details?.savedSummaries),
       snapshot: JSON.stringify([session, details, this.sources(id).revision, this.limits(id)]),

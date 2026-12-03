@@ -10,7 +10,7 @@ export class CallLogRedactor {
   }
 
   containsSecret(text: string) {
-    return [...this.secrets].some(secret => text.includes(secret));
+    return /ags_dev_[a-f0-9]{64}/.test(text) || [...this.secrets].some(secret => text.includes(secret));
   }
 
   clean(source: string, limited = false) {
@@ -26,7 +26,8 @@ export class CallLogRedactor {
       }
       text = text.replaceAll(secret, hidden);
     }
-    return text
+    if (limited) text = text.replace(/ags_dev_[a-f0-9]{1,63}$/, hidden);
+    return text.replace(/ags_dev_[a-f0-9]{64}/g, hidden)
       .replace(/(Bearer\s+)[^\s"',}]+/gi, `$1${hidden}`)
       .replace(
         /("(?:x-api-key|x-goog-api-key|api[_-]?key|token|access[_-]?token|refresh[_-]?token|authorization|proxy-authorization|password|secret|set-cookie|cookie)"\s*:\s*")(?:\\.|[^"\\\r\n])*/gi,

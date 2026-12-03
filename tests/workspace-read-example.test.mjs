@@ -8,6 +8,68 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접근이 끝난다", {timeout:60_000}, async t => {
+  const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(), "ags-developer-api-"));
+  t.after(() => rm(folder, {recursive:true,force:true}));
+  const admin = {authorization:`Bearer ${token}`};
+  const send = (method,path,data,headers=admin) => page.request.fetch(base + path,{method,headers,data});
+  async function api(method,path,data) {
+    const result = await send(method,path,data);
+    assert.ok(result.ok(), `${method} ${path} ${result.status()}`);
+    return result.json();
+  }
+  const project = await api("POST","/api/projects",{name:"발췌 공유"});
+  const projectPath = `/api/projects/${project.id}`;
+  const {root} = await api("PUT",`${projectPath}/root`,{previous:null,path:folder});
+  const session = await api("POST","/api/sessions",{provider:"mock",model:""});
+  const file = "기록.md";
+  await writeFile(join(folder,file),"승인한 줄\n비공개 줄\n지식 줄");
+  const {version} = await api("POST",`${projectPath}/file`,{path:file,root});
+  const attach = (line,kind) => api("POST",`${projectPath}/attach`,{path:file,root,session:session.id,version,start:line,end:line,kind});
+  await attach(1,"file"); await attach(2,"file"); await attach(3,"knowledge");
+  await page.reload();
+  const settings = async () => {
+    await page.getByRole("button",{name:"설정",exact:true}).click();
+    await page.getByRole("button",{name:"개발자 API",exact:true}).click();
+  };
+  await settings();
+  await page.getByLabel("외부 앱 이름").fill("검색 실험");
+  await page.getByRole("checkbox",{name:/기록.md · 1–1줄/}).check();
+  await page.getByRole("checkbox",{name:/기록.md · 3–3줄/}).check();
+  assert.equal(await page.locator(".developer-api pre").first().textContent(),"승인한 줄");
+  await page.getByRole("button",{name:"선택한 발췌 읽기 승인 및 키 발급"}).click();
+  const secret = await page.getByLabel("새 개발자 키").inputValue();
+  const external = {authorization:`Bearer ${secret}`};
+  const endpoint = "/api/developer/v1/excerpts";
+  const read = async () => {
+    const response = await send("GET",endpoint,undefined,external);
+    assert.equal(response.status(),200);
+    const {excerpts} = await response.json();
+    assert.ok(excerpts.every(row => Object.keys(row).sort().join(",") === "id,text"));
+    return excerpts;
+  };
+  const rows = await read();
+  assert.deepEqual(rows.map(row => row.text),["승인한 줄","지식 줄"]);
+  assert.equal((await send("GET","/api/settings/developer-keys",undefined,external)).status(),401);
+  assert.equal((await send("GET",endpoint)).status(),401);
+  assert.equal((await send("POST",endpoint,{},external)).status(),405);
+  await stop(); await start(new URL(base).port);
+  assert.deepEqual(await read(),rows);
+  await api("PUT","/api/settings/knowledge",{enabled:false});
+  assert.deepEqual(await read(),rows.slice(0,1));
+  await api("DELETE",`/api/sessions/${session.id}/references/${rows[0].id}`);
+  await attach(1,"file");
+  assert.deepEqual(await read(),[]);
+  await page.reload();
+  await settings();
+  assert.equal(await page.getByLabel("새 개발자 키").count(),0);
+  await page.getByRole("button",{name:"검색 실험 키 회수"}).click();
+  await page.getByText("발급한 키가 없습니다.").waitFor();
+  assert.equal((await send("GET",endpoint,undefined,external)).status(),401);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를 한 번에 비교한다", {timeout:60_000}, async t => {
   const query = "개막일 결정은?";
   const old = "종전 기록은 토요일 개막이다.", fresh = "새 기록은 일요일 개막이다.";

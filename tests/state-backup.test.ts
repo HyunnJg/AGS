@@ -36,6 +36,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.ok(db.project(project)?.writeGrant);
   const session = db.create({ provider: "mock", model: "" }, sectionId);
   const empty = db.create();
+  const refId = db.addReference(session.id, project, "확인.md", "v1", 1, 1, "백업 확인");
+  const developerKey = db.developerKeys.issue({ name: "합성 외부 앱", session:session.id, ids:[refId], approved:true });
   assert.ok(db.rename(empty.id, empty.title, "새 대화"));
   db.setSessionArchived(empty.id, true);
   db.begin(session, "turn-1", "지난 작업");
@@ -87,12 +89,16 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const exported = run("export", file);
   assert.equal(exported.status, 0, exported.stderr);
   const raw = readFileSync(file, "utf8");
+  assert.ok(!raw.includes(developerKey.secret) && !raw.includes(developerKey.id));
+  assert.ok(!raw.includes(createHash("sha256").update(developerKey.secret).digest("hex")));
   assert.doesNotMatch(raw, /plaintext-fixture|encrypted-fixture|token-fixture/);
   assert.notEqual(run("export", file).status, 0);
   assert.equal(readFileSync(file, "utf8"), raw);
   const restored = run("restore", file, target);
   assert.equal(restored.status, 0, restored.stderr);
   const reopened = new SessionStore(join(target, "sessions.sqlite"));
+  assert.deepEqual(reopened.developerKeys.list(), []);
+  assert.throws(() => reopened.developerKeys.excerpts(`Bearer ${developerKey.secret}`), /invalid_developer_key/);
   assert.equal(reopened.review(session.id, partialId)?.finishReason, "output_limit");
   assert.equal(reopened.reviewHistory(session.id)[0]?.finishReason, "output_limit");
   assert.deepEqual(reopened.monthlyUsage(usageMonth), monthlyUsage);
@@ -172,6 +178,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     }).join("\n");
   }
   const preCheckpointTimes = withoutLastColumn(payload, ["checkpoints"]);
+  const v16 = payload.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,16]');
   const v15 = preCheckpointTimes.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,15]');
   const preReviewFinish = withoutLastColumn(preCheckpointTimes, ["turns"]);
   const preProjectPresets = preReviewFinish.replace(/^\["table","project_chat_presets",.*\n(?:\["row",.*\n)*/m, "");
@@ -191,7 +198,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -207,7 +214,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
       assert.deepEqual(legacy.customPresets(), version === 7 ? [{ id: profile.id, name: profile.name }] : []);
       assert.equal(legacy.get(empty.id)?.archived, version >= 10);
       assert.equal(legacy.recentCheckpoints(sectionId)[0]?.path, "saved.md");
-      assert.equal(legacy.comparisonCheckpoints(sectionId)[0]?.savedAt, loggedTime);
+      if (version < 16) assert.equal(legacy.comparisonCheckpoints(sectionId)[0]?.savedAt, loggedTime);
+      assert.deepEqual(legacy.developerKeys.list(), []);
       assert.ok(legacy.begin(empty, "first", "이전 빈 대화의 첫 메시지"));
       assert.equal(legacy.get(empty.id)?.title, version >= 9 ? "새 대화" : "이전 빈 대화의 첫 메시지");
       assert.equal(legacy.prompt(), version === 5 ? "기존 공용 지침" : "");

@@ -40,6 +40,8 @@ function tables(db: DatabaseSync) {
     .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name")
     .all()) {
     if (typeof name !== "string" || !/^\w+$/.test(name)) throw invalid();
+    // A restored workspace starts with no external app grants.
+    if (name === "developer_keys" || name === "developer_key_refs") continue;
     const columns = db.prepare("SELECT name FROM pragma_table_info(?) ORDER BY cid").all(name);
     result.set(
       name,

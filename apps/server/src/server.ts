@@ -9,6 +9,7 @@ import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { workspaceScope, mockWorkspaceReply, mockWorkspaceRequest } from "./workspace-tools.ts";
 import { compareSearch } from "./search-comparison.ts";
+import { developerExcerptsPath } from "../../../packages/contracts/src/developer-api.ts";
 import { memoryCandidates, compareMemory } from "./memory-comparison.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
@@ -161,6 +162,10 @@ export function createChatServer(
     }
     const path = req.url ?? "";
     if (req.method === "GET" && (await serveWeb(path, res))) return;
+    if (store && path === developerExcerptsPath) {
+      if (req.method !== "GET") return allow("GET");
+      return json({ excerpts: store.developerKeys.excerpts(req.headers.authorization) });
+    }
     const supplied = Buffer.from(req.headers.authorization ?? "");
     if (supplied.length !== authorization.length || !timingSafeEqual(supplied, authorization)) {
       throw new RequestError(401, "unauthorized");
@@ -173,6 +178,17 @@ export function createChatServer(
     function allow(methods: string) {
       res.setHeader("Allow", methods);
       throw new RequestError(405, "method_not_allowed");
+    }
+    if (store && path === "/api/settings/developer-keys") {
+      if (req.method === "GET") return json(store.developerKeys.list());
+      if (req.method === "POST") return json(store.developerKeys.issue(await readBody(req)), 201);
+      return allow("GET, POST");
+    }
+    const developerKey = /^\/api\/settings\/developer-keys\/([a-f0-9-]{36})$/.exec(path);
+    if (store && developerKey?.[1]) {
+      if (req.method !== "DELETE") return allow("DELETE");
+      store.developerKeys.revoke(developerKey[1]);
+      return json({ revoked: true });
     }
     if (path === "/api/providers") {
       if (req.method !== "GET") return allow("GET");
