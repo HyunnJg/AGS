@@ -1,5 +1,6 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { CopyText } from "./CopyText.tsx";
+import { GroundingSources } from "./GroundingSources.tsx";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
@@ -430,6 +431,7 @@ function Conversation({
                 <div className="reply">{t.reply}</div>
                 {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
               </> : <ReplyText text={t.reply} rules={displayRules} finished={t.status !== "streaming" && visible} />}
+              {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
               {(t.status !== "completed" || t.finishReason === "output_limit") && (
                 <div className="turn-status">

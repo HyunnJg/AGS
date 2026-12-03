@@ -62,6 +62,7 @@ export interface Session extends ModelSelection {
 export interface Turn extends ModelSelection {
   finishReason?: "output_limit" | null;
   workspaceReads?: WorkspaceRead[];
+  workspaceSource?: { project: string; rootKey: string };
   id: string;
   message: string;
   reply: string;

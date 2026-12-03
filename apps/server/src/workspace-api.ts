@@ -9,6 +9,7 @@ import {
   WorkspaceError,
   listEntries,
   readLines,
+  sourceRootKey,
   registerFolder,
   searchWorkspace,
 } from "./workspace-files.ts";
@@ -185,9 +186,14 @@ export async function workspaceApi(
     const version = "version" in body ? body.version : undefined;
     if (version !== undefined && (typeof version !== "string" || !/^[a-f0-9]{64}$/.test(version)))
       throw new WorkspaceError(400, "invalid_version");
+    const count = action === "file" && "count" in body ? body.count : 80;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > 80)
+      throw new WorkspaceError(400, "invalid_range");
+    if (action === "file" && "rootKey" in body && body.rootKey !== sourceRootKey(root))
+      throw new WorkspaceError(409, "folder_changed");
     const result = listing
       ? await listEntries(root, body.path, n)
-      : await readLines(root, body.path, n, version);
+      : await readLines(root, body.path, n, version, count);
     checkActive();
     if ("start" in result)
       store.recordFileActivity(
