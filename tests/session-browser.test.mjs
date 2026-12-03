@@ -667,14 +667,13 @@ test(
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
     await page.getByRole("heading", { name: "새 대화", exact: true }).waitFor();
-    const editTitle = page.getByRole("button", { name: "대화 이름 변경" });
+    const editTitle = page.getByRole("menuitem", { name: "이름 변경" });
     const titleBox = page.getByRole("textbox", { name: "대화 이름", exact: true });
     await manageCurrent(page);
     await editTitle.click();
     await titleBox.fill("대조: 초안/검토?");
     await titleBox.press("Enter");
     await titleBox.waitFor({state:"hidden"});
-    await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
     await page.getByRole("textbox", { name: "메시지" }).fill("별도 세션");
     await page.getByRole("button", { name: "전송" }).click();
@@ -738,11 +737,13 @@ test(
     await editTitle.click();
     await titleBox.fill("취소할 이름");
     await titleBox.press("Escape");
-    const manageDialog = page.getByRole("dialog", { name: "대화 관리" });
-    await manageDialog.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
-    await manageDialog.locator("button:focus").filter({hasText: "이름 변경"}).waitFor();
+    const currentManage = page.locator(".session-row:has([aria-current]) .manage-session");
+    await page.waitForFunction(() => document.activeElement?.classList.contains("manage-session"));
+    await currentManage.press("ArrowDown");
+    await editTitle.waitFor();
     await page.keyboard.press("Escape");
-    await manageDialog.waitFor({ state: "hidden" });
+    await page.getByRole("menu", {name:"대화 관리"}).waitFor({state:"hidden"});
+    assert.ok(await currentManage.evaluate(button => button === document.activeElement));
     await page.getByRole("heading", { name: "대조: 초안/검토?", exact: true }).waitFor();
     await manageCurrent(page);
     await editTitle.click();
@@ -756,7 +757,6 @@ test(
     assert.equal(await titleBox.inputValue(), "사료 대조");
     await titleBox.press("Enter");
     await titleBox.waitFor({state:"hidden"});
-    await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("heading", { name: "사료 대조", exact: true }).waitFor();
     assert.ok((await setTitle("사료 대조", "대조: 초안/검토?")).ok());
     const navTitles = await sessionNav.locator(".session-link").allTextContents();
@@ -786,7 +786,6 @@ test(
     await editTitle.click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.getByRole("button", { name: "취소", exact: true }).click();
-    await page.getByLabel("대화 관리 닫기").click();
     await page.getByRole("button", { name: "설정", exact: true }).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
     assert.match(await page.getByRole("listitem").first().innerText(), /ui\/test-model/);
@@ -1997,8 +1996,8 @@ test(
       document.activeElement?.tagName === "ARTICLE", later.id);
     assert.equal(await page.locator("article:focus .user-message").innerText(), literal);
     const archiveUrl = `${base}/api/sessions/${later.id}/archive`;
-    const archive = page.getByRole("button", { name: "대화 보관", exact: true });
-    const restore = page.getByRole("button", { name: "보관함에서 복원", exact: true });
+    const archive = page.getByRole("menuitem", { name: "대화 보관", exact: true });
+    const restore = page.getByRole("menuitem", { name: "보관함에서 복원", exact: true });
     assert.equal((await page.request.put(archiveUrl, { data:{archived:true} })).status(), 401);
     await composer.fill("보관한 초안");
     const sectionUrl = `${base}/api/sessions/${later.id}/section`;
@@ -2182,12 +2181,13 @@ test("일반 목록에서 대화를 확인 후 삭제하면 두 탭의 초안과
   await other.getByRole("textbox", { name: "메시지", exact: true }).fill("다른 탭 초안");
   await composer.fill("삭제할 초안");
   await manageCurrent(page);
-  const remove = page.getByRole("button", { name: "대화 영구 삭제", exact: true });
+  const remove = page.getByRole("menuitem", { name: "대화 영구 삭제", exact: true });
   await remove.click();
   await page.getByText(/‘삭제 연습’의 1개 턴/).waitFor();
   await page.getByRole("button", { name: "삭제 취소" }).click();
   assert.equal(await composer.inputValue(), "삭제할 초안");
   assert.equal((await page.request.delete(path, { headers, data: {confirmation: "outdated"} })).status(), 409);
+  await manageCurrent(page);
   await remove.click();
   await page.getByRole("button", { name: "영구 삭제 확인" }).click();
   for (const tab of [page, other]) {
@@ -2871,7 +2871,7 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   assert.ok((await previewResponse.json()).messages.some(m => m.content.includes("합의된 결정만 기록하세요.")));
   const row = page.locator(".session-row").filter({has:page.getByRole("button", {name:"이전 기록",exact:true})});
   await row.getByRole("button", {name:"대화 관리"}).click();
-  await page.getByRole("button", {name:"대화 영구 삭제",exact:true}).click();
+  await page.getByRole("menuitem", {name:"대화 영구 삭제",exact:true}).click();
   await page.getByRole("button", {name:"영구 삭제 확인"}).click();
   await row.waitFor({state:"detached"});
   assert.equal(await draft.inputValue(), "이어서 작성");
@@ -2879,6 +2879,62 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   await page.reload();
   await page.getByRole("button", {name:"지침 편집"}).click();
   await page.waitForFunction(() => document.querySelector(".preset-editor-form textarea")?.value === "합의된 결정만 기록하세요.");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("목록 메뉴는 누른 행에 붙고 다른 대화의 이름을 바꿔도 초안과 선택을 유지한다", async t => {
+  const {page, base, token, context, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  await page.locator(".session-link[aria-current]").waitFor();
+  const firstId = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  await page.getByRole("button", {name:"＋ 새 대화"}).click();
+  await page.waitForFunction(first => sessionStorage.getItem("ags-session") !== first, firstId);
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("작성 중인 초안");
+  const selectedId = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const other = page.locator(".session-row:not(:has([aria-current]))").first();
+  const trigger = other.getByRole("button", {name:"대화 관리"});
+  await trigger.focus();
+  await trigger.press("ArrowDown");
+  const menu = other.getByRole("menu", {name:"대화 관리"});
+  const rename = menu.getByRole("menuitem", {name:"이름 변경"});
+  await menu.locator(':focus').filter({hasText:"이름 변경"}).waitFor();
+  await rename.press("End");
+  await menu.locator(':focus').filter({hasText:"대화 영구 삭제"}).waitFor();
+  await page.keyboard.press("Home");
+  await rename.press("Enter");
+  const field = other.getByRole("textbox", {name:"대화 이름"});
+  await field.fill("이전 작업");
+  await field.press("Enter");
+  await other.getByRole("button", {name:"이전 작업",exact:true}).waitFor();
+  assert.equal(await draft.inputValue(), "작성 중인 초안");
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), selectedId);
+  await trigger.click();
+  await draft.click();
+  await menu.waitFor({state:"hidden"});
+
+  const touch = await context.browser().newPage({viewport:{width:360, height:640}, hasTouch:true});
+  try {
+    await touch.goto(base);
+    await touch.getByLabel("로컬 인증 토큰").fill(token);
+    await touch.getByRole("button", {name:"작업실 열기"}).click();
+    const button = touch.locator(".session-row").filter({has:touch.getByRole("button", {name:"이전 작업", exact:true})}).getByRole("button", {name:"대화 관리"});
+    await button.tap();
+    const popup = touch.getByRole("menu", {name:"대화 관리"});
+    await popup.getByRole("menuitem", {name:"이름 변경"}).waitFor();
+    await touch.waitForFunction(() => document.querySelector(".session-menu:popover-open")?.style.left);
+    const box = await popup.boundingBox(), anchor = await button.boundingBox();
+    const viewport = touch.viewportSize();
+    assert.ok(box && anchor && box.x >= 0 && box.y >= 0 &&
+      box.x + box.width <= viewport.width && box.y + box.height <= viewport.height);
+    assert.ok(Math.min(Math.abs(box.y - anchor.y - anchor.height), Math.abs(anchor.y - box.y - box.height)) <= 5);
+    await popup.getByRole("menuitem", {name:"이름 변경"}).tap();
+    await touch.getByLabel("대화 이름", {exact:true}).press("Escape");
+    await touch.waitForFunction(() => document.activeElement?.classList.contains("manage-session"));
+    assert.ok(await button.evaluate(b => b === document.activeElement));
+  } finally {
+    await touch.close();
+  }
   assert.deepEqual(pageErrors, []);
 });
 
