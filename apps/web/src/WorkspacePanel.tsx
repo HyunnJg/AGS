@@ -1,12 +1,12 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
-export function WorkspacePanel({ id, title, open, side, pages, actions, close, closeLabel, children }: {
+export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close, closeLabel, children }: {
   id: string;
   title: string;
   open: boolean;
   side: boolean;
   pages?: Partial<Record<"프로젝트 파일" | "첨부 자료" | "독립 검토" | "구간 요약" | "인수인계 노트", (() => void) | null | undefined>> | undefined;
-  actions?: ReactNode;
+  toggleSide: () => void;
   close: () => void;
   closeLabel: string;
   children: ReactNode;
@@ -59,7 +59,9 @@ export function WorkspacePanel({ id, title, open, side, pages, actions, close, c
       <header>
         <h2>{title}</h2>
         <div className="workspace-actions">
-          {actions}
+          <button type="button" className="workspace-size" onClick={toggleSide}>
+            {side ? "넓게 보기" : "대화와 나란히 보기"}
+          </button>
           <button type="button" aria-label={closeLabel} onClick={close}>대화로 돌아가기</button>
         </div>
       </header>
