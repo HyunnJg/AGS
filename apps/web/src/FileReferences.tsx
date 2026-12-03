@@ -8,6 +8,7 @@ import {
 } from "../../../packages/contracts/src/workspace.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api, SearchResultChanged } from "./api.ts";
+import { EmbeddingComparison } from "./EmbeddingSearch.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 
@@ -248,6 +249,7 @@ export function AttachedReferences({ token, session, references }: {
   const route = `/api/sessions/${session}/references`;
   const { refs, error, setError } = references;
   const [expanded, setExpanded] = useState(false);
+  const [comparing, setComparing] = useState(false);
   async function remove(id: string) {
     try {
       await api(token, `${route}/${id}`, "DELETE");
@@ -259,6 +261,7 @@ export function AttachedReferences({ token, session, references }: {
   return (
     <>
       {error && <p role="alert">{error}</p>}
+      {comparing && <EmbeddingComparison token={token} session={session} refs={refs} close={() => setComparing(false)} />}
       {refs.length > 0 && (
         <details
           className="attached-references"
@@ -266,6 +269,7 @@ export function AttachedReferences({ token, session, references }: {
           onToggle={(e) => setExpanded(e.currentTarget.open)}
         >
           <summary>첨부 자료 {refs.length}개</summary>
+          <button type="button" onClick={() => setComparing(true)}>문구·의미 검색 비교</button>
           {refs.map((r) => (
             <div key={r.id}>
               <strong>

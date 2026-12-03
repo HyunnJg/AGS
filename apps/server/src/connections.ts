@@ -9,6 +9,10 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, customEndpoint, officialBaseUrls } from "../../../packages/providers/src/compatible.ts";
 
+import { embeddingProviders, isEmbeddingProvider, type EmbeddingProvider, type EmbeddingTarget } from "../../../packages/contracts/src/embeddings.ts";
+import type { CallCapture } from "../../../packages/providers/src/capture.ts";
+import { fetchEmbeddings } from "../../../packages/providers/src/embeddings.ts";
+
 const ids = ["custom", "openrouter", "openai", "gemini", "anthropic"] as const;
 const windows = process.platform === "win32";
 
@@ -16,6 +20,7 @@ interface RecordData {
   revision: number;
   baseUrl: string;
   defaultModel: string;
+  embeddingModel?: string;
   // Only Windows stores a supplied key on disk, encrypted for the current OS user.
   source: "environment" | "none" | "supplied";
   encrypted?: string;
@@ -144,7 +149,36 @@ export class Connections {
       persistentKeys: windows,
     };
   }
-  async save(id: ConnectionId, body: unknown) {
+  embeddingTargets(): EmbeddingTarget[] {
+    return embeddingProviders.map(provider => {
+      const record = this.records.get(provider) ?? this.defaults(provider);
+      const key = this.key(provider, record);
+      return { provider, model: record.embeddingModel ?? "", revision: record.revision, baseUrl: record.baseUrl,
+        enabled: Boolean(key || (provider === "custom" && record.baseUrl && record.source !== "supplied")) };
+    });
+  }
+
+  async saveEmbedding(body: unknown) {
+    if (!body || typeof body !== "object" || !("provider" in body) || !isEmbeddingProvider(body.provider)
+      || !("revision" in body) || !("model" in body) || typeof body.model !== "string"
+      || (body.model !== "" && !isModelSelection(body))) throw new ConnectionError(400, "invalid_embedding_model");
+    const view = this.view(body.provider);
+    await this.save(body.provider, { revision: body.revision, baseUrl: view.baseUrl, defaultModel: view.defaultModel }, body.model);
+    return this.embeddingTargets();
+  }
+
+  embed(provider: EmbeddingProvider, model: string, revision: number, inputs: string[], signal: AbortSignal,
+    begin: () => CallCapture | undefined) {
+    const record = this.records.get(provider) ?? this.defaults(provider);
+    if (!model || record.embeddingModel !== model || record.revision !== revision)
+      throw new ConnectionError(409, "embedding_model_changed");
+    const key = this.key(provider, record);
+    if (!record.baseUrl || (!key && (provider !== "custom" || record.source === "supplied")))
+      throw new ConnectionError(409, "provider_unavailable");
+    return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin());
+  }
+
+  async save(id: ConnectionId, body: unknown, embeddingModel?: string) {
     const old = this.records.get(id) ?? this.defaults(id);
     if (
       !body ||
@@ -180,6 +214,7 @@ export class Connections {
     if (!baseUrl && typeof input === "string") throw new ConnectionError(400, "invalid_connection_url");
     const record: RecordData = {
       ...old,
+      ...(embeddingModel !== undefined && { embeddingModel }),
       revision: old.revision + 1,
       baseUrl,
       defaultModel: body.defaultModel,

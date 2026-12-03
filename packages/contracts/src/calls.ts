@@ -7,6 +7,7 @@ export const callKinds = {
   review: "독립 검토",
   checkpoint: "구간 요약",
   catalog: "모델 목록",
+  embedding: "임베딩 검색 비교",
 } as const;
 export type CallKind = keyof typeof callKinds;
 export type CallStatus = "completed" | "failed" | "cancelled" | "timeout";
