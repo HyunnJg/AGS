@@ -152,7 +152,7 @@ test("OpenAI·Gemini 연결에서 조회한 임베딩 모델을 선택해 저장
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await page.getByRole("button", { name: "기억·지식 검색" }).click();
   const load = page.getByRole("button", { name: "임베딩 모델 목록 불러오기" });
-  const candidates = page.getByLabel("조회한 임베딩 모델");
+  const candidates = page.getByLabel("계정에서 조회한 임베딩 모델");
   for (const [provider, id] of [["openai", "text-embedding-fixture"], ["gemini", "vector"]]) {
     await page.getByLabel("임베딩 공급자").selectOption(provider);
     await load.click();
@@ -170,6 +170,88 @@ test("OpenAI·Gemini 연결에서 조회한 임베딩 모델을 선택해 저장
   await load.click();
   await page.getByText("조회된 임베딩 모델이 없습니다.", { exact: false }).waitFor();
   assert.equal(await page.getByLabel("임베딩 모델 ID").inputValue(), "text-embedding-fixture");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Voyage 기본 후보를 확인하고 승인한 질문과 발췌를 서로 다른 요청으로 보낸다", {timeout:60_000}, async t => {
+  const calls = [];
+  let mode = "ok";
+  const folder = await mkdtemp(join(tmpdir(), "ags-voyage-"));
+  t.after(() => rm(folder, {recursive:true, force:true}));
+  const fixture = createServer(async (req, res) => {
+    assert.equal(req.url, "/voyage/v1/embeddings");
+    assert.equal(req.headers.authorization, "Bearer fixture-voyage");
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    calls.push(body);
+    const question = body.input_type === "query";
+    if (mode === "edit" && question) await writeFile(join(folder, "보관.md"), "변경된 원본");
+    if (mode === "reject" && !question) return res.writeHead(429).end();
+    const embedding = mode === "dimension" && !question ? [1] : [1,0];
+    res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({
+      data:body.input.map((_, index) => ({index, embedding})), usage:{total_tokens:3},
+    }));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t, fixture.address().port);
+  async function api(method, path, data) {
+    const r = await page.request.fetch(base + path, {method, data, headers:{authorization:`Bearer ${token}`}});
+    assert.ok(r.ok(), `${method} ${path} ${r.status()}`);
+    return r.json();
+  }
+  const project = await api("POST", "/api/projects", {name:"Voyage 실험"});
+  const path = `/api/projects/${project.id}`;
+  const {root} = await api("PUT", `${path}/root`, {path:folder, previous:null});
+  const session = await api("POST", "/api/sessions", {provider:"mock", model:""});
+  const file = "보관.md", text = "인쇄본은 자료실에 있다.";
+  await writeFile(join(folder, file), text);
+  const {version} = await api("POST", `${path}/file`, {path:file, root});
+  await api("POST", `${path}/attach`, {session:session.id, root, path:file, version, start:1, end:1});
+  await api("PUT", "/api/settings/call-logs", {enabled:true});
+  await page.reload();
+  await page.getByRole("button", {name:"설정", exact:true}).click();
+  await page.getByRole("button", {name:"Voyage AI · 임베딩 전용"}).click();
+  await page.getByLabel("API 키", {exact:true}).fill("fixture-voyage");
+  await page.getByRole("button", {name:"연결 저장"}).click();
+  await page.getByText("연결 설정을 저장했습니다.").waitFor();
+  assert.ok(!(await api("GET", "/api/providers")).some(p => p.id === "voyage"));
+  await page.getByRole("button", {name:"기억·지식 검색"}).click();
+  await page.getByLabel("임베딩 공급자").selectOption("voyage");
+  await page.getByLabel("기본 제공 임베딩 모델").selectOption("voyage-4-lite");
+  const id = page.getByLabel("임베딩 모델 ID");
+  assert.equal(await id.inputValue(), "voyage-4-lite");
+  await id.fill("voyage-fixture-manual");
+  await page.getByRole("button", {name:"임베딩 모델 저장"}).click();
+  await page.getByText("임베딩 모델 설정을 저장했습니다.").waitFor();
+  await page.getByRole("button", {name:"설정 닫기"}).click();
+  await page.getByText("첨부 자료 1개", {exact:true}).click();
+  await page.getByRole("button", {name:"문구·의미 검색 비교"}).click();
+  const dialog = page.getByRole("dialog", {name:"문구·의미 검색 비교"});
+  await dialog.getByText(/질문을 먼저 보내고/).waitFor();
+  await dialog.getByLabel("비교 질문").fill("인쇄본");
+  await dialog.getByRole("checkbox", {name:/보관.md/}).check();
+  const approve = dialog.getByRole("button", {name:"승인하고 검색 비교"});
+  assert.equal(calls.length, 0);
+  await approve.click();
+  await dialog.locator("ol li").filter({hasText:"1.000"}).waitFor();
+  const fields = {model:"voyage-fixture-manual", output_dtype:"float", truncation:false};
+  assert.deepEqual(calls, [{...fields, input:["인쇄본"], input_type:"query"}, {...fields, input:[text], input_type:"document"}]);
+  const logs = await api("GET", "/api/call-logs/export");
+  assert.equal(logs.length, 2);
+  assert.ok(logs.every(log => log.provider === "voyage" && log.kind === "embedding" && log.usage.totalTokens === 3));
+  assert.ok(!JSON.stringify(logs).includes(text));
+  for (const [failure, status] of [["reject",502], ["dimension",502], ["edit",409]]) {
+    mode = failure;
+    const response = page.waitForResponse(r => r.url().endsWith("/search-comparison"));
+    await approve.click();
+    assert.equal((await response).status(), status);
+    await dialog.getByRole("alert").waitFor();
+    assert.equal(await dialog.locator("ol li").count(), 0);
+  }
+  assert.deepEqual(calls.map(c => c.input_type), ["query","document","query","document","query","document","query"]);
   assert.deepEqual(pageErrors, []);
 });
 

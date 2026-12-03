@@ -1,8 +1,17 @@
-export const embeddingProviders = ["openai", "gemini", "openrouter", "custom"] as const;
+import { isModelSelection } from "./providers.ts";
+
+export const embeddingProviders = ["openai", "gemini", "voyage", "openrouter", "custom"] as const;
+// Curated text models from https://docs.voyageai.com/docs/embeddings
+export const voyageTextModels = ["voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-code-4", "voyage-finance-2", "voyage-law-2"];
 export type EmbeddingProvider = typeof embeddingProviders[number];
 
 export function isEmbeddingProvider(id: unknown): id is EmbeddingProvider {
   return embeddingProviders.some(provider => provider === id);
+}
+
+export function validEmbeddingModel(provider: EmbeddingProvider, model: string) {
+  if (model === "") return true;
+  return provider === "voyage" ? /^[!-~]{1,256}$/.test(model) : isModelSelection({provider, model});
 }
 
 export interface EmbeddingTarget {

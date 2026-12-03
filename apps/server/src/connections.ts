@@ -9,11 +9,11 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, customEndpoint, officialBaseUrls } from "../../../packages/providers/src/compatible.ts";
 
-import { embeddingProviders, isEmbeddingProvider, type EmbeddingProvider, type EmbeddingTarget } from "../../../packages/contracts/src/embeddings.ts";
+import { embeddingProviders, isEmbeddingProvider, validEmbeddingModel, type EmbeddingProvider, type EmbeddingTarget } from "../../../packages/contracts/src/embeddings.ts";
 import type { CallCapture } from "../../../packages/providers/src/capture.ts";
 import { fetchEmbeddings } from "../../../packages/providers/src/embeddings.ts";
 
-const ids = ["custom", "openrouter", "openai", "gemini", "anthropic"] as const;
+const ids = ["custom", "openrouter", "openai", "gemini", "anthropic", "voyage"] as const;
 const windows = process.platform === "win32";
 
 interface RecordData {
@@ -117,7 +117,7 @@ export class Connections {
     return {
       revision: 0,
       baseUrl: id === "custom" ? (customEndpoint(this.env.AGS_CUSTOM_BASE_URL) ?? "") : officialBaseUrls[id],
-      defaultModel: this.env[`AGS_${id.toUpperCase()}_MODEL`]?.trim() ?? "",
+      defaultModel: id === "voyage" ? "" : this.env[`AGS_${id.toUpperCase()}_MODEL`]?.trim() ?? "",
       source: "environment",
     };
   }
@@ -161,21 +161,21 @@ export class Connections {
   async saveEmbedding(body: unknown) {
     if (!body || typeof body !== "object" || !("provider" in body) || !isEmbeddingProvider(body.provider)
       || !("revision" in body) || !("model" in body) || typeof body.model !== "string"
-      || (body.model !== "" && !isModelSelection(body))) throw new ConnectionError(400, "invalid_embedding_model");
+      || !validEmbeddingModel(body.provider, body.model)) throw new ConnectionError(400, "invalid_embedding_model");
     const view = this.view(body.provider);
     await this.save(body.provider, { revision: body.revision, baseUrl: view.baseUrl, defaultModel: view.defaultModel }, body.model);
     return this.embeddingTargets();
   }
 
   embed(provider: EmbeddingProvider, model: string, revision: number, inputs: string[], signal: AbortSignal,
-    begin: () => CallCapture | undefined) {
+    begin: () => CallCapture | undefined, inputType?: "query" | "document") {
     const record = this.records.get(provider) ?? this.defaults(provider);
     if (!model || record.embeddingModel !== model || record.revision !== revision)
       throw new ConnectionError(409, "embedding_model_changed");
     const key = this.key(provider, record);
     if (!record.baseUrl || (!key && (provider !== "custom" || record.source === "supplied")))
       throw new ConnectionError(409, "provider_unavailable");
-    return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin());
+    return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin(), inputType);
   }
 
   async save(id: ConnectionId, body: unknown, embeddingModel?: string) {

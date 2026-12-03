@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
+import { voyageTextModels } from "../../../packages/contracts/src/embeddings.ts";
 import { providerNames, type CatalogModel } from "../../../packages/contracts/src/providers.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api, SettingsConflict } from "./api.ts";
@@ -30,6 +31,7 @@ export function EmbeddingSettings({ token }: { token: string }) {
   const [notice, setNotice] = useState("");
   const [models, setModels] = useState<CatalogModel[]>();
   const canList = selected === "openai" || selected === "gemini";
+  const candidates = selected === "voyage" ? voyageTextModels.map(id => ({id, name:id})) : models;
   async function loadModels() {
     if (!target?.enabled || !canList) return;
     setBusy(true); setNotice(""); setError("");
@@ -63,13 +65,13 @@ export function EmbeddingSettings({ token }: { token: string }) {
     {canList && <button type="button" disabled={!target?.enabled || busy} onClick={() => void loadModels()}>
       임베딩 모델 목록 불러오기
     </button>}
-    {models && (models.length ? <label>조회한 임베딩 모델<select disabled={busy}
-      value={models.some(m => m.id === (draft ?? target?.model)) ? (draft ?? target?.model) : ""}
+    {candidates && (candidates.length ? <label>{selected === "voyage" ? "기본 제공 임베딩 모델" : "계정에서 조회한 임베딩 모델"}<select disabled={busy}
+      value={candidates.some(m => m.id === (draft ?? target?.model)) ? (draft ?? target?.model) : ""}
       onChange={e => { setDraft(e.target.value); setNotice(""); }}>
       <option value="" disabled>모델 선택</option>
-      {models.map(m => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} · ${m.id}`}</option>)}
+      {candidates.map(m => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} · ${m.id}`}</option>)}
     </select></label> : <p>조회된 임베딩 모델이 없습니다. 모델 ID를 직접 입력할 수 있습니다.</p>)}
-    <label>임베딩 모델 ID<input value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
+    <label>임베딩 모델 ID<input placeholder="직접 입력" value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
       onChange={e => { setDraft(e.target.value); setNotice(""); }} /></label>
     {target && !target.enabled && <small>사용하려면 설정 → AI 제공자에서 이 공급자의 API 연결을 등록하세요.</small>}
     <button type="button" disabled={busy || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
@@ -134,7 +136,8 @@ export function EmbeddingComparison({ token, session, refs, close }: {
             {label(ref.id)}{ref.paused && " · 참조 꺼짐"}</label>
           {ids.includes(ref.id) && <pre>{ref.text}</pre>}
         </div>)}
-        <small>승인하면 질문과 선택한 원문을 임베딩 API에 한 번 보냅니다. 사용료가 발생할 수 있습니다.</small>
+        <small>{target?.provider === "voyage" ? "승인하면 Voyage AI에 질문을 먼저 보내고, 선택한 원문을 묶어서 한 번 더 보냅니다."
+          : "승인하면 질문과 선택한 원문을 임베딩 API에 한 번 보냅니다."} 사용료가 발생할 수 있습니다.</small>
         <button type="button" disabled={!target || !query.trim() || !selected.length || selected.length !== ids.length}
           onClick={() => void compare()}>승인하고 검색 비교</button>
       </fieldset>

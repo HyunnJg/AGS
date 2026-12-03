@@ -23,7 +23,7 @@ async function boundedJson(response: Response) {
 }
 
 export async function fetchEmbeddings(provider: EmbeddingProvider, base: string, key: string | undefined,
-  model: string, input: string[], signal: AbortSignal, capture?: CallCapture): Promise<number[][]> {
+  model: string, input: string[], signal: AbortSignal, capture?: CallCapture, inputType?: "query" | "document"): Promise<number[][]> {
   const google = provider === "gemini";
   const url = new URL(google ? `models/${encodeURIComponent(model)}:batchEmbedContents` : "embeddings", base);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -33,10 +33,12 @@ export async function fetchEmbeddings(provider: EmbeddingProvider, base: string,
   }
   const body = google ? { requests: input.map(text => ({
     model: `models/${model}`, content: { parts: [{ text }] },
-  })) } : { model, input, encoding_format: "float" };
+  })) } : provider === "voyage" ? { model, input, input_type: inputType, output_dtype: "float", truncation: false }
+    : { model, input, encoding_format: "float" };
   capture?.protect(key);
   capture?.recordRequest(input.map(content => ({content})));
   try {
+    if (provider === "voyage" && !inputType) throw new Error("missing_embedding_input_type");
     const response = await fetch(url, { method: "POST", redirect: "error", headers, body: JSON.stringify(body), signal });
     capture?.response(response);
     if (!response.ok) {

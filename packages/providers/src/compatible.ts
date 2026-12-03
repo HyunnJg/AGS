@@ -18,6 +18,7 @@ import {
 import type { Message } from "../../contracts/src/context.ts";
 
 export const officialBaseUrls = {
+  voyage: "https://api.voyageai.com/v1/",
   anthropic: "https://api.anthropic.com/v1/",
   openai: "https://api.openai.com/v1/",
   gemini: "https://generativelanguage.googleapis.com/v1beta/",
@@ -214,6 +215,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
       env.AGS_OPENAI_API_KEY,
       env.AGS_GEMINI_API_KEY,
       env.AGS_ANTHROPIC_API_KEY,
+      env.AGS_VOYAGE_API_KEY,
     );
   }
   async function folderDecision(selection: ModelSelection, messages: Message[], signal: AbortSignal,

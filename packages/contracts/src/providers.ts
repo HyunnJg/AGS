@@ -4,6 +4,7 @@ export const providerNames = {
   openai: "OpenAI",
   anthropic: "Anthropic (Claude)",
   gemini: "Google Gemini",
+  voyage: "Voyage AI",
   custom: "사용자 지정 API",
 } as const;
 export type ProviderId = keyof typeof providerNames;
@@ -72,7 +73,7 @@ export function isModelSelection(value: unknown): value is ModelSelection {
   if (value.provider === "gemini")
     return typeof value.model === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/.test(value.model);
   return (
-    isConnectionId(value.provider) && typeof value.model === "string" && /^[!-~]{1,256}$/.test(value.model)
+    value.provider !== "voyage" && isConnectionId(value.provider) && typeof value.model === "string" && /^[!-~]{1,256}$/.test(value.model)
   );
 }
 
@@ -84,7 +85,7 @@ export interface CatalogModel {
 
 export type ConnectionId = Exclude<ProviderId, "mock">;
 export function isConnectionId(id: unknown): id is ConnectionId {
-  return id === "anthropic" || id === "gemini" || id === "openai" || id === "openrouter" || id === "custom";
+  return id === "voyage" || id === "anthropic" || id === "gemini" || id === "openai" || id === "openrouter" || id === "custom";
 }
 export interface ConnectionView {
   revision: number;

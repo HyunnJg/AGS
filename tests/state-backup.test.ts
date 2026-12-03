@@ -77,6 +77,10 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
       key: "plaintext-fixture",
     }),
   );
+  writeFileSync(join(source, "connection-voyage.json"), JSON.stringify({
+    revision: 2, baseUrl: "https://api.voyageai.com/v1/", defaultModel: "", embeddingModel: "voyage-4",
+    source: "supplied", encrypted: "encrypted-fixture", key: "plaintext-fixture",
+  }));
   const exported = run("export", file);
   assert.equal(exported.status, 0, exported.stderr);
   const raw = readFileSync(file, "utf8");
@@ -132,6 +136,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   }
   const connections = new Connections(target, {});
   assert.equal(connections.embeddingTargets().find(t => t.provider === "openai")?.model, "vector-model");
+  const voyage = connections.embeddingTargets().find(t => t.provider === "voyage");
+  assert.equal(voyage?.model, "voyage-4");
+  assert.equal(voyage?.enabled, false);
   const view = connections.view("openai");
   assert.equal(view.defaultModel, "fixture-model");
   assert.equal(view.needsKey, true);

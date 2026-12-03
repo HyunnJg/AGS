@@ -193,7 +193,7 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 ### 공급자 연결 설정
 
-인증된 `GET /api/settings/connections/{openrouter|openai|gemini|anthropic|custom}`은 `revision`, `baseUrl`, `defaultModel`, 키 등록 여부(`hasKey`), 재입력 필요 여부(`needsKey`), 입력 키의 재시작 후 유지 여부(`persistentKeys`)를 반환한다. `PUT` 본문에는 읽은 revision과 새 baseUrl, defaultModel을 보낸다. OpenRouter, OpenAI, Gemini, Anthropic은 공급자별 고정 주소를 사용한다. OpenAI는 `https://api.openai.com/v1/` 아래의 `models`와 `chat/completions`를 호출한다. 선택 필드 key를 생략하면 기존 키를 유지하고, 문자열로 교체하거나 null로 제거한다. 기존 키가 있을 때 사용자 지정 주소를 바꾸려면 키 교체 또는 제거를 명시해야 한다. 성공 응답은 갱신된 view와 공급자 options이며 오래된 revision은 409다. 공급자 키 원문은 응답에 포함하지 않는다.
+인증된 `GET /api/settings/connections/{openrouter|openai|gemini|anthropic|voyage|custom}`은 `revision`, `baseUrl`, `defaultModel`, 키 등록 여부(`hasKey`), 재입력 필요 여부(`needsKey`), 입력 키의 재시작 후 유지 여부(`persistentKeys`)를 반환한다. `PUT` 본문에는 읽은 revision과 새 baseUrl, defaultModel을 보낸다. OpenRouter, OpenAI, Gemini, Anthropic, Voyage AI는 공급자별 고정 주소를 사용한다. 임베딩 전용 Voyage 연결의 defaultModel은 빈 문자열이며 채팅용 공급자 options에서 제외한다. OpenAI는 `https://api.openai.com/v1/` 아래의 `models`와 `chat/completions`를 호출한다. 선택 필드 key를 생략하면 기존 키를 유지하고, 문자열로 교체하거나 null로 제거한다. 기존 키가 있을 때 사용자 지정 주소를 바꾸려면 키 교체 또는 제거를 명시해야 한다. 성공 응답은 갱신된 view와 공급자 options이며 오래된 revision은 409다. 공급자 키 원문은 응답에 포함하지 않는다.
 
 Windows 키 암호화가 실패하거나 30초를 넘기면 저장 요청은 503(`key_storage_failed`)을 반환한다. 암호화 도중 같은 공급자의 다른 변경이 먼저 저장되면 409(`settings_changed`)다.
 
@@ -254,5 +254,6 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 - `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled}`를 반환한다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.
 - `POST /api/sessions/{id}/search-comparison`은 `{approved:true,provider,model,revision,baseUrl,query,ids}`를 받는다. query는 최대 120자의 한 줄이며 ids는 그 대화에 첨부한 서로 다른 발췌 1~8개다. 일시 중지된 지식 참조, 원본 파일 버전 변경, 모델 연결 변경 시 결과를 거부한다.
-- 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. 공급자에는 질문과 승인한 발췌의 원문을 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}],sources:{[발췌 ID]:{project,rootKey}}}`다. score는 코사인 유사도이며 정답 확률이 아니다. 결과에서 원문을 열 때 비교 당시 프로젝트 ID·폴더 식별자와 발췌의 경로·버전·줄 범위로 로컬 파일을 확인한다.
+- 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. OpenAI 호환 API와 Gemini에는 질문과 승인한 발췌를 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}],sources:{[발췌 ID]:{project,rootKey}}}`다. score는 코사인 유사도이며 정답 확률이 아니다. 결과에서 원문을 열 때 비교 당시 프로젝트 ID·폴더 식별자와 발췌의 경로·버전·줄 범위로 로컬 파일을 확인한다.
+- Voyage 후보는 AGS에 포함된 기본 목록이며 직접 입력도 지원한다. `https://api.voyageai.com/v1/embeddings`에 Bearer 키와 `output_dtype: "float"`, `truncation: false`를 사용한다. 질문은 `input_type: "query"`, 선택한 발췌는 `input_type: "document"`로 순서대로 호출한다. 질문 응답 뒤 연결과 원문을 재검사하며, 두 응답의 벡터 차원이 다르거나 어느 요청이 실패하면 비교 결과를 반환하지 않는다. 기록을 켰으면 실제 요청마다 호출과 보고된 사용량을 남긴다. [Voyage API](https://docs.voyageai.com/reference/embeddings-api)
 - 벡터는 비교 요청 안에서만 사용한다. 서버는 전송 전과 결과 반환 전에 파일·첨부·연결을 재확인한다. 호출 기록이 켜져 있으면 `embedding` 종류로 메타데이터와 공급자가 보고한 사용량을 기록하고 원문과 벡터는 로그에서 제외한다.
