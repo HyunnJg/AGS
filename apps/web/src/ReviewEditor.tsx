@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { referenceVersionLabel } from "./reference-location.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import {
@@ -180,6 +180,7 @@ function ReplyExcerpt({ turns, draft, references, insert }: {
 }
 
 export function ReviewEditor({
+  handoffRef,
   open,
   token,
   session,
@@ -196,6 +197,7 @@ export function ReviewEditor({
   turns: Turn[];
   insert: (value: string) => void;
   open: boolean;
+  handoffRef: Ref<{prepare:(text:string)=>boolean}>;
   onCreated: (id: string, open?: boolean) => void;
 }) {
   const route = `/api/sessions/${session.id}/review`;
@@ -309,6 +311,12 @@ export function ReviewEditor({
     }
   }
   const pending = busy || review?.status === "streaming";
+  useImperativeHandle(handoffRef,()=>({prepare(text:string) {
+    if (pending) throw new Error("진행 중인 독립 검토가 끝나면 전달할 수 있습니다.");
+    if ((message.trim() || selectedIds.length) && !window.confirm("현재 검토 초안과 선택한 첨부를 인수인계 항목으로 교체할까요?")) return false;
+    setMessage(text); setSelectedIds([]); setError(""); attempt.current = null;
+    return true;
+  }}));
   return (
     <div className="review-editor">
       {!enabled && <small>설정 → 토글형 모듈에서 AI 협업 허용을 켜세요.</small>}

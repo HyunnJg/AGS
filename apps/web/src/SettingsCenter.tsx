@@ -218,6 +218,7 @@ function Runtime({ token }: { token: string }) {
 }
 
 export function SettingsCenter({
+  openHandoff,
   token,
   extensions,
   selection,
@@ -232,6 +233,7 @@ export function SettingsCenter({
 }: {
   token: string;
   extensions: ReturnType<typeof useLocalExtensions>;
+  openHandoff:()=>void;
   selection: ModelSelection;
   options: ProviderOption[];
   onOptions: (options: ProviderOption[]) => void;
@@ -428,6 +430,8 @@ export function SettingsCenter({
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} /></>
           ) : section === "확장 관리" ? (
             <ExtensionManager token={token} catalog={extensions} />
+          ) : extension?.slots.includes("handoff") ? (
+            <><p>{extension.description}</p><button type="button" disabled={!session} onClick={openHandoff}>현재 대화의 노트 열기</button></>
           ) : extension?.slots.includes("display") ? (
             <><p>{extension.description}</p><p>열린 대화에 자동 적용 중입니다. 답변의 ‘원문 보기’에서 저장된 내용을 확인할 수 있습니다.</p>
               <button type="button" onClick={() => setSection("확장 관리")}>확장 관리 열기</button></>

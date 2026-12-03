@@ -10,6 +10,7 @@ import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor } from "./ReviewEditor.tsx";
+import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
@@ -97,6 +98,7 @@ function Login({ enter }: { enter: (token: string) => void }) {
 }
 
 function Conversation({
+  handoffEnabled, handoffOpen, setHandoffOpen, newHandoffChat,
   token,
   replyActions,
   displayExtensions,
@@ -123,6 +125,10 @@ function Conversation({
 }: {
   token: string;
   replyActions: LocalExtension[];
+  handoffEnabled:boolean;
+  handoffOpen:boolean;
+  setHandoffOpen:(open:boolean)=>void;
+  newHandoffChat:(text:string)=>Promise<void>;
   displayExtensions: LocalExtension[];
   session: Session;
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
@@ -374,6 +380,7 @@ function Conversation({
   }
   const [tool, setTool] = useState<"model" | "preset" | null>(null);
   const [action, setAction] = useState<{turn: string; extension: string}>();
+  const reviewDraft = useRef<{prepare:(text:string)=>boolean}>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
   const selectablePresets = customPresets.filter((item) => !item.archived || item.id === session.preset);
@@ -541,10 +548,15 @@ function Conversation({
         {error && <p role="alert">{error}</p>}
       </div>
     </section>
+    {handoffEnabled && handoffOpen && visible && <HandoffNotes token={token} session={session.id} title={session.title} turns={turns}
+      close={()=>setHandoffOpen(false)} toChat={newHandoffChat} toReview={value=>{
+        if (!reviewDraft.current?.prepare(value)) return false;
+        openReview(); return true;
+      }}/>}
     <WorkspacePanel id={`review-panel-${session.id}`} title="독립 검토" open={reviewOpen} side
       close={closeReview} closeLabel="독립 검토 닫기"
       actions={<button type="button" onClick={openFiles}>프로젝트 파일</button>}>
-      <ReviewEditor open={reviewOpen} token={token} session={session} choices={reviewChoices}
+      <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
         insert={value => editDraft(text ? `${text}\n\n${value}` : value)} />
     </WorkspacePanel>
@@ -626,6 +638,8 @@ function Workspace({ token }: { token: string }) {
   const showFiles = () => setPanel({ files: "side", review: false });
   const [settings, setSettings] = useState(false);
   const extensions = useLocalExtensions(token, settings);
+  const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
+  const [handoffSession,setHandoffSession] = useState("");
   const displayExtensions = useMemo(() => extensions.items.filter(item => item.enabled && item.available &&
     (item.displayFrame || item.displayScript) && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
   const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
@@ -732,13 +746,17 @@ function Workspace({ token }: { token: string }) {
     setShowArchived(Boolean(next?.archived));
     select(next?.id ?? "");
   }, [sessionsReady, id, sessions, showArchived, select]);
+  async function newChat(draft = "") {
+    const session: Session = await (await api(token, "/api/sessions", "POST")).json();
+    if (draft) saveDraft(session.id,draft);
+    setSessions((prev) => [session, ...prev]);
+    setShowArchived(false);
+    select(session.id);
+  }
   async function create() {
     setLocked(true);
     try {
-      const session: Session = await (await api(token, "/api/sessions", "POST")).json();
-      setSessions((prev) => [session, ...prev]);
-      setShowArchived(false);
-      select(session.id);
+      await newChat();
       setError("");
     } catch (e) {
       setError(problem(e));
@@ -775,6 +793,8 @@ function Workspace({ token }: { token: string }) {
         >
           프로젝트 · 파일
         </button>
+        {handoffEnabled && currentSession && <button type="button" className="project-launcher"
+          onClick={()=>setHandoffSession(id)}>작업 인수인계 노트</button>}
         <div className="list-heading"><h2 className="nav-label">대화 목록</h2><button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
           ＋ 새 대화
         </button></div>
@@ -869,6 +889,7 @@ function Workspace({ token }: { token: string }) {
         <SettingsCenter
           token={token}
           extensions={extensions}
+          openHandoff={()=>{setSettings(false); setHandoffSession(id);}}
           selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
           draft={drafts[id]?.text ?? ""}
@@ -885,6 +906,8 @@ function Workspace({ token }: { token: string }) {
           <Conversation
             key={current.id}
             replyActions={replyActions}
+            handoffEnabled={handoffEnabled} handoffOpen={handoffSession === current.id}
+            setHandoffOpen={open=>setHandoffSession(open ? current.id : "")} newHandoffChat={newChat}
             displayExtensions={displayExtensions}
             token={token}
             session={current}

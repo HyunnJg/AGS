@@ -5,11 +5,13 @@ export function ChatDialog({
   close,
   children,
   pending = false,
+  className = "",
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
   pending?: boolean;
+  className?: string;
 }) {
   const panel = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -20,7 +22,7 @@ export function ChatDialog({
   return (
     <dialog
       ref={panel}
-      className="chat-dialog"
+      className={`chat-dialog ${className}`}
       aria-label={title}
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;

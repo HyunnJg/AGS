@@ -13,9 +13,9 @@ export interface ExtensionManifest {
   description: string;
   inputLabel: string;
   version: string;
-  runtime: "Python" | "JavaScript" | "Browser JavaScript";
-  slots: ("ranker" | "message-action" | "display")[];
-  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read")[];
+  runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS";
+  slots: ("ranker" | "message-action" | "display" | "handoff")[];
+  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit")[];
   args: ExtensionArg[];
   compatibleSettingsDigests?: string[];
   sourceDigest: string;

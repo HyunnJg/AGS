@@ -1,0 +1,11 @@
+{
+  "id": "handoff",
+  "name": "작업 인수인계 노트",
+  "description": "현재 대화의 답변과 구간 요약으로 노트를 만들고 선택한 항목을 대화 또는 독립 검토 초안에 담습니다.",
+  "inputLabel": "선택한 답변 또는 구간 요약",
+  "version": "1.0.0",
+  "runtime": "AGS",
+  "slots": ["handoff"],
+  "permissions": ["selected-replies:read", "selected-summaries:read", "handoff:edit"],
+  "args": []
+}

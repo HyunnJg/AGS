@@ -84,9 +84,10 @@ function ExtensionPreferences({item, token, update}: {
   </details>;
 }
 
-const permissionNames = {"input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기",
+const permissionNames = {"selected-replies:read":"선택한 답변 읽기", "handoff:edit":"대화별 노트 저장과 선택 항목의 초안 전달",
+  "input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기",
   "selected-summaries:read": "선택한 구간 요약 본문 읽기", "reply-display:read": "열린 대화에서 완료된 답변의 표시문 자동 읽기"};
-const slotNames = {ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시"};
+const slotNames = {ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시", handoff:"작업 인수인계"};
 
 export function ExtensionManager({ token, catalog }: {
   token: string; catalog: ReturnType<typeof useLocalExtensions>;

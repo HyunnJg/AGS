@@ -167,6 +167,7 @@ async function restoreInto(file: string, stage: string) {
         if (value === 5) remaining.set("shared_prompt", ["id", "prompt"]);
         if (value === 7) remaining.set("custom_presets", ["id", "name", "instructions"]);
         if (value < 10) remaining.delete("archived_sessions");
+        if (value < 18) remaining.delete("handoff_notes");
         if (value < 12) remaining.delete("turn_workspace_reads");
         if (value < 13) remaining.delete("monthly_usage");
         if (value < 14) remaining.delete("project_chat_presets");
