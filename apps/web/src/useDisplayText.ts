@@ -67,5 +67,5 @@ export function useDisplayText(text: string, rules: DisplayRule[], enabled: bool
   }, [text, rules, active]);
   if (active && text.length > maxText) return { text, error: "텍스트 길이 제한을 넘었습니다." };
   const current = active && result?.input === text && result.rules === rules ? result.value : undefined;
-  return { text: current?.text ?? text, error: current?.error };
+  return { text: current?.text ?? text, error: current?.error, pending: active && !current };
 }

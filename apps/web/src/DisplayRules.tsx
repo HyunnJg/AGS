@@ -8,6 +8,8 @@ import {
 } from "../../../packages/contracts/src/display.ts";
 import { api, SettingsConflict } from "./api.ts";
 import { useDisplayText } from "./useDisplayText.ts";
+import { useDisplayExtensions } from "./useDisplayExtensions.ts";
+import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 
 import { CopyText } from "./CopyText.tsx";
 import { renderReplyMarkdown } from "./MarkdownReply.tsx";
@@ -16,13 +18,17 @@ export function ReplyText({
   text,
   rules,
   finished,
+  extensions,
 }: {
   text: string;
   rules: DisplayRule[];
   finished: boolean;
+  extensions: LocalExtension[];
 }) {
   const [original, showOriginal] = useState(false);
-  const result = useDisplayText(text, rules, finished);
+  const rulesResult = useDisplayText(text, rules, finished);
+  const transformed = useDisplayExtensions(rulesResult.text, extensions, finished && !rulesResult.pending && !rulesResult.error);
+  const result = transformed.error ? {text, error:transformed.error} : {text:transformed.text, error:rulesResult.error};
   const formatted = useMemo(() => finished && !result.error ? renderReplyMarkdown(result.text) : null,
     [finished, result.text, result.error]);
   const visibleText = original ? text : result.text;

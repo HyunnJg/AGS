@@ -99,6 +99,7 @@ function Login({ enter }: { enter: (token: string) => void }) {
 function Conversation({
   token,
   replyActions,
+  displayExtensions,
   session,
   update,
   activity,
@@ -122,6 +123,7 @@ function Conversation({
 }: {
   token: string;
   replyActions: LocalExtension[];
+  displayExtensions: LocalExtension[];
   session: Session;
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
@@ -438,7 +440,8 @@ function Conversation({
               {t.workspaceReads && t.provider === "mock" ? <>
                 <div className="reply">{t.reply}</div>
                 {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
-              </> : <ReplyText text={t.reply} rules={displayRules} finished={t.status !== "streaming" && visible} />}
+              </> : <ReplyText text={t.reply} rules={displayRules} extensions={t.status === "completed" ? displayExtensions : []}
+                finished={t.status !== "streaming" && visible} />}
               {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
               {t.status === "completed" && t.reply.trim() && replyActions.map(item =>
@@ -623,6 +626,8 @@ function Workspace({ token }: { token: string }) {
   const showFiles = () => setPanel({ files: "side", review: false });
   const [settings, setSettings] = useState(false);
   const extensions = useLocalExtensions(token, settings);
+  const displayExtensions = useMemo(() => extensions.items.filter(item => item.enabled && item.available &&
+    item.displayFrame && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
   const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);
@@ -880,6 +885,7 @@ function Workspace({ token }: { token: string }) {
           <Conversation
             key={current.id}
             replyActions={replyActions}
+            displayExtensions={displayExtensions}
             token={token}
             session={current}
             activity={activity}

@@ -6,18 +6,38 @@ import type { FileReference } from "../../../packages/contracts/src/workspace.ts
 import { api } from "./api.ts";
 
 const path = "/api/settings/extensions";
+const catalogChannel = "ags-extension-catalog";
 export function useLocalExtensions(token: string, settingsOpen = false) {
   const [items, setItems] = useState<LocalExtension[]>([]);
+  const notifications = useRef<BroadcastChannel | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const [error, setError] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: Recheck the catalog when entering or leaving settings.
   useEffect(() => {
-    const controller = new AbortController();
-    api(token, path, "GET", undefined, controller.signal).then(r => r.json()).then(rows => {
-      if (!controller.signal.aborted) { setItems(rows); setError(""); }
-    }).catch(e => { if (!controller.signal.aborted) { setItems([]); setError(e.message); } });
-    return () => controller.abort();
+    const load = () => {
+      pending.current?.abort();
+      const controller = new AbortController();
+      pending.current = controller;
+      api(token, path, "GET", undefined, controller.signal).then(r => r.json()).then(rows => {
+        if (!controller.signal.aborted) {
+          setItems(previous => JSON.stringify(previous) === JSON.stringify(rows) ? previous : rows);
+          setError("");
+        }
+      }).catch(e => { if (!controller.signal.aborted) { setItems([]); setError(e.message); } });
+    };
+    const channel = new BroadcastChannel(catalogChannel);
+    notifications.current = channel;
+    channel.onmessage = () => { setItems([]); load(); };
+    window.addEventListener("focus", load);
+    load();
+    return () => { pending.current?.abort(); notifications.current = null; channel.close(); window.removeEventListener("focus", load); };
   }, [token, settingsOpen]);
-  return {items, setItems, error, setError};
+  function update(rows: LocalExtension[]) {
+    pending.current?.abort();
+    setItems(rows);
+    notifications.current?.postMessage("changed");
+  }
+  return {items, setItems:update, error, setError};
 }
 
 function ExtensionPreferences({item, token, update}: {
@@ -64,7 +84,7 @@ function ExtensionPreferences({item, token, update}: {
 }
 
 const permissionNames = {"input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기",
-  "selected-summaries:read": "선택한 구간 요약 본문 읽기"};
+  "selected-summaries:read": "선택한 구간 요약 본문 읽기", "reply-display:read": "열린 대화에서 완료된 답변의 표시문 자동 읽기"};
 const slotNames = {ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시"};
 
 export function ExtensionManager({ token, catalog }: {
@@ -82,13 +102,14 @@ export function ExtensionManager({ token, catalog }: {
     finally { setBusy(false); }
   }
   return <div className="developer-api">
-    <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 실행할 때마다 전달할 자료를 직접 고릅니다.</p>
+    <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 확장마다 실행 방식과 허용할 자료를 확인하세요.</p>
     {catalog.items.map(item => <section key={item.id}>
       <h4>{item.title} · {item.runtime}</h4>
       <p>{item.description}</p>
       <details><summary>배포본 확인 정보</summary><p>AGS 동봉본 v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")}</p>
         <p>매니페스트 SHA-256</p><code>{item.digest}</code></details>
       <p>허용 범위 · {item.permissions.map(permission => permissionNames[permission]).join(", ")}</p>
+      {item.slots.includes("display") && <p>켜면 기존 답변과 새로 완료된 답변에 자동 적용됩니다. 끄면 이전 표시로 돌아갑니다.</p>}
       {item.args.length > 0 && <ExtensionPreferences key={item.digest} token={token} item={item} update={catalog.setItems} />}
       {!item.available && <output>배포 파일을 확인하세요.{item.runtime === "Python" && " 서버의 AGS_EXTENSION_PYTHON에 Python 3 실행 파일의 절대 경로가 필요합니다."}</output>}
       <button type="button" disabled={busy || (!item.available && !item.enabled)} onClick={() => void toggle(item)}>
