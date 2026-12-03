@@ -14,7 +14,7 @@ import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
-import { ProjectWorkspace } from "./ProjectWorkspace.tsx";
+import { type ProjectPage, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -100,8 +100,8 @@ function Login({ enter }: { enter: (token: string) => void }) {
 }
 
 type ConversationTool = "review" | "references" | "checkpoint" | "handoff";
-const closedPanel: { filesMounted: boolean; tool: ConversationTool | null; side: boolean } = {
-  filesMounted: false, tool: null, side: true,
+const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean } = {
+  projectPage: null, tool: null, side: true,
 };
 
 function Conversation({
@@ -130,7 +130,7 @@ function Conversation({
   toggleSide,
   openTool,
   dismissPanel,
-  openFiles,
+  showProject,
 }: {
   token: string;
   replyActions: LocalExtension[];
@@ -146,7 +146,7 @@ function Conversation({
   toggleSide: () => void;
   openTool: (tool: ConversationTool) => void;
   dismissPanel: () => void;
-  openFiles: () => void;
+  showProject: (page: ProjectPage) => void;
   openModelSettings: () => void;
   favorites: ModelSelection[];
   customPresets: CustomPresetSummary[];
@@ -580,7 +580,8 @@ function Conversation({
     </section>
     <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side={side} toggleSide={toggleSide}
       close={closeTool} closeLabel={`${panelTitle} 닫기`}
-      pages={{"프로젝트 파일":openFiles, "첨부 자료":referencesOpen ? null : () => openTool("references"),
+      pages={{"프로젝트 파일":() => showProject("files"), "지식 안내도":() => showProject("knowledge"),
+        "첨부 자료":referencesOpen ? null : () => openTool("references"),
         "독립 검토":reviewOpen ? null : () => openTool("review"),
         "구간 요약":session.sectionId ? checkpointOpen ? null : () => openTool("checkpoint") : undefined,
         "인수인계 노트":handoffEnabled ? handoffOpen ? null : () => openTool("handoff") : undefined}}>
@@ -672,7 +673,7 @@ function Workspace({ token }: { token: string }) {
   const closePanel = () => setPanel(closedPanel);
   const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
   const openTool = (tool: ConversationTool) => setPanel(previous => ({ ...previous, tool }));
-  const showFiles = () => setPanel(previous => ({ ...previous, filesMounted: true, tool: null }));
+  const showProject = (page: ProjectPage) => setPanel(previous => ({ ...previous, projectPage: page, tool: null }));
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
@@ -733,7 +734,7 @@ function Workspace({ token }: { token: string }) {
       setSessionQuery("");
       setSectionFilter("");
     }
-    setPanel(previous => previous.tool ? closedPanel : previous);
+    setPanel(previous => previous.tool || previous.projectPage === "knowledge" ? closedPanel : previous);
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
@@ -817,7 +818,7 @@ function Workspace({ token }: { token: string }) {
     }
   }
   return (
-    <main className={panel.side && (panel.tool || panel.filesMounted) ? "layout with-workspace" : "layout"}>
+    <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"}>
       <aside>
         <div className="brand">
           <Mark />
@@ -826,13 +827,13 @@ function Workspace({ token }: { token: string }) {
         <button
           type="button"
           className="project-launcher"
-          aria-expanded={panel.filesMounted && !panel.tool}
+          aria-expanded={Boolean(panel.projectPage && panel.projectPage !== "knowledge" && !panel.tool)}
           aria-controls="project-workspace"
           disabled={!ready}
           onClick={() => {
-            if (panel.tool) showFiles();
-            else if (panel.filesMounted) closePanel();
-            else setPanel({ filesMounted: true, tool: null, side: false });
+            if (panel.tool || panel.projectPage === "knowledge") showProject("files");
+            else if (panel.projectPage) closePanel();
+            else setPanel({ projectPage: "files", tool: null, side: false });
           }}
         >
           프로젝트 · 파일
@@ -904,9 +905,11 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
-      {panel.filesMounted && (
+      {panel.projectPage && (
         <ProjectWorkspace
           open={!panel.tool}
+          tab={panel.projectPage}
+          showProject={showProject}
           openReview={() => openTool("review")}
           openReferences={() => openTool("references")}
           openCheckpoint={() => openTool("checkpoint")}
@@ -965,7 +968,7 @@ function Workspace({ token }: { token: string }) {
             toggleSide={toggleSide}
             openTool={openTool}
             dismissPanel={closePanel}
-            openFiles={showFiles}
+            showProject={showProject}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}
             setText={value => saveDraft(current.id, value)}

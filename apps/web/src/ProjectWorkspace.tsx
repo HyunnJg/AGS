@@ -213,7 +213,6 @@ function FileBrowser({
           />
         </>
       )}
-      {knowledge && <small>안내도의 링크를 따라가서 대화에 사용할 원본 범위를 고르세요.</small>}
       {!knowledge && project.writable && result && (result.dir || result.file) && (
         <FileWrite
           key={`${view.path}:${result.file?.version ?? "directory"}`}
@@ -494,8 +493,12 @@ function ProjectFolder({
   );
 }
 
+export type ProjectPage = "files" | "activity" | "knowledge";
+
 export function ProjectWorkspace({
   open,
+  tab,
+  showProject,
   openReview,
   openReferences,
   openCheckpoint,
@@ -514,6 +517,8 @@ export function ProjectWorkspace({
 }: {
   token: string;
   open: boolean;
+  tab: ProjectPage;
+  showProject: (page: ProjectPage) => void;
   openReview: () => void;
   openReferences: () => void;
   openCheckpoint: () => void;
@@ -529,7 +534,12 @@ export function ProjectWorkspace({
   onSectionChanged: (session: Session) => void;
   streaming: boolean;
 }) {
-  const [tab, setTab] = useState<"files" | "knowledge" | "activity">("files");
+  const knowledge = tab === "knowledge";
+  // A direct visit to the guide only needs its document. Keep file drafts once the file page is visited.
+  const [visitedFiles, setVisitedFiles] = useState(!knowledge);
+  useEffect(() => {
+    if (!knowledge) setVisitedFiles(true);
+  }, [knowledge]);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [projectId, setProject] = useState(() => sessionStorage.getItem("ags-project") ?? ""),
     [sectionId, setSection] = useState("");
@@ -604,11 +614,13 @@ export function ProjectWorkspace({
     }
   }
   return (
-    <WorkspacePanel id="project-workspace" title="프로젝트 · 파일" open={open} side={side}
-      pages={current ? {"프로젝트 파일":null, "첨부 자료":openReferences, "독립 검토":openReview,
-        "구간 요약":current.sectionId ? openCheckpoint : undefined, "인수인계 노트":openHandoff} : undefined}
-      close={close} closeLabel="작업공간 닫기" toggleSide={toggleSide}>
-      <div className="project-body">
+    <WorkspacePanel id="project-workspace" title={knowledge ? "지식 안내도" : "프로젝트 · 파일"} open={open} side={side}
+      pages={{"프로젝트 파일":knowledge ? () => showProject("files") : null,
+        "지식 안내도":knowledge ? null : () => showProject("knowledge"),
+        "첨부 자료":current ? openReferences : undefined, "독립 검토":current ? openReview : undefined,
+        "구간 요약":current?.sectionId ? openCheckpoint : undefined, "인수인계 노트":current ? openHandoff : undefined}}
+      close={close} closeLabel={knowledge ? "지식 안내도 닫기" : "작업공간 닫기"} toggleSide={toggleSide}>
+      {(visitedFiles || !knowledge) && <div className="project-body project-layout" hidden={knowledge}>
         {error && <p role="alert">{error}</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
         <div className="project-navigation">
@@ -696,13 +708,10 @@ export function ProjectWorkspace({
         {project && (
           <section className="project-content" key={project.id}>
             <fieldset className="workspace-views" aria-label="작업공간 보기">
-              <button type="button" aria-pressed={tab === "files"} onClick={() => setTab("files")}>
+              <button type="button" aria-pressed={tab === "files"} onClick={() => showProject("files")}>
                 파일
               </button>
-              <button type="button" aria-pressed={tab === "knowledge"} onClick={() => setTab("knowledge")}>
-                지식 안내도
-              </button>
-              <button type="button" aria-pressed={tab === "activity"} onClick={() => setTab("activity")}>
+              <button type="button" aria-pressed={tab === "activity"} onClick={() => showProject("activity")}>
                 활동 기록
               </button>
             </fieldset>
@@ -717,24 +726,20 @@ export function ProjectWorkspace({
                 refresh={refresh}
               />
             </div>
-            <div hidden={tab !== "knowledge"}>
-              {project.root && section ? (
-                <FileBrowser
-                  key={project.root}
-                  token={token}
-                  project={project}
-                  section={section}
-                  current={current}
-                  refresh={refresh}
-                  knowledge
-                  active={tab === "knowledge"}
-                />
-              ) : (
-                <small>파일 탭에서 프로젝트의 작업 폴더를 먼저 연결하세요.</small>
-              )}
-            </div>
             {tab === "activity" && <WorkspaceActivity token={token} project={project.id} />}
           </section>
+        )}
+      </div>}
+      <div className="project-body knowledge-body" hidden={!knowledge}>
+        {error && <p role="alert">{error}</p>}
+        {!catalog && !error && <small>불러오는 중…</small>}
+        {project && <p>{project.name}{section && ` / ${section.name}`}</p>}
+        {project?.root && section ? (
+          <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project}
+            section={section} current={current} refresh={refresh} knowledge active={open && knowledge} />
+        ) : catalog && (
+          <p>{project ? "프로젝트 파일에서 작업 폴더를 연결하면 안내도를 열 수 있습니다."
+            : "프로젝트 파일에서 프로젝트를 만들고 작업 폴더를 연결하세요."}</p>
         )}
       </div>
     </WorkspacePanel>

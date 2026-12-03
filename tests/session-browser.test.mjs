@@ -1165,7 +1165,8 @@ test(
     await page.getByRole("button", { name: "승인형 저장으로 연결" }).click();
     await page.waitForFunction(() => document.querySelector(".file-write") !== null);
     await panel.getByRole("button", {name:"지식 안내도"}).click();
-    const guide = panel.getByRole("region", {name:"지식 문서"});
+    const guidePanel = page.getByRole("dialog", {name:"지식 안내도", exact:true});
+    const guide = guidePanel.getByRole("region", {name:"지식 문서"});
     await guide.getByRole("button", {name:/전시 자료 조사 방법/}).click();
     await guide.getByRole("button", {name:/전시 연표의 날짜 검토/}).click();
     await guide.getByRole("button", {name:/대조할 원본 기록/}).click();
@@ -1173,6 +1174,12 @@ test(
     assert.deepEqual(await refs(), []);
     assert.equal(await guide.getByLabel("첨부 시작 줄").inputValue(), "3");
     assert.equal(await guide.getByLabel("첨부 끝 줄").inputValue(), "4");
+    await guide.getByLabel("첨부 끝 줄").fill("5");
+    await guidePanel.getByRole("button", {name:"첨부 자료", exact:true}).click();
+    await page.getByRole("dialog", {name:"첨부 자료",exact:true}).getByRole("button", {name:"지식 안내도"}).click();
+    assert.equal(await guide.getByLabel("첨부 끝 줄").inputValue(), "5");
+    await guide.getByLabel("첨부 끝 줄").fill("4");
+    await guidePanel.getByRole("button", {name:"프로젝트 파일"}).click();
     await panel.getByRole("button", {name:"활동 기록", exact:true}).click();
     await panel.getByRole("button", {name:"지식 안내도", exact:true}).click();
     assert.equal(await guide.getByLabel("첨부 끝 줄").inputValue(), "4");
@@ -1183,7 +1190,7 @@ test(
     await guide.getByRole("button", {name:/대조할 원본 기록/}).waitFor();
     await guide.getByRole("button", {name:"처음 안내도"}).click();
     await guide.getByRole("button", {name:/전시 자료 조사 방법/}).waitFor();
-    await panel.getByRole("button", {name:"작업공간 닫기"}).click();
+    await guidePanel.getByRole("button", {name:"지식 안내도 닫기"}).click();
     await page.getByRole("button", {name:"설정",exact:true}).click();
     await page.getByRole("button", {name:"기억·지식 검색"}).click();
     for (const label of await page.locator(".module-setting label").all()) {
