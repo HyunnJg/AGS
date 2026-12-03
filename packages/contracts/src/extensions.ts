@@ -34,3 +34,8 @@ export interface ExtensionResult {
   // citation: zero-based line within the excerpt. word-rank: coverage from 0 to 1.
   rows: { id: string; value: number }[];
 }
+
+// AGS resolves the source after execution. The extension only receives opaque excerpt IDs.
+export interface ExtensionRunResponse extends ExtensionResult {
+  sources: Record<string, {project: string; rootKey: string}>;
+}

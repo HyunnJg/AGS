@@ -1,6 +1,6 @@
 import { ConversationExport } from "./ConversationExport.tsx";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
-import { ExtensionManager, ExtensionPage, useLocalExtensions } from "./LocalExtensions.tsx";
+import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./LocalExtensions.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
 import { CallHistory } from "./CallHistory.tsx";
@@ -219,6 +219,7 @@ function Runtime({ token }: { token: string }) {
 
 export function SettingsCenter({
   token,
+  extensions,
   selection,
   options,
   onOptions,
@@ -230,6 +231,7 @@ export function SettingsCenter({
   streaming,
 }: {
   token: string;
+  extensions: ReturnType<typeof useLocalExtensions>;
   selection: ModelSelection;
   options: ProviderOption[];
   onOptions: (options: ProviderOption[]) => void;
@@ -244,7 +246,6 @@ export function SettingsCenter({
   const [tab, setTab] = useState("컨텍스트 제어");
   const dialog = useRef<HTMLDialogElement>(null);
   const [section, setSection] = useState("AI 제공자");
-  const extensions = useLocalExtensions(token);
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available);
   const extension = enabledExtensions.find(item => item.title === section);
   const [providerHistory, setProviderHistory] = useState(false);

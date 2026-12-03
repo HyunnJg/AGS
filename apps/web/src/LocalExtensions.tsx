@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import type { ExtensionResult, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionRunResponse, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
+import { SourceDialog } from "./GroundingSources.tsx";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
 const path = "/api/settings/extensions";
-export function useLocalExtensions(token: string) {
+export function useLocalExtensions(token: string, settingsOpen = false) {
   const [items, setItems] = useState<LocalExtension[]>([]);
   const [error, setError] = useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Recheck the catalog when entering or leaving settings.
   useEffect(() => {
     const controller = new AbortController();
     api(token, path, "GET", undefined, controller.signal).then(r => r.json()).then(rows => {
-      if (!controller.signal.aborted) setItems(rows);
-    }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+      if (!controller.signal.aborted) { setItems(rows); setError(""); }
+    }).catch(e => { if (!controller.signal.aborted) { setItems([]); setError(e.message); } });
     return () => controller.abort();
-  }, [token]);
+  }, [token, settingsOpen]);
   return {items, setItems, error, setError};
 }
 
@@ -98,7 +100,11 @@ export function ExtensionManager({ token, catalog }: {
 export function ExtensionRun({token, session, item, input, refs}: {
   token: string; session: string; item: LocalExtension; input: string; refs: FileReference[];
 }) {
-  const [result, setResult] = useState<ExtensionResult>();
+  const [result, setResult] = useState<ExtensionRunResponse>();
+  const [opened, setOpened] = useState("");
+  const openedRef = refs.find(ref => ref.id === opened && !ref.paused);
+  const openedSource = result?.sources[opened];
+  const openedHit = result?.rows.find(row => row.id === opened);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -107,7 +113,7 @@ export function ExtensionRun({token, session, item, input, refs}: {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true); setError(""); setResult(undefined);
+    setBusy(true); setError(""); setResult(undefined); setOpened("");
     try {
       const response = await api(token, `/api/sessions/${session}/extensions/${item.id}`, "POST",
         {approved: true, digest: item.digest, input, ids: refs.map(r => r.id)}, controller.signal);
@@ -117,7 +123,7 @@ export function ExtensionRun({token, session, item, input, refs}: {
     finally { if (!controller.signal.aborted) setBusy(false); request.current = null; }
   }
   return <section>
-    <button type="button" disabled={busy || !input.trim() || !refs.length || !item.available} onClick={() => void run()}>
+    <button type="button" disabled={busy || !input.trim() || input.length > 2000 || !refs.length || !item.available} onClick={() => void run()}>
       {busy ? "실행 중…" : `선택한 발췌로 ${item.title} 실행`}
     </button>
     {error && <p role="alert">{error}</p>}
@@ -125,17 +131,22 @@ export function ExtensionRun({token, session, item, input, refs}: {
       {item.slots.includes("message-action") && <strong>{result.rows.length ? "원문과 일치" : "선택한 발췌에 일치하는 문구가 없습니다."}</strong>}
       <ol>{result.rows.map(row => {
         const ref = refs.find(r => r.id === row.id);
-        return ref && <li key={row.id}>{ref.project} / {ref.path} · {item.slots.includes("message-action") ?
-          `${ref.start + row.value}줄` : `낱말 일치 ${Math.round(row.value * 100)}%`}</li>;
+        return ref && <li key={row.id}><span>{ref.project} / {ref.path} · {item.slots.includes("message-action") ?
+          `${ref.start + row.value}줄` : `낱말 일치 ${Math.round(row.value * 100)}%`}</span>
+          {item.slots.includes("message-action") && result.sources[row.id] &&
+            <button type="button" aria-haspopup="dialog" onClick={() => setOpened(row.id)}>일치한 원문 열기</button>}
+        </li>;
       })}</ol>
     </div>}
+    {openedRef && openedSource && openedHit && <SourceDialog token={token} source={openedSource}
+      location={{...openedRef, start: openedRef.start + openedHit.value,
+        end: Math.min(openedRef.end, openedRef.start + openedHit.value + input.split("\n").length - 1)}}
+      close={() => setOpened("")} />}
   </section>;
 }
 
 export function ExtensionPage({token, session, item}: {token: string; session: string | undefined; item: LocalExtension}) {
   const [refs, setRefs] = useState<FileReference[]>([]);
-  const [ids, setIds] = useState<string[]>([]);
-  const [input, setInput] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     if (!session) return;
@@ -145,17 +156,32 @@ export function ExtensionPage({token, session, item}: {token: string; session: s
       .catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [session, token]);
+  return <><ExtensionForm token={token} session={session} item={item} refs={refs} />
+    {error && <p role="alert">{error}</p>}</>;
+}
+
+export function ExtensionForm({token, session, item, refs, initialInput = ""}: {
+  token: string; session: string | undefined; item: LocalExtension; refs: FileReference[]; initialInput?: string;
+}) {
+  const [ids, setIds] = useState<string[]>([]);
+  const [input, setInput] = useState(initialInput);
+  const selected = refs.filter(ref => !ref.paused && ids.includes(ref.id));
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [selection, setSelection] = useState("");
   return <div className="developer-api">
-    <label>{item.inputLabel}<textarea value={input} maxLength={2000}
+    <label>{item.inputLabel}<textarea ref={field} value={input} maxLength={2000} rows={initialInput ? 4 : 2}
+      onSelect={e => setSelection(e.currentTarget.value.slice(e.currentTarget.selectionStart, e.currentTarget.selectionEnd))}
       onChange={e => setInput(e.target.value)} /></label>
+    {initialInput && <button type="button" disabled={!selection.trim() || selection.length > 2000}
+      onClick={() => { setInput(selection); setSelection(""); field.current?.focus(); }}>선택한 문구만 사용</button>}
+    {input.length > 2000 && <p>확인할 문구를 2,000자 이내로 선택하세요.</p>}
     {refs.length ? <fieldset><legend>검사할 발췌</legend>{refs.map(ref => <div key={ref.id}>
       <label className="match-case"><input type="checkbox" checked={ids.includes(ref.id)} disabled={ref.paused}
         onChange={e => setIds(e.target.checked ? [...ids,ref.id] : ids.filter(id => id !== ref.id))} />
         {ref.project} / {ref.path} · {ref.start}–{ref.end}줄{ref.paused && " · 참조 꺼짐"}</label>
       {ids.includes(ref.id) && <pre>{ref.text}</pre>}
     </div>)}</fieldset> : <p>현재 대화에 검사할 파일 구간을 첨부하세요.</p>}
-    {session && <ExtensionRun key={JSON.stringify([input,ids])} token={token} session={session} item={item}
-      input={input} refs={refs.filter(ref => !ref.paused && ids.includes(ref.id))} />}
-    {error && <p role="alert">{error}</p>}
+    {session && <ExtensionRun key={JSON.stringify([input,selected.map(ref => ref.id),item.revision])} token={token} session={session} item={item}
+      input={input} refs={selected} />}
   </div>;
 }
