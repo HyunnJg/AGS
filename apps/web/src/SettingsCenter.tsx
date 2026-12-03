@@ -344,7 +344,7 @@ export function SettingsCenter({
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
                 <legend>공급자</legend>
-                {options.map((o) => (
+                {[...options, {id: "voyage" as const, defaultModel: ""}].map((o) => (
                   <button
                     key={o.id}
                     type="button"
@@ -355,7 +355,7 @@ export function SettingsCenter({
                       setModel(o.id === selection.provider ? selection.model : o.defaultModel);
                     }}
                   >
-                    {providerNames[o.id]}
+                    {providerNames[o.id]}{o.id === "voyage" && " · 임베딩 전용"}
                   </button>
                 ))}
               </fieldset>
@@ -391,7 +391,7 @@ export function SettingsCenter({
                   )}
                 </ProviderConnection>
               )}
-              <form
+              {provider === "voyage" ? <p>설정 → 기억·지식 검색에서 비교에 사용할 임베딩 모델을 선택하세요.</p> : <form
                 id="apply-chat-model"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -412,7 +412,7 @@ export function SettingsCenter({
                     {sessionTitle ? "적용" : "이 모델로 대화 시작"}
                   </button>
                 </footer>
-              </form>
+              </form>}
             </div>
           ) : section === "호출 로그" || section === "API 사용량" ? (
             <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />

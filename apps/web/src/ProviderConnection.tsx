@@ -95,7 +95,7 @@ export function ProviderConnection({
         open={expanded}
         onToggle={(e) => setExpanded(e.currentTarget.open)}
       >
-        <summary>연결 설정</summary>
+        <summary>연결 설정{provider === "voyage" && view && (view.hasKey ? " · 키 등록됨" : " · 키 미등록")}</summary>
         {view && (
           <form
             onSubmit={(e) => {
@@ -146,7 +146,7 @@ export function ProviderConnection({
                   저장 시 기존 키 제거
                 </label>
               )}
-              {!enabled && (
+              {!enabled && provider !== "voyage" && (
                 <label>
                   기본 모델 ID
                   <input

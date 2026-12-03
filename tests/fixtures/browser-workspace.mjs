@@ -30,6 +30,7 @@ export async function openBrowserWorkspace(t, providerPort) {
         AGS_GEMINI_API_KEY: "",
         AGS_GEMINI_MODEL: "",
         AGS_OPENAI_API_KEY: "",
+        AGS_VOYAGE_API_KEY: "",
         AGS_OPENAI_MODEL: "",
         AGS_CUSTOM_MODEL: "",
         AGS_CUSTOM_API_KEY: "",

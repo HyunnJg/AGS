@@ -45,14 +45,24 @@ export async function compareSearch(store: SessionStore, connections: Connection
     }
     checkSelection();
   }
-  await verifyFiles();
+  async function embed(inputs: string[], inputType?: "query" | "document") {
+    await verifyFiles();
+    try {
+      return await connections.embed(provider, model, revision, inputs, signal,
+        () => store.startCall("embedding", {provider, model}, session), inputType);
+    } catch (error) {
+      if (error instanceof ConnectionError) throw error;
+      throw new WorkspaceError(502, "embedding_request_failed");
+    }
+  }
+  const texts = sources.map(s => s.ref.text);
   let vectors: number[][];
-  try {
-    vectors = await connections.embed(provider, model, revision, [query, ...sources.map(s => s.ref.text)], signal,
-      () => store.startCall("embedding", {provider, model}, session));
-  } catch (error) {
-    if (error instanceof ConnectionError) throw error;
-    throw new WorkspaceError(502, "embedding_request_failed");
+  if (provider === "voyage") {
+    const questions = await embed([query], "query");
+    const documents = await embed(texts, "document");
+    vectors = questions.concat(documents);
+  } else {
+    vectors = await embed([query, ...texts]);
   }
   await verifyFiles();
   const [question, ...documents] = vectors;
@@ -60,7 +70,7 @@ export async function compareSearch(store: SessionStore, connections: Connection
   const literal = sources.filter(s => s.ref.text.toLowerCase().includes(query.toLowerCase())).map(s => s.id);
   const semantic = sources.map(({ id }, i) => {
     const vector = documents[i];
-    if (!vector) throw new WorkspaceError(502, "embedding_request_failed");
+    if (!vector || vector.length !== question.length) throw new WorkspaceError(502, "embedding_request_failed");
     const score = vector.reduce((sum, x, j) => sum + x * (question[j] ?? 0), 0);
     return { id, score: Math.max(-1, Math.min(1, score)) };
   }).sort((a, b) => b.score - a.score);

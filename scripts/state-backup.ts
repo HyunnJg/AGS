@@ -1,4 +1,4 @@
-import { isEmbeddingProvider } from "../packages/contracts/src/embeddings.ts";
+import { isEmbeddingProvider, validEmbeddingModel } from "../packages/contracts/src/embeddings.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -62,7 +62,7 @@ function connection(id: unknown, record: Record<string, unknown>) {
   const baseUrl = id === "custom" ? (customEndpoint(record.baseUrl) ?? "") : officialBaseUrls[id];
   const embeddingModel = record.embeddingModel;
   if (embeddingModel !== undefined && (!isEmbeddingProvider(id) || typeof embeddingModel !== "string" ||
-    (embeddingModel !== "" && !isModelSelection({provider: id, model: embeddingModel})))) throw invalid();
+    !validEmbeddingModel(id, embeddingModel))) throw invalid();
   return { revision: 0, baseUrl, defaultModel: record.defaultModel, source: record.source,
     ...(embeddingModel !== undefined && {embeddingModel}) };
 }
