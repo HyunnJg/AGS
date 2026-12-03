@@ -100,6 +100,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await checkReads(page.getByRole("region", { name: "호출 상세" }));
   await page.getByRole("button", {name:"설정 닫기"}).click();
   await grant.click();
+  await page.getByText(/문구 검색은 “검색어”/).waitFor();
   await input.fill("“어느 문서에도 없는 표식”을 찾아줘");
   await input.press("Enter");
   const noHit = page.getByRole("article").filter({hasText:"어느 문서에도 없는 표식"});
