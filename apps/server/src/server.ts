@@ -14,6 +14,7 @@ import { memoryCandidates, compareMemory } from "./memory-comparison.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import { LocalExtensions } from "./local-extensions.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
 import { assembleContext } from "./context.ts";
@@ -88,6 +89,7 @@ export function createChatServer(
       providers.protect(capture);
     };
   let pickerOpen = false;
+  const extensions = new LocalExtensions(stateDirectory);
   const authorization = Buffer.from(`Bearer ${token}`);
   const active = new Map<string, AbortController>();
 
@@ -178,6 +180,26 @@ export function createChatServer(
     function allow(methods: string) {
       res.setHeader("Allow", methods);
       throw new RequestError(405, "method_not_allowed");
+    }
+    if (store && path === "/api/settings/extensions")
+      return req.method === "GET" ? json(extensions.list()) : allow("GET");
+    const extensionSettings = /^\/api\/settings\/extensions\/([a-z-]+)$/.exec(path);
+    if (store && extensionSettings?.[1])
+      return req.method === "PUT" ? json(extensions.configure(extensionSettings[1], await readBody(req))) : allow("PUT");
+    const extensionRun = /^\/api\/sessions\/([a-f0-9-]{36})\/extensions\/([a-z-]+)$/.exec(path);
+    if (store && extensionRun?.[1] && extensionRun[2]) {
+      if (req.method !== "POST") return allow("POST");
+      const id = extensionRun[1];
+      const body = await readBody(req);
+      const controller = new AbortController();
+      const disconnected = () => controller.abort();
+      res.once("close", disconnected);
+      try {
+        return json(await extensions.run(extensionRun[2], body, () => {
+          store.requireSession(id);
+          return store.references(id);
+        }, controller.signal));
+      } finally { res.off("close", disconnected); }
     }
     if (store && path === "/api/settings/developer-keys") {
       if (req.method === "GET") return json(store.developerKeys.list());
@@ -904,6 +926,7 @@ export function createChatServer(
   });
   return Object.assign(server, {
     stopStreams() {
+      extensions.stop();
       for (const controller of active.values()) controller.abort();
     },
   });
