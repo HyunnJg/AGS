@@ -9,6 +9,98 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표시로 돌아간다", {timeout:60_000}, async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:`Bearer ${token}`};
+  async function api(method,path,data) {
+    const response = await page.request.fetch(base + path,{method,headers,data});
+    assert.ok(response.ok(), `${path} ${response.status()}`);
+    return response;
+  }
+  const session = await (await api("POST","/api/sessions",{provider:"mock",model:""})).json();
+  const path = `/api/sessions/${session.id}`;
+  const sample = "회의 메모\nACTION: 초안 작성\n완료: 자료 검토\n\n```text\nTODO: 코드 예시\n```";
+  await (await api("POST",path + "/chat",{message:sample})).text();
+  const original = (await (await api("GET",path)).json()).turns[0].reply;
+  const rules = "/api/settings/display-rules";
+  const {revision} = await (await api("GET",rules)).json();
+  await api("PUT",rules,{revision,rules:[{id:"tasks",name:"할 일",pattern:"ACTION:",replacement:"할 일:",flags:"g",enabled:true}]});
+  await page.reload();
+  const reply = page.locator("article .reply");
+  await reply.getByText(/할 일: 초안 작성/).waitFor();
+  assert.equal(await reply.locator("li").count(),0);
+  const button = name => page.getByRole("button",{name,exact:true});
+  const settings = async () => { await button("설정").click(); await button("확장 관리").click(); };
+  await settings();
+  await button("답변 체크리스트 권한 확인하고 켜기").click();
+  await button("답변 체크리스트 끄기").waitFor();
+  await button("설정 닫기").click();
+  await reply.locator("li").filter({hasText:"초안 작성"}).waitFor();
+  assert.equal(await reply.locator("li").count(),2);
+  assert.match(await reply.locator("li").nth(0).innerText(),/☐\s*초안 작성/);
+  assert.match(await reply.locator("li").nth(1).innerText(),/☑\s*자료 검토/);
+  assert.equal(await reply.locator("pre").innerText(),"TODO: 코드 예시");
+  await button("원문 보기").click();
+  assert.equal(await reply.innerText(),original);
+  await button("서식 보기").click();
+  assert.equal((await (await api("GET",path)).json()).turns[0].reply,original);
+
+  const catalog = "/api/settings/extensions";
+  const item = (await (await api("GET",catalog)).json()).find(e => e.slots.includes("display"));
+  const frameURL = base + item.displayFrame;
+  const shell = await page.request.get(frameURL);
+  assert.match(shell.headers()["content-security-policy"], /connect-src 'none'/);
+  assert.equal((await page.request.post(`${base}${path}/extensions/${item.id}`,{headers,data:{}})).status(),403);
+  // Exercise the actual approved frame and worker, using an empty loopback network probe.
+  let connections = 0;
+  const probe = createServer((req,res) => { connections++; res.end(); });
+  probe.listen(0,"127.0.0.1"); await once(probe,"listening");
+  t.after(() => new Promise(resolve => probe.close(resolve)));
+  await page.evaluate(url => new Promise(resolve => {
+    const frame = document.createElement("iframe");
+    frame.id = "isolation-check";
+    frame.sandbox.add("allow-scripts");
+    frame.onload = () => resolve();
+    frame.src = url; document.body.append(frame);
+  }),frameURL);
+  const child = page.frames().find(f => f.url() === frameURL);
+  assert.ok(child);
+  assert.deepEqual(await child.evaluate(() => {
+    function blocked(read) { try { read(); return false; } catch { return true; } }
+    return [self.origin, blocked(() => parent.document.title), blocked(() => sessionStorage.length), blocked(() => document.cookie)];
+  }),["null",true,true,true]);
+  const workerReady = page.waitForEvent("worker",{predicate:w => w.url().startsWith("blob:null/"), timeout:5000});
+  await page.evaluate(() => {
+    const channel = new MessageChannel();
+    document.getElementById("isolation-check").contentWindow.postMessage(null,"*",[channel.port2]);
+  });
+  const worker = await workerReady;
+  assert.deepEqual(await worker.evaluate(async url => {
+    let denied = false;
+    try { await fetch(url,{mode:"no-cors"}); } catch { denied = true; }
+    return [typeof document, typeof sessionStorage, typeof parent, denied];
+  }, `http://127.0.0.1:${probe.address().port}/probe`),["undefined","undefined","undefined",true]);
+  assert.equal(connections,0);
+  await page.evaluate(() => document.getElementById("isolation-check").remove());
+  const other = await page.context().newPage();
+  await other.goto(base);
+  await other.getByLabel("로컬 인증 토큰").fill(token);
+  const otherButton = name => other.getByRole("button",{name,exact:true});
+  await otherButton("작업실 열기").click();
+  await otherButton("설정").click();
+  await otherButton("확장 관리").click();
+  await otherButton("답변 체크리스트 끄기").click();
+  await otherButton("답변 체크리스트 권한 확인하고 켜기").waitFor();
+  await reply.getByText(/할 일: 초안 작성/).waitFor();
+  assert.equal(await reply.locator("li").count(),0);
+  assert.equal((await page.request.get(frameURL)).status(),403);
+  await page.route("**/display-frame/**",route => route.fulfill({status:503,body:"unavailable"}));
+  await otherButton("답변 체크리스트 권한 확인하고 켜기").click();
+  await page.getByText("표시 확장을 실행하지 못했습니다. 원문을 표시합니다.").waitFor();
+  assert.equal(await reply.innerText(),original);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
   const python = execFileSync(process.platform === "win32" ? "python" : "python3",
     ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();

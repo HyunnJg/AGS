@@ -13,15 +13,16 @@ export interface ExtensionManifest {
   description: string;
   inputLabel: string;
   version: string;
-  runtime: "Python" | "JavaScript";
+  runtime: "Python" | "JavaScript" | "Browser JavaScript";
   slots: ("ranker" | "message-action" | "display")[];
-  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read")[];
+  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read")[];
   args: ExtensionArg[];
   compatibleSettingsDigests?: string[];
   sourceDigest: string;
 }
 
 export interface LocalExtension extends ExtensionManifest {
+  displayFrame?: string;
   title: string;
   digest: string;
   available: boolean;

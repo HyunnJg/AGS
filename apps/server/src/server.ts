@@ -15,6 +15,7 @@ import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
 import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
+import { serveDisplayFrame } from "./display-frame.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
 import { assembleContext } from "./context.ts";
@@ -163,6 +164,8 @@ export function createChatServer(
       throw new RequestError(403, "invalid_origin");
     }
     const path = req.url ?? "";
+    const frame = /^\/display-frame\/([a-z-]+)\/([a-f0-9-]{36})$/.exec(path);
+    if (req.method === "GET" && frame?.[1] && frame[2]) return serveDisplayFrame(res, extensions.displaySource(frame[1], frame[2]));
     if (req.method === "GET" && (await serveWeb(path, res))) return;
     if (store && path === developerExcerptsPath) {
       if (req.method !== "GET") return allow("GET");

@@ -1,0 +1,12 @@
+{
+  "id": "task-list",
+  "name": "답변 체크리스트",
+  "description": "답변에서 ‘할 일:’과 ‘완료:’로 시작하는 줄을 체크리스트로 표시합니다. TODO:와 DONE:도 사용할 수 있습니다.",
+  "inputLabel": "답변 표시문",
+  "version": "1.0.0",
+  "runtime": "Browser JavaScript",
+  "slots": ["display"],
+  "permissions": ["reply-display:read"],
+  "args": [],
+  "sourceDigest": "d3e330dbebab0bae82cfe9c6328da5f2d19463d8c82cd865cf75ebe79d534cf5"
+}

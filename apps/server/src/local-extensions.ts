@@ -12,6 +12,7 @@ const bundled = new URL(import.meta.url.endsWith(".ts") ? "../../../examples/ext
 const trusted = new Map([
   ["citation", "d562ecdd02a65d28dc3fe40e956a90e8e91fb1d5498d09a6517a836da5ae51fa"],
   ["word-rank", "505689a5bbf5e2459a5790f579889acd55ab86cb8ec6148b92a97515b07dcf77"],
+  ["task-list", "cc38401f60b27174c509ab1cc050ff1563e15ca0369422e801f6219cda807f77"],
 ]);
 
 function definition(id: string) {
@@ -109,6 +110,7 @@ export class LocalExtensions {
   private directory: string;
   private python: string;
   private active = new Map<ExtensionId, AbortController>();
+  private frameTickets = new Map<ExtensionId, string>();
   constructor(directory: string, python = process.env.AGS_EXTENSION_PYTHON ?? "") {
     this.directory = directory;
     this.python = python;
@@ -144,10 +146,18 @@ export class LocalExtensions {
   list(): LocalExtension[] {
     return [...trusted.keys()].map(id => {
       const {manifest, digest, script} = definition(id);
-      let available = manifest.runtime === "JavaScript" || (isAbsolute(this.python) && existsSync(this.python));
+      let available = manifest.runtime !== "Python" || (isAbsolute(this.python) && existsSync(this.python));
       try { verifiedSource(script, manifest.sourceDigest); } catch { available = false; }
       const {values, revision} = this.preferences(manifest, digest);
-      return {...manifest, title: manifest.name, digest, available, enabled: this.approved(id, digest), values, revision};
+      const enabled = this.approved(id, digest);
+      const item: LocalExtension = {...manifest, title: manifest.name, digest, available, enabled, values, revision};
+      if (available && enabled && manifest.runtime === "Browser JavaScript" && manifest.slots.includes("display") &&
+          manifest.permissions.includes("reply-display:read")) {
+        const ticket = this.frameTickets.get(id) ?? randomUUID();
+        this.frameTickets.set(id, ticket);
+        item.displayFrame = `/display-frame/${id}/${ticket}`;
+      }
+      return item;
     });
   }
   configure(key: string, body: unknown) {
@@ -164,15 +174,25 @@ export class LocalExtensions {
       if (!this.list().find(row => row.id === id)?.available) throw new WorkspaceError(409, "extension_runtime");
       atomicWrite(path, digest);
     } else {
+      this.frameTickets.delete(id);
       this.active.get(id)?.abort();
       rmSync(path, {force: true});
     }
     return this.list();
   }
   stop() { for (const controller of this.active.values()) controller.abort(); }
+  displaySource(key: string, ticket: string) {
+    if (this.frameTickets.get(key) !== ticket) throw new WorkspaceError(403, "extension_disabled");
+    const {manifest, digest, script} = definition(key);
+    if (manifest.runtime !== "Browser JavaScript" || !manifest.slots.includes("display") ||
+        !manifest.permissions.includes("reply-display:read")) throw new WorkspaceError(403, "extension_scope");
+    if (!this.approved(key, digest)) throw new WorkspaceError(403, "extension_disabled");
+    return verifiedSource(script, manifest.sourceDigest);
+  }
   async run(key: string, body: unknown, source: InputSource, signal: AbortSignal) {
     const {manifest, script, digest} = definition(key);
     const {id, runtime} = manifest;
+    if (runtime === "Browser JavaScript") throw new WorkspaceError(403, "extension_scope");
     if (!this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
     if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
         !("digest" in body) || body.digest !== digest || !("ids" in body) || !("input" in body) ||

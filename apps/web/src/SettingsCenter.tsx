@@ -427,6 +427,9 @@ export function SettingsCenter({
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} /></>
           ) : section === "확장 관리" ? (
             <ExtensionManager token={token} catalog={extensions} />
+          ) : extension?.slots.includes("display") ? (
+            <><p>{extension.description}</p><p>열린 대화에 자동 적용 중입니다. 답변의 ‘원문 보기’에서 저장된 내용을 확인할 수 있습니다.</p>
+              <button type="button" onClick={() => setSection("확장 관리")}>확장 관리 열기</button></>
           ) : extension ? (
             <ExtensionPage key={extension.id + session?.id} token={token} session={session?.id} item={extension} />
           ) : section === "개발자 API" ? (
