@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { SessionStore } from "../apps/server/src/sessions.ts";
+import { CallLogRedactor, hidden } from "../packages/providers/src/call-log-redactor.ts";
+
+test("개발자 키의 승인 목록은 한 대화의 활성 발췌에만 묶이고 키별로 회수된다", t => {
+  const store = new SessionStore(":memory:");
+  t.after(() => store.close());
+  const project = store.addProject("공유 실험");
+  const a = store.create(), b = store.create();
+  const first = store.addReference(a.id, project, "a.md", "v1", 1, 1, "첫 줄");
+  const second = store.addReference(a.id, project, "b.md", "v1", 1, 1, "다른 줄", "knowledge");
+  const foreign = store.addReference(b.id, project, "c.md", "v1", 1, 1, "다른 대화");
+  assert.ok(first && second && foreign);
+  const keys = store.developerKeys;
+  const request = { session: a.id, name: "테스트 앱", ids: [first], approved: true };
+  assert.throws(() => keys.issue({ ...request, approved: false }), /invalid_developer_key/);
+  assert.throws(() => keys.issue({ ...request, ids: [first, first] }), /invalid_developer_key/);
+  assert.throws(() => keys.issue({ ...request, ids: [first, foreign] }), /developer_scope_changed/);
+  store.setKnowledgeEnabled(false);
+  assert.throws(() => keys.issue({ ...request, ids: [second] }), /developer_scope_changed/);
+  assert.deepEqual(keys.list(), []);
+  store.setKnowledgeEnabled(true);
+  const one = keys.issue(request);
+  const deletion = store.prepareDeletion(a.id);
+  const two = keys.issue({ ...request, ids: [second] });
+  assert.throws(() => store.deleteSession(a.id, deletion.confirmation), /delete_changed/);
+  keys.revoke(one.id);
+  assert.throws(() => keys.excerpts(`Bearer ${one.secret}`), /invalid_developer_key/);
+  assert.deepEqual(keys.excerpts(`Bearer ${two.secret}`).map(row => row.text), ["다른 줄"]);
+  assert.ok(!JSON.stringify(keys.list()).includes(two.secret));
+  const redactor = new CallLogRedactor();
+  assert.equal(redactor.clean(`키 ${two.secret}`), `키 ${hidden}`);
+  assert.equal(redactor.clean(two.secret.slice(0, -4), true), hidden);
+  store.deleteSession(a.id, store.prepareDeletion(a.id).confirmation);
+  assert.throws(() => keys.excerpts(`Bearer ${two.secret}`), /invalid_developer_key/);
+});

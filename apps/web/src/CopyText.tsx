@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 const titles = {
+  "개발자 키 복사": "발급한 외부 앱 전용 키 복사",
   "코드 복사": "코드 내용만 복사",
   "답변 복사": "현재 답변의 Markdown 텍스트 복사",
   "인계문 복사": "편집한 인계문을 Markdown으로 복사",

@@ -1,4 +1,5 @@
 import { ConversationExport } from "./ConversationExport.tsx";
+import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
 import { CallHistory } from "./CallHistory.tsx";
@@ -302,7 +303,7 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["AI 제공자", "화면 환경", "대화 설정", "기억·지식 검색", "토글형 모듈", "호출 로그", "API 사용량", "고급 기능"].map(
+          {["AI 제공자", "화면 환경", "대화 설정", "기억·지식 검색", "토글형 모듈", "호출 로그", "API 사용량", "개발자 API", "고급 기능"].map(
             (item) => (
               <button
                 type="button"
@@ -419,6 +420,8 @@ export function SettingsCenter({
             <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />
           ) : section === "기억·지식 검색" ? (
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} /></>
+          ) : section === "개발자 API" ? (
+            <DeveloperApiSettings key={session?.id} token={token} session={session} />
           ) : section === "토글형 모듈" ? (
             <CollaborationSetting token={token} />
           ) : (
