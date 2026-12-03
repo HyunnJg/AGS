@@ -16,4 +16,5 @@ export interface EmbeddingTarget {
 export interface SearchComparison {
   literal: string[];
   semantic: { id: string; score: number }[];
+  sources: Record<string, { project: string; rootKey: string }>;
 }

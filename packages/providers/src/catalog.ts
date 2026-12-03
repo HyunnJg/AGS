@@ -6,6 +6,7 @@ import { isModelSelection, type CatalogModel, type ProviderId } from "../../cont
 export function createCatalog(
   send: typeof fetch,
   endpoint: (id: ProviderId) => { url: string | undefined; key: string | undefined },
+  purpose: "chat" | "embedding" = "chat",
 ) {
   const cache = new Map<ProviderId, { expires: number; models: CatalogModel[] }>();
   const pending = new Map<ProviderId, Promise<CatalogModel[]>>();
@@ -52,7 +53,9 @@ export function createCatalog(
             native &&
             !(
               Array.isArray(item?.supportedGenerationMethods) &&
-              item.supportedGenerationMethods.includes("generateContent") &&
+              (purpose === "embedding"
+                ? item.supportedGenerationMethods.some((method: unknown) => method === "embedContent" || method === "batchEmbedContents")
+                : item.supportedGenerationMethods.includes("generateContent")) &&
               typeof item.name === "string" &&
               item.name.startsWith("models/")
             )
@@ -61,6 +64,8 @@ export function createCatalog(
           const id = native ? item.name.slice(7) : item?.id;
           if (!isModelSelection({ provider, model: id }) || models.has(id) || (key && id.includes(key)))
             continue;
+          // OpenAI's models endpoint exposes IDs without a list of supported operations.
+          if (purpose === "embedding" && provider === "openai" && !id.startsWith("text-embedding-")) continue;
           const label = native ? item.displayName : provider === "anthropic" ? item.display_name : item.name;
           const name = typeof label === "string" && !(key && label.includes(key)) ? label.slice(0, 256) : id;
           // Gemini publishes separate input/output limits, not a combined context window.

@@ -226,5 +226,6 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
     return requestFolderDecision(provider, send, new URL(path, url).href, providerHeaders(provider, key),
       selection.model, messages, signal, onActivity, maxTokens, capture, tool, prior);
   }
-  return { options, stream, folderDecision, protect, ...createCatalog(send, endpoint) };
+  return { options, stream, folderDecision, protect, ...createCatalog(send, endpoint),
+    embeddingModels: createCatalog(send, endpoint, "embedding").models };
 }

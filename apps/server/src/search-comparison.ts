@@ -2,7 +2,7 @@ import { isEmbeddingProvider, type SearchComparison } from "../../../packages/co
 import { maxReferences } from "../../../packages/contracts/src/workspace.ts";
 import { ConnectionError, type Connections } from "./connections.ts";
 import type { SessionStore } from "./sessions.ts";
-import { readLines, WorkspaceError } from "./workspace-files.ts";
+import { readLines, sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 
 export async function compareSearch(store: SessionStore, connections: Connections, session: string, body: unknown,
   signal: AbortSignal): Promise<SearchComparison> {
@@ -64,5 +64,6 @@ export async function compareSearch(store: SessionStore, connections: Connection
     const score = vector.reduce((sum, x, j) => sum + x * (question[j] ?? 0), 0);
     return { id, score: Math.max(-1, Math.min(1, score)) };
   }).sort((a, b) => b.score - a.score);
-  return { literal, semantic };
+  return { literal, semantic, sources: Object.fromEntries(sources.map(({ id, ref, root }) =>
+    [id, { project: ref.project, rootKey: sourceRootKey(root) }])) };
 }

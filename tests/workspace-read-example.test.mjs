@@ -121,6 +121,58 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.deepEqual(pageErrors, []);
 });
 
+test("OpenAI·Gemini 연결에서 조회한 임베딩 모델을 선택해 저장하고 직접 입력도 유지한다", {timeout:60_000}, async t => {
+  let empty = false;
+  const fixture = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/openai/v1/models") {
+      assert.equal(req.headers.authorization, "Bearer fixture-openai");
+      const data = [{ id: "chat-only" }];
+      if (!empty) data.push({ id: "text-embedding-fixture" });
+      return res.end(JSON.stringify({ data }));
+    }
+    assert.equal(req.headers["x-goog-api-key"], "fixture-gemini");
+    if (req.url === "/gemini/v1beta/models?pageSize=1000") {
+      return res.end(JSON.stringify({ models: [{ name: "models/chat", supportedGenerationMethods: ["generateContent"] }],
+        nextPageToken: "next" }));
+    }
+    assert.equal(req.url, "/gemini/v1beta/models?pageSize=1000&pageToken=next");
+    res.end(JSON.stringify({ models: [{ name: "models/vector", displayName: "Vector", supportedGenerationMethods: ["embedContent"] }] }));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t, fixture.address().port);
+  const headers = { authorization: `Bearer ${token}` };
+  for (const provider of ["openai", "gemini"]) {
+    const url = `${base}/api/settings/connections/${provider}`;
+    const view = await (await page.request.get(url, { headers })).json();
+    assert.ok((await page.request.put(url, { headers, data: { ...view, defaultModel: "chat-only", key: `fixture-${provider}` } })).ok());
+  }
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("button", { name: "기억·지식 검색" }).click();
+  const load = page.getByRole("button", { name: "임베딩 모델 목록 불러오기" });
+  const candidates = page.getByLabel("조회한 임베딩 모델");
+  for (const [provider, id] of [["openai", "text-embedding-fixture"], ["gemini", "vector"]]) {
+    await page.getByLabel("임베딩 공급자").selectOption(provider);
+    await load.click();
+    await candidates.selectOption(id);
+    assert.equal(await candidates.locator("option").count(), 2);
+    await page.getByRole("button", { name: "임베딩 모델 저장" }).click();
+    await page.getByText("임베딩 모델 설정을 저장했습니다.").waitFor();
+    const rows = await (await page.request.get(`${base}/api/settings/embeddings`, { headers })).json();
+    assert.equal(rows.find(r => r.provider === provider).model, id);
+    const connection = await (await page.request.get(`${base}/api/settings/connections/${provider}`, { headers })).json();
+    assert.equal(connection.defaultModel, "chat-only");
+  }
+  empty = true;
+  await page.getByLabel("임베딩 공급자").selectOption("openai");
+  await load.click();
+  await page.getByText("조회된 임베딩 모델이 없습니다.", { exact: false }).waitFor();
+  assert.equal(await page.getByLabel("임베딩 모델 ID").inputValue(), "text-embedding-fixture");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("등록된 임베딩 모델로 승인한 발췌만 비교하고 오래된 원본·모델을 거부한다", {timeout:60_000}, async t => {
   const calls = [];
   let beforeReply;
@@ -196,6 +248,22 @@ test("등록된 임베딩 모델로 승인한 발췌만 비교하고 오래된 �
   await dialog.getByLabel("비교 질문").fill("인쇄본");
   await approve.click();
   assert.match(await dialog.locator("ul li").innerText(), /보관.md/);
+  const source = page.getByRole("dialog", {name:"근거 원문", exact:true});
+  for (const list of ["ul", "ol"]) {
+    await dialog.locator(list).getByRole("button", {name:/보관.md.*원문 열기/}).click();
+    await source.locator("pre").filter({hasText:"인쇄본은 자료실로 이관했다."}).waitFor();
+    if (list === "ol") await page.keyboard.press("Escape");
+    else await source.getByRole("button", {name:"근거 원문 닫기"}).click();
+    await source.waitFor({state:"hidden"});
+    assert.equal(await dialog.getByLabel("비교 질문").inputValue(), "인쇄본");
+  }
+  await writeFile(join(folder, "보관.md"), "편집된 근거");
+  await dialog.locator("ul").getByRole("button", {name:/원문 열기/}).click();
+  await source.getByRole("alert").filter({hasText:"원본이 변경"}).waitFor();
+  assert.equal(await source.locator("pre").count(), 0);
+  await source.getByRole("button", {name:"근거 원문 닫기"}).click();
+  await writeFile(join(folder, "보관.md"), "인쇄본은 자료실로 이관했다.");
+  assert.equal(calls.length, 2);
   assert.equal(calls[1].body.model, "vector-b");
   const logs = await api("GET", "/api/call-logs/export");
   const usage = logs.filter(row => row.kind === "embedding");

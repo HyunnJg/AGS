@@ -250,7 +250,9 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 ### 임베딩 모델과 발췌 검색 비교
 
+- `GET /api/providers/{openai|gemini}/embedding-models`는 연결된 공급자의 임베딩 후보를 채팅 모델 목록과 별도로 조회한다. 응답 형식과 5분 캐시, `?refresh=1`은 기존 모델 목록과 같다. OpenAI는 모델 목록에 기능 정보가 없어 ID가 `text-embedding-`으로 시작하는 항목을 표시한다. Gemini는 전체 페이지에서 `embedContent` 또는 `batchEmbedContents`를 지원하는 모델을 표시한다. 직접 입력도 가능하다.
+
 - `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled}`를 반환한다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.
 - `POST /api/sessions/{id}/search-comparison`은 `{approved:true,provider,model,revision,baseUrl,query,ids}`를 받는다. query는 최대 120자의 한 줄이며 ids는 그 대화에 첨부한 서로 다른 발췌 1~8개다. 일시 중지된 지식 참조, 원본 파일 버전 변경, 모델 연결 변경 시 결과를 거부한다.
-- 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. 공급자에는 질문과 승인한 발췌의 원문을 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}]}`다. score는 코사인 유사도이며 정답 확률이 아니다.
+- 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. 공급자에는 질문과 승인한 발췌의 원문을 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}],sources:{[발췌 ID]:{project,rootKey}}}`다. score는 코사인 유사도이며 정답 확률이 아니다. 결과에서 원문을 열 때 비교 당시 프로젝트 ID·폴더 식별자와 발췌의 경로·버전·줄 범위로 로컬 파일을 확인한다.
 - 벡터는 비교 요청 안에서만 사용한다. 서버는 전송 전과 결과 반환 전에 파일·첨부·연결을 재확인한다. 호출 기록이 켜져 있으면 `embedding` 종류로 메타데이터와 공급자가 보고한 사용량을 기록하고 원문과 벡터는 로그에서 제외한다.

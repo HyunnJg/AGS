@@ -22,14 +22,14 @@ function sourceLocations(reads: WorkspaceRead[]) {
   return locations;
 }
 
-function locationLabel({ path, start, end }: Location) {
+function locationLabel({ path, start, end }: Pick<Location, "path" | "start" | "end">) {
   return `${path} · ${start === end ? start : `${start}–${end}`}줄`;
 }
 
-function SourceDialog({ token, source, location, close }: {
+export function SourceDialog({ token, source, location, close }: {
   token: string;
   source: NonNullable<Turn["workspaceSource"]>;
-  location: Location;
+  location: Omit<Location, "searched">;
   close: () => void;
 }) {
   const [page, setPage] = useState<FilePage>();
