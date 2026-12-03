@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts";
 import { readSnapshot, readLines, WorkspaceError, type RegisteredRoot } from "./workspace-files.ts";
 import type { SessionStore } from "./sessions.ts";
+import type { CheckpointSource } from "../../../packages/contracts/src/checkpoints.ts";
 
 export async function stateText(root: RegisteredRoot, path: string, version: string) {
   const page = await readLines(root, path, 1, version);
@@ -27,6 +28,31 @@ export async function loadSectionState(store: SessionStore, sectionId?: string |
   }
 }
 
+async function verifiedCheckpoint(root: RegisteredRoot, ref: { path: string; version: string }) {
+  try {
+    const file = await readSnapshot(root, ref.path);
+    if (createHash("sha256").update(file.text).digest("hex") === ref.version) return file.text;
+  } catch (error) {
+    if (!(error instanceof WorkspaceError) && !(error instanceof Error && "code" in error)) throw error;
+  }
+}
+
+export async function checkpointSource(store: SessionStore, sessionId: string, version: string): Promise<CheckpointSource> {
+  const session = store.requireSession(sessionId);
+  const section = session.sectionId;
+  const saved = section && store.memoryEnabled() && store.savedCheckpoint(section, version);
+  const projectId = section && store.sectionProject(section);
+  const project = projectId && store.project(projectId);
+  if (!saved || !project || !project.root || !project.identity)
+    throw new WorkspaceError(404, "checkpoint_source_unavailable");
+  const text = await verifiedCheckpoint({ path: project.root, identity: project.identity }, saved);
+  const current = store.get(sessionId);
+  if (!text || current?.sectionId !== section || current.sectionRevision !== session.sectionRevision ||
+      !store.memoryEnabled() || !store.savedCheckpoint(section, version))
+    throw new WorkspaceError(409, "checkpoint_source_unavailable");
+  return { turns: store.savedCheckpointTurns(saved) };
+}
+
 export async function loadCheckpoints(store: SessionStore, section?: string | null) {
   if (!section || !store.memoryEnabled()) return [];
   const projectId = store.sectionProject(section);
@@ -35,14 +61,8 @@ export async function loadCheckpoints(store: SessionStore, section?: string | nu
   const root = { path: project.root, identity: project.identity };
   return Promise.all(
     store.recentCheckpoints(section).map(async (ref) => {
-      try {
-        const file = await readSnapshot(root, ref.path);
-        if (createHash("sha256").update(file.text).digest("hex") === ref.version)
-          return { ...ref, text: `섹션 구간 요약 (참고 자료) · ${ref.path}\n${file.text}` };
-      } catch (e) {
-        if (!(e instanceof WorkspaceError) && !(e instanceof Error && "code" in e)) throw e;
-      }
-      return { ...ref, text: "" };
+      const text = await verifiedCheckpoint(root, ref);
+      return { ...ref, text: text ? `섹션 구간 요약 (참고 자료) · ${ref.path}\n${text}` : "" };
     }),
   );
 }

@@ -1,4 +1,5 @@
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
+import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
 import { SourceEditor } from "./PromptLayout.tsx";
 import { useState, useEffect } from "react";
 import {
@@ -32,6 +33,7 @@ export function ContextSettings({
   const [limits, setLimits] = useState<ContextLimits>(defaultLimits);
   const [saved, setSaved] = useState<ContextLimits>();
   const [preview, setPreview] = useState<ContextPreview>();
+  const [sourceVersion, setSourceVersion] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -161,20 +163,25 @@ export function ContextSettings({
               사용자 역할 메시지가 연속됩니다. 역할 교대를 요구하는 공급자에서는 이 순서를 확인하세요.
             </small>
           )}
-          {preview.messages.map((m, i) => (
-            <details key={`${m.role}-${i}`}>
-              <summary>
-                {preview.blocks[i] === "system"
-                  ? "시스템 · 공용 지침 · 프리셋"
-                  : preview.blocks[i] === "history"
-                    ? m.role === "user"
-                      ? "이전 요청"
-                      : "이전 응답"
-                    : blockNames[preview.blocks[i] as keyof typeof blockNames]}
-              </summary>
-              <pre>{m.content || "(비어 있음)"}</pre>
-            </details>
-          ))}
+          {preview.messages.map((m, i) => {
+            const source = preview.checkpointSources?.find(item => item.messageIndex === i);
+            const block = preview.blocks[i];
+            let label = block && block !== "system" ? blockNames[block] : "시스템 · 공용 지침 · 프리셋";
+            if (block === "history") label = m.role === "user" ? "이전 요청" : "이전 응답";
+            if (source) label = `장기기억 · 최근 ${source.recentRank}번째 구간 요약`;
+            return (
+              <details key={`${m.role}-${i}`}>
+                <summary>{label}</summary>
+                <pre>{m.content || "(비어 있음)"}</pre>
+                {source && <>
+                  <p>이 섹션의 최근 요약을 최대 3건까지 확인합니다. 이 요약은 저장한 버전과 일치하고 입력 예산에 들어와 포함했습니다.</p>
+                  <button type="button" onClick={() => setSourceVersion(source.version)}>원본 대화 구간 열기</button>
+                </>}
+              </details>
+            );
+          })}
+          {sourceVersion && <CheckpointSourceDialog key={sourceVersion} token={token} sessionId={session.id}
+            version={sourceVersion} close={() => setSourceVersion(undefined)} />}
         </div>
       )}
     </form>

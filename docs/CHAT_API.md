@@ -187,6 +187,8 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 `GET /api/sessions/{id}/checkpoint`는 인증된 대화에서 마지막 승인 구간 뒤의 미기록 완료 턴 수를 `{pending}`으로 돌려준다. 조회는 본문을 읽거나 공급자를 호출하지 않는다.
 
+전송 미리보기의 `checkpointSources`는 포함된 구간 요약마다 메시지 위치(`messageIndex`, 0부터), 승인 파일의 SHA-256(`version`), 섹션 내 최신순 순위(`recentRank`, 1부터)를 제공한다. `GET /api/sessions/{id}/checkpoint-source/{version}`은 현재 섹션의 기억 참조 설정, 저장 기록, 요약 파일 버전을 확인하고 승인 범위 안의 완료된 질문·답변을 `{turns: [{id,message,reply}]}`로 반환한다. 원본 대화는 사용자가 열 때 로컬에서 조회한다.
+
 `POST /api/sessions/{id}/checkpoint`에 `{action:"draft",provider,model}`을 보내면 선택 모델과 승인형 작업 폴더를 확인한 뒤, 이 세션의 미기록 완료 턴을 오래된 순으로 최대 8개 사용한다. 생성 결과에는 편집할 summary, 출처 발췌(sources), 대상 파일(path), 원본 턴 식별자(first, last), 폴더 연결 식별값(binding)이 있다. 실패·초안 취소는 원본 턴과 진행 위치를 보존한다. `{action:"save",approved:true,first,last,binding,summary}`로 승인한다. 생성된 파일과 일치하는 저장 기록이 있어야 해당 구간을 처리한 것으로 본다.
 
 `GET/PUT /api/settings/memory-update`는 독립적인 전역 갱신 토글이며 `{enabled}`를 사용한다. 참조가 켜지면 최근 승인된 요약 파일 최대 3개의 버전을 확인한다. 입력 예산에는 최신 요약부터 들어갈 자리를 확보한 뒤, 선택된 요약을 오래된 승인부터 각각 독립된 memory 메시지로 전달한다. 미리보기의 memoryUse와 섹션 채팅 응답 헤더 x-ags-memory-use에는 상태 파일 포함 여부와 포함·원본 변경·예산 제외 건수가 있다. 각 요약 원본을 수정하거나 삭제하면 해당 버전은 입력에서 빠진다.
