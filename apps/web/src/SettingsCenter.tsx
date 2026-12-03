@@ -3,7 +3,7 @@ import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
 import { CallHistory } from "./CallHistory.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
-import { SectionMemorySetting } from "./SectionMemory.tsx";
+import { CollaborationSetting, SectionMemorySetting } from "./SectionMemory.tsx";
 import { DisplayRules } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { SharedPrompt } from "./PromptLayout.tsx";
@@ -281,7 +281,7 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout">
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["모델", "언어 지원", "토글형 모듈", "호출 로그", "API 사용량", "고급 기능"].map(
+          {["모델", "언어 지원", "기억·지식 검색", "토글형 모듈", "호출 로그", "API 사용량", "고급 기능"].map(
             (item) => (
               <button
                 type="button"
@@ -393,8 +393,10 @@ export function SettingsCenter({
             <LanguageSetting token={token} />
           ) : section === "호출 로그" || section === "API 사용량" ? (
             <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />
-          ) : section === "토글형 모듈" ? (
+          ) : section === "기억·지식 검색" ? (
             <SectionMemorySetting token={token} />
+          ) : section === "토글형 모듈" ? (
+            <CollaborationSetting token={token} />
           ) : (
             <>
               <Runtime token={token} />

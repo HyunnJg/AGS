@@ -1085,7 +1085,7 @@ test(
     await guide.getByRole("button", {name:/전시 자료 조사 방법/}).waitFor();
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     await page.getByRole("button", {name:"설정",exact:true}).click();
-    await page.getByRole("button", {name:"토글형 모듈"}).click();
+    await page.getByRole("button", {name:"기억·지식 검색"}).click();
     for (const label of await page.locator(".module-setting label").all()) {
       const box = await label.locator("input").boundingBox();
       const textBox = await label.locator("span").boundingBox();
@@ -1105,7 +1105,7 @@ test(
     await attached.getByText(/참조 꺼짐/).waitFor();
     assert.equal(await attached.getByRole("button", {name:"첨부 위치 복사"}).count(), 0);
     await page.getByRole("button", {name:"설정",exact:true}).click();
-    await page.getByRole("button", {name:"토글형 모듈"}).click();
+    await page.getByRole("button", {name:"기억·지식 검색"}).click();
     const toggleOn = page.waitForResponse(r => r.url().endsWith("/settings/knowledge") && r.request().method() === "PUT");
     await page.waitForFunction(() => Array.from(document.querySelectorAll("dialog label"))
       .find(label => label.textContent.trim() === "외부 지식 참조")?.querySelector("input:not(:checked):enabled"));
@@ -1379,6 +1379,7 @@ test(
     const allowReview = page.waitForResponse(r=>r.url().endsWith("/settings/collaboration") && r.request().method()==="PUT");
     await collab.click();
     assert.equal((await allowReview).status(),200);
+    await page.getByRole("button", {name:"기억·지식 검색"}).click();
     const updateToggle=page.getByLabel("작업기억 갱신");
     const updateResponse=page.waitForResponse(r=>r.url().endsWith("/settings/memory-update") && r.request().method()==="PUT");
     await updateToggle.click();
@@ -2662,6 +2663,12 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await page.getByText("검색한 위치는 자료/행사.md 2줄입니다.", { exact: true }).waitFor();
     assert.equal(await searchGrant.isChecked(), false);
     assert.equal(requests.length, 10);
+    const sourceLink = page.getByRole("button", {name:"자료/행사.md · 2줄 원문 열기"});
+    await sourceLink.click();
+    const localSource = page.getByRole("dialog", {name:"근거 원문"});
+    assert.equal(await localSource.locator("pre").innerText(), "전시 개막 · 원문보호표식");
+    await localSource.getByRole("button", {name:"근거 원문 닫기"}).click();
+    assert.equal(requests.length, 10);
     const definitions = definitionsOf(requests[8]);
     assert.deepEqual(definitions.map(t => t.name), ["search_workspace"]);
     const followup = requests[9];
@@ -2695,8 +2702,10 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.doesNotMatch(JSON.stringify(requests.slice(8)), /원문보호표식|숨김표식|읽을수없는\.md|ags-shared-names-/);
     const turn = (await (await req.get(url, { headers })).json()).turns.at(-1);
     assert.deepEqual(turn.workspaceReads.map(r => [r.tool, r.query, r.hit, r.skipped]), [["search_workspace", "전시 개막", shared.hit, true]]);
-    const [activity] = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
-    assert.deepEqual([activity.action, activity.path, activity.start], ["tool_search", shared.hit.path, 2]);
+    const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
+    assert.deepEqual(activity.slice(0, 2).map(a => [a.action, a.path, a.start, a.end]), [
+      ["file", shared.hit.path, 2, 2], ["tool_search", shared.hit.path, 2, 2],
+    ]);
     await input.fill("일반 대화로 복귀");
     await input.press("Enter");
     const plainTurn = page.getByRole("article").filter({ has: page.getByText("일반 대화로 복귀", { exact: true }) });

@@ -85,11 +85,14 @@ export function SectionStateSource({
   );
 }
 
+export function CollaborationSetting({ token }: { token: string }) {
+  return <MemoryToggle token={token} path="/api/settings/collaboration" label="AI 협업 허용"
+    detail="대화에서 승인한 요청을 선택한 모델의 독립 검토 대화로 보냅니다." />;
+}
+
 export function SectionMemorySetting({ token }: { token: string }) {
   return (
     <>
-      <MemoryToggle token={token} path="/api/settings/collaboration" label="AI 협업 허용"
-        detail="대화에서 승인한 요청을 선택한 모델의 독립 검토 대화로 보냅니다." />
       <MemoryToggle
         token={token}
         path="/api/settings/section-memory"

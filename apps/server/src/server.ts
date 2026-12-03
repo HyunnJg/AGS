@@ -754,7 +754,7 @@ export function createChatServer(
       function recordRead(read: WorkspaceRead) {
         if (!scope || !store) throw new WorkspaceError(409, "workspace_read_unavailable");
         try {
-          store.recordToolRead(id, scope.project, ++sequence, read);
+          store.recordToolRead(id, scope.project, ++sequence, read, scope.root);
         } catch (error) {
           storageFailed = true;
           throw error;

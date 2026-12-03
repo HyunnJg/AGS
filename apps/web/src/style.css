@@ -960,3 +960,11 @@ header h2 {
   .session-row:has(.rename-conversation) { width: 100%; }
 
 }
+
+.grounding-sources { margin-block: .75rem; border-left: 3px solid #88a898; padding-left: .8rem; font-size: .88rem; }
+.grounding-sources ul { list-style: none; margin: .35rem 0 0; padding: 0; }
+.grounding-sources li { margin-block: .3rem; overflow-wrap: anywhere; }
+.grounding-sources li span { color: #53665a; }
+.grounding-sources button { padding: .25rem .55rem; text-align: left; overflow-wrap: anywhere; }
+.grounding-sources .chat-dialog { overflow-wrap: anywhere; }
+.grounding-sources pre { white-space: pre-wrap; overflow-wrap: anywhere; }

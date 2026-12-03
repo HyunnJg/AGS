@@ -15,6 +15,11 @@ export interface RegisteredRoot {
   path: string;
   identity: string;
 }
+// Bind saved locations to the physical folder, including across server restarts.
+export function sourceRootKey(root: RegisteredRoot): string {
+  return createHash("sha256").update(JSON.stringify([root.path, root.identity])).digest("hex");
+}
+
 function deny(): never {
   throw new WorkspaceError(403, "outside_workspace");
 }

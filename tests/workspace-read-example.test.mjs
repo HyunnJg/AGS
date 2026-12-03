@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
@@ -40,9 +42,11 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
 });
 
 test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로그에서 근거를 확인한다", { timeout: 60_000 }, async t => {
-  const { page, pageErrors } = await openBrowserWorkspace(t);
+  const { page, pageErrors, start, stop, base } = await openBrowserWorkspace(t);
   await page.setViewportSize({ width: 900, height: 800 });
-  const example = resolve("examples/P2-workspace");
+  const example = await mkdtemp(join(tmpdir(), "ags-grounding-"));
+  t.after(() => rm(example, {recursive:true, force:true}));
+  await cp("examples/P2-workspace", example, {recursive:true});
   const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
   const project = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   await openProject.click();
@@ -69,6 +73,20 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
     await container.getByText("파일 읽기 · notes/register.md · 5–5줄", { exact: true }).waitFor();
   }
   await checkReads(turn);
+  const openSource = turn.getByRole("button", {name:"notes/register.md · 5줄 원문 열기"});
+  const source = page.getByRole("dialog", {name:"근거 원문"});
+  const closeSource = source.getByRole("button", {name:"근거 원문 닫기"});
+  await stop();
+  await start(new URL(base).port);
+  await page.reload();
+  await openSource.click();
+  assert.equal(await source.locator("pre").innerText(), "11월 9일 · 인쇄본을 자료실로 이관했다.");
+  await closeSource.click();
+  await writeFile(join(example, "notes/register.md"), "교체된 새 파일");
+  await openSource.click();
+  await source.getByText(/인용 후 원본이 변경됐습니다/).waitFor();
+  assert.equal(await source.locator("pre").count(), 0);
+  await closeSource.click();
   await openProject.click();
   await project.getByRole("button", { name: "활동 기록", exact: true }).click();
   const activity = project.getByRole("region", { name: "프로젝트 활동 기록" });
@@ -80,5 +98,22 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await page.getByRole("button", { name: "호출 로그", exact: true }).click();
   await checkReads(page.getByRole("region", { name: "호출 상세" }));
+  await page.getByRole("button", {name:"설정 닫기"}).click();
+  await grant.click();
+  await input.fill("“어느 문서에도 없는 표식”을 찾아줘");
+  await input.press("Enter");
+  const noHit = page.getByRole("article").filter({hasText:"어느 문서에도 없는 표식"});
+  await noHit.getByText("검색한 범위에서 일치하는 근거를 찾지 못했습니다.", {exact:true}).waitFor();
+  assert.equal(await noHit.getByRole("button", {name:/원문 열기/}).count(), 0);
+  await openProject.click();
+  await project.getByText("연결 폴더 변경", {exact:true}).click();
+  await project.getByLabel("작업 폴더 절대 경로").fill(resolve("examples/P2-workspace"));
+  const relink = page.waitForResponse(r => r.url().endsWith("/root") && r.request().method() === "PUT");
+  await project.getByRole("button", {name:"읽기 전용 연결"}).click();
+  assert.ok((await relink).ok());
+  await project.getByRole("button", {name:"작업공간 닫기"}).click();
+  await openSource.click();
+  await source.getByRole("alert").filter({hasText:"연결 폴더가 바뀌었습니다"}).waitFor();
+  assert.equal(await source.locator("pre").count(), 0);
   assert.deepEqual(pageErrors, []);
 });

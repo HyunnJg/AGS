@@ -6,7 +6,7 @@ import type { Review, ReviewHistoryItem } from "../../../packages/contracts/src/
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { FileActivity, FileAction, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import type { Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
-import { WorkspaceError, type RegisteredRoot } from "./workspace-files.ts";
+import { WorkspaceError, sourceRootKey, type RegisteredRoot } from "./workspace-files.ts";
 import type { DisplaySettings, DisplayRule } from "../../../packages/contracts/src/display.ts";
 import {
   defaultOrder,
@@ -714,10 +714,13 @@ export class SessionStore {
       throw error;
     }
   }
-  recordToolRead(turn: string, project: string, sequence: number, read: WorkspaceRead) {
+  recordToolRead(turn: string, project: string, sequence: number, read: WorkspaceRead, root?: RegisteredRoot) {
     this.db.exec("BEGIN");
     try {
-      this.db.prepare("INSERT INTO turn_workspace_reads VALUES(?,?,?)").run(turn, sequence, JSON.stringify(read));
+      const detail = sequence === 1 && root
+        ? { ...read, workspaceSource: { project, rootKey: sourceRootKey(root) } }
+        : read;
+      this.db.prepare("INSERT INTO turn_workspace_reads VALUES(?,?,?)").run(turn, sequence, JSON.stringify(detail));
       const actions = { list_entries: "tool_list", read_file: "tool_read", search_workspace: "tool_search" } as const;
       const hits = read.tool === "search_workspace" ? read.hits ?? (read.hit ? [read.hit] : []) : [];
       if (hits.length) {
@@ -744,7 +747,9 @@ export class SessionStore {
       const turn = byId.get(String(row.turn));
       if (turn) {
         turn.workspaceReads ??= [];
-        turn.workspaceReads.push(JSON.parse(String(row.detail)));
+        const { workspaceSource, ...read } = JSON.parse(String(row.detail));
+        if (workspaceSource) turn.workspaceSource = workspaceSource;
+        turn.workspaceReads.push(read);
       }
     }
     return turns;
