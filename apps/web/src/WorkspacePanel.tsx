@@ -5,7 +5,7 @@ export function WorkspacePanel({ id, title, open, side, pages, actions, close, c
   title: string;
   open: boolean;
   side: boolean;
-  pages?: Record<"프로젝트 파일" | "첨부 자료" | "독립 검토", (() => void) | null> | undefined;
+  pages?: Partial<Record<"프로젝트 파일" | "첨부 자료" | "독립 검토" | "구간 요약", (() => void) | null | undefined>> | undefined;
   actions?: ReactNode;
   close: () => void;
   closeLabel: string;
@@ -51,7 +51,7 @@ export function WorkspacePanel({ id, title, open, side, pages, actions, close, c
         </div>
       </header>
       {pages && <fieldset aria-label="작업 패널 전환" className="panel-pages">
-        {(["프로젝트 파일", "첨부 자료", "독립 검토"] as const).map(label => (
+        {(["프로젝트 파일", "첨부 자료", "독립 검토", "구간 요약"] as const).map(label => pages[label] !== undefined && (
           <button type="button" key={label} aria-current={pages[label] ? undefined : "page"}
             onClick={pages[label] ?? undefined}>{label}</button>
         ))}

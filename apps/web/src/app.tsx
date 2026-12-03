@@ -99,6 +99,8 @@ function Login({ enter }: { enter: (token: string) => void }) {
   );
 }
 
+type ConversationTool = "review" | "references" | "checkpoint";
+
 function Conversation({
   handoffEnabled, handoffOpen, setHandoffOpen, newHandoffChat,
   token,
@@ -120,12 +122,9 @@ function Conversation({
   draftUnsaved,
   searchHit,
   visible,
-  referencesOpen,
-  openReferences,
-  closeReferences,
-  reviewOpen,
-  openReview,
-  closeReview,
+  panelTool,
+  openTool,
+  dismissPanel,
   openFiles,
 }: {
   token: string;
@@ -139,12 +138,9 @@ function Conversation({
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
   visible: boolean;
-  referencesOpen: boolean;
-  openReferences: () => void;
-  closeReferences: () => void;
-  reviewOpen: boolean;
-  openReview: () => void;
-  closeReview: () => void;
+  panelTool: ConversationTool | null;
+  openTool: (tool: ConversationTool) => void;
+  dismissPanel: () => void;
   openFiles: () => void;
   openModelSettings: () => void;
   favorites: ModelSelection[];
@@ -388,6 +384,18 @@ function Conversation({
   }
   const [tool, setTool] = useState<"model" | "preset" | null>(null);
   const [action, setAction] = useState<{turn: string; extension: string}>();
+  const reviewOpen = panelTool === "review";
+  const referencesOpen = panelTool === "references";
+  const checkpointOpen = panelTool === "checkpoint";
+  const panelId = `conversation-panel-${session.id}`;
+  const panelTitle = checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
+  function closeTool() {
+    dismissPanel();
+    requestAnimationFrame(() => {
+      const launcher = document.getElementById(`${panelTool}-launcher-${session.id}`);
+      (launcher ?? composerInput.current?.form?.querySelector<HTMLButtonElement>(".quick-model"))?.focus();
+    });
+  }
   const reviewDraft = useRef<{prepare:(text:string)=>boolean}>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
@@ -397,7 +405,12 @@ function Conversation({
     <section className="conversation" hidden={!visible}>
       <header>
         <div className="conversation-title">
-          {session.sectionLabel && <small>{session.sectionLabel}</small>}
+          {session.sectionId && <div className="section-tools">
+            <small>{session.sectionLabel}</small>
+            <button type="button" id={`checkpoint-launcher-${session.id}`} aria-haspopup="dialog"
+              aria-expanded={checkpointOpen} aria-controls={panelId}
+              onClick={checkpointOpen ? closeTool : () => openTool("checkpoint")}>구간 요약</button>
+          </div>}
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
@@ -484,10 +497,8 @@ function Conversation({
       </ChatDialog>}
       <div className="composer">
         <button type="button" className="review-launcher" aria-haspopup="dialog" aria-expanded={reviewOpen}
-          id={`review-launcher-${session.id}`} aria-controls={`review-panel-${session.id}`}
-          onClick={reviewOpen ? closeReview : openReview}>다른 모델에 검토 요청</button>
-        {session.sectionId && <CheckpointEditor key={session.sectionRevision} token={token} session={session}
-          references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
+          id={`review-launcher-${session.id}`} aria-controls={panelId}
+          onClick={reviewOpen ? closeTool : () => openTool("review")}>다른 모델에 검토 요청</button>
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         {session.sectionId && !toolMode && <small>{providerNames[session.provider]} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</small>}
@@ -540,7 +551,7 @@ function Conversation({
             </button>
             {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
               id={`references-launcher-${session.id}`} aria-haspopup="dialog" aria-expanded={referencesOpen}
-              aria-controls={`references-panel-${session.id}`} onClick={referencesOpen ? closeReferences : openReferences}>
+              aria-controls={panelId} onClick={referencesOpen ? closeTool : () => openTool("references")}>
               첨부 자료 {references.refs.length}개
             </button>}
             {busy ? (
@@ -564,16 +575,16 @@ function Conversation({
     {handoffEnabled && handoffOpen && visible && <HandoffNotes token={token} session={session.id} title={session.title} turns={turns}
       close={()=>setHandoffOpen(false)} toChat={newHandoffChat} toReview={value=>{
         if (!reviewDraft.current?.prepare(value)) return false;
-        openReview(); return true;
+        openTool("review"); return true;
       }}/>}
-    <WorkspacePanel id={`references-panel-${session.id}`} title="첨부 자료" open={referencesOpen} side
-      close={closeReferences} closeLabel="첨부 자료 닫기"
-      pages={{"프로젝트 파일":openFiles, "첨부 자료":null, "독립 검토":openReview}}>
+    <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side
+      close={closeTool} closeLabel={`${panelTitle} 닫기`}
+      pages={{"프로젝트 파일":openFiles, "첨부 자료":referencesOpen ? null : () => openTool("references"),
+        "독립 검토":reviewOpen ? null : () => openTool("review"),
+        "구간 요약":session.sectionId ? checkpointOpen ? null : () => openTool("checkpoint") : undefined}}>
       {referencesOpen && <AttachedReferences token={token} session={session.id} references={references} />}
-    </WorkspacePanel>
-    <WorkspacePanel id={`review-panel-${session.id}`} title="독립 검토" open={reviewOpen} side
-      close={closeReview} closeLabel="독립 검토 닫기"
-      pages={{"프로젝트 파일":openFiles, "첨부 자료":openReferences, "독립 검토":null}}>
+      {session.sectionId && <CheckpointEditor key={session.sectionRevision} open={checkpointOpen} token={token} session={session}
+        references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
       <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
         insert={value => editDraft(text ? `${text}\n\n${value}` : value)} />
@@ -650,10 +661,9 @@ function Workspace({ token }: { token: string }) {
     }
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
-  const [panel, setPanel] = useState<{ files: false | "full" | "side"; tool: "review" | "references" | null }>({ files: false, tool: null });
+  const [panel, setPanel] = useState<{ files: false | "full" | "side"; tool: ConversationTool | null }>({ files: false, tool: null });
   const closePanel = () => setPanel({ files: false, tool: null });
-  const openReview = () => setPanel(previous => ({ ...previous, tool: "review" }));
-  const openReferences = () => setPanel(previous => ({ ...previous, tool: "references" }));
+  const openTool = (tool: ConversationTool) => setPanel(previous => ({ ...previous, tool }));
   const showFiles = () => setPanel({ files: "side", tool: null });
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
@@ -882,8 +892,9 @@ function Workspace({ token }: { token: string }) {
       {panel.files && (
         <ProjectWorkspace
           open={!panel.tool}
-          openReview={openReview}
-          openReferences={openReferences}
+          openReview={() => openTool("review")}
+          openReferences={() => openTool("references")}
+          openCheckpoint={() => openTool("checkpoint")}
           side={panel.files === "side"}
           toggleSide={() => setPanel({ files: panel.files === "side" ? "full" : "side", tool: null })}
           token={token}
@@ -934,21 +945,9 @@ function Workspace({ token }: { token: string }) {
             activity={activity}
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
-            referencesOpen={current.id === id && panel.tool === "references"}
-            openReferences={openReferences}
-            closeReferences={() => {
-              closePanel();
-              requestAnimationFrame(() => {
-                const launcher = document.getElementById(`references-launcher-${current.id}`);
-                (launcher ?? document.querySelector<HTMLElement>(".conversation:not([hidden]) .quick-model"))?.focus();
-              });
-            }}
-            reviewOpen={current.id === id && panel.tool === "review"}
-            openReview={openReview}
-            closeReview={() => {
-              closePanel();
-              requestAnimationFrame(() => document.getElementById(`review-launcher-${current.id}`)?.focus());
-            }}
+            panelTool={current.id === id ? panel.tool : null}
+            openTool={openTool}
+            dismissPanel={closePanel}
             openFiles={showFiles}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}

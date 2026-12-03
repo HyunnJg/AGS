@@ -498,7 +498,7 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   assert.equal((await send("POST",`/api/sessions/${separate.id}/extensions/${ranker.id}/memory-rank`,rankConsent)).status(),409);
   await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
   await page.reload();
-  await page.locator(".checkpoint-editor:visible").getByText("구간 요약",{exact:true}).click();
+  await page.getByRole("button",{name:"구간 요약",exact:true}).click();
   await page.getByRole("button",{name:"장기기억 검색 비교"}).click();
   const dialog = page.getByRole("dialog",{name:"장기기억 검색 비교"});
   await dialog.getByLabel("비교 질문").fill(query);

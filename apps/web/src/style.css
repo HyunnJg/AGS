@@ -822,10 +822,13 @@ header h2 {
 .file-write .removed { background:#f6e7e5; }
 .file-write .added { background:#e3f0e4; }
 .index-links { display:grid; gap:.25rem; }
-.checkpoint-editor { margin: .3rem 0; font-size: .88rem; }
+.section-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .5rem; }
+.section-tools button { padding: .15rem .4rem; }
+.checkpoint-editor { overflow: auto; min-height: 0; overflow-wrap: anywhere; padding: 1rem clamp(14px, 2vw, 28px); font-size: .9rem; }
 .checkpoint-editor summary { cursor: pointer; }
 .checkpoint-editor fieldset { display: grid; gap: .4rem; margin: .4rem 0; border: 0; padding: 0; }
 .checkpoint-editor textarea { width: 100%; }
+.checkpoint-editor label { display: grid; gap: .4rem; }
 .handoff-locations { min-width: 0; }
 .handoff-locations button { text-align: left; overflow-wrap: anywhere; }
 .workspace-panel[open] { display: flex; flex-direction: column; }

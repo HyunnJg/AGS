@@ -109,14 +109,23 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
   }
   await page.reload();
   const checkpoint = page.locator(".checkpoint-editor:visible");
-  await checkpoint.getByText("구간 요약", { exact: true }).click();
+  await page.setViewportSize({width:1440,height:900});
+  const launcher = page.getByRole("button", {name:"구간 요약",exact:true});
+  const messages = page.locator(".conversation:visible .messages");
+  const before = await messages.boundingBox();
+  await launcher.click();
   for (const [pending, batch] of [[9, 8], [1, 1]]) {
     await checkpoint.getByText(`미기록 완료 턴 ${pending}개 · 이번 초안에 오래된 순서로 ${batch}개 포함`, { exact: false }).waitFor();
     await checkpoint.getByRole("button", { name: /요약 초안 만들기/ }).click();
     await checkpoint.getByText(new RegExp(`완료 턴 ${batch}개 · AGS-기억`)).waitFor();
+    assert.equal((await messages.boundingBox()).height, before.height);
     await checkpoint.getByRole("button", { name: "승인하고 요약 저장" }).click();
   }
   await checkpoint.getByText(/요약할 완료 턴이 없습니다/).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole("dialog",{name:"구간 요약",exact:true}).and(page.locator(":modal")).waitFor();
+  await page.keyboard.press("Escape");
+  await launcher.and(page.locator(":focus")).waitFor();
   await stop();
   await start(new URL(base).port);
   const other = await (await post(`/api/projects/${project}/sections`, { name: "별도 작업" })).json();
@@ -1322,7 +1331,8 @@ test(
     await writeFile(statusFile, originalStatus);
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
-    await checkpointUI.getByText("구간 요약",{exact:true}).click();
+    await page.getByRole("button",{name:"구간 요약",exact:true}).click();
+    const summaryPanel = page.getByRole("dialog",{name:"구간 요약",exact:true});
     await checkpointUI.getByText(/3,000자를 넘으면 앞뒤를 발췌/).waitFor();
     const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint") && r.request().method()==="POST");
     await checkpointUI.getByRole("button",{name:/요약 초안 만들기/}).click();
@@ -1345,7 +1355,7 @@ test(
     const statusSources = attachedSources.filter(ref => ref.path === "STATUS.md");
     assert.equal(statusSources.length, 2);
     assert.equal(statusSources[0].text, statusSources[1].text);
-    await page.getByRole("button", {name:`첨부 자료 ${attachedSources.length}개`, exact:true}).click();
+    await summaryPanel.getByRole("button", {name:"첨부 자료", exact:true}).click();
     for (const ref of statusSources) {
       const row = attached.getByRole("article").filter({has: page.getByText(
         `${projectName} / STATUS.md · 1–1줄 · 원본 버전 ${ref.version.slice(0, 8)}`, {exact:true})});
@@ -1354,7 +1364,8 @@ test(
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
         `- ${projectName} / STATUS.md#L1 (첨부 당시 버전 ${ref.version})`);
     }
-    await page.getByRole("button", {name:"첨부 자료 닫기"}).click();
+    await page.getByRole("dialog", {name:"첨부 자료",exact:true}).getByRole("button",{name:"구간 요약",exact:true}).click();
+    assert.equal(await handoffBox.inputValue(), template);
     const location = `${projectName} / notes/register.md#L3-L4`;
     const locationButton = checkpointUI.getByRole("button", { name: location, exact: true });
     const sourceLine = `- ${location} (첨부 당시 버전 ${reference.version})`;
@@ -1392,7 +1403,7 @@ test(
     await assert.rejects(readFile(join(example,checkpoint.path)),{code:"ENOENT"});
     const resultPath = "notes/검토 결과.md";
     await writeFile(join(example, resultPath), "notes/register.md 5줄에서 11월 9일 이관을 확인했다.");
-    await openWorkspace();
+    await summaryPanel.getByRole("button",{name:"프로젝트 파일"}).click();
     const files = panel.getByRole("region", { name: "작업 파일" });
     await files.getByRole("button", { name: "notes/", exact: true }).click();
     const copyPath = files.getByRole("button", { name: "상대 경로 복사", exact: true });
@@ -1402,7 +1413,7 @@ test(
     await copyPath.click();
     await files.getByText("복사했습니다.", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), resultPath);
-    await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+    await panel.getByRole("button", { name: "구간 요약", exact:true }).click();
     assert.equal(await summaryBox.inputValue(), summary);
     const conclusion = `[외부 검토 결과](<${resultPath}>) · 11월 9일 이관으로 확정.`;
     await summaryBox.fill(`${summary}\n[외부 검토 결과](<`);
@@ -1415,7 +1426,7 @@ test(
     assert.match(await readFile(join(example,checkpoint.path),"utf8"),/다음: 자료 대조/);
     await checkpointUI.getByRole("button",{name:/요약 초안 만들기/}).click();
     await checkpointUI.getByText("아직 기록할 새 완료 턴이 없습니다.").waitFor();
-    await openWorkspace();
+    await summaryPanel.getByRole("button",{name:"프로젝트 파일"}).click();
     await panel.getByRole("button", { name: "섹션에서 새 대화" }).click();
     await panel.waitFor({ state: "hidden" });
     const freshId = await page.evaluate(() => sessionStorage.getItem("ags-session"));
