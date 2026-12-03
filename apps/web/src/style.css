@@ -934,6 +934,19 @@ header h2 {
 .manage-session:hover, .session-link:hover { background: #e0e7dc; }
 .chat-dialog { color: inherit; width: min(520px, calc(100vw - 32px)); max-height: 78dvh; overflow: auto; border: 1px solid #bac9bc; border-radius: 16px; padding: 20px; background: #fafbf8; box-shadow: 0 14px 60px #132a242b; }
 .chat-dialog::backdrop { background: #17271f65; }
+.chat-dialog.handoff-dialog { width: min(1120px, calc(100vw - 24px)); max-height: 92dvh; }
+.handoff-editor { border: 0; padding: 0; margin: 0; display: grid; gap: 1rem; align-items: start; }
+.handoff-editor section { min-width: 0; padding: 1rem; background: white; border: 1px solid #cbd6ce; border-radius: 10px; }
+.handoff-editor label { display: grid; gap: .35rem; margin-block: .6rem; }
+.handoff-editor select { max-width: 100%; }
+.handoff-editor fieldset { min-width: 0; border: 1px solid #cbd6ce; margin-bottom: .75rem; }
+.handoff-editor .match-case { display: flex; align-items: center; }
+.handoff-editor .match-case input { width: auto; }
+.handoff-dialog pre, .handoff-dialog dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 800px) {
+  .handoff-editor { grid-template-columns: minmax(0,2fr) minmax(0,3fr); }
+  .handoff-editor section:last-child { grid-column: 1 / -1; }
+}
 .dialog-top, .preset-controls { display: flex; align-items: center; gap: .5rem; }
 .dialog-top { justify-content: space-between; margin-bottom: 1rem; }
 .dialog-top h2, .model-group h3, .conversation-title h2 { margin: 0; }

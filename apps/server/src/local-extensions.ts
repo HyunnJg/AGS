@@ -14,6 +14,7 @@ const trusted = new Map([
   ["citation", "d562ecdd02a65d28dc3fe40e956a90e8e91fb1d5498d09a6517a836da5ae51fa"],
   ["word-rank", "505689a5bbf5e2459a5790f579889acd55ab86cb8ec6148b92a97515b07dcf77"],
   ["task-list", "cc38401f60b27174c509ab1cc050ff1563e15ca0369422e801f6219cda807f77"],
+  ["handoff", "6c6ede35297d0187fcd0a254012487a8dfbdca4f8f77161d632c59ffae60bc77"],
 ]);
 
 function definition(id: string) {
@@ -21,6 +22,8 @@ function definition(id: string) {
   if (!digest) throw new WorkspaceError(404, "unknown_extension");
   const manifest: ExtensionManifest = JSON.parse(verifiedSource(new URL(`${id}.manifest.json`, bundled), digest));
   if (manifest.id !== id) throw new WorkspaceError(409, "extension_integrity");
+  // The editor runs in the AGS build. Its pinned manifest describes the host feature and its grants.
+  if (manifest.runtime === "AGS") return {manifest:{...manifest,sourceDigest:digest},digest,script:new URL(`${id}.manifest.json`,bundled)};
   const script = new URL(`${id}.${manifest.runtime === "Python" ? "py" : "mjs"}`, bundled);
   return {manifest, digest, script};
 }
@@ -214,6 +217,10 @@ export class LocalExtensions {
     return this.list();
   }
   stop() { for (const controller of this.active.values()) controller.abort(); }
+  requireHandoff() {
+    const {digest} = definition("handoff");
+    if (!this.approved("handoff",digest)) throw new WorkspaceError(403,"extension_disabled");
+  }
   displaySource(key: string, ticket: string, userScript: boolean) {
     if (userScript !== key.startsWith("user-") || this.frameTickets.get(key) !== ticket) throw new WorkspaceError(403, "extension_disabled");
     const {manifest, digest, script} = this.definition(key);
@@ -225,7 +232,7 @@ export class LocalExtensions {
   async run(key: string, body: unknown, source: InputSource, signal: AbortSignal) {
     const {manifest, script, digest} = definition(key);
     const {id, runtime} = manifest;
-    if (runtime === "Browser JavaScript") throw new WorkspaceError(403, "extension_scope");
+    if (runtime !== "JavaScript" && runtime !== "Python") throw new WorkspaceError(403, "extension_scope");
     if (!this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
     if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
         !("digest" in body) || body.digest !== digest || !("ids" in body) || !("input" in body) ||

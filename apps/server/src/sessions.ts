@@ -27,7 +27,8 @@ import type { ModelSelection } from "../../../packages/contracts/src/providers.t
 import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
-export const sessionSchemaVersion = 17;
+import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
+export const sessionSchemaVersion = 18;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -238,6 +239,10 @@ export class SessionStore {
           CREATE TABLE IF NOT EXISTS developer_key_refs(keyId TEXT NOT NULL REFERENCES developer_keys(id) ON DELETE CASCADE,
           ref TEXT NOT NULL REFERENCES file_references(id) ON DELETE CASCADE, PRIMARY KEY(keyId,ref));
           PRAGMA user_version=17`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 17) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS handoff_notes(session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL, items TEXT NOT NULL); PRAGMA user_version=18`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -721,7 +726,7 @@ export class SessionStore {
       (SELECT group_concat(id) FROM reviews WHERE requester=?) AS reviews`).get(id, id, id, id, id, id);
     return {
       title: session.title, turns: Number(details?.turns), savedSummaries: Number(details?.savedSummaries),
-      snapshot: JSON.stringify([session, details, this.sources(id).revision, this.limits(id)]),
+      snapshot: JSON.stringify([session, details, this.sources(id).revision, this.limits(id),this.handoffNote(id).revision]),
     };
   }
   prepareDeletion(id: string) {
@@ -772,6 +777,23 @@ export class SessionStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+  handoffNote(id: string): HandoffNote {
+    this.requireSession(id);
+    const row = this.db.prepare("SELECT revision,items FROM handoff_notes WHERE session=?").get(id);
+    return row ? {revision:Number(row.revision),items:JSON.parse(String(row.items))} : {revision:0,items:[]};
+  }
+  saveHandoff(id: string, revision: number, items: HandoffItem[]): HandoffNote {
+    this.requireSession(id);
+    const data = JSON.stringify(items);
+    const write = revision === 0
+      ? this.db.prepare("INSERT OR IGNORE INTO handoff_notes VALUES(?,1,?)").run(id,data)
+      : this.db.prepare("UPDATE handoff_notes SET revision=revision+1,items=? WHERE session=? AND revision=?").run(data,id,revision);
+    if (!write.changes) throw new WorkspaceError(409,"handoff_changed");
+    return {revision:revision+1,items};
+  }
+  hasCompletedReply(session: string, id: string) {
+    return Boolean(this.db.prepare("SELECT 1 FROM turns WHERE session_id=? AND id=? AND status='completed' AND reply<>''").get(session,id));
   }
   turns(id: string) {
     const turns = this.db

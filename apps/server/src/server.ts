@@ -17,6 +17,7 @@ import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
 import { serveDisplayFrame } from "./display-frame.ts";
 import { inspectPlugin } from "./user-plugins.ts";
+import { updateHandoff } from "./handoff.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
 import { assembleContext } from "./context.ts";
@@ -567,6 +568,14 @@ export function createChatServer(
       if (req.method === "GET") return json(connections.embeddingTargets());
       if (req.method !== "PUT") return allow("GET, PUT");
       return json(await connections.saveEmbedding(await readBody(req)));
+    }
+    const handoff = /^\/api\/sessions\/([a-f0-9-]{36})\/handoff(\/transfer)?$/.exec(path);
+    if (store && handoff?.[1]) {
+      extensions.requireHandoff();
+      const transfer = Boolean(handoff[2]);
+      if (!transfer && req.method === "GET") return json(store.handoffNote(handoff[1]));
+      if (req.method !== (transfer ? "POST" : "PUT")) return allow(transfer ? "POST" : "GET, PUT");
+      return json(await updateHandoff(store,extensions,handoff[1],await readBody(req,1_200_000),transfer));
     }
     const comparison = /^\/api\/sessions\/([a-f0-9-]{36})\/(search-comparison|memory-comparison)$/.exec(path);
     if (store && connections && comparison?.[1]) {

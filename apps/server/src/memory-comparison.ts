@@ -6,7 +6,7 @@ import { verifiedCheckpoint } from "./section-state.ts";
 import type { SessionStore } from "./sessions.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
-function memoryScope(store: SessionStore, sessionId: string) {
+export function memoryScope(store: SessionStore, sessionId: string) {
   const session = store.requireSession(sessionId);
   const section = session.sectionId;
   const projectId = section && store.sectionProject(section);
