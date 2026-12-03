@@ -114,8 +114,8 @@ export function ProjectChatPresets({
                     {p.provider} {p.model} · {label(p.preset)}
                   </small>
                   {unavailable && <div id={`unavailable-${p.id}`}>
-                    {archived && <small>분야 지침이 보관되어 있습니다. 설정 → 모델 → 분야 프리셋에서 복원하세요.</small>}
-                    {disconnected && <small>공급자가 연결되어 있지 않습니다. 설정 → 모델 → 공급사 · 모델에서 연결하세요.</small>}
+                    {archived && <small>분야 지침이 보관되어 있습니다. 설정 → 대화 설정 → 분야 프리셋에서 복원하세요.</small>}
+                    {disconnected && <small>공급자가 연결되어 있지 않습니다. 설정 → AI 제공자에서 연결하세요.</small>}
                   </div>}
                   <button
                     type="button"

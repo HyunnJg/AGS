@@ -10,7 +10,7 @@ import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { SharedPrompt } from "./PromptLayout.tsx";
 import { ContextSettings } from "./ContextSettings.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   isModelSelection,
   providerNames,
@@ -239,15 +239,33 @@ export function SettingsCenter({
   streaming: boolean;
 }) {
   const sessionTitle = session?.title;
-  const [tab, setTab] = useState("공급사 · 모델");
+  const [tab, setTab] = useState("컨텍스트 제어");
   const dialog = useRef<HTMLDialogElement>(null);
-  const [section, setSection] = useState("모델");
+  const [section, setSection] = useState("AI 제공자");
+  const [providerHistory, setProviderHistory] = useState(false);
+  const layout = useRef<HTMLDivElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const providerScroll = useRef<number | null>(null);
+  const activePage = providerHistory ? "호출 로그" : section;
   const [provider, setProvider] = useState(selection.provider);
   const [model, setModel] = useState(selection.model);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [catalogVersion, refreshCatalog] = useState(0);
   const enabled = options.some((o) => o.id === provider && o.enabled);
+  useLayoutEffect(() => {
+    if (!layout.current) return;
+    if (providerHistory) {
+      backButton.current?.focus({ preventScroll: true });
+      layout.current.scrollTop = 0;
+    } else {
+      const returning = section === "AI 제공자" && providerScroll.current !== null;
+      if (returning) historyButton.current?.focus({ preventScroll: true });
+      layout.current.scrollTop = returning ? providerScroll.current ?? 0 : 0;
+      providerScroll.current = null;
+    }
+  }, [section, providerHistory]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -271,7 +289,8 @@ export function SettingsCenter({
       className="settings-center"
       onCancel={(e) => {
         e.preventDefault();
-        if (!saving) close();
+        if (providerHistory) setProviderHistory(false);
+        else if (!saving) close();
       }}
     >
       <header>
@@ -280,15 +299,15 @@ export function SettingsCenter({
           대화로 돌아가기
         </button>
       </header>
-      <div className="settings-layout">
+      <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["모델", "언어 지원", "기억·지식 검색", "토글형 모듈", "호출 로그", "API 사용량", "고급 기능"].map(
+          {["AI 제공자", "화면 환경", "대화 설정", "기억·지식 검색", "토글형 모듈", "호출 로그", "API 사용량", "고급 기능"].map(
             (item) => (
               <button
                 type="button"
                 key={item}
-                aria-pressed={section === item}
-                onClick={() => setSection(item)}
+                aria-pressed={activePage === item}
+                onClick={() => { setProviderHistory(false); setSection(item); }}
               >
                 {item}
               </button>
@@ -296,31 +315,32 @@ export function SettingsCenter({
           )}
         </fieldset>
         <section className="settings-detail">
-          {section === "모델" ? (
-            <fieldset disabled={saving} className="settings-tabs" aria-label="모델 설정 항목">
-              {["공급사 · 모델", "컨텍스트 제어", "공용 프롬프트", "분야 프리셋", "정규식"].map((item) => (
+          <h3>{providerHistory ? `${providerNames[provider]} 최근 호출` : section === "고급 기능" ? "로컬 서버" : section}</h3>
+          {section === "대화 설정" && (
+            <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
+              {["컨텍스트 제어", "공용 프롬프트", "분야 프리셋", "응답 언어"].map((item) => (
                 <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
                   {item}
                 </button>
               ))}
             </fieldset>
-          ) : (
-            <h3>{section === "고급 기능" ? "로컬 서버" : section}</h3>
           )}
-          {section === "모델" && tab === "분야 프리셋" ? (
+          {section === "대화 설정" && tab === "분야 프리셋" ? (
             <PresetLibrary token={token} />
-          ) : section === "모델" && tab === "정규식" ? (
-            <DisplayRules token={token} onSaved={onRulesSaved} />
-          ) : section === "모델" && tab === "공용 프롬프트" ? (
+          ) : section === "화면 환경" ? (
+            <><h4>답변 표시 규칙 · 정규식</h4><DisplayRules token={token} onSaved={onRulesSaved} /></>
+          ) : section === "대화 설정" && tab === "공용 프롬프트" ? (
             <SharedPrompt token={token} session={session} />
-          ) : section === "모델" && tab === "컨텍스트 제어" ? (
+          ) : section === "대화 설정" && tab === "응답 언어" ? (
+            <LanguageSetting token={token} />
+          ) : section === "대화 설정" ? (
             session ? (
               <ContextSettings key={session.id} session={session} token={token} draft={draft} />
             ) : (
               <small>대화를 시작하면 이 대화의 컨텍스트를 설정할 수 있습니다.</small>
             )
-          ) : section === "모델" ? (
-            <>
+          ) : section === "AI 제공자" ? (
+            <div hidden={providerHistory}>
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
                 <legend>공급자</legend>
@@ -339,6 +359,10 @@ export function SettingsCenter({
                   </button>
                 ))}
               </fieldset>
+              <button type="button" ref={historyButton} disabled={saving} onClick={() => {
+                providerScroll.current = layout.current?.scrollTop ?? 0;
+                setProviderHistory(true);
+              }}>{providerNames[provider]} 최근 호출 보기</button>
               {provider !== "mock" && (
                 <ProviderConnection
                   key={provider}
@@ -389,9 +413,7 @@ export function SettingsCenter({
                   </button>
                 </footer>
               </form>
-            </>
-          ) : section === "언어 지원" ? (
-            <LanguageSetting token={token} />
+            </div>
           ) : section === "호출 로그" || section === "API 사용량" ? (
             <CallHistory view={section === "호출 로그" ? "logs" : "usage"} token={token} currentSession={session} />
           ) : section === "기억·지식 검색" ? (
@@ -404,6 +426,12 @@ export function SettingsCenter({
               {session && <ConversationExport key={session.id} token={token} session={session} />}
             </>
           )}
+          {providerHistory && <>
+            <button type="button" ref={backButton} onClick={() => setProviderHistory(false)}>
+              {providerNames[provider]} 설정으로 돌아가기
+            </button>
+            <CallHistory token={token} view="logs" currentSession={session} providerScope={provider} />
+          </>}
         </section>
       </div>
     </dialog>

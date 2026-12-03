@@ -4,7 +4,7 @@ import { downloadBlob } from "./download.ts";
 import { useEffect, useId, useState } from "react";
 import { callKinds, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
-import { providerNames } from "../../../packages/contracts/src/providers.ts";
+import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
 import { api } from "./api.ts";
 
@@ -172,12 +172,14 @@ const usageListPath = "/api/call-logs?usage=1";
 const noSession = "unassigned";
 const emptyFilters = { session: "", provider: "", model: "", kind: "", status: "" };
 
-export function CallHistory({ token, currentSession, view }: {
+export function CallHistory({ token, currentSession, view, providerScope }: {
   token: string;
   currentSession?: Session;
   view: "logs" | "usage";
+  providerScope?: ProviderId;
 }) {
-  const [rows, setRows] = useState<CallSummary[]>();
+  const [allRows, setRows] = useState<CallSummary[]>();
+  const rows = providerScope ? allRows?.filter(row => row.provider === providerScope) : allRows;
   const [sessions, setSessions] = useState<Session[]>([]);
   const [enabled, setEnabled] = useState<boolean>();
   const [busy, setBusy] = useState(false);
@@ -299,7 +301,7 @@ export function CallHistory({ token, currentSession, view }: {
     <>
       <fieldset className="call-log-filters" aria-label="호출 필터">
         <LogFilter label="대화" options={sessionOptions} value={filters.session} change={v => changeFilter("session", v)} />
-        <LogFilter label="공급자" options={providerNames} value={filters.provider} change={(v) => changeFilter("provider", v)} />
+        {!providerScope && <LogFilter label="공급자" options={providerNames} value={filters.provider} change={(v) => changeFilter("provider", v)} />}
         <LogFilter label="모델 ID" options={modelOptions} value={filters.model} change={v => changeFilter("model", v)} />
         <LogFilter label="호출 종류" options={callKinds} value={filters.kind} change={(v) => changeFilter("kind", v)} />
         <LogFilter label="종료 상태" options={statuses} value={filters.status} change={(v) => changeFilter("status", v)} />
@@ -332,7 +334,7 @@ export function CallHistory({ token, currentSession, view }: {
   );
   return (
     <div className="call-logs">
-      <label className="match-case">
+      {!providerScope && <label className="match-case">
         <input
           type="checkbox"
           checked={enabled === true}
@@ -340,13 +342,14 @@ export function CallHistory({ token, currentSession, view }: {
           onChange={() => void action("toggle")}
         />
         새 호출 기록
-      </label>
-      <small>최근 종료된 호출 100건을 이 PC에 보관합니다.</small>
+      </label>}
+      <small>{providerScope ? `최근 기록 100건 중 ${providerNames[providerScope]} 호출을 표시합니다.` : "최근 종료된 호출 100건을 이 PC에 보관합니다."}</small>
+      {providerScope && enabled === false && <p>새 호출 기록이 꺼져 있습니다. 설정 → 호출 로그에서 켤 수 있습니다.</p>}
       <div>
         <button type="button" disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
         </button>{" "}
-        <button
+        {!providerScope && <><button
           type="button"
           disabled={busy || loading || !rows?.length}
           onClick={() => void action("download")}
@@ -359,7 +362,7 @@ export function CallHistory({ token, currentSession, view }: {
           onClick={() => void action("clear")}
         >
           로그 전체 비우기
-        </button>
+        </button></>}
       </div>
       {error && <p role="alert">{error}</p>}
       {!rows && !error && <output>목록을 읽는 중…</output>}
@@ -380,7 +383,7 @@ export function CallHistory({ token, currentSession, view }: {
           ) : <p>조건에 맞는 호출이 없습니다.</p>}
         </>
       )}
-      {rows?.length === 0 && <p>아직 기록된 호출이 없습니다.</p>}
+      {rows?.length === 0 && <p>{providerScope ? "이 공급자의 최근 호출 기록이 없습니다." : "아직 기록된 호출이 없습니다."}</p>}
       {selectedId && <CallDetail key={selectedId} id={selectedId} token={token} sessionTitle={selected?.session ? sessionById.get(selected.session)?.title : undefined} />}
     </div>
   );
