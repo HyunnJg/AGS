@@ -128,6 +128,21 @@ export async function api(
         throw new Error("이미 삭제된 대화입니다.");
       }
     }
+    if (path.includes("/extensions")) {
+      const { error } = await res.json().catch(() => ({}));
+      const messages: Record<string, string> = {
+        extension_integrity: "배포 파일의 지문이 달라 실행을 막았습니다.",
+        extension_disabled: "꺼진 확장입니다. 확장 관리에서 사용 상태를 확인하세요.",
+        extension_consent: "확장 버전과 전달할 문구를 확인하고 다시 승인하세요.",
+        extension_selection: "선택한 발췌를 확인하세요. 첨부가 제거되거나 참조가 꺼졌을 수 있습니다.",
+        extension_size: "선택한 자료가 큽니다. 발췌 수나 구간을 줄이세요.",
+        extension_busy: "이 확장이 실행 중입니다. 잠시 후 다시 시도하세요.",
+        extension_runtime: "확장 실행 환경을 확인하세요.",
+        extension_output: "확장 결과가 약속한 형식과 달라 표시할 수 없습니다.",
+        extension_stopped: "실행이 중지되었습니다. 사용 상태와 실행 환경을 확인하세요.",
+      };
+      throw new Error(messages[error] ?? "확장 설정 또는 실행 결과를 읽지 못했습니다.");
+    }
     if (path.endsWith("/delete-preview") || (sessionId && method === "DELETE" && path === `/api/sessions/${sessionId}`)) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "delete_busy") throw new Error("응답이나 검토·요약이 끝난 뒤 다시 시도하세요.");

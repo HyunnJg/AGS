@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 
-export async function openBrowserWorkspace(t, providerPort) {
+export async function openBrowserWorkspace(t, providerPort, extensionPython = "") {
   const dir = await mkdtemp(join(tmpdir(), "ags-browser-"));
   const token = randomBytes(32).toString("hex");
   let browser;
@@ -20,6 +20,7 @@ export async function openBrowserWorkspace(t, providerPort) {
       env: {
         ...process.env,
         AGS_STATE_DIR: dir,
+        AGS_EXTENSION_PYTHON: extensionPython,
         AGS_PORT: String(port),
         AGS_LOCAL_TOKEN: token,
         AGS_OPENROUTER_API_KEY: "",

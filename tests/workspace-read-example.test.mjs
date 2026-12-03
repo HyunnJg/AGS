@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
@@ -7,6 +8,55 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
+
+test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
+  const python = execFileSync(process.platform === "win32" ? "python" : "python3",
+    ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t, undefined, python);
+  const folder = await mkdtemp(join(tmpdir(), "ags-excerpts-"));
+  t.after(() => rm(folder, {recursive:true,force:true}));
+  async function api(method,path,data) {
+    const response = await page.request.fetch(base + path,{method,data,headers:{authorization:`Bearer ${token}`}});
+    assert.ok(response.ok(), `${path} ${response.status()}`);
+    return response.json();
+  }
+  const project = await api("POST","/api/projects",{name:"검증 예제"});
+  const route = `/api/projects/${project.id}`;
+  const {root} = await api("PUT",route + "/root",{previous:null,path:folder});
+  const session = await api("POST","/api/sessions",{provider:"mock",model:""});
+  const path = "일정.md";
+  await writeFile(join(folder,path),"초안\n일정표\n개장일은 금요일이다.");
+  const {version} = await api("POST",route + "/file",{path,root});
+  await api("POST",route + "/attach",{path,root,session:session.id,version,start:2,end:3,kind:"file"});
+  await page.reload();
+  const button = name => page.getByRole("button",{name,exact:true});
+  await button("설정").click();
+  await button("확장 관리").click();
+  assert.equal(await button("인용 검증기").count(),0);
+  await button("인용 검증기 권한 확인하고 켜기").click();
+  await button("낱말 순위 권한 확인하고 켜기").click();
+  await button("인용 검증기").click();
+  const quote = page.getByLabel("확인할 인용문");
+  await quote.fill("개장일은 금요일이다.");
+  await page.getByRole("checkbox",{name:/일정.md/}).check();
+  await button("선택한 발췌로 인용 검증기 실행").click();
+  await page.getByText("검증 예제 / 일정.md · 3줄", {exact:true}).waitFor();
+  await quote.fill("개장일은 월요일이다.");
+  await button("선택한 발췌로 인용 검증기 실행").click();
+  await page.getByText("선택한 발췌에 일치하는 문구가 없습니다.").waitFor();
+  await button("확장 관리").click();
+  await button("인용 검증기 끄기").click();
+  await button("인용 검증기 권한 확인하고 켜기").waitFor();
+  assert.equal(await button("인용 검증기").count(),0);
+  await button("설정 닫기").click();
+  await page.getByText("첨부 자료 1개",{exact:true}).click();
+  await button("문구·의미 검색 비교").click();
+  await page.getByLabel("비교 질문").fill("일정표");
+  await page.getByRole("checkbox",{name:/일정.md/}).check();
+  await button("선택한 발췌로 낱말 순위 실행").click();
+  await page.getByText("검증 예제 / 일정.md · 낱말 일치 100%").waitFor();
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접근이 끝난다", {timeout:60_000}, async t => {
   const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
