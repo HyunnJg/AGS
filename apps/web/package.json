@@ -2,7 +2,19 @@
   "name": "@ags/web",
   "private": true,
   "type": "module",
-  "scripts": { "build": "vite build" },
-  "dependencies": { "marked": "18.3.0", "react": "19.2.4", "react-dom": "19.2.4" },
-  "devDependencies": { "@types/react": "19.2.14", "@types/react-dom": "19.2.3", "vite": "7.3.6" }
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
+    "marked": "18.3.0",
+    "quickjs-emscripten-core": "0.32.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "vite": "7.3.6"
+  }
 }

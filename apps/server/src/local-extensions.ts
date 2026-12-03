@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import { inspectPlugin, installedPlugin, pluginFile, pluginIds } from "./user-plugins.ts";
 
 const bundled = new URL(import.meta.url.endsWith(".ts") ? "../../../examples/extensions/" : "../../../../examples/extensions/", import.meta.url);
 // Only reviewed manifests can describe a process. Each manifest pins its script.
@@ -116,6 +117,34 @@ export class LocalExtensions {
     this.python = python;
   }
   private receipt(id: ExtensionId) { return join(this.directory, `extension-${id}.approval`); }
+  private definition(id: string) {
+    return id.startsWith("user-") ? installedPlugin(this.directory,id) : definition(id);
+  }
+  install(body: unknown) {
+    if (!body || typeof body !== "object" || !("source" in body)) throw new WorkspaceError(400,"plugin_manifest");
+    const {manifest,digest,source} = inspectPlugin(body.source);
+    if (!("reviewed" in body) || body.reviewed !== true || !("digest" in body) || body.digest !== digest)
+      throw new WorkspaceError(409,"extension_consent");
+    const path = pluginFile(this.directory,manifest.id);
+    if (existsSync(path)) throw new WorkspaceError(409,"plugin_exists");
+    if (pluginIds(this.directory).length >= 16) throw new WorkspaceError(409,"plugin_limit");
+    // A fresh installation always starts disabled, including recovery after partial removal.
+    rmSync(this.receipt(manifest.id),{force:true});
+    rmSync(join(this.directory,`extension-${manifest.id}.settings.json`),{force:true});
+    atomicWrite(path,source);
+    return this.list();
+  }
+  remove(id: string, body: unknown) {
+    const path = pluginFile(this.directory,id);
+    const {digest} = installedPlugin(this.directory,id);
+    if (!body || typeof body !== "object" || !("digest" in body) || body.digest !== digest)
+      throw new WorkspaceError(409,"extension_settings_changed");
+    this.frameTickets.delete(id);
+    rmSync(this.receipt(id),{force:true});
+    rmSync(join(this.directory,`extension-${id}.settings.json`),{force:true});
+    rmSync(path);
+    return this.list();
+  }
   private approved(id: ExtensionId, digest: string) {
     if (!this.directory) return false;
     try { return readFileSync(this.receipt(id), "utf8") === digest; } catch { return false; }
@@ -133,7 +162,7 @@ export class LocalExtensions {
     return {path, values, revision: createHash("sha256").update(JSON.stringify(values)).digest("hex")};
   }
   saveArgs(key: string, body: unknown) {
-    const {manifest, digest} = definition(key);
+    const {manifest, digest} = this.definition(key);
     if (!this.directory) throw new WorkspaceError(503, "extension_storage");
     const current = this.preferences(manifest, digest);
     if (!body || typeof body !== "object" || !("values" in body)) throw new WorkspaceError(400, "extension_args");
@@ -144,10 +173,11 @@ export class LocalExtensions {
     return this.list();
   }
   list(): LocalExtension[] {
-    return [...trusted.keys()].map(id => {
-      const {manifest, digest, script} = definition(id);
+    return [...trusted.keys(), ...pluginIds(this.directory)].map(id => {
+      const {manifest, digest, script} = this.definition(id);
       let available = manifest.runtime !== "Python" || (isAbsolute(this.python) && existsSync(this.python));
-      try { verifiedSource(script, manifest.sourceDigest); } catch { available = false; }
+      if (!manifest.sourceDigest) available = false;
+      else try { verifiedSource(script, manifest.sourceDigest); } catch { available = false; }
       const {values, revision} = this.preferences(manifest, digest);
       const enabled = this.approved(id, digest);
       const item: LocalExtension = {...manifest, title: manifest.name, digest, available, enabled, values, revision};
@@ -155,13 +185,14 @@ export class LocalExtensions {
           manifest.permissions.includes("reply-display:read")) {
         const ticket = this.frameTickets.get(id) ?? randomUUID();
         this.frameTickets.set(id, ticket);
-        item.displayFrame = `/display-frame/${id}/${ticket}`;
+        if (id.startsWith("user-")) item.displayScript = `/display-script/${id}/${ticket}`;
+        else item.displayFrame = `/display-frame/${id}/${ticket}`;
       }
       return item;
     });
   }
   configure(key: string, body: unknown) {
-    const {manifest, script, digest} = definition(key);
+    const {manifest, script, digest} = this.definition(key);
     const id = manifest.id;
     if (!body || typeof body !== "object" || !("enabled" in body) || typeof body.enabled !== "boolean")
       throw new WorkspaceError(400, "extension_consent");
@@ -170,9 +201,11 @@ export class LocalExtensions {
     if (body.enabled) {
       if (!("digest" in body) || body.digest !== digest || !("approved" in body) || body.approved !== true)
         throw new WorkspaceError(409, "extension_consent");
+      if (!manifest.sourceDigest) throw new WorkspaceError(409,"extension_integrity");
       verifiedSource(script, manifest.sourceDigest);
       if (!this.list().find(row => row.id === id)?.available) throw new WorkspaceError(409, "extension_runtime");
       atomicWrite(path, digest);
+      this.frameTickets.delete(id);
     } else {
       this.frameTickets.delete(id);
       this.active.get(id)?.abort();
@@ -181,9 +214,9 @@ export class LocalExtensions {
     return this.list();
   }
   stop() { for (const controller of this.active.values()) controller.abort(); }
-  displaySource(key: string, ticket: string) {
-    if (this.frameTickets.get(key) !== ticket) throw new WorkspaceError(403, "extension_disabled");
-    const {manifest, digest, script} = definition(key);
+  displaySource(key: string, ticket: string, userScript: boolean) {
+    if (userScript !== key.startsWith("user-") || this.frameTickets.get(key) !== ticket) throw new WorkspaceError(403, "extension_disabled");
+    const {manifest, digest, script} = this.definition(key);
     if (manifest.runtime !== "Browser JavaScript" || !manifest.slots.includes("display") ||
         !manifest.permissions.includes("reply-display:read")) throw new WorkspaceError(403, "extension_scope");
     if (!this.approved(key, digest)) throw new WorkspaceError(403, "extension_disabled");

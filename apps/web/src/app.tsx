@@ -627,7 +627,7 @@ function Workspace({ token }: { token: string }) {
   const [settings, setSettings] = useState(false);
   const extensions = useLocalExtensions(token, settings);
   const displayExtensions = useMemo(() => extensions.items.filter(item => item.enabled && item.available &&
-    item.displayFrame && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
+    (item.displayFrame || item.displayScript) && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
   const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);

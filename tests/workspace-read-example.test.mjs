@@ -3,11 +3,84 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
+
+test("사용자 JS의 권한 미리보기와 등록·설정·실행·삭제", {timeout:60_000}, async t => {
+  const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:`Bearer ${token}`};
+  const plugins = base + "/api/settings/plugins";
+  const catalog = async () => (await page.request.get(base + "/api/settings/extensions",{headers})).json();
+  const original = await readFile(resolve("examples/extensions/user-prefix.js"),"utf8");
+  // This synthetic plugin checks that its guest environment contains no browser or Node APIs.
+  const source = original.replace("return args.prefix",`if ([typeof fetch,typeof document,typeof sessionStorage,typeof process,typeof Worker,typeof WebSocket].some(v => v !== "undefined")) throw Error();
+  return args.prefix`);
+  const button = name => page.getByRole("button",{name,exact:true});
+  const settings = async () => { await button("설정").click(); await button("확장 관리").click(); };
+  const upload = async data => page.getByLabel("플러그인 파일 (.js)").setInputFiles({
+    name:"prefix.js",mimeType:"text/javascript",buffer:Buffer.from(data),
+  });
+  const find = async () => (await catalog()).find(row => row.id === "user-prefix");
+  const preview = async () => (await page.request.post(plugins + "/preview",{headers,data:{source}})).json();
+  await settings();
+  await upload(source.replace("reply-display:read","selected-excerpts:read"));
+  await page.getByText("사용자 JS는 답변 표시 기능과 완료된 답변 표시문 읽기 권한만 요청할 수 있습니다.").waitFor();
+  await upload(source);
+  await page.getByText("등록 전 권한 미리보기").waitFor();
+  await page.getByText(/기본값 작업 노트/).waitFor();
+  assert.equal(await find(),undefined);
+  await button("등록 취소").click();
+  assert.equal(await find(),undefined);
+  const {digest} = await preview();
+  const install = data => page.request.post(plugins,{headers,data});
+  assert.equal((await install({source,digest})).status(),409);
+  assert.equal((await install({source:source+"\n",digest,reviewed:true})).status(),409);
+  await upload(source);
+  await button("확인하고 꺼진 상태로 등록").click();
+  await button("답변 머리말 권한 확인하고 켜기").waitFor();
+  assert.equal((await find()).enabled,false);
+  assert.equal((await find()).displayScript,undefined);
+  assert.equal((await install({source,digest,reviewed:true})).status(),409);
+  await button("답변 머리말 권한 확인하고 켜기").click();
+  await button("답변 머리말 끄기").waitFor();
+  const item = await find();
+  const oldURL = base + item.displayScript;
+  assert.equal((await page.request.get(oldURL.replace("/display-script/","/display-frame/"))).status(),403);
+  const card = page.locator("section").filter({has:button("답변 머리말 끄기")}).last();
+  await card.getByText("모든 대화에 적용할 설정").click();
+  await card.getByLabel("머리말",{exact:true}).fill("검토 메모");
+  await card.getByRole("button",{name:"설정 저장"}).click();
+  await card.getByText("모든 대화에 적용했습니다.").waitFor();
+  const session = await (await page.request.post(base + "/api/sessions",{headers,data:{provider:"mock",model:""}})).json();
+  const sessionURL = base + "/api/sessions/" + session.id;
+  await (await page.request.post(sessionURL + "/chat",{headers,data:{message:"샘플 대화"}})).text();
+  await stop(); await start(Number(new URL(base).port));
+  assert.equal((await page.request.get(oldURL)).status(),403);
+  assert.equal((await find()).enabled,true);
+  await page.reload();
+  const reply = page.locator("article .reply");
+  await reply.getByText("검토 메모",{exact:true}).waitFor();
+  const saved = (await (await page.request.get(sessionURL,{headers})).json()).turns[0].reply;
+  assert.ok(!saved.includes("검토 메모"));
+  await settings();
+  const activeURL = base + (await find()).displayScript;
+  await button("답변 머리말 삭제").click();
+  await button("등록 사본 삭제 확인").click();
+  await button("답변 머리말 끄기").waitFor({state:"detached"});
+  assert.equal(await find(),undefined);
+  assert.equal((await page.request.get(activeURL)).status(),403);
+  await button("설정 닫기").click();
+  await reply.getByText(/샘플 대화/).waitFor();
+  assert.ok(!(await reply.innerText()).includes("검토 메모"));
+  assert.equal((await install({source,digest,reviewed:true})).status(),201);
+  const fresh = await find();
+  assert.equal(fresh.enabled,false);
+  assert.equal(fresh.values.prefix,"작업 노트");
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표시로 돌아간다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
@@ -53,7 +126,7 @@ test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표�
   assert.equal((await page.request.post(`${base}${path}/extensions/${item.id}`,{headers,data:{}})).status(),403);
   // Exercise the actual approved frame and worker, using an empty loopback network probe.
   let connections = 0;
-  const probe = createServer((req,res) => { connections++; res.end(); });
+  const probe = createServer((_req,res) => { connections++; res.end(); });
   probe.listen(0,"127.0.0.1"); await once(probe,"listening");
   t.after(() => new Promise(resolve => probe.close(resolve)));
   await page.evaluate(url => new Promise(resolve => {

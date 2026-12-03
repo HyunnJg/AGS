@@ -1,0 +1,58 @@
+import { useRef, useState } from "react";
+import type { ExtensionManifest, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
+import { api } from "./api.ts";
+
+type Preview = {manifest:ExtensionManifest; digest:string; source:string; fileName:string};
+export function PluginRegistration({token,update}: {token:string; update:(items:LocalExtension[]) => void}) {
+  const [preview,setPreview] = useState<Preview>();
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
+  async function inspect(file?: File) {
+    const version = ++request.current;
+    setNotice(""); setPreview(undefined);
+    if (!file) return;
+    try {
+      if (!/\.js$/i.test(file.name) || file.size > 32_768) throw new Error("32 KiB 이하의 .js 파일을 선택하세요.");
+      const source = new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+      const response = await api(token,"/api/settings/plugins/preview","POST",{source});
+      const data = await response.json();
+      if (version === request.current) setPreview({...data,source,fileName:file.name});
+    } catch (e) {
+      if (version === request.current) setNotice(e instanceof Error ? e.message : "파일을 읽지 못했습니다.");
+    }
+  }
+  function clear() {
+    ++request.current;
+    setPreview(undefined);
+    if (input.current) input.current.value = "";
+  }
+  async function register() {
+    if (!preview) return;
+    setBusy(true); setNotice("");
+    try {
+      const response = await api(token,"/api/settings/plugins","POST",{source:preview.source,digest:preview.digest,reviewed:true});
+      update(await response.json());
+      setNotice(preview.manifest.name + " 플러그인을 등록했습니다. 사용하려면 아래 목록에서 켜세요.");
+      clear();
+    } catch (e) { setNotice(e instanceof Error ? e.message : "등록하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
+  return <section><h4>사용자 JS 플러그인 등록</h4>
+    <label>플러그인 파일 (.js)<input ref={input} type="file" accept=".js" disabled={busy}
+      onChange={e => void inspect(e.target.files?.[0])} /></label>
+    {preview && <fieldset disabled={busy}><legend>등록 전 권한 미리보기</legend>
+      <h4>{preview.manifest.name} · {preview.manifest.version}</h4><p>{preview.manifest.description}</p>
+      <p>{preview.fileName} · {preview.manifest.id}</p>
+      <p>기능 · 답변 표시</p><p>허용 범위 · 켜면 열린 대화에서 완료된 답변의 표시문을 자동으로 읽습니다.</p>
+      <p>파일은 이 PC에서 실행되며 표시문과 자신의 전역 설정값만 전달받습니다.</p>
+      <p>전역 설정 {preview.manifest.args.length}개</p>
+      {preview.manifest.args.map(arg => <p key={arg.key}>{arg.label} · {arg.description} · 기본값 {String(arg.default)}</p>)}
+      <details><summary>파일 내용과 SHA-256 확인</summary><code>{preview.digest}</code><pre>{preview.source}</pre></details>
+      <button type="button" onClick={() => void register()}>확인하고 꺼진 상태로 등록</button>
+      <button type="button" onClick={clear}>등록 취소</button>
+    </fieldset>}
+    {notice && <output>{notice}</output>}
+  </section>;
+}

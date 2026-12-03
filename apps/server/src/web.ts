@@ -12,6 +12,7 @@ const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"] as const],
   ["/app.js", ["app.js", "application/javascript"] as const],
   ["/display-worker.js", ["display-worker.js", "application/javascript"] as const],
+  ["/user-plugin-worker.js", ["user-plugin-worker.js", "application/javascript"] as const],
   ["/app.css", ["app.css", "text/css; charset=utf-8"] as const],
 ]);
 
@@ -25,7 +26,9 @@ export async function serveWeb(path: string, res: ServerResponse) {
         "content-type": asset[1],
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
-        "content-security-policy":
+        "content-security-policy": path === "/user-plugin-worker.js"
+          ? "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'"
+          :
           "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
         "referrer-policy": "no-referrer",
       })

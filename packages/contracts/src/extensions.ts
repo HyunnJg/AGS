@@ -23,6 +23,7 @@ export interface ExtensionManifest {
 
 export interface LocalExtension extends ExtensionManifest {
   displayFrame?: string;
+  displayScript?: string;
   title: string;
   digest: string;
   available: boolean;

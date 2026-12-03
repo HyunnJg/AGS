@@ -26,6 +26,20 @@
 
 ## 동봉 확장과 전역 설정
 
+### 사용자 JS 등록
+
+아래 관리 요청은 작업실 로컬 토큰을 사용한다. 등록 대상은 UTF-8 단일 JS 파일(최대 32 KiB)이다. 첫 주석 `/* @ags-plugin { ... } */`에 `user-`로 시작하는 ID, 이름, 설명, 버전, 슬롯, 권한과 `args`를 선언한다. 지원하는 슬롯은 `display`, 읽기 권한은 `reply-display:read`이다. 전역 설정은 동봉 확장과 같은 네 가지 자료형을 사용한다. [단일 파일 예제](../examples/extensions/user-prefix.js)
+
+| 요청 | 입력과 결과 |
+|---|---|
+| `POST /api/settings/plugins/preview` | `{source}`를 데이터로 읽어 `{manifest,digest}`를 반환한다. 등록·실행 전 단계다. 지문은 BOM을 제거하고 CRLF를 LF로 정규화한 파일 전체를 기준으로 한다. |
+| `POST /api/settings/plugins` | `{source,digest,reviewed:true}`를 다시 검증해 꺼진 상태로 저장한다. 201 응답은 확장 목록이다. 같은 ID를 다시 등록하거나 등록 한도 16개를 넘기면 409다. |
+| `DELETE /api/settings/plugins/{id}` | 현재 `{digest}`를 보내면 해당 등록 사본·설정·실행 승인을 삭제하고 갱신된 목록을 반환한다. 다시 등록하면 기본 설정과 꺼진 상태에서 시작한다. |
+
+켜기·끄기와 설정 저장은 아래 표의 기존 관리 경로를 사용한다. 승인된 사용자 항목에만 `displayScript`가 있다. 작업실은 전용 티켓 URL에서 소스를 JSON 문자열로 받고 별도 브라우저 워커의 QuickJS 안에서 동기 함수 `display(text, args)`를 실행한다. 함수에는 표시문과 자신의 전역 설정만 전달되며 브라우저·파일·네트워크 API, 모듈 로더는 제공하지 않는다. 게스트 힙은 8 MiB, 실행 한도는 1.5초, 작업 전체 대기는 최대 5초다. 결과는 기존 표시 길이 제한과 Markdown 처리 규칙을 따른다. 사용자 플러그인 사본·설정·승인은 작업실 백업 대상에서 제외한다.
+
+### 표시와 실행 계약
+
 `display` 슬롯은 확장을 켤 때 `reply-display:read`를 승인한다. 작업실은 열린 대화의 완료된 답변에 기존 표시 규칙을 먼저 적용한 뒤 표시문과 확장 설정을 브라우저 워커에 전달한다. 워커가 반환한 문자열은 작업실의 Markdown 표시기를 거친다. 확장 실행을 위해 답변을 서버로 보내는 요청은 없다. 오류나 시간 초과가 발생하면 저장된 원문을 표시한다.
 
 인증된 확장 목록은 사용 가능한 표시 확장을 승인한 경우에만 `displayFrame`을 포함한다. 브라우저는 이 상대 주소(`GET /display-frame/{id}/{ticket}`)에서 실행 문서를 읽는다. 이 요청의 인증 정보는 해당 문서 전용 티켓이다. 확장을 끄거나 서버를 재시작하면 이전 티켓은 무효가 된다. 서버는 요청마다 승인을 확인하고 동봉된 스크립트의 지문을 검사한다. 실행 문서는 별도 출처에서 워커를 시작하고 네트워크 연결을 차단한다. 입력과 출력은 각각 UTF-16 코드 단위 65,536개까지다. 워커는 최대 2초, 화면은 문서 로딩을 포함해 한 번에 최대 5초 동안 기다린다.
@@ -36,7 +50,7 @@
 
 | 요청 | 본문과 응답 |
 |---|---|
-| `GET /api/settings/extensions` | 동봉 확장 목록. 각 항목에 `id, name, title, description, inputLabel, version, runtime, slots, permissions, args, sourceDigest`, 승인용 매니페스트 지문 `digest`, 실행 환경 상태 `available`, 승인 상태 `enabled`, 전역 설정 `values`와 설정 수정용 `revision`이 있다. `title`은 기존 클라이언트용 이름이다. |
+| `GET /api/settings/extensions` | 동봉 확장과 등록된 사용자 플러그인 목록. 각 항목에 `id, name, title, description, inputLabel, version, runtime, slots, permissions, args, sourceDigest`, 승인용 매니페스트 지문 `digest`, 실행 환경 상태 `available`, 승인 상태 `enabled`, 전역 설정 `values`와 설정 수정용 `revision`이 있다. `title`은 기존 클라이언트용 이름이다. |
 | `PUT /api/settings/extensions/{id}` | 켜려면 `{enabled:true, approved:true, digest}`, 끄려면 `{enabled:false}`. 끄기는 실행 중인 작업도 중단한다. 응답은 갱신된 목록이다. |
 | `PUT /api/settings/extensions/{id}/args` | `{digest, revision, values}`로 그 확장의 설정 전체를 저장한다. 예를 들어 인용 검증기의 `values`는 `{"caseSensitive":false,"occurrence":"last"}`이다. 응답은 갱신된 목록이다. 설정 저장과 실행 승인은 독립적이다. |
 | `POST /api/sessions/{sessionId}/extensions/{id}/memory-rank` | `{approved:true, digest, input, scope, ids}`. `scope`와 1~8개의 요약 ID는 같은 세션의 `GET /api/sessions/{sessionId}/memory-comparison`에서 받는다. 서버가 실행 전후에 섹션·폴더 등록·기억 참조 상태·선택한 요약 파일의 버전을 확인한다. 확장은 이번 요청의 임시 ID와 요약 본문을 받고, 클라이언트에는 원래 요약 ID와 0~1 점수의 `rows`, `protocol:1`, 빈 `sources`가 돌아온다. 슬롯 또는 요약 권한이 없으면 403, 기억 범위·버전이 바뀌면 409다. |
