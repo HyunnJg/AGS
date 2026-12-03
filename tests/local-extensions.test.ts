@@ -48,3 +48,25 @@ test("JS 확장은 승인한 배포본과 가동 중인 발췌만 처리하며 �
   await assert.rejects(run(), /extension_selection/);
   assert.throws(() => host.configure("unlisted", {...input,enabled:true}), /unknown_extension/);
 });
+
+test("매니페스트 설정은 승인과 별도로 보관하고 오래된 수정과 선언 밖 값을 거절한다", t => {
+  const root = mkdtempSync(join(tmpdir(), "ags-args-"));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const host = new LocalExtensions(root, "");
+  const [citation, ranker] = host.list();
+  assert.ok(citation && ranker);
+  writeFileSync(join(root, "extension-word-rank.approval"), ranker.sourceDigest);
+  assert.equal(host.list()[1]?.enabled, false);
+  const save = (item: typeof ranker, values: unknown) => host.saveArgs(item.id, {digest:item.digest, revision:item.revision, values});
+  assert.throws(() => save(citation, {caseSensitive:0, occurrence:"last"}), /extension_args/);
+  assert.throws(() => save(citation, {caseSensitive:false, occurrence:"any"}), /extension_args/);
+  for (const bad of [{}, {...ranker.values, minWordLength:0}, {...ranker.values, ignoredWords:"x".repeat(201)},
+    {...ranker.values, extra:true}]) assert.throws(() => save(ranker, bad), /extension_args/);
+  const values = {minWordLength:3, ignoredWords:"정원"};
+  save(ranker, values);
+  assert.throws(() => save(ranker, ranker.values), /extension_settings_changed/);
+  const restored = new LocalExtensions(root, "").list();
+  assert.deepEqual(restored[1]?.values, values);
+  assert.equal(restored[1]?.enabled, false);
+  assert.deepEqual(restored[0]?.values, citation.values);
+});

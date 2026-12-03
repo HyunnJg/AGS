@@ -24,6 +24,23 @@
 
 개발자 키의 검증용 SHA-256과 허용한 발췌 ID를 로컬 DB에 저장한다. 서버를 재시작하면 키를 계속 쓸 수 있다. 작업실 백업을 새로 복원하면 키를 다시 발급해야 한다. 대화를 삭제하면 연결된 키도 회수된다.
 
+## 동봉 확장과 전역 설정
+
+아래 경로는 작업실 로컬 토큰으로 인증한다. 활성화 승인은 특정 배포본에 묶이며, 실행할 때마다 해당 대화의 발췌 범위를 다시 승인한다.
+
+| 요청 | 본문과 응답 |
+|---|---|
+| `GET /api/settings/extensions` | 동봉 확장 목록. 각 항목에 `id, name, title, description, inputLabel, version, runtime, slots, permissions, args, sourceDigest`, 승인용 매니페스트 지문 `digest`, 실행 환경 상태 `available`, 승인 상태 `enabled`, 전역 설정 `values`와 설정 수정용 `revision`이 있다. `title`은 기존 클라이언트용 이름이다. |
+| `PUT /api/settings/extensions/{id}` | 켜려면 `{enabled:true, approved:true, digest}`, 끄려면 `{enabled:false}`. 끄기는 실행 중인 작업도 중단한다. 응답은 갱신된 목록이다. |
+| `PUT /api/settings/extensions/{id}/args` | `{digest, revision, values}`로 그 확장의 설정 전체를 저장한다. 예를 들어 인용 검증기의 `values`는 `{"caseSensitive":false,"occurrence":"last"}`이다. 응답은 갱신된 목록이다. 설정 저장과 실행 승인은 독립적이다. |
+| `POST /api/sessions/{sessionId}/extensions/{id}` | `{approved:true, digest, input, ids}`. 문구는 공백 제외 내용이 있는 최대 2,000자, 발췌 ID는 중복 없이 1~8개다. 응답은 `{protocol:1, rows:[{id,value}]}`다. 인용 결과는 선택한 발췌 안에서 0부터 센 줄 위치, 순위 결과는 0~1 사이의 낱말 일치 비율이다. |
+
+`args`의 각 항목에는 키, 라벨, 설명, 자료형과 기본값이 들어 있다. `number`는 `min`~`max` 사이 정수, `string`은 `maxLength` 이하 문자열, `select`는 선언한 선택지의 값, `boolean`은 JSON 참·거짓을 받는다. 서버는 현재 확장에 저장된 값만 실행 입력으로 사용한다. 실행이 끝나면 선택한 발췌가 여전히 유효한지 확인한다.
+
+잘못된 설정은 400 `extension_args`, 저장 시 지문 또는 설정 버전이 달라졌으면 409 `extension_settings_changed`다. 목록을 다시 읽고 수정한다. 비활성 실행은 403 `extension_disabled`, 배포 파일 지문 불일치는 409 `extension_integrity`, 이미 실행 중이면 409 `extension_busy`다. 발췌 개수·중복 오류는 400, 사라지거나 일시 중지된 발췌는 409 `extension_selection`이다. 실행 입력 한도 초과는 413, 응답 형식 오류는 502, 중단·시간 초과·출력 크기 초과는 503이다.
+
+서버는 매니페스트 지문과 스크립트 지문을 순서대로 검증한다. 설정과 승인은 로컬 상태 폴더에서 별도로 보관하며 새 작업실로 백업을 복원하면 기본값과 비활성 상태로 시작한다. 이전 배포본의 실행 승인도 새 지문에는 적용되지 않는다.
+
 ## 요청과 응답
 
 `POST /api/chat`에 `application/json`으로 `{"message":"안녕하세요"}`를 보낸다. 본문 한도는 UTF-8 기준 64 KiB다. 성공하면 HTTP 200, `Content-Type: text/event-stream`, `X-Request-ID`가 도착한다. 클라이언트는 fetch의 응답 본문을 읽고 빈 줄을 기준으로 SSE 프레임을 분리한다. 네트워크 청크 하나에는 프레임 일부 또는 여러 프레임이 들어갈 수 있다. 각 프레임의 data는 JSON이고 event 이름은 JSON의 type과 같다.

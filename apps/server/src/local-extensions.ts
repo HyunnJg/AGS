@@ -3,22 +3,24 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { ExtensionId, ExtensionResult, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 const bundled = new URL(import.meta.url.endsWith(".ts") ? "../../../examples/extensions/" : "../../../../examples/extensions/", import.meta.url);
-const catalog = [
-  {id: "citation", title: "인용 검증기", runtime: "Python", file: "citation.py",
-    digest: "cd08d9650c38e138f72b665fbcd441b58443f0a204092b3bd8ca55d8c81efc9b"},
-  {id: "word-rank", title: "낱말 순위", runtime: "JavaScript", file: "word-rank.mjs",
-    digest: "415f532df22e410831921d2514a40fc79ca7c3506db5833cbe185213603b9f8e"},
-] as const;
+// Only reviewed manifests can describe a process. Each manifest pins its script.
+const trusted = new Map([
+  ["citation", "d562ecdd02a65d28dc3fe40e956a90e8e91fb1d5498d09a6517a836da5ae51fa"],
+  ["word-rank", "597aef75402bdad9d1587751c8a0f64cb6f875291f84890e792ab990bd6dcc21"],
+]);
 
 function definition(id: string) {
-  const item = catalog.find(row => row.id === id);
-  if (!item) throw new WorkspaceError(404, "unknown_extension");
-  return item;
+  const digest = trusted.get(id);
+  if (!digest) throw new WorkspaceError(404, "unknown_extension");
+  const manifest: ExtensionManifest = JSON.parse(verifiedSource(new URL(`${id}.manifest.json`, bundled), digest));
+  if (manifest.id !== id) throw new WorkspaceError(409, "extension_integrity");
+  const script = new URL(`${id}.${manifest.runtime === "Python" ? "py" : "mjs"}`, bundled);
+  return {manifest, digest, script};
 }
 
 export function verifiedSource(file: URL, digest: string) {
@@ -42,18 +44,18 @@ function selected(ids: unknown, refs: FileReference[]): Excerpt[] {
   });
 }
 
-function result(raw: string, id: ExtensionId, excerpts: Excerpt[]): ExtensionResult {
+function result(raw: string, ranked: boolean, excerpts: Excerpt[]): ExtensionResult {
   const invalid = () => new WorkspaceError(502, "extension_output");
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw invalid(); }
   if (!parsed || typeof parsed !== "object" || !("protocol" in parsed) || parsed.protocol !== 1 ||
       !("rows" in parsed) || !Array.isArray(parsed.rows) || parsed.rows.length > excerpts.length ||
-      (id === "word-rank" && parsed.rows.length !== excerpts.length)) throw invalid();
+      (ranked && parsed.rows.length !== excerpts.length)) throw invalid();
   const rows: ExtensionResult["rows"] = [];
   for (const row of parsed.rows) {
     const ref = excerpts.find(item => item.id === row?.id);
     if (!ref || rows.some(item => item.id === ref.id) || !Number.isFinite(row.value) || row.value < 0 ||
-        (id === "citation" ? !Number.isInteger(row.value) || row.value >= ref.text.split("\n").length : row.value > 1))
+        (ranked ? row.value > 1 : !Number.isInteger(row.value) || row.value >= ref.text.split("\n").length))
       throw invalid();
     rows.push({id: ref.id, value: row.value});
   }
@@ -82,6 +84,28 @@ function runProcess(binary: string, args: string[], payload: string, signal: Abo
   });
 }
 
+function validatedValues(args: ExtensionArg[], input: unknown): ExtensionValues {
+  const invalid = () => new WorkspaceError(400, "extension_args");
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length !== args.length) throw invalid();
+  const entries = args.map(arg => {
+    const value = Object.hasOwn(input, arg.key) ? (input as Record<string, unknown>)[arg.key] : undefined;
+    switch (arg.type) {
+      case "boolean": if (typeof value !== "boolean") throw invalid(); break;
+      case "number": if (typeof value !== "number" || !Number.isInteger(value) || value < arg.min || value > arg.max) throw invalid(); break;
+      case "select": if (typeof value !== "string" || !arg.options.some(option => option.value === value)) throw invalid(); break;
+      case "string": if (typeof value !== "string" || value.length > arg.maxLength) throw invalid(); break;
+    }
+    return [arg.key, value] as const;
+  });
+  return Object.fromEntries(entries);
+}
+
+function atomicWrite(path: string, data: string) {
+  const temporary = `${path}.${randomUUID()}`;
+  try { writeFileSync(temporary, data, {mode: 0o600, flag: "wx"}); renameSync(temporary, path); }
+  finally { rmSync(temporary, {force: true}); }
+}
+
 export class LocalExtensions {
   private directory: string;
   private python: string;
@@ -95,15 +119,40 @@ export class LocalExtensions {
     if (!this.directory) return false;
     try { return readFileSync(this.receipt(id), "utf8") === digest; } catch { return false; }
   }
+  private preferences(manifest: ExtensionManifest, digest: string) {
+    const path = join(this.directory, `extension-${manifest.id}.settings.json`);
+    let values = Object.fromEntries(manifest.args.map(arg => [arg.key, arg.default]));
+    if (this.directory && existsSync(path)) {
+      try {
+        const saved = JSON.parse(readFileSync(path, "utf8"));
+        if (saved.digest === digest) values = validatedValues(manifest.args, saved.values);
+      } catch { throw new WorkspaceError(503, "extension_storage"); }
+    }
+    return {path, values, revision: createHash("sha256").update(JSON.stringify(values)).digest("hex")};
+  }
+  saveArgs(key: string, body: unknown) {
+    const {manifest, digest} = definition(key);
+    if (!this.directory) throw new WorkspaceError(503, "extension_storage");
+    const current = this.preferences(manifest, digest);
+    if (!body || typeof body !== "object" || !("values" in body)) throw new WorkspaceError(400, "extension_args");
+    if (!("digest" in body) || body.digest !== digest || !("revision" in body) || body.revision !== current.revision)
+      throw new WorkspaceError(409, "extension_settings_changed");
+    const values = validatedValues(manifest.args, body.values);
+    atomicWrite(current.path, JSON.stringify({digest, values}));
+    return this.list();
+  }
   list(): LocalExtension[] {
-    return catalog.map(({id, title, runtime, digest, file}) => {
-      let available = id === "word-rank" || (isAbsolute(this.python) && existsSync(this.python));
-      try { verifiedSource(new URL(file, bundled), digest); } catch { available = false; }
-      return {id, title, runtime, digest, available, enabled: this.approved(id, digest)};
+    return [...trusted.keys()].map(id => {
+      const {manifest, digest, script} = definition(id);
+      let available = manifest.runtime === "JavaScript" || (isAbsolute(this.python) && existsSync(this.python));
+      try { verifiedSource(script, manifest.sourceDigest); } catch { available = false; }
+      const {values, revision} = this.preferences(manifest, digest);
+      return {...manifest, title: manifest.name, digest, available, enabled: this.approved(id, digest), values, revision};
     });
   }
   configure(key: string, body: unknown) {
-    const {id, file, digest} = definition(key);
+    const {manifest, script, digest} = definition(key);
+    const id = manifest.id;
     if (!body || typeof body !== "object" || !("enabled" in body) || typeof body.enabled !== "boolean")
       throw new WorkspaceError(400, "extension_consent");
     if (!this.directory) throw new WorkspaceError(503, "extension_storage");
@@ -111,11 +160,9 @@ export class LocalExtensions {
     if (body.enabled) {
       if (!("digest" in body) || body.digest !== digest || !("approved" in body) || body.approved !== true)
         throw new WorkspaceError(409, "extension_consent");
-      verifiedSource(new URL(file, bundled), digest);
+      verifiedSource(script, manifest.sourceDigest);
       if (!this.list().find(row => row.id === id)?.available) throw new WorkspaceError(409, "extension_runtime");
-      const temporary = `${path}.${randomUUID()}`;
-      try { writeFileSync(temporary, digest, {mode: 0o600, flag: "wx"}); renameSync(temporary, path); }
-      finally { rmSync(temporary, {force: true}); }
+      atomicWrite(path, digest);
     } else {
       this.active.get(id)?.abort();
       rmSync(path, {force: true});
@@ -124,29 +171,32 @@ export class LocalExtensions {
   }
   stop() { for (const controller of this.active.values()) controller.abort(); }
   async run(key: string, body: unknown, references: () => FileReference[], signal: AbortSignal) {
-    const {id, file, digest} = definition(key);
+    const {manifest, script, digest} = definition(key);
+    const {id, runtime} = manifest;
     if (!this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
     if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
         !("digest" in body) || body.digest !== digest || !("ids" in body) || !("input" in body) ||
         typeof body.input !== "string" || !body.input.trim() || body.input.length > 2000)
       throw new WorkspaceError(400, "extension_consent");
     const excerpts = selected(body.ids, references());
-    const payload = JSON.stringify({protocol: 1, input: body.input, excerpts});
+    const payload = JSON.stringify({protocol: 1, args: this.preferences(manifest, digest).values,
+      ...(manifest.permissions.includes("input:read") && {input: body.input}),
+      ...(manifest.permissions.includes("selected-excerpts:read") && {excerpts})});
     if (Buffer.byteLength(payload) > 128 * 1024) throw new WorkspaceError(413, "extension_size");
-    const source = verifiedSource(new URL(file, bundled), digest);
+    const source = verifiedSource(script, manifest.sourceDigest);
     if (this.active.has(id)) throw new WorkspaceError(409, "extension_busy");
     const controller = new AbortController();
     this.active.set(id, controller);
     const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5000)]);
     try {
-      const args = id === "citation" ? ["-I", "-S", "-B", "-X", "utf8", "-c", source]
+      const args = runtime === "Python" ? ["-I", "-S", "-B", "-X", "utf8", "-c", source]
         : ["--permission", "--input-type=module", "-e", source];
-      const binary = id === "citation" ? this.python : process.execPath;
+      const binary = runtime === "Python" ? this.python : process.execPath;
       if (!isAbsolute(binary)) throw new WorkspaceError(409, "extension_runtime");
       const raw = await runProcess(binary, args, payload, deadline);
       if (deadline.aborted || !this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
       selected(body.ids, references());
-      return result(raw, id, excerpts);
+      return result(raw, manifest.slots.includes("ranker"), excerpts);
     } finally { this.active.delete(id); }
   }
 }

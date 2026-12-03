@@ -1,0 +1,35 @@
+{
+  "id": "word-rank",
+  "name": "낱말 순위",
+  "description": "질문의 낱말이 얼마나 들어 있는지에 따라 선택한 발췌를 정렬합니다.",
+  "inputLabel": "검색할 낱말",
+  "version": "1.1.0",
+  "runtime": "JavaScript",
+  "slots": [
+    "ranker"
+  ],
+  "permissions": [
+    "input:read",
+    "selected-excerpts:read"
+  ],
+  "args": [
+    {
+      "key": "minWordLength",
+      "label": "최소 낱말 길이",
+      "type": "number",
+      "default": 1,
+      "min": 1,
+      "max": 32,
+      "description": "이 글자 수보다 짧은 질문 낱말을 점수 계산에서 뺍니다."
+    },
+    {
+      "key": "ignoredWords",
+      "label": "제외할 낱말",
+      "type": "string",
+      "default": "",
+      "maxLength": 200,
+      "description": "점수에서 뺄 낱말을 공백으로 구분하세요."
+    }
+  ],
+  "sourceDigest": "7eeb5724d337a6e1867661ac71daf335150943a65edac6f71eb0d7cb9d594c50"
+}

@@ -1,0 +1,42 @@
+{
+  "id": "citation",
+  "name": "인용 검증기",
+  "description": "선택한 발췌에서 인용문을 찾아 파일과 일치 줄을 표시합니다.",
+  "inputLabel": "확인할 인용문",
+  "version": "1.1.0",
+  "runtime": "Python",
+  "slots": [
+    "message-action"
+  ],
+  "permissions": [
+    "input:read",
+    "selected-excerpts:read"
+  ],
+  "args": [
+    {
+      "key": "caseSensitive",
+      "label": "대소문자 구분",
+      "type": "boolean",
+      "default": true,
+      "description": "영문 대소문자까지 같을 때 일치로 봅니다."
+    },
+    {
+      "key": "occurrence",
+      "label": "표시할 일치 위치",
+      "type": "select",
+      "default": "first",
+      "options": [
+        {
+          "value": "first",
+          "label": "첫 번째 일치"
+        },
+        {
+          "value": "last",
+          "label": "마지막 일치"
+        }
+      ],
+      "description": "한 발췌에 인용문이 여러 번 있을 때 표시할 위치입니다."
+    }
+  ],
+  "sourceDigest": "a40ebf51845c99262ead47eea90a2f2380eab213a4c54b8ec10726d16cd13987"
+}

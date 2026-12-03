@@ -183,9 +183,12 @@ export function createChatServer(
     }
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");
-    const extensionSettings = /^\/api\/settings\/extensions\/([a-z-]+)$/.exec(path);
-    if (store && extensionSettings?.[1])
-      return req.method === "PUT" ? json(extensions.configure(extensionSettings[1], await readBody(req))) : allow("PUT");
+    const extensionSettings = /^\/api\/settings\/extensions\/([a-z-]+)(\/args)?$/.exec(path);
+    if (store && extensionSettings?.[1]) {
+      if (req.method !== "PUT") return allow("PUT");
+      const body = await readBody(req);
+      return json(extensionSettings[2] ? extensions.saveArgs(extensionSettings[1], body) : extensions.configure(extensionSettings[1], body));
+    }
     const extensionRun = /^\/api\/sessions\/([a-f0-9-]{36})\/extensions\/([a-z-]+)$/.exec(path);
     if (store && extensionRun?.[1] && extensionRun[2]) {
       if (req.method !== "POST") return allow("POST");

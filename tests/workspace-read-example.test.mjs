@@ -12,7 +12,7 @@ import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
   const python = execFileSync(process.platform === "win32" ? "python" : "python3",
     ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();
-  const {page, base, token, pageErrors} = await openBrowserWorkspace(t, undefined, python);
+  const {page, base, token, pageErrors, stop, start} = await openBrowserWorkspace(t, undefined, python);
   const folder = await mkdtemp(join(tmpdir(), "ags-excerpts-"));
   t.after(() => rm(folder, {recursive:true,force:true}));
   async function api(method,path,data) {
@@ -25,14 +25,34 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   const {root} = await api("PUT",route + "/root",{previous:null,path:folder});
   const session = await api("POST","/api/sessions",{provider:"mock",model:""});
   const path = "일정.md";
-  await writeFile(join(folder,path),"초안\n일정표\n개장일은 금요일이다.");
+  await writeFile(join(folder,path),"초안\n일정표\n개장일은 금요일이다.\nGARDEN\nGARDEN");
   const {version} = await api("POST",route + "/file",{path,root});
-  await api("POST",route + "/attach",{path,root,session:session.id,version,start:2,end:3,kind:"file"});
+  await api("POST",route + "/attach",{path,root,session:session.id,version,start:2,end:5,kind:"file"});
   await page.reload();
   const button = name => page.getByRole("button",{name,exact:true});
   await button("설정").click();
   await button("확장 관리").click();
   assert.equal(await button("인용 검증기").count(),0);
+  const preferences = async title => {
+    const section = page.locator(".developer-api section").filter({has:page.getByRole("heading",{name:new RegExp(title)})});
+    await section.getByText("모든 대화에 적용할 설정",{exact:true}).click();
+    return section;
+  };
+  const citationOptions = await preferences("인용 검증기");
+  await citationOptions.getByLabel("대소문자 구분").uncheck();
+  await citationOptions.getByLabel("표시할 일치 위치").selectOption("last");
+  await citationOptions.getByRole("button",{name:"설정 저장"}).click();
+  await citationOptions.getByText("모든 대화에 적용했습니다.").waitFor();
+  const rankOptions = await preferences("낱말 순위");
+  await rankOptions.getByLabel("최소 낱말 길이").fill("2");
+  await rankOptions.getByLabel("제외할 낱말").fill("기타");
+  await rankOptions.getByRole("button",{name:"설정 저장"}).click();
+  await rankOptions.getByText("모든 대화에 적용했습니다.").waitFor();
+  await stop(); await start(new URL(base).port);
+  await page.reload();
+  await button("설정").click();
+  await button("확장 관리").click();
+  assert.equal(await (await preferences("인용 검증기")).getByLabel("표시할 일치 위치").inputValue(),"last");
   await button("인용 검증기 권한 확인하고 켜기").click();
   await button("낱말 순위 권한 확인하고 켜기").click();
   await button("인용 검증기").click();
@@ -41,6 +61,9 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await page.getByRole("checkbox",{name:/일정.md/}).check();
   await button("선택한 발췌로 인용 검증기 실행").click();
   await page.getByText("검증 예제 / 일정.md · 3줄", {exact:true}).waitFor();
+  await quote.fill("garden");
+  await button("선택한 발췌로 인용 검증기 실행").click();
+  await page.getByText("검증 예제 / 일정.md · 5줄", {exact:true}).waitFor();
   await quote.fill("개장일은 월요일이다.");
   await button("선택한 발췌로 인용 검증기 실행").click();
   await page.getByText("선택한 발췌에 일치하는 문구가 없습니다.").waitFor();
@@ -51,7 +74,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await button("설정 닫기").click();
   await page.getByText("첨부 자료 1개",{exact:true}).click();
   await button("문구·의미 검색 비교").click();
-  await page.getByLabel("비교 질문").fill("일정표");
+  await page.getByLabel("비교 질문").fill("일정표 x 기타");
   await page.getByRole("checkbox",{name:/일정.md/}).check();
   await button("선택한 발췌로 낱말 순위 실행").click();
   await page.getByText("검증 예제 / 일정.md · 낱말 일치 100%").waitFor();

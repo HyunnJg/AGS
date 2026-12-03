@@ -1,12 +1,32 @@
-export type ExtensionId = "citation" | "word-rank";
+export type ExtensionId = string;
+export type ExtensionValues = Record<string, string | number | boolean>;
+export type ExtensionArg = { key: string; label: string; description: string } & (
+  | { type: "string"; default: string; maxLength: number }
+  | { type: "number"; default: number; min: number; max: number }
+  | { type: "boolean"; default: boolean }
+  | { type: "select"; default: string; options: {value: string; label: string}[] }
+);
 
-export interface LocalExtension {
+export interface ExtensionManifest {
   id: ExtensionId;
-  title: string;
+  name: string;
+  description: string;
+  inputLabel: string;
+  version: string;
   runtime: "Python" | "JavaScript";
+  slots: ("ranker" | "message-action" | "display")[];
+  permissions: ("input:read" | "selected-excerpts:read")[];
+  args: ExtensionArg[];
+  sourceDigest: string;
+}
+
+export interface LocalExtension extends ExtensionManifest {
+  title: string;
   digest: string;
   available: boolean;
   enabled: boolean;
+  values: ExtensionValues;
+  revision: string;
 }
 
 export interface ExtensionResult {
