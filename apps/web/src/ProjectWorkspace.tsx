@@ -8,7 +8,7 @@ import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import type {
   DirectoryPage,
   FilePage,
@@ -536,6 +536,7 @@ function ProjectFolder({
 export type ProjectPage = "files" | "activity" | "knowledge";
 
 export function ProjectWorkspace({
+  selectCurrentSectionRef,
   open,
   tab,
   showProject,
@@ -555,6 +556,7 @@ export function ProjectWorkspace({
   onSectionChanged,
   streaming,
 }: {
+  selectCurrentSectionRef: Ref<() => void>;
   token: string;
   open: boolean;
   tab: ProjectPage;
@@ -586,6 +588,12 @@ export function ProjectWorkspace({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const route = "/api/projects";
+  useImperativeHandle(selectCurrentSectionRef, () => () => {
+    if (current?.projectId && current.sectionId) {
+      setProject(current.projectId);
+      setSection(current.sectionId);
+    }
+  }, [current?.projectId, current?.sectionId]);
   useEffect(() => {
     let alive = true;
     api(token, route)

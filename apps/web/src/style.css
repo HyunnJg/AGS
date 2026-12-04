@@ -782,6 +782,11 @@ header h2 {
 .rename-conversation input { flex: 1 1 6rem; width: 6rem; min-width: 0; max-width: 24rem; }
 .rename-conversation [role="alert"] { flex-basis: 100%; }
 .conversation-title small { display: block; color: #53665a; overflow-wrap: anywhere; }
+.conversation-title .section-shortcut {
+  display: block; max-width: 100%; padding: 0; border: 0; border-radius: 2px; background: none;
+  color: #375445; font-size: .85rem; text-decoration: underline; text-underline-offset: .18em;
+  text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 .workspace-search { padding-bottom: .5rem; border-bottom: 1px solid #d5ddd4; }
 .workspace-search li span { display: block; color: #53665a; white-space: pre-wrap; }

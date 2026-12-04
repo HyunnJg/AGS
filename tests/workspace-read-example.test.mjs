@@ -203,6 +203,66 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아온다", {timeout:60_000}, async t => {
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { authorization: `Bearer ${token}` };
+  const post = async (path, data) => {
+    const response = await page.request.post(base + path, { headers, data });
+    assert.ok(response.ok());
+    return response.json();
+  };
+  const other = await post("/api/projects", { name: "도록" });
+  const owner = await post("/api/projects", { name: "전시 / 기획" });
+  const section = await post(`/api/projects/${owner.id}/sections`, { name: "자료" });
+  const otherSection = await post(`/api/projects/${other.id}/sections`, { name: "자료" });
+  const folder = await mkdtemp(join(tmpdir(), "ags-section-files-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, "전시.md"), "소속 프로젝트의 원문");
+  assert.ok((await page.request.put(`${base}/api/projects/${owner.id}/root`, { headers, data: { previous: null, path: folder } })).ok());
+  const session = await post("/api/sessions", { sectionId: section.id });
+  await page.evaluate(id => sessionStorage.setItem(`ags-panel:${id}`, "review"), session.id);
+  await page.reload();
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.fill("파일 확인 후 이어 쓸 질문");
+  const shortcut = page.getByRole("button", { name: "전시 / 기획 / 자료 파일 열기", exact: true });
+  const panel = page.getByRole("dialog", { name: "프로젝트 · 파일", exact: true });
+  const fileTab = panel.getByRole("button", { name: "프로젝트 파일", exact: true });
+  const projectSelect = panel.getByLabel("프로젝트 선택");
+  const sectionSelect = panel.getByLabel("섹션 선택");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await shortcut.focus();
+    await shortcut.press("Enter");
+    await panel.and(page.locator(":modal")).waitFor();
+    await fileTab.and(page.locator(":focus")).waitFor();
+    await panel.getByRole("button", { name: "전시.md", exact: true }).click();
+    await panel.getByText("소속 프로젝트의 원문", { exact: true }).first().waitFor();
+    assert.equal(await projectSelect.inputValue(), owner.id);
+    assert.equal(await sectionSelect.inputValue(), section.id);
+    if (width === 1440) {
+      await panel.getByRole("button", { name: "대화와 나란히 보기" }).click();
+      await projectSelect.selectOption(other.id);
+      await sectionSelect.selectOption(otherSection.id);
+      await panel.getByRole("button", { name: "활동 기록", exact: true }).click();
+      await shortcut.click();
+      await fileTab.and(page.locator(":focus")).waitFor();
+      assert.equal(await panel.evaluate(el => el.matches(":modal")), false);
+      assert.equal(await projectSelect.inputValue(), owner.id);
+      assert.equal(await sectionSelect.inputValue(), section.id);
+      await panel.getByRole("button", { name: "전시.md", exact: true }).waitFor();
+    }
+    await page.keyboard.press("Escape");
+    await shortcut.and(page.locator(":focus")).waitFor();
+    assert.equal(await draft.inputValue(), "파일 확인 후 이어 쓸 질문");
+    await page.getByRole("button", { name: "작업 패널 프로젝트 파일", exact: true }).waitFor();
+  }
+  await page.getByRole("button", { name: "＋ 새 대화" }).click();
+  await page.getByRole("navigation", { name: "대화 목록" }).locator('[aria-current="page"]').waitFor();
+  await shortcut.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".conversation:visible header .section-shortcut").count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때만 복원한다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};
