@@ -2274,6 +2274,80 @@ test(
   },
 );
 
+test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프리셋을 적용한다", { timeout: 60_000 }, async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { authorization: `Bearer ${token}` };
+  const post = async (path, data) => {
+    const response = await page.request.post(base + path, { headers, data });
+    assert.ok(response.ok());
+    return response.json();
+  };
+  const other = await post("/api/projects", { name: "다른 프로젝트" });
+  const preset = { preset: "writing", provider: "mock", model: "" };
+  await post(`/api/projects/${other.id}/chat-presets`, { ...preset, name: "다른 조합" });
+  await page.reload();
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.fill("이전 대화의 초안");
+  const original = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  await page.getByRole("button", { name: /^작업 패널 / }).click();
+  const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+  await panel.getByText("새 프로젝트", { exact: true }).click();
+  await panel.getByLabel("프로젝트 이름").fill("기록");
+  await panel.getByRole("button", { name: "프로젝트 만들기" }).click();
+  await panel.getByLabel("프로젝트 선택").locator("option:checked").filter({ hasText: "기록" }).waitFor({ state: "attached" });
+  const project = await panel.getByLabel("프로젝트 선택").inputValue();
+  const section = await panel.getByLabel("섹션 선택").inputValue();
+  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  const path = `/api/projects/${project}/chat-presets`;
+  const saved = await post(path, { ...preset, name: "보고서 작성" });
+  await post(path, { name: "외부 연결", preset: "general", provider: "openai", model: "fixture" });
+  const loads = [], creates = [];
+  page.on("request", req => {
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/chat-presets")) loads.push(path);
+    if (path === "/api/sessions" && req.method() === "POST") creates.push(req.postDataJSON());
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.getByRole("button", { name: "기록 / 일반 대화 만들기", exact: true });
+  const choices = page.getByRole("dialog", { name: "기록 / 일반 대화 만들기", exact: true });
+  await trigger.focus();
+  await trigger.press("Enter");
+  await choices.getByRole("button", { name: "빈 대화" }).and(page.locator(":focus")).waitFor();
+  await choices.getByRole("button", { name: /보고서 작성/ }).waitFor();
+  assert.ok(await choices.getByRole("button", { name: /외부 연결/ }).isDisabled());
+  assert.equal(await choices.getByText("다른 조합").count(), 0);
+  const bounds = await choices.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391);
+  await page.keyboard.press("Escape");
+  await trigger.and(page.locator(":focus")).waitFor();
+  assert.deepEqual(creates, []);
+  await trigger.click();
+  await choices.getByRole("button", { name: "빈 대화" }).click();
+  await page.getByRole("button", { name: "기록 / 일반 파일 열기" }).waitFor();
+  assert.equal(await draft.inputValue(), "");
+  const blank = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  await trigger.click();
+  await choices.getByRole("button", { name: /보고서 작성/ }).click();
+  await page.waitForFunction(previous => sessionStorage.getItem("ags-session") !== previous, blank);
+  const id = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const detail = await (await page.request.get(`${base}/api/sessions/${id}`, { headers })).json();
+  assert.deepEqual([detail.session.sectionId, detail.session.preset, detail.session.provider, detail.turns.length],
+    [section, "writing", "mock", 0]);
+  assert.deepEqual(creates, [{ sectionId: section }, { sectionId: section, projectPresetId: saved.id }]);
+  assert.ok(loads.length >= 2 && loads.every(value => value === path));
+  await page.locator(".session-row").filter({ has: page.locator(`#manage-session-${original}`) }).locator(".session-link").click();
+  assert.equal(await draft.inputValue(), "이전 대화의 초안");
+  assert.ok((await page.request.put(`${base}/api/sessions/${id}/archive`, { headers, data: { archived: true } })).ok());
+  await page.reload();
+  await page.getByRole("button", { name: "보관함 보기" }).click();
+  await trigger.click();
+  await choices.getByRole("button", { name: "빈 대화" }).click();
+  await page.getByRole("button", { name: "보관함 보기" }).waitFor();
+  await page.getByRole("button", { name: "기록 / 일반 파일 열기" }).waitFor();
+  assert.deepEqual(pageErrors, []);
+});
+
 test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에서 대화 찾기", { timeout: 60_000 }, async (t) => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { authorization: `Bearer ${token}` };

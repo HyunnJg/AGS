@@ -8,6 +8,8 @@ import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import { MoveSession } from "./MoveSession.tsx";
 import { SessionList } from "./SessionList.tsx";
+import { SectionChatMenu } from "./SectionChatMenu.tsx";
+import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
@@ -28,7 +30,7 @@ import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { turnStatusLabel, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
-import { api, chatEvents, outputBudgetMessage } from "./api.ts";
+import { api, chatEvents, createSectionChat, outputBudgetMessage } from "./api.ts";
 import {
   isModelSelection,
   providerNames,
@@ -578,6 +580,7 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 
 function Workspace({ token }: { token: string }) {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [sidebarCatalog, setSidebarCatalog] = useState<WorkspaceCatalog>();
   const [moveId, setMoveId] = useState("");
   const moving = moveId ? sessions.find(s => s.id === moveId) : undefined;
   function sectionChanged(linked: Session) {
@@ -719,6 +722,9 @@ function Workspace({ token }: { token: string }) {
   }, []);
   useEffect(() => {
     let alive = true;
+    api(token, "/api/projects").then(response => response.json()).then((catalog: WorkspaceCatalog) => {
+      if (alive) setSidebarCatalog(previous => previous ?? catalog);
+    }).catch(e => { if (alive) setError(problem(e)); });
     (async () => {
       try {
         const rows: Session[] = await (await api(token, "/api/sessions")).json();
@@ -769,17 +775,21 @@ function Workspace({ token }: { token: string }) {
     setShowArchived(Boolean(next?.archived));
     select(next?.id ?? "");
   }, [sessionsReady, id, sessions, showArchived, select]);
-  async function newChat(draft = "") {
-    const session: Session = await (await api(token, "/api/sessions", "POST")).json();
-    if (draft) saveDraft(session.id,draft);
+  function openNewChat(session: Session) {
     setSessions((prev) => [session, ...prev]);
     setShowArchived(false);
     select(session.id);
   }
-  async function create() {
+  async function newChat(draft = "") {
+    const session: Session = await (await api(token, "/api/sessions", "POST")).json();
+    if (draft) saveDraft(session.id,draft);
+    openNewChat(session);
+  }
+  async function create(section?: string, preset?: string) {
     setLocked(true);
     try {
-      await newChat();
+      if (section) openNewChat(await createSectionChat(token, section, preset));
+      else await newChat();
       setError("");
     } catch (e) {
       setError(problem(e));
@@ -840,7 +850,10 @@ function Workspace({ token }: { token: string }) {
           aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}>
           {showArchived ? "일반 대화 보기" : "보관함 보기"}
         </button>}
-        <SessionList sessions={visibleSessions} current={currentSession} searching={terms.length > 0}
+        <SessionList sessions={visibleSessions} catalog={sidebarCatalog} current={currentSession} searching={terms.length > 0}
+          sectionAction={(project, section, label) => <SectionChatMenu token={token} project={project}
+            label={label} disabled={locked || !ready} providers={options} customPresets={customPresets}
+            create={preset => void create(section, preset)} />}
           archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
               move={() => setMoveId(s.id)}
@@ -874,6 +887,7 @@ function Workspace({ token }: { token: string }) {
         }} />}
       {panel.projectPage && (
         <ProjectWorkspace
+          onCatalog={setSidebarCatalog}
           selectCurrentSectionRef={selectCurrentSection}
           open={!panel.tool}
           tab={panel.projectPage}
