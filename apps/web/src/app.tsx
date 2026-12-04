@@ -15,6 +15,7 @@ import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
 import { type ProjectPage, ProjectWorkspace } from "./ProjectWorkspace.tsx";
+import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -99,7 +100,6 @@ function Login({ enter }: { enter: (token: string) => void }) {
   );
 }
 
-type ConversationTool = "review" | "references" | "checkpoint" | "handoff";
 const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean } = {
   projectPage: null, tool: null, side: true,
 };
@@ -395,13 +395,6 @@ function Conversation({
   const panelId = `conversation-panel-${session.id}`;
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
-  function closeTool() {
-    dismissPanel();
-    requestAnimationFrame(() => {
-      const launcher = document.getElementById(`${panelTool}-launcher-${session.id}`);
-      (launcher ?? composerInput.current?.form?.querySelector<HTMLButtonElement>(".quick-model"))?.focus();
-    });
-  }
   const reviewDraft = useRef<{prepare:(text:string)=>boolean}>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
@@ -415,7 +408,7 @@ function Conversation({
             <small>{session.sectionLabel}</small>
             <button type="button" id={`checkpoint-launcher-${session.id}`} aria-haspopup="dialog"
               aria-expanded={checkpointOpen} aria-controls={panelId}
-              onClick={checkpointOpen ? closeTool : () => openTool("checkpoint")}>구간 요약</button>
+              onClick={checkpointOpen ? dismissPanel : () => openTool("checkpoint")}>구간 요약</button>
           </div>}
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
@@ -504,7 +497,7 @@ function Conversation({
       <div className="composer">
         <button type="button" className="review-launcher" aria-haspopup="dialog" aria-expanded={reviewOpen}
           id={`review-launcher-${session.id}`} aria-controls={panelId}
-          onClick={reviewOpen ? closeTool : () => openTool("review")}>다른 모델에 검토 요청</button>
+          onClick={reviewOpen ? dismissPanel : () => openTool("review")}>다른 모델에 검토 요청</button>
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         {session.sectionId && !toolMode && <small>{providerNames[session.provider]} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</small>}
@@ -557,7 +550,7 @@ function Conversation({
             </button>
             {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
               id={`references-launcher-${session.id}`} aria-haspopup="dialog" aria-expanded={referencesOpen}
-              aria-controls={panelId} onClick={referencesOpen ? closeTool : () => openTool("references")}>
+              aria-controls={panelId} onClick={referencesOpen ? dismissPanel : () => openTool("references")}>
               첨부 자료 {references.refs.length}개
             </button>}
             {busy ? (
@@ -579,7 +572,7 @@ function Conversation({
       </div>
     </section>
     <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side={side} toggleSide={toggleSide}
-      close={closeTool} closeLabel={`${panelTitle} 닫기`}
+      close={dismissPanel} closeLabel={`${panelTitle} 닫기`}
       pages={{"프로젝트 파일":() => showProject("files"), "지식 안내도":() => showProject("knowledge"),
         "첨부 자료":referencesOpen ? null : () => openTool("references"),
         "독립 검토":reviewOpen ? null : () => openTool("review"),
@@ -670,10 +663,26 @@ function Workspace({ token }: { token: string }) {
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
   const [panel, setPanel] = useState(closedPanel);
+  const panelLauncher = useRef<HTMLButtonElement>(null);
+  const activePage = panel.tool ?? panel.projectPage;
+  const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
+  const fromLauncher = useRef(false);
+  function dismissPanel() {
+    const target = !fromLauncher.current && panel.tool ? document.getElementById(`${panel.tool}-launcher-${id}`) : null;
+    closePanel();
+    requestAnimationFrame(() => (target?.isConnected ? target : panelLauncher.current)?.focus());
+  }
   const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
-  const openTool = (tool: ConversationTool) => setPanel(previous => ({ ...previous, tool }));
-  const showProject = (page: ProjectPage) => setPanel(previous => ({ ...previous, projectPage: page, tool: null }));
+  function openTool(tool: ConversationTool) {
+    if (!activePage || document.activeElement?.closest(".conversation")) fromLauncher.current = false;
+    rememberPanelPage(id, tool);
+    setPanel(previous => ({ ...previous, tool }));
+  }
+  function showProject(page: ProjectPage) {
+    rememberPanelPage(id, page);
+    setPanel(previous => ({ ...previous, projectPage: page, tool: null }));
+  }
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
@@ -718,6 +727,17 @@ function Workspace({ token }: { token: string }) {
     };
   }, [token, settings]);
   const currentSession = sessions.find((s) => s.id === id);
+  const resumePage = !currentSession || (remembered === "handoff" && !handoffEnabled)
+    || (remembered === "checkpoint" && !currentSession.sectionId) ? "files" : remembered;
+  function togglePanel() {
+    if (activePage) { closePanel(); return; }
+    fromLauncher.current = true;
+    if (isProjectPage(resumePage)) {
+      setPanel({ projectPage: resumePage, tool: null, side: resumePage === "knowledge" });
+    } else {
+      setPanel({ ...closedPanel, tool: resumePage });
+    }
+  }
   const [remoteId, setRemoteId] = useState("");
   const onRemoteActivity = useCallback(
     (key: string, active: boolean) =>
@@ -759,6 +779,7 @@ function Workspace({ token }: { token: string }) {
   }, [token, select]);
   const deletedChannel = useRef<BroadcastChannel | null>(null);
   const forgetSession = useCallback((deleted: string) => {
+    forgetPanelPage(deleted);
     try { sessionStorage.removeItem(`ags-draft:${deleted}`); } catch { /* Storage may be unavailable. */ }
     setSessions(prev => prev.filter(s => s.id !== deleted));
     setDrafts(prev => {
@@ -827,20 +848,14 @@ function Workspace({ token }: { token: string }) {
         <button
           type="button"
           className="project-launcher"
-          aria-expanded={Boolean(panel.projectPage && panel.projectPage !== "knowledge" && !panel.tool)}
-          aria-controls="project-workspace"
+          ref={panelLauncher}
+          aria-expanded={Boolean(activePage)}
+          aria-controls={isProjectPage(activePage ?? resumePage) ? "project-workspace" : `conversation-panel-${id}`}
           disabled={!ready}
-          onClick={() => {
-            if (panel.tool || panel.projectPage === "knowledge") showProject("files");
-            else if (panel.projectPage) closePanel();
-            else setPanel({ projectPage: "files", tool: null, side: false });
-          }}
+          onClick={togglePanel}
         >
-          프로젝트 · 파일
+          작업 패널 <small>{panelNames[activePage ?? resumePage]}</small>
         </button>
-        {handoffEnabled && currentSession && <button type="button" className="project-launcher"
-          id={`handoff-launcher-${id}`} aria-controls={`conversation-panel-${id}`} aria-expanded={panel.tool === "handoff"}
-          onClick={() => openTool("handoff")}>작업 인수인계 노트</button>}
         <div className="list-heading"><h2 className="nav-label">대화 목록</h2><button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
           ＋ 새 대화
         </button></div>
@@ -924,7 +939,7 @@ function Workspace({ token }: { token: string }) {
           onSectionChanged={linked => setSessions(prev => prev.map(s => s.id === linked.id
             ? { ...s, ...sectionFields(s, linked) } : s))}
           sessions={sessions}
-          close={closePanel}
+          close={dismissPanel}
           openSession={(s) => {
             setSessions((prev) => (prev.some((item) => item.id === s.id) ? prev : [s, ...prev]));
             select(s.id);
@@ -967,7 +982,7 @@ function Workspace({ token }: { token: string }) {
             side={panel.side}
             toggleSide={toggleSide}
             openTool={openTool}
-            dismissPanel={closePanel}
+            dismissPanel={dismissPanel}
             showProject={showProject}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}

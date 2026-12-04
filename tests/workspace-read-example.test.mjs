@@ -9,6 +9,56 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때만 복원한다", async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:`Bearer ${token}`};
+  const create = async message => {
+    const response = await page.request.post(base+"/api/sessions",{headers});
+    assert.ok(response.ok());
+    const {id} = await response.json();
+    assert.ok((await page.request.post(base+`/api/sessions/${id}/chat`,{headers,data:{message}})).ok());
+    return id;
+  };
+  const first = await create("첫 자료 검토");
+  await create("둘째 지식 탐색");
+  await page.reload();
+  const nav = page.getByRole("navigation",{name:"대화 목록"});
+  const choose = name => nav.getByRole("button",{name,exact:true}).click();
+  const launcher = label => page.getByRole("button",{name:"작업 패널 "+label,exact:true});
+  const panel = name => page.getByRole("dialog",{name,exact:true});
+  await choose("첫 자료 검토");
+  await page.getByRole("button",{name:"다른 모델에 검토 요청"}).click();
+  await choose("둘째 지식 탐색");
+  assert.equal(await page.getByRole("dialog").count(),0);
+  await launcher("프로젝트 파일").click();
+  await panel("프로젝트 · 파일").getByRole("button",{name:"지식 안내도"}).click();
+  await panel("지식 안내도").getByRole("button",{name:"지식 안내도 닫기"}).click();
+  await choose("첫 자료 검토");
+  await launcher("독립 검토").click();
+  await panel("독립 검토").waitFor();
+  await launcher("독립 검토").click();
+  assert.equal(await launcher("독립 검토").getAttribute("aria-expanded"),"false");
+  await choose("둘째 지식 탐색");
+  await page.setViewportSize({width:390,height:820});
+  await page.reload();
+  await launcher("지식 안내도").waitFor();
+  assert.equal(await page.getByRole("dialog").count(),0);
+  await launcher("지식 안내도").click();
+  await panel("지식 안내도").and(page.locator(":modal")).waitFor();
+  await page.keyboard.press("Escape");
+  await launcher("지식 안내도").and(page.locator(":focus")).waitFor();
+  // A previously available optional page cannot be reopened after its prerequisite disappears.
+  for (const saved of ["checkpoint","handoff","unknown"]) {
+    await page.evaluate(({id,saved}) => sessionStorage.setItem("ags-panel:"+id,saved),{id:first,saved});
+    await choose("첫 자료 검토");
+    await launcher("프로젝트 파일").click();
+    await panel("프로젝트 · 파일").waitFor();
+    await page.keyboard.press("Escape");
+    await choose("둘째 지식 탐색");
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택 항목만 새 대화와 독립 검토에 보낸다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors,stop,start} = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(),"ags-handoff-"));
@@ -33,13 +83,16 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await api("PUT","/api/settings/collaboration",{enabled:true});
   await page.reload();
   const btn = name => page.getByRole("button",{name,exact:true});
-  await btn("프로젝트 · 파일").click();
+  const launcher = page.getByRole("button",{name:/^작업 패널 /});
+  await launcher.click();
   assert.equal(await btn("인수인계 노트").count(),0);
   await page.keyboard.press("Escape");
   await btn("설정").click(); await btn("확장 관리").click();
   await btn("작업 인수인계 노트 권한 확인하고 켜기").click();
   await btn("작업 인수인계 노트 끄기").waitFor(); await btn("설정 닫기").click();
-  await btn("작업 인수인계 노트").click();
+  await launcher.click();
+  await btn("인수인계 노트").click();
+  await btn("대화와 나란히 보기").click();
   const panel = page.getByRole("dialog",{name:"작업 인수인계 노트",exact:true});
   assert.equal(await panel.evaluate(el => el.matches(":modal")),false);
   await panel.getByRole("button",{name:"노트 편집"}).click();
@@ -66,7 +119,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   assert.equal((await request("PUT",route,{...note,revision:0})).status(),409);
   await stop(); await start(new URL(base).port);
   await page.reload();
-  await btn("작업 인수인계 노트").click();
+  await page.getByRole("button",{name:"작업 패널 인수인계 노트"}).click();
   await panel.getByLabel("전달할 항목 2").check();
   async function checkNoteScroll() {
     const tabs = panel.getByRole("group",{name:"작업 패널 전환"});
@@ -116,7 +169,8 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await review.getByLabel("반영할 검토 내용").waitFor();
   assert.equal((await api("GET",path+"/review")).message,"근거\n- 근거 B");
   await btn("독립 검토 닫기").click();
-  await btn("작업 인수인계 노트").click();
+  await launcher.click();
+  await review.getByRole("button",{name:"인수인계 노트",exact:true}).click();
   await page.setViewportSize({width:390,height:820});
   await page.waitForFunction(() => document.querySelector("dialog[aria-label='작업 인수인계 노트']")?.matches(":modal"));
   assert.equal(await panel.getByLabel("전달할 항목 2").isChecked(),false);
@@ -139,6 +193,10 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   assert.equal(edited.revision,note.revision+1);
   await api("PUT","/api/settings/extensions/handoff",{enabled:false});
   assert.equal((await request("POST",route+"/transfer",{revision:edited.revision,ids:[edited.items[0].id]})).status(),403);
+  await page.reload();
+  await page.getByRole("navigation",{name:"대화 목록"}).getByRole("button",{name:"합성 원문 기록",exact:true}).click();
+  await page.getByRole("button",{name:"작업 패널 프로젝트 파일",exact:true}).click();
+  assert.equal(await btn("인수인계 노트").count(),0);
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -602,7 +660,7 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
 test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요하면 범위를 늘린다", { timeout: 60_000 }, async t => {
   const { page, pageErrors } = await openBrowserWorkspace(t);
   await page.setViewportSize({ width: 900, height: 800 });
-  const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const openProject = page.getByRole("button", { name: /^작업 패널 / });
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   const button = name => panel.getByRole("button", { name, exact: true });
   await openProject.click();
@@ -684,7 +742,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   const example = await mkdtemp(join(tmpdir(), "ags-grounding-"));
   t.after(() => rm(example, {recursive:true, force:true}));
   await cp("examples/P2-workspace", example, {recursive:true});
-  const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const openProject = page.getByRole("button", { name: /^작업 패널 / });
   const project = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   await openProject.click();
   await project.getByLabel("프로젝트 이름").fill("전시 기록 확인");
@@ -743,6 +801,8 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await noHit.getByText("검색한 범위에서 일치하는 근거를 찾지 못했습니다.", {exact:true}).waitFor();
   assert.equal(await noHit.getByRole("button", {name:/원문 열기/}).count(), 0);
   await openProject.click();
+  await activity.waitFor();
+  await project.getByRole("button",{name:"파일",exact:true}).click();
   await project.getByText("연결 폴더 변경", {exact:true}).click();
   await project.getByLabel("작업 폴더 절대 경로").fill(resolve("examples/P2-workspace"));
   const relink = page.waitForResponse(r => r.url().endsWith("/root") && r.request().method() === "PUT");

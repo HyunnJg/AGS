@@ -176,7 +176,7 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   await writeFile(file, "제목\n초안 날짜\n미결정\n끝");
   await writeFile(join(folder, "자료", "기록", "일정.md"), "제목\n검토 마감일");
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
-  const launch = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const launch = page.getByRole("button", { name: /^작업 패널 / });
   const button = name => panel.getByRole("button", { name, exact: true });
   const recent = panel.getByText("최근 첨부 위치", { exact: true });
   const location = button("자료/기록/검토 문서.md · 2–3줄");
@@ -274,7 +274,7 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   const picker = page.getByRole("combobox", { name: "프리셋", exact: true });
   await picker.selectOption(custom.id);
   await chooseChatModel(page, favorite.provider, favorite.model);
-  const openProject = page.getByRole("button", { name: "프로젝트 · 파일", exact: true });
+  const openProject = page.getByRole("button", { name: /^작업 패널 / });
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   await openProject.click();
   await panel.getByLabel("프로젝트 이름").fill("기록 검토");
@@ -975,7 +975,12 @@ test(
     const notes = Array.from({ length: 82 }, (_, i) => `근거 ${i + 1}`).join("\n");
     await writeFile(join(folder, "INDEX.md"), notes);
     await writeFile(join(folder, "tags.txt"), "TokenLookup");
-    const openWorkspace = () => page.getByRole("button", { name: "프로젝트 · 파일" }).click();
+    async function openWorkspace() {
+      await page.getByRole("button", { name: /^작업 패널 / }).click();
+      const fileTab = page.getByRole("dialog").getByRole("button", { name: "프로젝트 파일", exact: true });
+      await fileTab.waitFor();
+      if (await fileTab.getAttribute("aria-current") !== "page") await fileTab.click();
+    }
     await openWorkspace();
     const projectName = `역사 자료 ${"긴이름".repeat(25)}`;
     await page.getByLabel("프로젝트 이름").fill(projectName);
@@ -3164,7 +3169,7 @@ test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", as
     route.fulfill({json: {...await projects(), folderPicker: true}}));
   let selected = null;
   await page.route("**/api/projects/pick-folder", route => route.fulfill({json: {path: selected}}));
-  await page.getByRole("button", {name: "프로젝트 · 파일"}).click();
+  await page.getByRole("button", {name: /^작업 패널 /}).click();
   const panel = page.getByRole("dialog", {name: "프로젝트 · 파일"});
   const field = panel.getByLabel("작업 폴더 절대 경로");
   const browse = panel.getByRole("button", {name: "폴더 찾아보기…"});

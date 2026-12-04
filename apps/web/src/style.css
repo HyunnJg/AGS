@@ -725,6 +725,7 @@ header h2 {
   overflow: auto;
 }
 .project-launcher { margin-bottom: 12px; text-align: left; }
+.project-launcher small { display: block; color: #53665a; }
 .settings-center:modal { display: flex; flex-direction: column; }
 .settings-center > header { flex: none; background: #fbfcf9; }
 .settings-center > header h2 { margin: 0; }
