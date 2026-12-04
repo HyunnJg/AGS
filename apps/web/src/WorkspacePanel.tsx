@@ -1,11 +1,13 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
+const panelPages = ["프로젝트 파일", "지식 안내도", "첨부 자료", "독립 검토", "구간 요약", "인수인계 노트"] as const;
+
 export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close, closeLabel, children }: {
   id: string;
   title: string;
   open: boolean;
   side: boolean;
-  pages?: Partial<Record<"프로젝트 파일" | "첨부 자료" | "독립 검토" | "구간 요약" | "인수인계 노트", (() => void) | null | undefined>> | undefined;
+  pages?: Partial<Record<(typeof panelPages)[number], (() => void) | null | undefined>> | undefined;
   toggleSide: () => void;
   close: () => void;
   closeLabel: string;
@@ -66,7 +68,7 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
         </div>
       </header>
       {pages && <fieldset aria-label="작업 패널 전환" className="panel-pages">
-        {(["프로젝트 파일", "첨부 자료", "독립 검토", "구간 요약", "인수인계 노트"] as const).map(label => pages[label] !== undefined && (
+        {panelPages.map(label => pages[label] !== undefined && (
           <button type="button" key={label} aria-current={pages[label] ? undefined : "page"}
             onClick={pages[label] ?? undefined}>{label}</button>
         ))}

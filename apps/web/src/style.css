@@ -736,7 +736,7 @@ header h2 {
 .project-body { min-height: 0; overflow: auto; }
 .project-content, .project-navigation { min-width: 0; }
 @media (min-width: 760px) {
-  #project-workspace:modal .project-body {
+  #project-workspace:modal .project-layout:not([hidden]) {
     display: grid; grid-template-columns: minmax(200px, 26%) minmax(0, 1fr);
     align-items: start; align-content: start; gap: 1rem clamp(24px, 4vw, 70px);
     width: min(100%, 1400px); margin-inline: auto; padding: clamp(20px, 3vw, 48px);
@@ -833,7 +833,7 @@ header h2 {
 .handoff-locations button { text-align: left; overflow-wrap: anywhere; }
 .workspace-panel[open] { display: flex; flex-direction: column; }
 .workspace-panel > header { flex-wrap: wrap; gap: .6rem; }
-.workspace-panel:modal > :is(.attached-references, .review-editor, .checkpoint-editor, .handoff-overview) {
+.workspace-panel:modal > :is(.knowledge-body, .attached-references, .review-editor, .checkpoint-editor, .handoff-overview) {
   width: min(100%, 70rem);
   margin-inline: auto;
 }
