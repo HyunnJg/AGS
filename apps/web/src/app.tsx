@@ -6,6 +6,7 @@ import { ExtensionForm, useLocalExtensions } from "./LocalExtensions.tsx";
 import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
+import { SessionList } from "./SessionList.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
@@ -563,30 +564,19 @@ function restoreDrafts(sessions: Session[]) {
 
 function sectionFields(current: Session, patch: Partial<Session>) {
   const latest = patch.sectionRevision !== undefined && patch.sectionRevision >= (current.sectionRevision ?? 0) ? patch : current;
-  return { sectionId: latest.sectionId, sectionLabel: latest.sectionLabel, sectionRevision: latest.sectionRevision };
+  return {
+    sectionId: latest.sectionId, sectionLabel: latest.sectionLabel, sectionRevision: latest.sectionRevision,
+    projectId: latest.projectId, projectName: latest.projectName, sectionName: latest.sectionName,
+  };
 }
 
 function Workspace({ token }: { token: string }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionQuery, setSessionQuery] = useState("");
-  const [sectionFilter, setSectionFilter] = useState("");
-  const sectionOptions = useMemo(() => {
-    const sections = new Map<string, string>();
-    for (const session of sessions) {
-      if (session.sectionId && session.sectionLabel) sections.set(session.sectionId, session.sectionLabel);
-    }
-    return [...sections].sort(([, a], [, b]) => a.localeCompare(b, "ko"));
-  }, [sessions]);
-  useEffect(() => {
-    if (sectionFilter && sectionFilter !== "unassigned" && !sectionOptions.some(([id]) => id === sectionFilter)) {
-      setSectionFilter("");
-    }
-  }, [sectionOptions, sectionFilter]);
   const terms = sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
   const [showArchived, setShowArchived] = useState(false);
   const visibleSessions = sessions.filter(session => {
     if (Boolean(session.archived) !== showArchived) return false;
-    if (sectionFilter && (session.sectionId ?? "unassigned") !== sectionFilter) return false;
     const searchable = [session.title, session.sectionLabel, providerNames[session.provider], session.provider, session.model]
       .join(" ").normalize("NFC").toLowerCase();
     return terms.every(term => searchable.includes(term));
@@ -700,10 +690,7 @@ function Workspace({ token }: { token: string }) {
   const mounted = ready ? sessions.filter((s) => s.id === id || running.includes(s.id)) : [];
   const select = useCallback((id: string, keepSearch = false, hit?: TurnSearchHit) => {
     setSearchHit(hit ? { ...hit } : undefined);
-    if (!keepSearch) {
-      setSessionQuery("");
-      setSectionFilter("");
-    }
+    if (!keepSearch) setSessionQuery("");
     setPanel(previous => previous.tool || previous.projectPage === "knowledge" ? closedPanel : previous);
     setId(id);
     sessionStorage.setItem("ags-session", id);
@@ -821,14 +808,6 @@ function Workspace({ token }: { token: string }) {
             onChange={e => setSessionQuery(e.target.value)}
           />
         )}
-        {sectionOptions.length > 0 && (
-          <select className="session-section-filter" aria-label="대화 목록 섹션" value={sectionFilter}
-            onChange={e => setSectionFilter(e.target.value)}>
-            <option value="">전체 섹션</option>
-            <option value="unassigned">미소속 대화</option>
-            {sectionOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        )}
         {ready && <ConversationSearch token={token} openHit={async (hit, close, signal) => {
           // Another tab may have created the conversation since this sidebar loaded.
           if (!sessions.some(s => s.id === hit.sessionId)) {
@@ -845,9 +824,8 @@ function Workspace({ token }: { token: string }) {
           aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}>
           {showArchived ? "일반 대화 보기" : "보관함 보기"}
         </button>}
-        <nav aria-label="대화 목록">
-          {(terms.length > 0 || sectionFilter || showArchived) && visibleSessions.length === 0 && <output>일치하는 대화가 없습니다.</output>}
-          {visibleSessions.map((s) => (
+        <SessionList sessions={visibleSessions} current={currentSession} searching={terms.length > 0}
+          archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
               update={patch => setSessions(prev => prev.map(item => item.id === s.id ? {...item, ...patch} : item))}
               deleted={key => { forgetSession(key); deletedChannel.current?.postMessage(key); }}>
@@ -864,8 +842,7 @@ function Workspace({ token }: { token: string }) {
                 </small>}
               </button>
             </SessionRow>
-          ))}
-        </nav>
+          )} />
         {error && <p role="alert">{error}</p>}
         <div className="sidebar-tools">
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>

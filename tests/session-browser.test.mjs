@@ -2211,7 +2211,6 @@ test(
     await stop();
     await start(new URL(base).port);
     await page.reload();
-    await page.getByRole("combobox", {name:"대화 목록 섹션"}).selectOption({label:"미소속 대화"});
     await sessionNav.getByRole("button", {name:literal, exact:true}).click();
     assert.equal(await composer.inputValue(), "보관한 초안");
     const detached = await (await page.request.get(`${base}/api/sessions/${later.id}`, {headers})).json();
@@ -2256,13 +2255,11 @@ test(
   },
 );
 
-test("대화 목록에서 프로젝트 섹션·미소속·검색어·보관함으로 좁히기", { timeout: 60_000 }, async (t) => {
+test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에서 대화 찾기", { timeout: 60_000 }, async (t) => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { authorization: `Bearer ${token}` };
-  const filter = page.getByRole("combobox", { name: "대화 목록 섹션" });
   await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
-  assert.equal(await filter.count(), 0);
-  for (const name of ["기록 조사", "현장 검토"]) {
+  for (const name of ["기록 / 조사", "현장 검토"]) {
     assert.equal((await page.request.post(`${base}/api/projects`, { headers, data: { name } })).status(), 201);
   }
   const catalog = await (await page.request.get(`${base}/api/projects`, { headers })).json();
@@ -2283,30 +2280,42 @@ test("대화 목록에서 프로젝트 섹션·미소속·검색어·보관함�
   await nav.getByRole("button", { name: "받은 자료" }).click();
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
   await draft.fill("이어서 쓸 메모");
-  await filter.selectOption({ label: "기록 조사 / 일반" });
-  assert.deepEqual(await nav.locator(".session-link").allTextContents(), ["첫 자료"]);
+  const project = nav.getByRole("button", { name: "기록 / 조사", exact: true });
+  const firstGroup = nav.locator(".session-group").filter({ has: page.getByRole("button", { name: "기록 / 조사", exact: true }) });
+  const section = firstGroup.getByRole("button", { name: "일반", exact: true });
+  await section.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await section.getAttribute("aria-expanded"), "false");
+  assert.equal(await nav.getByRole("button", { name: "첫 자료" }).count(), 0);
+  await nav.getByRole("button", { name: "둘째 자료", exact: true }).waitFor();
+  await project.click();
+  assert.equal(await section.count(), 0);
   assert.equal(await draft.inputValue(), "이어서 쓸 메모");
-  await search.fill("둘째");
+  await search.fill("없는 검색어");
   await nav.getByText("일치하는 대화가 없습니다.").waitFor();
-  await filter.selectOption({ label: "현장 검토 / 일반" });
-  await nav.getByRole("button", { name: /둘째 자료/ }).click();
-  assert.equal(await filter.inputValue(), second.id);
-  assert.equal(await search.inputValue(), "둘째");
+  await search.fill("첫 자료");
+  await nav.getByRole("button", { name: /첫 자료/ }).click();
+  assert.equal(await search.inputValue(), "첫 자료");
+  await search.fill("");
+  await firstGroup.getByRole("button", { name: "첫 자료", exact: true }).waitFor();
+  assert.equal(await section.getAttribute("aria-expanded"), "true");
   await search.fill("자료");
-  await filter.selectOption(first.id);
   await page.getByRole("button", { name: "보관함 보기" }).click();
   await nav.getByRole("button", { name: /지난 자료/ }).waitFor();
   assert.equal(await nav.locator(".session-link").count(), 1);
-  await filter.selectOption({ label: "미소속 대화" });
-  await nav.getByText("일치하는 대화가 없습니다.").waitFor();
+  await search.fill("");
+  await firstGroup.getByRole("button", { name: "지난 자료", exact: true }).waitFor();
   await page.setViewportSize({ width: 375, height: 740 });
   await page.getByRole("button", { name: "일반 대화 보기" }).click();
+  const unassigned = nav.getByRole("button", { name: "미소속 대화", exact: true });
+  await unassigned.click();
+  assert.equal(await nav.getByRole("button", { name: "받은 자료" }).count(), 0);
+  await unassigned.click();
   await nav.getByRole("button", { name: /받은 자료/ }).click();
   assert.equal(await draft.inputValue(), "이어서 쓸 메모");
-  assert.ok(await filter.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth));
+  assert.ok(await nav.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= window.innerWidth));
   await page.getByRole("button", { name: "새 대화" }).click();
   await nav.getByRole("button", { name: "새 대화", exact: true }).waitFor();
-  assert.equal(await filter.inputValue(), "");
   assert.equal(await search.inputValue(), "");
   assert.equal(await nav.locator(".session-link").count(), 4);
   assert.deepEqual(pageErrors, []);
