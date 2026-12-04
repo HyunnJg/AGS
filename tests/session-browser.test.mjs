@@ -2112,11 +2112,29 @@ test(
     const chatIndex = chatRecord.turns.findIndex(turn => turn.message === "Claude 채팅 확인");
     assert.ok(chatIndex >= 0 && claudeChatSession !== claudeReview.reviewer);
     const chatTurnId = chatRecord.turns[chatIndex].id;
-    const openSearch = page.getByRole("button", { name: "대화 본문 검색", exact: true });
+    const scope = page.getByRole("combobox", { name: "대화 검색 범위" });
+    const bodyQuery = page.getByRole("searchbox", { name: "본문 검색어" });
+    const findBody = page.getByRole("button", { name: "찾기", exact: true });
     const searchDialog = page.getByRole("dialog", { name: "대화 본문 검색" });
-    await openSearch.click();
-    await searchDialog.getByLabel("본문 검색어").fill("Claude 채팅".normalize("NFD"));
-    await searchDialog.getByRole("button", { name: "검색", exact: true }).click();
+    const bodyRequests = [];
+    page.on("request", req => {
+      if (new URL(req.url()).pathname === "/api/sessions/search") bodyRequests.push(req.postDataJSON().query);
+    });
+    const needle = "Claude 채팅".normalize("NFD");
+    await sessionSearch.fill(needle);
+    await scope.selectOption("body");
+    assert.equal(await bodyQuery.inputValue(), needle);
+    await scope.selectOption("title");
+    assert.equal(await sessionSearch.inputValue(), needle);
+    await scope.selectOption("body");
+    assert.equal(await page.getByRole("search", { name: "대화 검색" }).getByRole("searchbox").count(), 1);
+    assert.deepEqual(bodyRequests, []);
+    await bodyQuery.press("Enter");
+    await searchDialog.getByRole("button").filter({ hasText: /턴.*답변/ }).first().waitFor();
+    assert.deepEqual(bodyRequests, [needle]);
+    await page.keyboard.press("Escape");
+    assert.ok(await bodyQuery.evaluate(el => document.activeElement === el));
+    await findBody.click();
     for (const field of ["답변", "질문"]) {
       const hit = searchDialog.getByRole("button").filter({ hasText: new RegExp(`${chatIndex + 1}턴.*${field}`) });
       await hit.click();
@@ -2130,16 +2148,15 @@ test(
         const rect = el.getBoundingClientRect();
         return rect.top < pane.bottom && rect.bottom > pane.top;
       }));
-      if (field === "답변") await openSearch.click();
+      if (field === "답변") await findBody.click();
     }
     assert.equal(await page.evaluate(id => sessionStorage.getItem(`ags-draft:${id}`), claudeReview.reviewer), interruptedQuestion);
     // A separate client can create a searchable session after this tab loaded its sidebar.
     const later = await (await page.request.post(`${base}/api/sessions`, { headers, data: {provider:"mock",model:""} })).json();
     const literal = "별도 탭 '%_ 결정";
     assert.ok((await page.request.post(`${base}/api/sessions/${later.id}/chat`, { headers, data:{message:literal} })).ok());
-    await openSearch.click();
-    await searchDialog.getByLabel("본문 검색어").fill(literal);
-    await searchDialog.getByRole("button", { name: "검색", exact: true }).click();
+    await bodyQuery.fill(literal);
+    await findBody.click();
     await searchDialog.getByRole("button").filter({hasText:/1턴.*질문/}).click();
     await page.waitForFunction(session => sessionStorage.getItem("ags-session") === session &&
       document.activeElement?.tagName === "ARTICLE", later.id);
@@ -2179,11 +2196,13 @@ test(
     await sessionNav.getByRole("button", {name:literal, exact:true}).click();
     await page.locator(".conversation:visible header").getByText(linked.session.sectionLabel, {exact:true}).waitFor();
     assert.equal(await composer.inputValue(), "보관한 초안");
-    await openSearch.click();
-    await searchDialog.getByLabel("본문 검색어").fill(literal);
-    await searchDialog.getByRole("button", { name:"검색", exact:true }).click();
+    await page.getByRole("button", {name:"일반 대화 보기"}).click();
+    await scope.selectOption("body");
+    await bodyQuery.fill(literal);
+    await findBody.click();
     await searchDialog.getByRole("button").filter({hasText:/1턴.*질문/}).click();
     await page.locator("article:focus").waitFor();
+    await page.getByRole("button", {name:"일반 대화 보기"}).waitFor();
     await page.getByRole("button", {name:"설정", exact:true}).click();
     await page.getByRole("button", {name:"고급 기능"}).click();
     const archivedFile = await readMarkdownDownload();
@@ -2318,6 +2337,19 @@ test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에�
   await nav.getByRole("button", { name: "새 대화", exact: true }).waitFor();
   assert.equal(await search.inputValue(), "");
   assert.equal(await nav.locator(".session-link").count(), 4);
+  const searchRegion = page.getByRole("search", { name: "대화 검색" });
+  await search.fill("긴".repeat(161));
+  await searchRegion.getByRole("combobox").selectOption("body");
+  const bodyInput = searchRegion.getByRole("searchbox");
+  await bodyInput.press("Enter");
+  assert.ok(await bodyInput.evaluate(el => !el.validity.valid));
+  assert.ok(await bodyInput.evaluate(el => el.getBoundingClientRect().width >= 64));
+  assert.ok(await searchRegion.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await bodyInput.fill("빈 검색 결과");
+  await searchRegion.getByRole("button", { name: "찾기" }).click();
+  await page.getByText("일치하는 본문이 없습니다.").waitFor();
+  await page.getByRole("dialog", { name: "대화 본문 검색" }).getByRole("button", { name: "닫기" }).click();
+  assert.ok(await bodyInput.evaluate(el => document.activeElement === el));
   assert.deepEqual(pageErrors, []);
 });
 

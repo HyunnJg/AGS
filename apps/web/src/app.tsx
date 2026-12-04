@@ -573,7 +573,8 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 function Workspace({ token }: { token: string }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionQuery, setSessionQuery] = useState("");
-  const terms = sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
+  const [searchScope, setSearchScope] = useState<"title" | "body">("title");
+  const terms = searchScope === "title" ? sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean) : [];
   const [showArchived, setShowArchived] = useState(false);
   const visibleSessions = sessions.filter(session => {
     if (Boolean(session.archived) !== showArchived) return false;
@@ -798,27 +799,21 @@ function Workspace({ token }: { token: string }) {
         <div className="list-heading"><h2 className="nav-label">대화 목록</h2><button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
           ＋ 새 대화
         </button></div>
-        {sessions.length > 0 && (
-          <input
-            className="session-search"
-            type="search"
-            aria-label="대화 목록 검색"
-            placeholder="제목 · 섹션 · 모델 검색"
-            value={sessionQuery}
-            onChange={e => setSessionQuery(e.target.value)}
-          />
-        )}
-        {ready && <ConversationSearch token={token} openHit={async (hit, close, signal) => {
+        {ready && <ConversationSearch token={token} query={sessionQuery} setQuery={setSessionQuery}
+          scope={searchScope} setScope={setSearchScope} openHit={async (hit, close, signal) => {
           // Another tab may have created the conversation since this sidebar loaded.
-          if (!sessions.some(s => s.id === hit.sessionId)) {
+          let session = sessions.find(s => s.id === hit.sessionId);
+          if (!session) {
             const rows: Session[] = await (await api(token, "/api/sessions", "GET", undefined, signal)).json();
-            const session = rows.find(s => s.id === hit.sessionId);
+            const found = rows.find(s => s.id === hit.sessionId);
             if (signal.aborted) return;
-            if (!session) throw new Error("검색한 대화를 찾을 수 없습니다.");
-            setSessions(prev => prev.some(s => s.id === session.id) ? prev : [session, ...prev]);
+            if (!found) throw new Error("검색한 대화를 찾을 수 없습니다.");
+            session = found;
+            setSessions(prev => prev.some(s => s.id === found.id) ? prev : [found, ...prev]);
           }
           close();
-          select(hit.sessionId, false, hit);
+          setShowArchived(Boolean(session.archived));
+          select(hit.sessionId, true, hit);
         }} />}
         {(showArchived || sessions.some(s => s.archived)) && <button type="button" className="archive-list"
           aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}>
