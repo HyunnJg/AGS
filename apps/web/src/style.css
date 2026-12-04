@@ -1005,6 +1005,9 @@ header h2 {
 }
 .session-operations, .preset-editor-form, .preset-editor-form label, .model-group { display: grid; gap: .5rem; }
 .session-operations { margin-top: 1rem; }
+.section-move, .section-move label { display: grid; gap: .5rem; min-width: 0; }
+.section-move select { width: 100%; min-width: 0; padding: .45rem; }
+.section-move button { justify-self: end; }
 .chat-dialog input, .chat-dialog textarea { width: 100%; min-width: 0; padding: .55rem; border: 1px solid #b7c5ba; border-radius: 7px; background: white; }
 .chat-dialog textarea { resize: vertical; }
 .model-group { margin-top: 1rem; }

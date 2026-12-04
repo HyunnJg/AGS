@@ -13,6 +13,7 @@ export class SettingsConflict extends Error {
   }
 }
 import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
+import type { Session } from "../../../packages/contracts/src/sessions.ts";
 
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
@@ -232,6 +233,13 @@ export async function api(
     throw new Error(`요청을 완료하지 못했습니다 (HTTP ${res.status}).`);
   }
   return res;
+}
+
+export async function changeSessionSection(token: string, session: Session, sectionId: string | null): Promise<Session> {
+  const response = await api(token, `/api/sessions/${session.id}/section`, "PUT", {
+    sectionId, previousSectionId: session.sectionId ?? null, sectionRevision: session.sectionRevision,
+  });
+  return response.json();
 }
 
 export async function* chatEvents(res: Response): AsyncGenerator<ChatEvent> {

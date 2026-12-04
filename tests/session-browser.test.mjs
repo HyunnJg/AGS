@@ -2353,6 +2353,84 @@ test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에�
   assert.deepEqual(pageErrors, []);
 });
 
+test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 소속을 다시 확인한다", { timeout: 60_000 }, async t => {
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { authorization: `Bearer ${token}` };
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.waitFor();
+  const active = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const created = await (await page.request.post(`${base}/api/sessions`, { headers })).json();
+  const path = `${base}/api/sessions/${created.id}`;
+  const title = "목록에서 옮길 대화";
+  assert.ok((await page.request.put(`${path}/title`, { headers, data: { previous: created.title, title } })).ok());
+  await page.reload();
+  await draft.fill("현재 대화의 초안");
+  const trigger = page.locator(".session-row").filter({ has: page.getByRole("button", { name: title, exact: true }) })
+    .getByRole("button", { name: "대화 관리" });
+  const dialog = page.getByRole("dialog", { name: "섹션으로 이동", exact: true });
+  const target = dialog.getByRole("combobox", { name: "이동할 섹션" });
+  const submit = dialog.getByRole("button", { name: "이동", exact: true });
+  async function openMove() {
+    await trigger.click();
+    await page.getByRole("menuitem", { name: "섹션으로 이동…" }).click();
+  }
+  await openMove();
+  await dialog.getByText(/프로젝트를 만들면/).waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("manage-session"));
+  for (const name of ["도감", "전시"]) {
+    assert.ok((await page.request.post(`${base}/api/projects`, { headers, data: {name} })).ok());
+  }
+  const catalog = await (await page.request.get(`${base}/api/projects`, { headers })).json();
+  const [first, second] = catalog.sections;
+  const sectionUrl = `${path}/section`;
+  const changes = [];
+  page.on("request", req => { if (req.url() === sectionUrl && req.method() === "PUT") changes.push(req.postDataJSON()); });
+  async function move(sectionId, revision) {
+    await target.selectOption(sectionId ?? "");
+    await submit.click();
+    await dialog.waitFor({ state: "hidden" });
+    const {session} = await (await page.request.get(path, { headers })).json();
+    assert.equal(session.sectionRevision, revision);
+    assert.equal(session.sectionId, sectionId);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), active);
+    assert.equal(await draft.inputValue(), "현재 대화의 초안");
+  }
+  await openMove();
+  await move(first.id, 1);
+  await openMove();
+  await move(second.id, 2);
+  assert.deepEqual(changes, [
+    { sectionId: first.id, previousSectionId: null, sectionRevision: 0 },
+    { sectionId: second.id, previousSectionId: first.id, sectionRevision: 1 },
+  ]);
+  await openMove();
+  await target.selectOption("");
+  // Another client moves the same row after this picker opens.
+  assert.ok((await page.request.put(sectionUrl, { headers, data: {
+    sectionId: first.id, previousSectionId: second.id, sectionRevision: 2,
+  } })).ok());
+  await submit.click();
+  await dialog.getByRole("alert").filter({ hasText: /소속이 이미 변경/ }).waitFor();
+  await page.waitForFunction(id => document.querySelector(".section-move select")?.value === id, first.id);
+  assert.ok(await submit.isDisabled());
+  await move(null, 4);
+  await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: title, exact: true }).click();
+  await draft.fill("이동할 대화의 초안");
+  await openMove();
+  await target.selectOption(second.id);
+  await submit.click();
+  await page.locator(".conversation:visible header").getByText("전시 / 일반", { exact: true }).waitFor();
+  assert.equal(await draft.inputValue(), "이동할 대화의 초안");
+  const wrongSource = await page.request.put(sectionUrl, { headers, data: {
+    sectionId: null, previousSectionId: first.id, sectionRevision: 5,
+  } });
+  assert.equal(wrongSource.status(), 409);
+  assert.equal((await (await page.request.get(path, { headers })).json()).session.sectionId, second.id);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("일반 목록에서 대화를 확인 후 삭제하면 두 탭의 초안과 재시작 후 목록에서도 사라진다", { timeout: 60_000 }, async t => {
   const { page, context, token, base, start, stop, pageErrors } = await openBrowserWorkspace(t);
   await page.getByRole("button", { name: "첫 대화 시작" }).click();

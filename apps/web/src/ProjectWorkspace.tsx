@@ -18,7 +18,7 @@ import type {
 } from "../../../packages/contracts/src/workspace.ts";
 import type { CustomPresetSummary, Session } from "../../../packages/contracts/src/sessions.ts";
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
-import { api, SearchResultChanged } from "./api.ts";
+import { api, changeSessionSection, SearchResultChanged } from "./api.ts";
 
 function message(e: unknown) {
   return e instanceof Error ? e.message : "작업공간을 열 수 없습니다.";
@@ -625,10 +625,7 @@ export function ProjectWorkspace({
     setBusy(true);
     setError("");
     try {
-      const response = await api(token, `${path}/section`, "PUT", {
-        sectionId, previousSectionId: current.sectionId ?? null, sectionRevision: current.sectionRevision,
-      });
-      onSectionChanged(await response.json());
+      onSectionChanged(await changeSessionSection(token, current, sectionId));
     } catch (e) {
       setError(message(e));
       try {
