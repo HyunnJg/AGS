@@ -7,6 +7,7 @@ import type { LocalExtension } from "../../../packages/contracts/src/extensions.
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
+import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor } from "./ReviewEditor.tsx";
@@ -29,10 +30,6 @@ import {
   providerNames,
   workspaceToolModes,
   folderShareFlags,
-  searchShareFor,
-  candidateShareFor,
-  contextShareFor,
-  lineShareFor,
   isFolderProvider,
   type ProviderOption,
   type ProviderId,
@@ -180,12 +177,7 @@ function Conversation({
   const references = useFileReferences(token, session.id);
   const path = `/api/sessions/${session.id}`;
   const [turns, setTurns] = useState<Turn[]>([]);
-  const searchShare = searchShareFor(session.provider);
-  const candidateShare = candidateShareFor(session.provider);
-  const contextShare = contextShareFor(session.provider);
-  const lineShare = lineShareFor(session.provider);
-  type GrantMode = "default" | NonNullable<typeof searchShare | typeof candidateShare | typeof lineShare | typeof contextShare>;
-  const [readGrant, setReadGrant] = useState<{scope: string; folder: string; mode: GrantMode}>();
+  const [readGrant, setReadGrant] = useState<ReadGrant>();
   const [loadingGrant, setLoadingGrant] = useState(false);
   const [grantError, setGrantError] = useState("");
   const grantRequest = useRef<AbortController | undefined>(undefined);
@@ -298,6 +290,7 @@ function Conversation({
     e.preventDefault();
     const message = text.trim();
     if (!message || loadingGrant || savingPreset || sending.current || remoteStreaming || !ready || !providerEnabled) return;
+    document.getElementById(`folder-read-${session.id}`)?.hidePopover();
     const submittedVersion = draftVersion.current;
     sending.current = true;
     setBusy(true);
@@ -502,32 +495,6 @@ function Conversation({
           onClick={reviewOpen ? dismissPanel : () => openTool("review")}>다른 모델에 검토 요청</button>
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
-        {session.sectionId && !toolMode && <small>{providerNames[session.provider]} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</small>}
-        {session.sectionId && toolMode && <div>
-          <label className="match-case"><input type="checkbox" checked={readGrant?.mode === "default"}
-            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
-            onChange={() => void toggleRead()} />{toolMode === "local" ? "이번 요청에서 작업 폴더 읽기 허용" : `이번 요청에서 최상위 폴더·문서 이름을 ${providerNames[session.provider]}에 공유 허용`}</label>
-          {searchShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === searchShare}
-            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
-            onChange={() => void toggleRead(searchShare)} />이번 요청에서 문서 본문 검색 후 일치 위치를 {providerNames[session.provider]}에 전송</label>}
-          {candidateShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === candidateShare}
-            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
-            onChange={() => void toggleRead(candidateShare)} />이번 요청에서 문서 최대 3개의 일치 위치를 {providerNames[session.provider]}에 전송</label>}
-          {lineShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === lineShare}
-            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
-            onChange={() => void toggleRead(lineShare)} />이번 요청에서 첫 일치 줄의 원문을 {providerNames[session.provider]}에 공유 허용</label>}
-          {contextShare && <label className="match-case"><input type="checkbox" checked={readGrant?.mode === contextShare}
-            disabled={!providerEnabled || !ready || busy || remoteStreaming || loadingGrant || savingPreset}
-            onChange={() => void toggleRead(contextShare)} />이번 요청에서 최대 두 문서의 주변 원문을 {providerNames[session.provider]}에 공유 허용</label>}
-          {grantError && <small role="alert">{grantError}</small>}
-          {readGrant && <small>{readGrant.folder} · {toolMode === "local" ? "문구 검색은 “검색어”, 목록 조회는 폴더 목록 또는 폴더 목록 “자료”를 입력하세요."
-            : readGrant.mode === lineShare ? `검색 위치를 전송하고, 모델이 요청하면 해당 버전의 원문 한 줄을 추가로 보냅니다. ${providerNames[session.provider]} API 호출은 최대 3회입니다.`
-            : readGrant.mode === contextShare ? `후보 문서 최대 3개의 위치를 보내고, 모델이 고른 최대 2개에서 일치 줄과 앞뒤 두 줄씩을 보냅니다. ${providerNames[session.provider]} API 호출은 최대 3회입니다.`
-            : readGrant.mode === candidateShare ? `서로 다른 문서에서 첫 일치 줄의 상대 경로·줄 번호·버전만 보냅니다. ${providerNames[session.provider]} API 호출은 최대 2회입니다.`
-            : readGrant.mode === searchShare
-            ? `하위 폴더의 Markdown·텍스트 문서에서 첫 일치 항목의 상대 경로·줄 번호·버전을 전송합니다. ${providerNames[session.provider]} API 호출은 최대 2회입니다.`
-            : `모델이 목록을 요청하면 이름을 전송합니다. ${providerNames[session.provider]} API 호출은 최대 2회입니다.`}</small>}
-        </div>}
         <form onSubmit={send}>
           <textarea
             ref={composerInput}
@@ -555,6 +522,10 @@ function Conversation({
               aria-controls={panelId} onClick={referencesOpen ? dismissPanel : () => openTool("references")}>
               첨부 자료 {references.refs.length}개
             </button>}
+            {visible && session.sectionId && <FolderReadControl
+              key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
+              id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
+              disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단

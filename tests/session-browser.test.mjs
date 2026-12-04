@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
+import { openBrowserWorkspace, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -2373,6 +2373,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.reload();
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   const grant = page.getByRole("checkbox", { name: "이번 요청에서 작업 폴더 읽기 허용" });
+  await openFolderReadOptions(page);
   assert.equal(await grant.isChecked(), false);
   await grant.click();
   const folderNotice = page.getByRole("alert").filter({ hasText: "프로젝트에서 작업 폴더를 연결" });
@@ -2381,6 +2382,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   const link = await request.put(root, { headers, data: { previous: null, path: folder } });
   assert.ok(link.ok());
   const registered = (await link.json()).root;
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(registered, { exact: false }).waitFor();
   assert.equal(await folderNotice.count(), 0);
@@ -2390,7 +2392,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.getByText("작업 폴더 조회 · 2회").click();
   await page.getByText("파일 읽기 · 안내.md · 2–2줄").waitFor();
   await page.getByText(/원문 · 안내.md · 2줄.*개관일 5월 12일/s).waitFor();
-  assert.equal(await grant.isChecked(), false);
+  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
   await draft.fill("이번에는 일반 대화");
   await draft.press("Enter");
   await page.getByText("[mock] 수신한 메시지: 이번에는 일반 대화", { exact: true }).waitFor();
@@ -2405,6 +2407,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   assert.ok(JSON.stringify(logs).includes(JSON.stringify(reads)));
   const activity = await (await request.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
   assert.deepEqual(activity.slice(0, 2).map(row => row.action), ["tool_read", "tool_search"]);
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(registered, { exact: false }).waitFor();
   await draft.fill("폴더 목록");
@@ -2412,7 +2415,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.getByText("작업 폴더 조회 · 1회").click();
   await page.getByText("폴더 목록 · 작업 폴더 · 1개", { exact: true }).waitFor();
   await page.getByText("폴더 목록 · 작업 폴더 안내.md", { exact: true }).waitFor();
-  assert.equal(await grant.isChecked(), false);
+  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
   await page.reload();
   await page.getByText("작업 폴더 조회 · 1회").waitFor();
   const listRead = { tool: "list_entries", path: "", count: 1, limited: false };
@@ -2423,6 +2426,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   const listActivity = await (await request.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
   assert.equal(listActivity[0].action, "tool_list");
   await writeFile(join(folder, "읽을수없는.md"), Buffer.from([0xff]));
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(registered, { exact: false }).waitFor();
   await draft.fill("“폐관일” 찾아줘");
@@ -2436,6 +2440,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   assert.deepEqual((await (await request.get(url, { headers })).json()).turns.at(-1).workspaceReads, [incompleteRead]);
   assert.deepEqual((await (await request.get(`${base}/api/call-logs/export`, { headers })).json())[0].workspaceReads, [incompleteRead]);
   const { scope } = await (await request.get(`${url}/workspace-read`, { headers })).json();
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(registered, { exact: false }).waitFor();
   assert.ok((await request.put(root, { headers, data: { previous: registered, path: null } })).ok());
@@ -2447,6 +2452,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.getByRole("alert").filter({ hasText: "읽기를 다시 허용하세요" }).waitFor();
   assert.equal(await draft.inputValue(), retryMessage);
   assert.equal((await (await request.get(url, { headers })).json()).turns.length, 4);
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(registered, { exact: false }).waitFor();
   await draft.press("Enter");
@@ -2474,6 +2480,7 @@ test("자동 조회를 지원하지 않는 연결에서 수동 첨부 방법을 
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   for (const [provider, label] of [["openrouter", "OpenRouter"], ["custom", "사용자 지정 API"]]) {
     await chooseChatModel(page, provider, "fixture");
+    await openFolderReadOptions(page);
     await page.getByText(`${label} 연결에서는 작업 폴더 자동 조회`, { exact: false }).filter({ hasText: "현재 대화에 첨부" }).waitFor();
     assert.equal(await page.getByRole("checkbox", { name: /이번 요청에서/ }).count(), 0);
     const response = await req.get(`${base}/api/sessions/${session.id}/workspace-read`, { headers });
@@ -2650,16 +2657,42 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   await page.reload();
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   const grant = page.getByRole("checkbox", { name: sharingProviders[provider].label });
+  const off = page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true });
+  const scopeRequests = [];
+  const trackScope = req => { if (req.url().endsWith("/workspace-read")) scopeRequests.push(req); };
+  page.on("request", trackScope);
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:850});
+    await off.waitFor();
+    const messages = page.locator(".conversation:visible .messages");
+    const before = await messages.boundingBox();
+    await off.focus();
+    await page.keyboard.press("Enter");
+    const options = page.getByRole("dialog", { name: "이번 전송의 폴더 읽기" });
+    await options.waitFor();
+    assert.equal(await options.getByRole("checkbox").count(),5);
+    const bounds = await options.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+    assert.equal((await messages.boundingBox()).height,before.height);
+    await page.keyboard.press("Escape");
+    await off.and(page.locator(":focus")).waitFor();
+    await options.waitFor({state:"hidden"});
+  }
+  assert.equal(scopeRequests.length,0);
+  page.off("request",trackScope);
+  await openFolderReadOptions(page);
   assert.equal(await grant.isChecked(), false);
   await grant.click();
   await page.getByText(root, { exact: false }).waitFor();
   const input = page.getByRole("textbox", { name: "메시지", exact: true });
+  await page.getByRole("button", { name: "폴더 읽기 옵션 닫기" }).click();
+  await page.getByRole("button", { name: "폴더 읽기 · 이름만 (이번 전송)", exact:true }).waitFor();
   await input.fill("작업 폴더에 어떤 문서가 있지?");
   await input.press("Enter");
   await page.getByText("자료 목록에 안내.md가 있습니다.", { exact: true }).waitFor();
   await page.getByText("작업 폴더 조회 · 1회").click();
   await page.getByText("폴더 목록 · 작업 폴더 · 1개").waitFor();
-  assert.equal(await grant.isChecked(), false);
+  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
   assert.equal(requests.length, 2);
   const final = requests[1];
   let content;
@@ -2747,6 +2780,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   assert.match(await ask("출력 예산 소진"), /workspace_tool_budget/);
   assert.equal(requests.length, 6);
   assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(root, { exact: false }).waitFor();
   await input.fill("직접 답변 전 한도 도달");
@@ -2776,6 +2810,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await writeFile(join(folder, ".hidden.md"), "전시 개막 · 숨김표식");
     assert.ok((await req.put(`${url}/context`, { headers, data: { ...limits, outputBudget: 100 } })).ok());
     const searchGrant = page.getByRole("checkbox", { name: `이번 요청에서 문서 본문 검색 후 일치 위치를 ${providerLabel}에 전송`, exact: true });
+    await openFolderReadOptions(page);
     await grant.click();
     await page.getByText(root, { exact: false }).waitFor();
     await searchGrant.click();
@@ -2784,7 +2819,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await input.fill("전시 개막이 나오는 문서와 줄 번호를 찾아줘");
     await input.press("Enter");
     await page.getByText("검색한 위치는 자료/행사.md 2줄입니다.", { exact: true }).waitFor();
-    assert.equal(await searchGrant.isChecked(), false);
+    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
     assert.equal(requests.length, 10);
     const sourceLink = page.getByRole("button", {name:"자료/행사.md · 2줄 원문 열기"});
     await sourceLink.click();
@@ -2840,13 +2875,14 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   }
   {
     const lineGrant = page.getByRole("checkbox", { name: `이번 요청에서 첫 일치 줄의 원문을 ${providerLabel}에 공유 허용`, exact: true });
+    await openFolderReadOptions(page);
     await lineGrant.click();
     await page.getByText(/API 호출은 최대 3회/).waitFor();
     await input.fill("전시 개막이 적힌 줄을 인용해 줘");
     await input.press("Enter");
     await page.getByText("전시 개막 · 원문보호표식", { exact: true }).waitFor();
     await page.getByRole("button", { name: "전송 ↑", exact: true }).waitFor();
-    assert.equal(await lineGrant.isChecked(), false);
+    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
     const rounds = requests.slice(11);
     assert.deepEqual(rounds.map(r => definitionsOf(r)?.map(t => t.name)), [["search_workspace"], ["read_file"], provider === "openai" ? undefined : ["read_file"]]);
     const budget = r => gemini ? r.generationConfig.maxOutputTokens : claude ? r.max_tokens : r.max_output_tokens;
@@ -2916,6 +2952,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     }
     const before = requests.length;
     const candidateGrant = page.getByRole("checkbox", { name: `이번 요청에서 문서 최대 3개의 일치 위치를 ${providerLabel}에 전송` });
+    await openFolderReadOptions(page);
     await candidateGrant.click();
     await page.getByText(/서로 다른 문서에서 첫 일치 줄/).waitFor();
     assert.equal(await candidateGrant.isChecked(), true);
@@ -2938,7 +2975,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       await turn.getByText(`${hit.path} · 2줄 · 버전 ${hit.version.slice(0, 8)}`).waitFor();
     }
     assert.doesNotMatch(JSON.stringify(requests.slice(before)), /비공개날짜|내부메모|04보류|숨김표식|ags-shared-names-/);
-    assert.equal(await candidateGrant.isChecked(), false);
+    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
     const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
     for (const hit of result.hits) assert.ok(activity.some(r => r.action === "tool_search" && r.path === hit.path && r.start === hit.line));
     const logs = await (await req.get(`${base}/api/call-logs/export`, { headers })).json();
@@ -2955,6 +2992,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     }
     const before = requests.length;
     const grant = page.getByRole("checkbox", { name: `이번 요청에서 최대 두 문서의 주변 원문을 ${providerLabel}에 공유 허용` });
+    await openFolderReadOptions(page);
     await grant.click();
     await page.getByText(/모델이 고른 최대 2개/).waitFor();
     await input.fill("개막 일정의 초안과 승인본을 대조해 줘");
@@ -2973,7 +3011,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.doesNotMatch(JSON.stringify(rounds), /제외된 머리말|제외된 꼬리말|비공개날짜|내부메모/);
     await turn.getByText("작업 폴더 조회 · 3회").click();
     for (const e of excerpts) await turn.getByText(`파일 읽기 · ${e.path} · 2–6줄`).waitFor();
-    assert.equal(await grant.isChecked(), false);
+    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
     const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
     for (const e of excerpts) assert.ok(activity.some(a => a.path === e.path && a.start === 2 && a.end === 6));
     await input.fill("문맥 공유 종료");
