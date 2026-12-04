@@ -66,6 +66,7 @@ function checkpointExcerpt(column: "message" | "reply") {
     ELSE substr(${column},1,${limit}) END`;
 }
 const sessionQuery = `SELECT sessions.id,${displayedTitle} AS title,preset,provider,model,sectionId,sectionRevision, projects.name || ' / ' || sections.name AS sectionLabel,
+  projects.id AS projectId, projects.name AS projectName, sections.name AS sectionName,
   EXISTS(SELECT 1 FROM archived_sessions WHERE session_id=sessions.id) AS archived
   FROM sessions LEFT JOIN sections ON sessions.sectionId=sections.id
   LEFT JOIN projects ON sections.projectId=projects.id`;

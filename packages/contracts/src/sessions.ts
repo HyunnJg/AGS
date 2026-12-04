@@ -54,6 +54,9 @@ export interface Session extends ModelSelection {
   sectionId?: string | null;
   sectionRevision?: number;
   sectionLabel?: string | null;
+  projectId?: string | null;
+  projectName?: string | null;
+  sectionName?: string | null;
   id: string;
   title: string;
   preset: Preset;

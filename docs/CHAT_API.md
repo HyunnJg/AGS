@@ -102,7 +102,7 @@
 
 | 요청 | 결과 |
 |---|---|
-| GET /api/sessions | 보관한 세션을 포함한 최신 생성순 세션 목록. archived는 보관 여부 |
+| GET /api/sessions | 보관한 세션을 포함한 최신 생성순 목록. `archived`는 보관 여부. 세션의 `projectId`, `projectName`, `sectionId`, `sectionName`은 프로젝트·섹션별 목록에 쓰며 미소속이면 null이다. `sectionLabel`은 표시용 전체 이름이다. |
 | POST /api/sessions | 기본 설정 또는 선택한 프로젝트 작업환경으로 빈 세션 생성 (201) |
 | POST /api/sessions/search | `{query}`로 저장된 질문·답변을 검색한다. `{results,truncated}`를 반환한다. |
 | GET /api/sessions/{id} | 세션 설정과 시간순 턴 기록 |
