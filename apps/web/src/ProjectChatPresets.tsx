@@ -70,14 +70,14 @@ export function ProjectChatPresets({
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "작업환경 프리셋을 처리하지 못했습니다.");
+      setError(e instanceof Error ? e.message : "작업 템플릿을 처리하지 못했습니다.");
     } finally {
       setBusy(false);
     }
   }
   return (
     <details data-project-action="presets" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>작업환경 프리셋</summary>
+      <summary>작업 템플릿</summary>
       {open && (
         <fieldset className="source-fields" disabled={busy || !loaded}>
           {current && (
@@ -99,7 +99,7 @@ export function ProjectChatPresets({
                 현재 대화 설정 · {current.provider} {current.model} · {label(current.preset)}
               </small>
               <label>
-                작업환경 이름
+                작업 템플릿 이름
                 <input value={name} maxLength={maxSessionTitle} onChange={(e) => setName(e.target.value)} />
               </label>
               <button type="submit" disabled={!validSessionTitle(name)}>
@@ -107,7 +107,7 @@ export function ProjectChatPresets({
               </button>
             </form>
           )}
-          {loaded && !rows.length && <small>이 프로젝트에 저장한 조합이 없습니다.</small>}
+          {loaded && !rows.length && <small>이 프로젝트에 저장한 작업 템플릿이 없습니다.</small>}
           {loaded &&
             rows.map((p) => {
               const { archived, disconnected } = presetAvailability(p, providers, customPresets);
@@ -137,7 +137,7 @@ export function ProjectChatPresets({
                   </button>
                   <button
                     type="button"
-                    aria-label={`${p.name} 조합 삭제`}
+                    aria-label={`${p.name} 템플릿 삭제`}
                     onClick={() =>
                       void run(async () => {
                         await api(token, `${path}/${p.id}`, "DELETE");
@@ -145,7 +145,7 @@ export function ProjectChatPresets({
                       })
                     }
                   >
-                    조합 삭제
+                    템플릿 삭제
                   </button>
                 </div>
               );

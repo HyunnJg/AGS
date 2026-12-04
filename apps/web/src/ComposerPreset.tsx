@@ -9,8 +9,8 @@ export function ComposerPreset({ value, customPresets, disabled, change, edit, e
   const available = customPresets.filter(item => !item.archived || item.id === value);
   return <fieldset className="composer-preset" aria-label="대화 프리셋" disabled={disabled}>
     <label>
-      <span>{custom ? "내 프리셋" : "프리셋"}</span>
-      <select aria-label="프리셋" value={value} onChange={event => change(event.target.value as Preset)}>
+      <span>{custom ? "내 분야 프리셋" : "분야 프리셋"}</span>
+      <select aria-label="분야 프리셋" value={value} onChange={event => change(event.target.value as Preset)}>
         {Object.entries(presets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         {custom && !available.some(item => item.id === value) && <option value={value}>사용자 프리셋</option>}
         {available.length > 0 && <optgroup label="사용자 프리셋">

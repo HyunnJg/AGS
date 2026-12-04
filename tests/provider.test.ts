@@ -260,11 +260,11 @@ test(
       preview.messages.slice(1).map((m: { content: string }) => m.content),
       [
         "다음",
-        "검색·임베딩 자료 (참고 자료)\n검토 자료",
+        "자료 (참고 자료)\n검토 자료",
         "첨부 파일 (참고 자료) · 참고 문서 / notes.md · 2–2줄\n선택한 줄",
         "next",
         "한글",
-        "장기기억 (참고 자료)\n유지할 메모",
+        "기억 (참고 자료)\n유지할 메모",
       ],
     );
     assert.match(preview.messages[0].content, /한글로 작성/);
@@ -290,6 +290,10 @@ test(
     };
     await call(`${path}/context`, "PUT", requiredOnly);
     const trimmed = await (await call(`${path}/context-preview`, "POST", { message: "다음", limits: requiredOnly })).json();
+    const summary = await (await call(`${path}/context-preview`, "POST", { message: "다음", summaryOnly: true })).json();
+    assert.deepEqual(summary, { blockUsage: trimmed.blockUsage, includedTurns: trimmed.includedTurns,
+      estimatedInput: trimmed.estimatedInput, fits: trimmed.fits });
+    assert.equal((await call(`${path}/context-preview`, "POST", { message: "다음", limits: null })).status, 400);
     assert.match(await (await send("다음")).text(), /event: done/);
     assert.deepEqual(requests.at(-1)?.messages, trimmed.messages);
     const trimmedId = store.callList()[0]?.id;

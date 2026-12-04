@@ -63,11 +63,11 @@ export function SourceEditor({ token, id, onSaved }: { token: string; id: string
   }
   return (
     <details>
-      <summary>이 대화의 참고 자료</summary>
+      <summary>대화 메모와 직접 입력 자료</summary>
       <div className="source-fields">
         <small>직접 입력한 내용은 이 대화의 다음 요청에 포함됩니다. 비워 두면 생략합니다.</small>
         <label>
-          장기기억 메모
+          대화 메모
           <textarea
             disabled={!saved || busy}
             rows={3}
@@ -77,7 +77,7 @@ export function SourceEditor({ token, id, onSaved }: { token: string; id: string
           />
         </label>
         <label>
-          검색·임베딩 자료 (직접 입력)
+          직접 입력 자료
           <textarea
             disabled={!saved || busy}
             rows={3}

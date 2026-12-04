@@ -157,7 +157,7 @@ export function CheckpointEditor({ session, token, references, lastCompleted, op
           </button>
         )}
       </fieldset>
-      <button type="button" aria-haspopup="dialog" onClick={() => setCompare(true)}>장기기억 검색 비교</button>
+      <button type="button" aria-haspopup="dialog" onClick={() => setCompare(true)}>구간 요약 검색 비교</button>
       {open && compare && <MemoryComparison token={token} session={session.id} close={() => setCompare(false)} />}
       {busy && <output>처리 중…</output>}
       {notice && <output>{notice}</output>}

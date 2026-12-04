@@ -103,7 +103,7 @@
 | 요청 | 결과 |
 |---|---|
 | GET /api/sessions | 보관한 세션을 포함한 최신 생성순 목록. `archived`는 보관 여부. 세션의 `projectId`, `projectName`, `sectionId`, `sectionName`은 프로젝트·섹션별 목록에 쓰며 미소속이면 null이다. `sectionLabel`은 표시용 전체 이름이다. |
-| POST /api/sessions | 기본 설정 또는 선택한 프로젝트 작업환경으로 빈 세션 생성 (201) |
+| POST /api/sessions | 기본 설정 또는 선택한 프로젝트 작업 템플릿으로 빈 세션 생성 (201) |
 | POST /api/sessions/search | `{query}`로 저장된 질문·답변을 검색한다. `{results,truncated}`를 반환한다. |
 | GET /api/sessions/{id} | 세션 설정과 시간순 턴 기록 |
 | PATCH /api/sessions/{id} | JSON의 preset 값 변경. 다음 턴부터 적용 |
@@ -135,9 +135,9 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 ### 컨텍스트와 공용 지침
 
 - `GET /api/sessions/{id}/context`와 `PUT`은 대화별 `{turns,inputBudget,outputBudget}`를 읽고 저장한다. 기존 대화의 기본값은 `{turns:12,inputBudget:null,outputBudget:null}`이다. 예산은 양의 정수이며 빈 한도는 null로 보낸다.
-- `POST /api/sessions/{id}/context-preview`는 `{message,limits}`를 받아 실제 전송과 동일한 조립 코드로 메시지를 생성한다. 공급자 호출이나 대화 기록 쓰기는 없다. `blockUsage`는 고정 지침과 주입 순서의 각 블록에 대해 `estimatedTokens`, `includedMessages`, `omittedMessages`를 반환한다. 제외 수는 턴 수 설정과 참조 토글을 적용한 뒤 입력 예산으로 빠진 메시지만 센다. `inputCeiling`은 모델 출력 공간과 입력 예산을 반영한 입력 한도(최소 0)이며, 한도를 알 수 없고 별도 입력 예산도 없으면 null이다. 이전 턴은 사용자·응답 쌍 단위로 포함한다. 입력량은 메시지별 UTF-8 바이트 수 + 8로 추정하며 공급자 사용량과 다를 수 있다. 모델 목록에서 해당 모델의 컨텍스트 길이를 알고 있으면 그 범위에서 지정 출력량을 예약한다. 필수 입력이 예산을 넘으면 미리보기의 `fits`는 false이며 전송은 422로 거절한다. Anthropic은 미지정 일반 채팅에 4,096토큰을 예약해 미리보기와 전송에 적용한다. 다른 공급자는 출력 한도가 설정된 경우에만 전달한다. OpenAI 일반 대화는 `max_completion_tokens`, OpenAI 폴더 공유는 `max_output_tokens`, Gemini는 `generationConfig.maxOutputTokens`, 나머지 호환 공급자는 `max_tokens`를 쓴다.
+- `POST /api/sessions/{id}/context-preview`는 `{message,limits?,summaryOnly?}`를 받아 실제 전송과 동일한 조립 코드로 메시지를 생성한다. 입력창의 **이번 전송 구성**은 저장된 세션 예산을 사용한다. `limits`를 지정하면 설정 화면에서 그 예산을 시험한다. `summaryOnly: true`는 원문 없이 `blockUsage`, `estimatedInput`, `includedTurns`, `fits`만 반환한다. 블록 이름은 고정 지침(system), 기억(memory, 섹션 기억과 대화 메모), 직전 대화(history), 자료(retrieval), 현재 입력(input)다. 폴더 읽기 도구와 후속 결과는 별도다. 공급자 호출이나 대화 기록 쓰기는 없다. `blockUsage`는 고정 지침과 주입 순서의 각 블록에 대해 `estimatedTokens`, `includedMessages`, `omittedMessages`를 반환한다. 제외 수는 턴 수 설정과 참조 토글을 적용한 뒤 입력 예산으로 빠진 메시지만 센다. `inputCeiling`은 모델 출력 공간과 입력 예산을 반영한 입력 한도(최소 0)이며, 한도를 알 수 없고 별도 입력 예산도 없으면 null이다. 이전 턴은 사용자·응답 쌍 단위로 포함한다. 입력량은 메시지별 UTF-8 바이트 수 + 8로 추정하며 공급자 사용량과 다를 수 있다. 모델 목록에서 해당 모델의 컨텍스트 길이를 알고 있으면 그 범위에서 지정 출력량을 예약한다. 필수 입력이 예산을 넘으면 미리보기의 `fits`는 false이며 전송은 422로 거절한다. Anthropic은 미지정 일반 채팅에 4,096토큰을 예약해 미리보기와 전송에 적용한다. 다른 공급자는 출력 한도가 설정된 경우에만 전달한다. OpenAI 일반 대화는 `max_completion_tokens`, OpenAI 폴더 공유는 `max_output_tokens`, Gemini는 `generationConfig.maxOutputTokens`, 나머지 호환 공급자는 `max_tokens`를 쓴다.
 - `GET /api/settings/prompt`는 `{prompt,order}`를 반환한다. `PUT`에 `{prompt,previous}`를 보내면 최대 4,000자의 전역 지침을 저장한다. 다른 창이 먼저 수정해 기존 값이 달라지면 409를 반환한다. 순서도 변경할 때는 기존 previous와 함께 order 및 previousOrder를 보낸다. memory, history, retrieval, input을 각각 한 번 포함해야 하며 지침과 순서는 함께 저장한다. 인증·접근 권한은 서버 측에서 별도로 검증한다.
-- `GET /api/sessions/{id}/sources`와 `PUT`은 세션별 수동 참고 자료 `{memory,retrieval,revision}`를 읽고 저장한다. 저장할 때 읽은 revision이 달라지면 409다. 각 자료는 최대 6,000자이다. 참고 자료는 user 역할로 전달하고, 완료 턴은 원래 역할로 전달한다.
+- `GET /api/sessions/{id}/sources`와 `PUT`은 세션별 대화 메모와 직접 입력 자료 `{memory,retrieval,revision}`를 읽고 저장한다. 저장할 때 읽은 revision이 달라지면 409다. 각 자료는 최대 6,000자이다. 참고 자료는 user 역할로 전달하고, 완료 턴은 원래 역할로 전달한다.
 - `GET /api/settings/presets`는 등록한 분야 지침의 `[{id,name}]`을 반환한다. `POST`는 `{name,instructions}`(이름 최대 80, 본문 최대 8,000 UTF-16 코드 단위)를 받고 저장한 정의를 반환한다. 새 본문은 CRLF와 CR을 LF로 바꾼 뒤 길이를 검사하고 저장한다. 기존 본문은 등록 당시 형식을 보존한다. 줄바꿈 형식만 다른 재등록을 포함해 같은 이름과 본문의 재요청은 같은 ID, 같은 이름과 다른 본문은 409다. `GET /api/settings/presets/{id}`는 해당 본문을 포함한다. 모두 로컬 인증이 필요하다.
 - 기본 목록에는 보관 처리한 프리셋이 빠진다. `GET /api/settings/presets?includeArchived=1`은 보관된 항목도 포함해 `[{id,name,archived}]`를 반환한다. `PUT /api/settings/presets/{id}/archive`에 `{archived:true|false}`를 보내면 선택 목록의 표시 상태만 바뀐다. 보관된 지침의 재등록은 같은 ID와 `archived:true`를 반환한다. v8 백업은 보관 상태를 보존하고 v7 백업의 프리셋은 모두 선택 가능한 상태로 복원된다.
 - 대화의 기존 `PATCH {preset}`에 등록된 ID를 전달하면 해당 세션의 다음 채팅부터 사용한다. 가져온 파일의 본문은 고정 지침 안의 분야 문구 자리에 들어간다. 독립 검토는 전용 지침을 사용한다. v5·v6 백업을 복원하면 등록 목록이 비어 있고 기존 대화의 기본 프리셋은 보존된다.
@@ -171,11 +171,11 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/{id}/search` | `{path,query,root?,caseSensitive?}`로 하위 UTF-8 파일에서 1~120자의 한 줄 문구를 찾는다. hits에는 상대 경로·줄 번호·일치 주변 발췌·텍스트 버전이 포함된다. 기존 호출과의 호환을 위해 API는 caseSensitive 생략 시 true이며, 화면은 기본 false를 보낸다. files는 검색한 파일 수, skipped는 읽지 못해 건너뛴 항목 수다. |
 | `POST /api/projects/{id}/file` | `{path,start?,count?,rootKey?}`로 1부터 시작하는 UTF-8 줄 범위를 읽는다. count는 1~80(기본 80)이며, rootKey가 현재 물리적 폴더와 다르면 `409 folder_changed`다. 검색 결과의 version을 함께 보내면 텍스트가 변경된 경우 409를 반환한다. 최대 1 MiB, 80줄이고 한 줄이 2,048자를 넘으면 clipped가 true다. |
 | `POST /api/sessions` | 기존 형식에 sectionId를 추가할 수 있다. sectionId만 전달하면 일반 새 대화와 같은 공급자 기본값을 쓴다. |
-| `GET/POST /api/projects/{id}/chat-presets` | 프로젝트의 작업환경 목록을 조회하거나 `{name,provider,model,preset}`으로 등록한다. 이름은 프로젝트 안에서 고유하다. |
-| `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 조합을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
-| `POST /api/sessions` + `{sectionId,projectPresetId}` | 같은 프로젝트의 조합에서 모델·분야 지침을 가져와 해당 섹션에 새 대화를 만든다. 조합이 없으면 404, 공급자가 비활성화됐거나 지침이 보관됐으면 409다. |
+| `GET/POST /api/projects/{id}/chat-presets` | 프로젝트의 작업 템플릿 목록을 조회하거나 `{name,provider,model,preset}`으로 등록한다. 이름은 프로젝트 안에서 고유하다. |
+| `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 작업 템플릿을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
+| `POST /api/sessions` + `{sectionId,projectPresetId}` | 같은 프로젝트의 작업 템플릿에서 모델·분야 지침을 가져와 해당 섹션에 새 대화를 만든다. 템플릿이 없으면 404, 공급자가 비활성화됐거나 지침이 보관됐으면 409다. |
 
-목록과 파일 읽기 요청에도 화면에서 확인한 root를 함께 보낼 수 있다. 연결이 바뀌면 409를 반환한다. 링크, 장치 파일, 운영체제의 최상위 폴더, 서버 비공개 상태 폴더와 겹치는 루트는 파일 도구의 범위에서 제외한다. 단순 조회는 모델 입력을 바꾸지 않는다. 사용자가 첨부한 발췌는 대화의 로컬 DB에 보관하고, 다음 요청 조립 시 retrieval 위치에서 수동 참고 자료 뒤에 각각 user 역할로 포함한다. 입력 예산에 들어가지 않는 발췌는 통째로 제외한다. 활동 기록에는 본문이 저장되지 않는다.
+목록과 파일 읽기 요청에도 화면에서 확인한 root를 함께 보낼 수 있다. 연결이 바뀌면 409를 반환한다. 링크, 장치 파일, 운영체제의 최상위 폴더, 서버 비공개 상태 폴더와 겹치는 루트는 파일 도구의 범위에서 제외한다. 단순 조회는 모델 입력을 바꾸지 않는다. 사용자가 첨부한 발췌는 대화의 로컬 DB에 보관하고, 다음 요청 조립 시 retrieval 위치에서 직접 입력 자료 뒤에 각각 user 역할로 포함한다. 입력 예산에 들어가지 않는 발췌는 통째로 제외한다. 활동 기록에는 본문이 저장되지 않는다.
 
 검색은 요청당 최대 1,500개 디렉터리 항목, 파일 읽기 시도 200개, 파일 본문 합계 8 MiB, 일치한 줄 50개로 제한한다. 한도 때문에 탐색이 일찍 끝나면 limited가 true다. `.git`, `node_modules`, `dist` 디렉터리와 링크는 탐색에서 제외한다.
 
@@ -251,7 +251,7 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 프로젝트 목록의 각 섹션에는 `stateKey`, `statePath`, `stateVersion`이 있다. 빈 지정은 null이다. `POST /api/projects/{id}/state-source`에 `{section, root, path, version, previous}`를 보낸다. version은 파일 조회의 SHA-256, previous는 현재 stateKey다. version이 null이면 지정을 해제한다. 프로젝트의 연결 폴더가 바뀌면 지정도 해제된다.
 
-`GET /api/settings/section-memory`는 `{enabled}`를 반환하며 PUT으로 같은 형식을 저장한다. 기본값은 true다. 매 전송 시 지정한 파일의 버전을 검사한다. 버전 일치 시 미리보기와 공급자 요청에서 수동 장기기억 뒤에 독립된 user 메시지로 배치한다. 예산이 부족하면 상태 문서를 통째로 제외한다. 파일 변경·삭제 등으로 원본을 검증할 수 없는 경우 미리보기의 stateStale이 true이고 실제 전송 응답에는 `x-ags-section-state: stale`가 포함된다.
+`GET /api/settings/section-memory`는 `{enabled}`를 반환하며 PUT으로 같은 형식을 저장한다. 기본값은 true다. 매 전송 시 지정한 파일의 버전을 검사한다. 버전 일치 시 미리보기와 공급자 요청에서 대화 메모 뒤에 독립된 user 메시지로 배치한다. 예산이 부족하면 상태 문서를 통째로 제외한다. 파일 변경·삭제 등으로 원본을 검증할 수 없는 경우 미리보기의 stateStale이 true이고 실제 전송 응답에는 `x-ags-section-state: stale`가 포함된다.
 
 ### 구간 요약
 
@@ -289,7 +289,7 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 ### 독립 모델 검토
 
-`GET/PUT /api/settings/collaboration`은 협업 허용 여부(`enabled`, 기본 false)를 조회·변경한다. 끄면 새 검토 호출을 막는다. `POST /api/sessions/{id}/review`는 클라이언트가 생성한 UUID `id`, `target: {provider, model}`, `message`(1–8,000자), `approved: true`를 받는다. 승인된 본문과 고정 검토 지침으로 별도 세션에서 한 번 호출하며 외부 모델의 최대 출력은 4,096토큰이다. 추론 모델에서는 사고 토큰도 이 예산을 사용한다. 모델의 컨텍스트 창을 확인할 때 같은 출력 예산을 예약하며 호출 로그의 `request.maxTokens`에 실제 요청 한도를 기록한다. Gemini의 `MAX_TOKENS`, OpenAI 호환의 `length`, Claude의 `max_tokens`로 정상 종료됐지만 표시할 답변이 없으면 HTTP 502와 `provider_output_budget`을 반환한다. 같은 ID로 같은 요청을 재전송하면 기존 상태를 반환한다. 본문이 있는 출력 한도 종료는 검토와 이력에 `status: "completed"`, `finishReason: "output_limit"`으로 저장한다. 해당 검토 대화의 턴에도 같은 값이 포함된다. 일반 종료와 종료 사유가 기록되지 않은 과거 턴은 `finishReason`이 null이다. 동일 원본 대화에서 서로 다른 검토를 동시에 요청하면 409다. HTTP 연결 중단 또는 서버의 전체 시간 제한은 진행 중인 호출을 중지한다.
+`GET/PUT /api/settings/collaboration`은 독립 검토 요청 허용 여부(`enabled`, 기본 false)를 조회·변경한다. 끄면 새 검토 호출을 막는다. `POST /api/sessions/{id}/review`는 클라이언트가 생성한 UUID `id`, `target: {provider, model}`, `message`(1–8,000자), `approved: true`를 받는다. 승인된 본문과 고정 검토 지침으로 별도 세션에서 한 번 호출하며 외부 모델의 최대 출력은 4,096토큰이다. 추론 모델에서는 사고 토큰도 이 예산을 사용한다. 모델의 컨텍스트 창을 확인할 때 같은 출력 예산을 예약하며 호출 로그의 `request.maxTokens`에 실제 요청 한도를 기록한다. Gemini의 `MAX_TOKENS`, OpenAI 호환의 `length`, Claude의 `max_tokens`로 정상 종료됐지만 표시할 답변이 없으면 HTTP 502와 `provider_output_budget`을 반환한다. 같은 ID로 같은 요청을 재전송하면 기존 상태를 반환한다. 본문이 있는 출력 한도 종료는 검토와 이력에 `status: "completed"`, `finishReason: "output_limit"`으로 저장한다. 해당 검토 대화의 턴에도 같은 값이 포함된다. 일반 종료와 종료 사유가 기록되지 않은 과거 턴은 `finishReason`이 null이다. 동일 원본 대화에서 서로 다른 검토를 동시에 요청하면 409다. HTTP 연결 중단 또는 서버의 전체 시간 제한은 진행 중인 호출을 중지한다.
 
 `GET /api/sessions/{id}/review`는 최근 검토 또는 null을 반환한다. 결과에는 요청 ID, 독립 세션 ID(`reviewer`), 선택한 모델, 보낸 본문, 응답, 상태가 포함된다. `GET /api/sessions/{id}/review/{reviewId}`는 해당 대화가 요청한 검토 한 건을 같은 형식으로 반환한다. 요청 ID가 없거나 다른 대화에 속하면 404다. 조회에는 모델 호출이 발생하지 않는다. 재시작 시 실행 중이던 검토는 interrupted로 복구한다. 결과의 작업 폴더 저장은 일반 파일 생성과 같은 제안·승인 경로를 사용한다.
 

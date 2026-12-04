@@ -105,10 +105,12 @@ export interface ContextPreview extends ContextBudget {
   outputBudget: number | null;
 }
 
+export type ContextSummary = Pick<ContextPreview, "blockUsage" | "includedTurns" | "estimatedInput" | "fits">;
+
 export const blockNames = {
-  memory: "장기기억",
+  memory: "기억",
   history: "직전 대화",
-  retrieval: "검색·임베딩 자료",
+  retrieval: "자료",
   input: "현재 입력",
 } as const;
 export type Block = keyof typeof blockNames;
