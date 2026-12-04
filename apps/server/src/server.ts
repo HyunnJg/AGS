@@ -648,9 +648,11 @@ export function createChatServer(
       const revision = "sectionRevision" in body ? body.sectionRevision : undefined;
       if (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0))
         throw new RequestError(400, "invalid_section");
-      if (body.sectionId === null && "previousSectionId" in body && typeof body.previousSectionId === "string" && revision !== undefined) {
+      if ("previousSectionId" in body && typeof body.previousSectionId === "string") {
+        if (revision === undefined || (body.sectionId !== null && typeof body.sectionId !== "string") ||
+            body.sectionId === body.previousSectionId) throw new RequestError(400, "invalid_section");
         if (checkpoints.isBusy(session.id)) throw new RequestError(409, "checkpoint_busy");
-        return json(store.changeSessionSection(session.id, null, body.previousSectionId, revision));
+        return json(store.changeSessionSection(session.id, body.sectionId, body.previousSectionId, revision));
       }
       if (typeof body.sectionId !== "string" || ("previousSectionId" in body && body.previousSectionId !== null))
         throw new RequestError(400, "invalid_section");

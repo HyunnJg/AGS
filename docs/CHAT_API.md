@@ -109,7 +109,7 @@
 | PATCH /api/sessions/{id} | JSON의 preset 값 변경. 다음 턴부터 적용 |
 | POST /api/sessions/{id}/delete-preview | 일반 대화와 보관된 대화 모두 제목, 턴 수, 섹션 기억에서 빠질 저장 요약 수, 삭제 확인값(`confirmation`)을 반환한다. 응답·검토·요약 중이면 409. |
 | DELETE /api/sessions/{id} | `{confirmation}`으로 미리 확인한 대화를 영구 삭제한다. 확인값이 유효하지 않거나 미리보기 이후 제목·턴 수·보관 상태 등이 달라졌으면 409. 응답·검토·요약 중에도 409. 이미 삭제한 대상은 404. |
-| PUT /api/sessions/{id}/section | 연결은 `{sectionId, sectionRevision}`, 해제는 `{sectionId: null, previousSectionId, sectionRevision}`으로 요청한다. 최초 연결은 버전을 생략할 수 있다. 갱신된 세션을 반환한다. 없는 섹션은 400, 소속·버전 충돌이나 응답 중에는 409, 구간 요약 중 해제는 409 `checkpoint_busy` |
+| PUT /api/sessions/{id}/section | 미소속에서 연결할 때는 `{sectionId, sectionRevision}`을 보내며 최초 연결은 버전을 생략할 수 있다. 연결된 대화를 이동하거나 해제할 때는 현재 `previousSectionId`와 `sectionRevision`, 새 `sectionId`(해제 시 null)를 함께 보낸다. 한 번의 갱신으로 소속을 바꾸고 버전을 1 올린 세션을 반환한다. 없는 대상·기존과 동일한 대상은 400, 소속·버전 충돌이나 응답 중에는 409, 구간 요약 처리 중 이동·해제는 409 `checkpoint_busy` |
 | PUT /api/sessions/{id}/archive | `{archived: boolean}`으로 보관·복원. 이미 요청한 상태이거나 응답 중이면 409 |
 | PUT /api/sessions/{id}/title | 이전 이름과 새 이름을 받아 대화 이름 변경 |
 | POST /api/sessions/{id}/chat | 기존 채팅 SSE 형식으로 응답하며 DB에 턴 저장. 같은 세션에서 응답 진행 중이면 409 |

@@ -4,11 +4,12 @@ import { api } from "./api.ts";
 import { ConversationTitle } from "./ConversationTitle.tsx";
 import { DeleteConversation } from "./DeleteConversation.tsx";
 
-export function SessionRow({ token, session, running, update, deleted, children }: {
+export function SessionRow({ token, session, running, update, move, deleted, children }: {
   token: string;
   session: Session;
   running: boolean;
   update: (patch: Partial<Session>) => void;
+  move: () => void;
   deleted: (id: string) => void;
   children: ReactNode;
 }) {
@@ -104,7 +105,7 @@ export function SessionRow({ token, session, running, update, deleted, children 
           setEditing(false);
           requestAnimationFrame(() => trigger.current?.focus({preventScroll:true}));
         }} /> : children}
-      <button ref={trigger} hidden={editing} type="button" className="manage-session" aria-label="대화 관리"
+      <button id={`manage-session-${session.id}`} ref={trigger} hidden={editing} type="button" className="manage-session" aria-label="대화 관리"
         title={`${session.title} 관리`} aria-description={session.title} aria-haspopup="menu"
         popoverTarget={menuId} aria-expanded={open}
         onKeyDown={e => {
@@ -116,6 +117,8 @@ export function SessionRow({ token, session, running, update, deleted, children 
           closeMenu();
           setEditing(true);
         }}>이름 변경</button>
+        <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" disabled={running || saving}
+          onClick={() => { closeMenu(); move(); }}>섹션으로 이동…</button>
         <button type="button" role="menuitem" tabIndex={-1} disabled={running || saving} onClick={() => void archive()}>
           {session.archived ? "보관함에서 복원" : "대화 보관"}
         </button>

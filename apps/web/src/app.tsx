@@ -6,6 +6,7 @@ import { ExtensionForm, useLocalExtensions } from "./LocalExtensions.tsx";
 import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
+import { MoveSession } from "./MoveSession.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
@@ -572,6 +573,11 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 
 function Workspace({ token }: { token: string }) {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [moveId, setMoveId] = useState("");
+  const moving = moveId ? sessions.find(s => s.id === moveId) : undefined;
+  function sectionChanged(linked: Session) {
+    setSessions(prev => prev.map(s => s.id === linked.id ? { ...s, ...sectionFields(s, linked) } : s));
+  }
   const [sessionQuery, setSessionQuery] = useState("");
   const [searchScope, setSearchScope] = useState<"title" | "body">("title");
   const terms = searchScope === "title" ? sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean) : [];
@@ -668,6 +674,9 @@ function Workspace({ token }: { token: string }) {
     };
   }, [token, settings]);
   const currentSession = sessions.find((s) => s.id === id);
+  useEffect(() => {
+    if (panel.tool === "checkpoint" && !currentSession?.sectionId) setPanel(closedPanel);
+  }, [panel.tool, currentSession?.sectionId]);
   const resumePage = !currentSession || (remembered === "handoff" && !handoffEnabled)
     || (remembered === "checkpoint" && !currentSession.sectionId) ? "files" : remembered;
   function togglePanel() {
@@ -822,6 +831,7 @@ function Workspace({ token }: { token: string }) {
         <SessionList sessions={visibleSessions} current={currentSession} searching={terms.length > 0}
           archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
+              move={() => setMoveId(s.id)}
               update={patch => setSessions(prev => prev.map(item => item.id === s.id ? {...item, ...patch} : item))}
               deleted={key => { forgetSession(key); deletedChannel.current?.postMessage(key); }}>
               <button className="session-link"
@@ -844,6 +854,12 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
+      {moving && <MoveSession key={moving.id} token={token} session={moving}
+        running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {
+          setMoveId("");
+          requestAnimationFrame(() => (document.getElementById(`manage-session-${moving.id}`) ??
+            document.querySelector<HTMLInputElement>(".session-search input"))?.focus());
+        }} />}
       {panel.projectPage && (
         <ProjectWorkspace
           open={!panel.tool}
@@ -860,8 +876,7 @@ function Workspace({ token }: { token: string }) {
           customPresets={customPresets}
           current={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
-          onSectionChanged={linked => setSessions(prev => prev.map(s => s.id === linked.id
-            ? { ...s, ...sectionFields(s, linked) } : s))}
+          onSectionChanged={sectionChanged}
           sessions={sessions}
           close={dismissPanel}
           openSession={(s) => {
