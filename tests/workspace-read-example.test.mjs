@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -269,7 +269,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   await panel.getByRole("button", { name: "자료 검토 조합 삭제" }).waitFor();
   await manage("폴더 연결");
   await path.and(page.locator(":focus")).waitFor();
-  assert.equal(await path.inputValue(), folder);
+  assert.equal(await path.inputValue(), await realpath(folder));
   await panel.getByRole("button", { name: "작업공간 닫기" }).click();
   await trigger.and(page.locator(":focus")).waitFor();
   const updated = await get("/api/projects");
