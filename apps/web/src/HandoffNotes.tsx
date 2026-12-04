@@ -15,6 +15,7 @@ import { reviewInputLimit } from "../../../packages/contracts/src/reviews.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
+import { usePanelReadingPosition } from "./usePanelReadingPosition.ts";
 
 interface NoteProps {
   token: string;
@@ -51,6 +52,7 @@ function NotePanel({ token, session, title, turns, toChat, toReview, selection }
   const editButton = useRef<HTMLButtonElement>(null);
   const excerpt = useRef<HTMLTextAreaElement>(null);
   const lifecycle = useRef<AbortController | null>(null);
+  const list = usePanelReadingPosition<HTMLElement>(session, "handoff", !!saved && !editing, saved?.revision);
   useEffect(() => {
     const c = new AbortController();
     lifecycle.current = c;
@@ -178,12 +180,12 @@ function NotePanel({ token, session, title, turns, toChat, toReview, selection }
     {outgoing.length > reviewInputLimit && <small>독립 검토는 8,000자까지 전달할 수 있습니다.</small>}
   </>;
   return <>
-    {!editing && <section className="handoff-overview" aria-label="인수인계 항목">
+    {!editing && <section className="handoff-overview" aria-label="인수인계 항목" ref={list}>
       <button type="button" ref={editButton} disabled={!saved || busy} onClick={() => { setNotice(""); setEditing(true); }}>노트 편집</button>
       {!saved && !error && <p>노트를 읽는 중…</p>}
       {saved && !items.length && <p>아직 인수인계 항목이 없습니다. 노트 편집에서 답변이나 구간 요약을 추가하세요.</p>}
       <fieldset disabled={busy}>
-        {items.map((item, index) => <div className="handoff-entry" key={item.id}>
+        {items.map((item, index) => <div className="handoff-entry" key={item.id} data-reading-item={item.id}>
           <strong>{item.kind}</strong>
           <p>{item.text}</p>
           {chooseItem(item, index)}
@@ -208,7 +210,7 @@ function NotePanel({ token, session, title, turns, toChat, toReview, selection }
         }
         setError("");
         setEditing(false);
-        requestAnimationFrame(() => editButton.current?.focus());
+        requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
       }}
     >
       <p>{title}</p>
