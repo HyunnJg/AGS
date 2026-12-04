@@ -553,7 +553,7 @@ test(
     await page.getByText("아직 저장된 메시지가 없습니다.").waitFor();
     assert.ok(await downloadRange.isDisabled());
     await page.keyboard.press("Escape");
-    await page.getByLabel("프리셋").selectOption("coding");
+    await page.getByRole("combobox", { name: "프리셋", exact: true }).selectOption("coding");
     const composer = page.getByRole("textbox", {name:"메시지", exact:true});
     const followupDraft = "첫 대화의 초안\n아직 전송 전";
     await composer.fill("첫 작업");
@@ -607,7 +607,7 @@ test(
     await page.reload();
     await page.getByText("중단됨", { exact: true }).waitFor();
     assert.equal(await page.locator(".reply").innerText(), partial);
-    assert.equal(await page.getByLabel("프리셋").inputValue(), "general");
+    assert.equal(await page.getByRole("combobox", { name: "프리셋", exact: true }).inputValue(), "general");
     assert.equal(await composer.inputValue(), recoveredDraft);
     await page.getByRole("button", { name: "첫 작업", exact: true }).click();
     await page.getByText("[mock · coding] 수신한 메시지: 첫 작업", { exact: true }).waitFor();
@@ -631,7 +631,7 @@ test(
     await page.reload();
     await page.getByRole("heading", {name:"첫 작업", exact:true}).waitFor();
     assert.equal(await composer.inputValue(), "");
-    assert.equal(await page.getByLabel("프리셋").inputValue(), "coding");
+    assert.equal(await page.getByRole("combobox", { name: "프리셋", exact: true }).inputValue(), "coding");
     const selectProfile = page.waitForResponse(r => r.request().method() === "PATCH" && r.request().postDataJSON()?.preset?.startsWith("custom-"));
     await page.getByLabel("프리셋", {exact:true}).selectOption({label:"History EN"});
     assert.equal((await selectProfile).status(), 200);
@@ -3048,17 +3048,40 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   await page.waitForFunction(oldId => { const id = sessionStorage.getItem("ags-session"); return id && id !== oldId; }, old.id);
   const active = await page.evaluate(() => sessionStorage.getItem("ags-session"));
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  const composer = page.locator(".conversation:visible .composer");
+  const controls = composer.getByRole("group", {name:"대화 프리셋"});
+  const edit = controls.getByRole("button", {name:"지침 편집"});
+  const picker = controls.getByRole("combobox", {name:"프리셋", exact:true});
+  const name = "내 회의록 · " + "회의 결정 및 근거 정리 ".repeat(5).trim();
   await draft.fill("이어서 작성");
-  await page.getByRole("button", { name: "지침 편집" }).click();
+  await edit.focus();
+  await page.keyboard.press("Enter");
   const editor = page.getByRole("dialog", { name: "프리셋 지침 편집" });
   await editor.getByLabel("분야 지침").waitFor();
   await page.waitForFunction(() => document.querySelector(".preset-editor-form textarea")?.value.length > 0);
-  await editor.getByLabel("프리셋 이름").fill("내 회의록");
+  await editor.getByLabel("프리셋 이름").fill(name);
   await editor.getByLabel("분야 지침").fill("합의된 결정만 기록하세요.");
   await editor.getByRole("button", { name: "저장하고 적용" }).click();
   await editor.waitFor({ state:"hidden" });
-  await page.getByText("내 프리셋 적용됨").waitFor();
-  assert.equal(await page.getByLabel("프리셋", {exact:true}).locator("option:checked").textContent(), "내 회의록");
+  await controls.getByText("내 프리셋", {exact:true}).waitFor();
+  await edit.and(page.locator(":focus")).waitFor();
+  assert.equal(await picker.locator("option:checked").textContent(), name);
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:850});
+    const area = await composer.boundingBox();
+    const model = await composer.getByRole("button", {name:"등록 모델 선택"}).boundingBox();
+    const preset = await controls.boundingBox();
+    const send = await composer.getByRole("button", {name:"전송 ↑"}).boundingBox();
+    for (const box of [model,preset,send]) {
+      assert.ok(box.x >= area.x - 1 && box.x + box.width <= area.x + area.width + 1);
+    }
+    if (width === 1440) assert.ok(Math.abs(model.y + model.height / 2 - preset.y - preset.height / 2) < 2);
+  }
+  assert.equal(await draft.inputValue(), "이어서 작성");
+  await edit.click();
+  await editor.waitFor();
+  await page.keyboard.press("Escape");
+  await edit.and(page.locator(":focus")).waitFor();
   const previewResponse = await page.request.post(base + "/api/sessions/" + active + "/context-preview", {
     headers, data: { message: "기록", limits: { turns: 0, inputBudget: null, outputBudget: null } }
   });
