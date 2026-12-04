@@ -43,10 +43,29 @@ export function usePanelReadingPosition<T extends HTMLElement>(
     if (!ready || !list) return;
     const key = keyFor(session, page);
     const rows = () => list.querySelectorAll<HTMLElement>("[data-reading-item]");
+    let position = read(key, revision);
+    let width = 0;
+    function restore() {
+      if (!list?.clientWidth) return;
+      width = list.clientWidth;
+      if (!position) return;
+      const id = position.item;
+      const row = Array.from(rows()).find(item => item.dataset.readingItem === id);
+      if (row) {
+        const box = row.getBoundingClientRect();
+        list.scrollTop += box.top - list.getBoundingClientRect().top + box.height * position.fraction;
+      } else {
+        position = null;
+        pending.set(key, null);
+        flush(key);
+      }
+    }
     function capture() {
       if (!list || !list.clientHeight) return;
+      // Rewrapping text can move the viewport without a reader scrolling.
+      if (width !== list.clientWidth) { restore(); return; }
       const top = list.getBoundingClientRect().top;
-      let position: Position | null = null;
+      position = null;
       if (list.scrollTop > 0) {
         const items = rows();
         for (const row of items) {
@@ -61,29 +80,20 @@ export function usePanelReadingPosition<T extends HTMLElement>(
       pending.set(key, position);
     }
     const save = () => flush(key);
-    const leavingPage = () => { capture(); save(); };
-    // The enclosing dialog is shown by its parent's layout effect after the list mounts.
-    const frame = requestAnimationFrame(() => {
-      const position = read(key, revision);
-      if (position) {
-        const row = Array.from(rows()).find(item => item.dataset.readingItem === position.item);
-        if (row) {
-          const box = row.getBoundingClientRect();
-          list.scrollTop += box.top - list.getBoundingClientRect().top + box.height * position.fraction;
-        } else {
-          pending.set(key, null);
-          save();
-        }
-      }
-      list.addEventListener("scroll", capture, { passive: true });
-      list.addEventListener("scrollend", save);
-      window.addEventListener("pagehide", leavingPage);
+    const resized = new ResizeObserver(() => {
+      if (width !== list.clientWidth) restore();
     });
+    // If the parent dialog is still closed, the observer restores when it becomes visible.
+    restore();
+    resized.observe(list);
+    list.addEventListener("scroll", capture, { passive: true });
+    list.addEventListener("scrollend", save);
+    window.addEventListener("pagehide", save);
     return () => {
-      cancelAnimationFrame(frame);
+      resized.disconnect();
       list.removeEventListener("scroll", capture);
       list.removeEventListener("scrollend", save);
-      window.removeEventListener("pagehide", leavingPage);
+      window.removeEventListener("pagehide", save);
       save();
     };
   }, [session, page, ready, revision]);

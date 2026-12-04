@@ -49,10 +49,11 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   async function scrollToItem(selector, id) {
     const list = page.locator(selector);
     await list.locator(`[data-reading-item="${id}"]`).waitFor();
-    await list.evaluate((el,id) => {
+    await list.evaluate((el,id) => new Promise(resolve => {
       const row = el.querySelector(`[data-reading-item="${id}"]`).getBoundingClientRect();
+      el.addEventListener("scroll",()=>resolve(),{once:true});
       el.scrollTop += row.top - el.getBoundingClientRect().top + row.height * .4;
-    },id);
+    }),id);
     await atItem(selector,id);
   }
   async function atItem(selector,id) {
@@ -94,6 +95,8 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   await launch("첨부 자료");
   await atItem(attached,refs[2].id);
   await openTab("인수인계 노트");
+  await atItem(notes,items[3].id);
+  await page.setViewportSize({width:1440,height:900});
   await atItem(notes,items[3].id);
   await openTab("독립 검토");
   await api("DELETE",session+"/references/"+refs[2].id);
