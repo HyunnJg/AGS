@@ -18,7 +18,7 @@ import type {
 } from "../../../packages/contracts/src/workspace.ts";
 import type { CustomPresetSummary, Session } from "../../../packages/contracts/src/sessions.ts";
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
-import { api, changeSessionSection, SearchResultChanged } from "./api.ts";
+import { api, changeSessionSection, createSectionChat, SearchResultChanged } from "./api.ts";
 
 function message(e: unknown) {
   return e instanceof Error ? e.message : "작업공간을 열 수 없습니다.";
@@ -536,6 +536,7 @@ function ProjectFolder({
 export type ProjectPage = "files" | "activity" | "knowledge";
 
 export function ProjectWorkspace({
+  onCatalog,
   selectCurrentSectionRef,
   open,
   tab,
@@ -557,6 +558,7 @@ export function ProjectWorkspace({
   streaming,
 }: {
   selectCurrentSectionRef: Ref<() => void>;
+  onCatalog: (catalog: WorkspaceCatalog) => void;
   token: string;
   open: boolean;
   tab: ProjectPage;
@@ -602,6 +604,7 @@ export function ProjectWorkspace({
         if (!alive) return;
         const selected = data.sections.find((s) => s.id === current?.sectionId);
         setCatalog(data);
+        onCatalog(data);
         if (selected) {
           setProject(selected.projectId);
           setSection(selected.id);
@@ -613,7 +616,7 @@ export function ProjectWorkspace({
     return () => {
       alive = false;
     };
-  }, [token, current?.sectionId]);
+  }, [token, current?.sectionId, onCatalog]);
   const project = catalog?.projects.find((p) => p.id === projectId) ?? catalog?.projects[0];
   const sections = catalog?.sections.filter((s) => s.projectId === project?.id) ?? [];
   const section = sections.find((s) => s.id === sectionId) ?? sections[0];
@@ -625,6 +628,7 @@ export function ProjectWorkspace({
   async function refresh(id: string) {
     const data = await (await api(token, route)).json();
     setCatalog(data);
+    onCatalog(data);
     if (id !== project?.id) choose(id);
   }
   async function changeCurrentSection(sectionId: string | null) {
@@ -650,7 +654,7 @@ export function ProjectWorkspace({
     setBusy(true);
     setError("");
     try {
-      const session = await (await api(token, "/api/sessions", "POST", { sectionId: section.id })).json();
+      const session = await createSectionChat(token, section.id);
       openSession(session);
     } catch (e) {
       setError(message(e));

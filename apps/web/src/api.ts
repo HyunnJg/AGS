@@ -242,6 +242,11 @@ export async function changeSessionSection(token: string, session: Session, sect
   return response.json();
 }
 
+export async function createSectionChat(token: string, sectionId: string, projectPresetId?: string): Promise<Session> {
+  const response = await api(token, "/api/sessions", "POST", { sectionId, projectPresetId });
+  return response.json();
+}
+
 export async function* chatEvents(res: Response): AsyncGenerator<ChatEvent> {
   if (!res.body) throw new Error("응답 본문이 없습니다.");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();

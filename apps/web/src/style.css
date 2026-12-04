@@ -938,6 +938,15 @@ header h2 {
 .list-heading .new { padding: .25rem .55rem; font-size: .85rem; }
 .session-row { display: flex; align-items: center; min-width: 0; border-radius: 8px; }
 .session-group { min-width: 0; }
+.group-heading { display: flex; align-items: center; }
+.group-heading .group-toggle { flex: 1; min-width: 0; }
+.layout nav .section-create { flex: none; padding: .2rem .4rem; }
+.section-chat-menu { padding: .3rem; width: min(15rem, 90vw); max-height: 48dvh; overflow: auto; border: 1px solid #bdcdbf; border-radius: .6rem; color: inherit; box-shadow: 0 .4rem 1rem #20352a26; }
+.layout nav .section-chat-menu button { display: block; width: 100%; max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.section-chat-menu small { display: block; color: #53665a; }
+@supports (position-area: bottom) {
+  .section-chat-menu { position-area: bottom; position-try-fallbacks: flip-block; margin: .25rem 0; justify-self: anchor-center; }
+}
 .group-children { margin-inline-start: .5rem; padding-inline-start: .25rem; border-inline-start: 1px solid #c5d1c4; }
 .layout nav .group-toggle { width: 100%; max-width: 100%; padding: .35rem; font-size: .85rem; font-weight: 600; color: #375445; }
 .group-toggle::before { content: ""; display: inline-block; width: .42em; height: .42em; margin: 0 .6em .12em .15em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }

@@ -1,15 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 
 type SectionGroup = { name: string; rows: Session[] };
 type ProjectGroup = { name: string; sections: Map<string, SectionGroup> };
 
-export function SessionList({ sessions, current, searching, archived, renderRow }: {
+export function SessionList({ sessions, catalog, current, searching, archived, renderRow, sectionAction }: {
   sessions: Session[];
+  catalog: WorkspaceCatalog | undefined;
   current?: Session;
   searching: boolean;
   archived: boolean;
   renderRow: (session: Session) => ReactNode;
+  sectionAction: (project: string, section: string, label: string) => ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const project = current?.projectId;
@@ -24,22 +27,38 @@ export function SessionList({ sessions, current, searching, archived, renderRow 
     });
   }, [currentId, project, section, searching]);
 
-  function group(key: string, name: string, children: ReactNode) {
+  function group(key: string, name: string, children: ReactNode, action?: ReactNode) {
     const open = !collapsed.has(key);
     return (
       <div key={key} className="session-group">
-        <button type="button" className="group-toggle" aria-expanded={open} onClick={() => setCollapsed(previous => {
-          const next = new Set(previous);
-          if (next.has(key)) next.delete(key);
-          else next.add(key);
-          return next;
-        })}>{name}</button>
+        <div className="group-heading">
+          <button type="button" className="group-toggle" aria-expanded={open} onClick={() => setCollapsed(previous => {
+            const next = new Set(previous);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          })}>{name}</button>
+          {action}
+        </div>
         {open && <div className="group-children">{children}</div>}
       </div>
     );
   }
 
   const projects = new Map<string, ProjectGroup>();
+  function sectionRows(projectId: string, projectName: string, sectionId: string, sectionName: string) {
+    let owner = projects.get(projectId);
+    if (!owner) {
+      owner = { name: projectName, sections: new Map() };
+      projects.set(projectId, owner);
+    }
+    let bucket = owner.sections.get(sectionId);
+    if (!bucket) {
+      bucket = { name: sectionName, rows: [] };
+      owner.sections.set(sectionId, bucket);
+    }
+    return bucket.rows;
+  }
   const unassigned: Session[] = [];
   if (!searching) {
     for (const row of sessions) {
@@ -47,17 +66,14 @@ export function SessionList({ sessions, current, searching, archived, renderRow 
         unassigned.push(row);
         continue;
       }
-      let owner = projects.get(row.projectId);
-      if (!owner) {
-        owner = { name: row.projectName, sections: new Map() };
-        projects.set(row.projectId, owner);
+      sectionRows(row.projectId, row.projectName, row.sectionId, row.sectionName).push(row);
+    }
+    if (!archived && catalog) {
+      const names = new Map(catalog.projects.map(p => [p.id, p.name]));
+      for (const item of catalog.sections) {
+        const name = names.get(item.projectId);
+        if (name) sectionRows(item.projectId, name, item.id, item.name);
       }
-      let bucket = owner.sections.get(row.sectionId);
-      if (!bucket) {
-        bucket = { name: row.sectionName, rows: [] };
-        owner.sections.set(row.sectionId, bucket);
-      }
-      bucket.rows.push(row);
     }
   }
   return (
@@ -65,7 +81,8 @@ export function SessionList({ sessions, current, searching, archived, renderRow 
       {(searching || archived) && !sessions.length && <output>일치하는 대화가 없습니다.</output>}
       {projects.size ? <>
         {[...projects].map(([id, owner]) => group(id, owner.name,
-          [...owner.sections].map(([key, item]) => group(key, item.name, item.rows.map(renderRow)))))}
+          [...owner.sections].map(([key, item]) => group(key, item.name, item.rows.map(renderRow),
+            sectionAction(id, key, `${owner.name} / ${item.name}`)))))}
         {unassigned.length > 0 && group("unassigned", "미소속 대화", unassigned.map(renderRow))}
       </> : sessions.map(renderRow)}
     </nav>

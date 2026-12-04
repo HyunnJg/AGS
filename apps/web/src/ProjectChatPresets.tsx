@@ -9,8 +9,14 @@ import {
   type ProjectChatPreset,
   type Session,
 } from "../../../packages/contracts/src/sessions.ts";
-import { api } from "./api.ts";
+import { api, createSectionChat } from "./api.ts";
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
+
+export function presetAvailability(preset: ProjectChatPreset, providers: ProviderOption[], customPresets: CustomPresetSummary[]) {
+  const archived = customPresets.some(item => item.id === preset.preset && item.archived);
+  const disconnected = providers.some(option => option.id === preset.provider && !option.enabled);
+  return { archived, disconnected };
+}
 
 export function ProjectChatPresets({
   token,
@@ -104,8 +110,7 @@ export function ProjectChatPresets({
           {loaded && !rows.length && <small>이 프로젝트에 저장한 조합이 없습니다.</small>}
           {loaded &&
             rows.map((p) => {
-              const archived = customPresets.some(item => item.id === p.preset && item.archived);
-              const disconnected = providers.some(option => option.id === p.provider && !option.enabled);
+              const { archived, disconnected } = presetAvailability(p, providers, customPresets);
               const unavailable = archived || disconnected;
               return (
                 <div key={p.id}>
@@ -124,11 +129,7 @@ export function ProjectChatPresets({
                     disabled={unavailable}
                     onClick={() =>
                       void run(async () => {
-                        const response = await api(token, "/api/sessions", "POST", {
-                          sectionId: section,
-                          projectPresetId: p.id,
-                        });
-                        openSession(await response.json());
+                        openSession(await createSectionChat(token, section, p.id));
                       })
                     }
                   >
