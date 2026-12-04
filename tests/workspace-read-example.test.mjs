@@ -9,6 +9,99 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 페이지와 스크롤을 복원한다", {timeout:60_000}, async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(),"ags-document-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const name = "reading-fixture.md";
+  const lines = Array.from({length:180},(_,i)=>`원본 ${i+1}줄`);
+  await writeFile(join(folder,name),lines.join("\n"));
+  await writeFile(join(folder,"copy.md"),lines.join("\n"));
+  await writeFile(join(folder,"INDEX.md"),`[문서](${name})\n[첫 줄](${name}#L1)\n[발췌](${name}#L42-L43)`);
+  const api = async (method,path,data) => {
+    const r = await page.request.fetch(base+path,{method,headers:{authorization:`Bearer ${token}`},data});
+    assert.ok(r.ok(),path+" "+r.status());
+    return r;
+  };
+  const project = await (await api("POST","/api/projects",{name:"독서"})).json();
+  await api("PUT",`/api/projects/${project.id}/root`,{previous:null,path:folder});
+  const sessions = [];
+  for (const message of ["첫 독서","둘째 독서"]) {
+    const {id} = await (await api("POST","/api/sessions")).json();
+    sessions.push(id);
+    await api("POST",`/api/sessions/${id}/chat`,{message});
+  }
+  await page.reload();
+  const choose = title => page.getByRole("navigation",{name:"대화 목록"}).getByRole("button",{name:title,exact:true}).click();
+  const launch = () => page.getByRole("button",{name:/^작업 패널 /}).click();
+  const panel = page.locator("#project-workspace[open]");
+  const click = name => panel.getByRole("button",{name,exact:true}).click();
+  const body = panel.locator(".file-browser:visible pre").first();
+  async function at(start,top) {
+    await body.filter({hasText:new RegExp(`^원본 ${start}줄(?:\\n|$)`)}).waitFor();
+    await page.waitForFunction(top => [...document.querySelectorAll(".file-browser pre")]
+      .some(el => el.clientHeight > 0 && Math.abs(el.scrollTop-top)<2),top);
+  }
+  async function scroll(top) {
+    await body.evaluate((el,value)=>new Promise(resolve=>{
+      el.addEventListener("scroll",()=>resolve(),{once:true});
+      el.scrollTop = value;
+    }),top);
+  }
+  await choose("첫 독서");
+  await launch();
+  await click(name);
+  await click("다음 줄");
+  await at(81,0);
+  await scroll(300);
+  await click("지식 안내도");
+  await click("문서 · "+name);
+  await at(1,0);
+  await scroll(190);
+  await page.reload();
+  await launch();
+  await click("문서 · "+name);
+  await at(1,190);
+  await click("프로젝트 파일");
+  await click("copy.md");
+  await at(1,0);
+  await click("상위 폴더");
+  await click(name);
+  await at(81,300);
+  await click("다음 줄");
+  await at(161,0);
+  const dock = panel.getByRole("button",{name:"대화와 나란히 보기"});
+  if (await dock.isVisible()) await dock.click();
+  await choose("둘째 독서");
+  await at(1,0);
+  await click("작업공간 닫기");
+  await choose("첫 독서");
+  await launch();
+  await click(name);
+  await at(161,0);
+  await click("지식 안내도");
+  await click("첫 줄 · "+name);
+  await at(1,0);
+  await click("이전 문서");
+  await click("발췌 · "+name+" · 42–43줄");
+  await at(42,0);
+  assert.equal(await panel.getByRole("spinbutton",{name:"첨부 끝 줄"}).inputValue(),"43");
+  await click("지식 안내도 닫기");
+  await writeFile(join(folder,name),"개정한 짧은 문서");
+  await launch();
+  await click("문서 · "+name);
+  await body.filter({hasText:"개정한 짧은 문서"}).waitFor();
+  assert.equal(await panel.getByLabel("시작 줄",{exact:true}).inputValue(),"1");
+  const records = await page.evaluate(id=>Object.entries(sessionStorage).filter(([k])=>k.startsWith(`ags-document:${id}:`)),sessions[0]);
+  assert.equal(records.length,2);
+  for (const [,value] of records) {
+    const record = JSON.parse(value);
+    assert.deepEqual(Object.keys(record).sort(),["document","left","start","top","version"]);
+    assert.match(record.document,/^[a-f0-9]{64}$/);
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정된 위치는 비운다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(),"ags-reading-"));
