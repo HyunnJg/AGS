@@ -7,7 +7,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { openBrowserWorkspace, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { openBrowserWorkspace, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 페이지와 스크롤을 복원한다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
@@ -221,7 +221,36 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   const launcher = label => page.getByRole("button",{name:"작업 패널 "+label,exact:true});
   const panel = name => page.getByRole("dialog",{name,exact:true});
   await choose("첫 자료 검토");
-  await page.getByRole("button",{name:"다른 모델에 검토 요청"}).click();
+  const tasks = page.getByRole("button",{name:"대화 작업",exact:true});
+  const choices = panel("대화 작업");
+  const messages = page.locator(".conversation:visible .messages");
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("검토 후 이어 쓸 초안");
+  const submissions = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && /\/(chat|review|checkpoint)$/.test(request.url())) submissions.push(request.url());
+  });
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:850});
+    const before = await messages.boundingBox();
+    await tasks.focus();
+    await tasks.press("Enter");
+    await choices.getByRole("button",{name:"독립 검토"}).and(page.locator(":focus")).waitFor();
+    assert.equal(await choices.getByRole("button",{name:"구간 요약"}).count(),0);
+    const bounds = await choices.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+    assert.equal((await messages.boundingBox()).height,before.height);
+    await page.keyboard.press("Escape");
+    await tasks.and(page.locator(":focus")).waitFor();
+    await choices.waitFor({state:"hidden"});
+  }
+  await openConversationTask(page,"독립 검토");
+  await panel("독립 검토").getByRole("button",{name:"프로젝트 파일"}).click();
+  await panel("프로젝트 · 파일").getByRole("button",{name:"작업공간 닫기"}).click();
+  await tasks.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"검토 후 이어 쓸 초안");
+  assert.deepEqual(submissions,[]);
+  await openConversationTask(page,"독립 검토");
   await choose("둘째 지식 탐색");
   assert.equal(await page.getByRole("dialog").count(),0);
   await launcher("프로젝트 파일").click();
@@ -799,7 +828,7 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   assert.equal((await send("POST",`/api/sessions/${separate.id}/extensions/${ranker.id}/memory-rank`,rankConsent)).status(),409);
   await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
   await page.reload();
-  await page.getByRole("button",{name:"구간 요약",exact:true}).click();
+  await openConversationTask(page,"구간 요약");
   await page.getByRole("button",{name:"장기기억 검색 비교"}).click();
   const dialog = page.getByRole("dialog",{name:"장기기억 검색 비교"});
   await dialog.getByLabel("비교 질문").fill(query);

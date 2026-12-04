@@ -10,6 +10,7 @@ import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ComposerPreset } from "./ComposerPreset.tsx";
+import { ConversationTasks } from "./ConversationTasks.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor } from "./ReviewEditor.tsx";
 import { HandoffNotes } from "./HandoffNotes.tsx";
@@ -144,7 +145,7 @@ function Conversation({
   panelTool: ConversationTool | null;
   side: boolean;
   toggleSide: () => void;
-  openTool: (tool: ConversationTool) => void;
+  openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
   dismissPanel: () => void;
   showProject: (page: ProjectPage) => void;
   openModelSettings: () => void;
@@ -292,6 +293,7 @@ function Conversation({
     const message = text.trim();
     if (!message || loadingGrant || savingPreset || sending.current || remoteStreaming || !ready || !providerEnabled) return;
     document.getElementById(`folder-read-${session.id}`)?.hidePopover();
+    e.currentTarget.querySelector<HTMLElement>(".conversation-tasks:popover-open")?.hidePopover();
     const submittedVersion = draftVersion.current;
     sending.current = true;
     setBusy(true);
@@ -404,12 +406,7 @@ function Conversation({
     <section className="conversation" hidden={!visible}>
       <header>
         <div className="conversation-title">
-          {session.sectionId && <div className="section-tools">
-            <small>{session.sectionLabel}</small>
-            <button type="button" id={`checkpoint-launcher-${session.id}`} aria-haspopup="dialog"
-              aria-expanded={checkpointOpen} aria-controls={panelId}
-              onClick={checkpointOpen ? dismissPanel : () => openTool("checkpoint")}>구간 요약</button>
-          </div>}
+          {session.sectionId && <small>{session.sectionLabel}</small>}
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
@@ -469,9 +466,6 @@ function Conversation({
         {references.error && <p role="alert">{references.error}</p>}
       </ChatDialog>}
       <div className="composer">
-        <button type="button" className="review-launcher" aria-haspopup="dialog" aria-expanded={reviewOpen}
-          id={`review-launcher-${session.id}`} aria-controls={panelId}
-          onClick={reviewOpen ? dismissPanel : () => openTool("review")}>다른 모델에 검토 요청</button>
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         <form onSubmit={send}>
@@ -500,14 +494,15 @@ function Conversation({
               disabled={!ready || busy || remoteStreaming || savingPreset}
               change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
             {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
-              id={`references-launcher-${session.id}`} aria-haspopup="dialog" aria-expanded={referencesOpen}
-              aria-controls={panelId} onClick={referencesOpen ? dismissPanel : () => openTool("references")}>
+              aria-haspopup="dialog" aria-expanded={referencesOpen}
+              aria-controls={panelId} onClick={e => referencesOpen ? dismissPanel() : openTool("references", e.currentTarget)}>
               첨부 자료 {references.refs.length}개
             </button>}
             {visible && session.sectionId && <FolderReadControl
               key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
               id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
               disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
+            {visible && <ConversationTasks hasSection={!!session.sectionId} panelId={panelId} open={openTool} />}
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단
@@ -622,15 +617,15 @@ function Workspace({ token }: { token: string }) {
   const activePage = panel.tool ?? panel.projectPage;
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
-  const fromLauncher = useRef(false);
+  const panelOpener = useRef<HTMLButtonElement | null>(null);
   function dismissPanel() {
-    const target = !fromLauncher.current && panel.tool ? document.getElementById(`${panel.tool}-launcher-${id}`) : null;
+    const target = panelOpener.current;
     closePanel();
-    requestAnimationFrame(() => (target?.isConnected ? target : panelLauncher.current)?.focus());
+    requestAnimationFrame(() => (target?.getClientRects().length ? target : panelLauncher.current)?.focus({preventScroll:true}));
   }
   const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
-  function openTool(tool: ConversationTool) {
-    if (!activePage || document.activeElement?.closest(".conversation")) fromLauncher.current = false;
+  function openTool(tool: ConversationTool, opener?: HTMLButtonElement) {
+    if (opener || !activePage) panelOpener.current = opener ?? null;
     rememberPanelPage(id, tool);
     setPanel(previous => ({ ...previous, tool }));
   }
@@ -686,7 +681,7 @@ function Workspace({ token }: { token: string }) {
     || (remembered === "checkpoint" && !currentSession.sectionId) ? "files" : remembered;
   function togglePanel() {
     if (activePage) { closePanel(); return; }
-    fromLauncher.current = true;
+    panelOpener.current = panelLauncher.current;
     if (isProjectPage(resumePage)) {
       setPanel({ projectPage: resumePage, tool: null, side: resumePage === "knowledge" });
     } else {

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openBrowserWorkspace, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { openBrowserWorkspace, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -110,10 +110,10 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
   await page.reload();
   const checkpoint = page.locator(".checkpoint-editor:visible");
   await page.setViewportSize({width:1440,height:900});
-  const launcher = page.getByRole("button", {name:"구간 요약",exact:true});
+  const launcher = page.getByRole("button", {name:"대화 작업",exact:true});
   const messages = page.locator(".conversation:visible .messages");
   const before = await messages.boundingBox();
-  await launcher.click();
+  await openConversationTask(page,"구간 요약");
   for (const [pending, batch] of [[9, 8], [1, 1]]) {
     await checkpoint.getByText(`미기록 완료 턴 ${pending}개 · 이번 초안에 오래된 순서로 ${batch}개 포함`, { exact: false }).waitFor();
     await checkpoint.getByRole("button", { name: /요약 초안 만들기/ }).click();
@@ -1343,7 +1343,7 @@ test(
     await writeFile(statusFile, originalStatus);
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
-    await page.getByRole("button",{name:"구간 요약",exact:true}).click();
+    await openConversationTask(page,"구간 요약");
     const summaryPanel = page.getByRole("dialog",{name:"구간 요약",exact:true});
     await checkpointUI.getByText(/3,000자를 넘으면 앞뒤를 발췌/).waitFor();
     const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint") && r.request().method()==="POST");
@@ -1525,11 +1525,11 @@ test(
     await attachStatusRevision("검토용 두 번째 판본");
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     await writeFile(statusFile, "확인하지 않은 새 내용");
-    const launchReview = page.getByRole("button", {name:"다른 모델에 검토 요청"});
+    const launchReview = () => openConversationTask(page,"독립 검토");
     const reviewPanel = page.getByRole("dialog", {name:"독립 검토"});
     const editor = reviewPanel.locator(".review-editor");
     await page.getByLabel("메시지", {exact:true}).fill("기존 초안");
-    await launchReview.click();
+    await launchReview();
     await editor.getByLabel("검토 모델에 보낼 내용").fill("안내문 표현을 검토해 주세요.");
     const chooseRef = editor.getByRole("checkbox", { name: new RegExp(`STATUS\\.md .*원본 버전 ${statusSources[0].version.slice(0, 8)}$`) });
     assert.equal(await editor.getByRole("checkbox", { name: /STATUS\.md .*원본 버전/ }).count(), 2);
@@ -1537,9 +1537,9 @@ test(
     await chooseRef.check();
     assert.ok(await reviewPanel.evaluate(el => el.matches(":modal") && el.clientWidth === innerWidth));
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => document.activeElement?.classList.contains("review-launcher"));
+    await page.getByRole("button",{name:"대화 작업",exact:true}).and(page.locator(":focus")).waitFor();
     assert.equal(await page.getByLabel("메시지", {exact:true}).inputValue(), "기존 초안");
-    await launchReview.click();
+    await launchReview();
     await reviewPanel.getByRole("button", {name:"프로젝트 파일"}).click();
     await panel.getByRole("button", {name:"독립 검토"}).click();
     assert.equal(await editor.getByLabel("검토 모델에 보낼 내용").inputValue(), "안내문 표현을 검토해 주세요.");
@@ -1680,7 +1680,7 @@ test(
       409,
     );
     await page.keyboard.press("Escape");
-    await launchReview.click();
+    await launchReview();
     await editor.getByText("검토 이력 2건", {exact:true}).click();
     await editor.getByRole("button", {name:/안내문 표현.*대화 열기/}).click();
     await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, reviewed.reviewer);
@@ -1896,7 +1896,7 @@ test(
     await page.locator(".reply").filter({ hasText: "공유할 문단" }).waitFor();
     await switchModel("mock", "");
     await page.setViewportSize({width:1280, height:800});
-    await launchReview.click();
+    await launchReview();
     await editor.getByRole("combobox").selectOption(JSON.stringify(["openai", "ui/openai-text"]));
     const chatDraft = page.getByLabel("메시지", {exact:true});
     await chatDraft.fill("탭 전환 전 채팅 초안");
@@ -2053,7 +2053,7 @@ test(
     await page.getByRole("button", {name:"전송"}).click();
     await page.getByText("Claude 채팅 응답",{exact:true}).waitFor();
     await switchModel("gemini","gemini-fixture");
-    await launchReview.click();
+    await launchReview();
     await editor.getByRole("combobox").selectOption(JSON.stringify(["anthropic","claude-fixture"]));
     await editor.getByLabel("검토 모델에 보낼 내용").fill("Claude 독립 검토 확인");
     const claudeResult = page.waitForResponse(r => r.url().endsWith("/review") && r.request().method() === "POST");

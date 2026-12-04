@@ -771,7 +771,6 @@ header h2 {
 
 .conversation-title { min-width: 0; flex: 1; }
 .rename-conversation { display: flex; align-items: center; gap: .45rem; }
-.conversation-title button { flex: none; font-size: .8rem; }
 .rename-conversation { flex: 1; min-width: 0; margin: 0; flex-wrap: wrap; }
 .rename-conversation input { flex: 1 1 6rem; width: 6rem; min-width: 0; max-width: 24rem; }
 .rename-conversation [role="alert"] { flex-basis: 100%; }
@@ -800,16 +799,20 @@ header h2 {
 .attached-references article { margin-top: 1rem; padding-block: 1rem; border-top: 1px solid #d5ddd4; overflow-wrap: anywhere; }
 .attached-references strong { display: block; }
 .attached-references article button { margin: .35rem .35rem .35rem 0; }
-.composer .actions { flex-wrap: wrap; justify-content: flex-start; }
+.composer .actions { flex-wrap: wrap; justify-content: flex-start; gap: .375rem; }
+.composer .actions > button:not(.quick-model) { padding-inline: .55rem; }
 .composer .actions > button:last-child { margin-inline-start: auto; }
 .folder-read-chip[data-granted="true"] { background: #dce9df; color: #174a36; border-color: #69927b; }
-.folder-read-options {
-  width: min(26rem, calc(100vw - 2rem)); max-height: 65dvh; overflow: auto;
-  padding: .9rem 1rem; border: 1px solid #bdcdbf; border-radius: .75rem; color: inherit;
+.folder-read-options, .conversation-tasks {
+  max-width: calc(100vw - 2rem); max-height: 65dvh; overflow: auto;
+  border: 1px solid #bdcdbf; border-radius: .75rem; color: inherit;
   box-shadow: 0 .4rem 1.5rem #20352a26;
 }
+.folder-read-options { width: min(26rem, calc(100vw - 2rem)); padding: .9rem 1rem; }
+.conversation-tasks { padding: .3rem; }
+.conversation-tasks button { display: block; width: 100%; text-align: start; border: 0; padding: .5rem 1rem; }
 @supports (position-area: top) {
-  .folder-read-options { position-area: top; position-try-fallbacks: flip-block; margin: 0 0 .4rem; justify-self: anchor-center; }
+  .folder-read-options, .conversation-tasks { position-area: top; position-try-fallbacks: flip-block; margin: 0 0 .4rem; justify-self: anchor-center; }
 }
 .folder-read-options header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .folder-read-options label { display: flex; align-items: baseline; gap: .5rem; padding-block: .4rem; }
@@ -827,8 +830,6 @@ header h2 {
 .file-write .removed { background:#f6e7e5; }
 .file-write .added { background:#e3f0e4; }
 .index-links { display:grid; gap:.25rem; }
-.section-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .5rem; }
-.section-tools button { padding: .15rem .4rem; }
 .checkpoint-editor { overflow: auto; min-height: 0; overflow-wrap: anywhere; padding: 1rem clamp(14px, 2vw, 28px); font-size: .9rem; }
 .checkpoint-editor summary { cursor: pointer; }
 .checkpoint-editor fieldset { display: grid; gap: .4rem; margin: .4rem 0; border: 0; padding: 0; }
@@ -845,7 +846,6 @@ header h2 {
 .panel-pages { display: flex; flex-wrap: wrap; flex: none; min-width: 0; margin: 0; gap: .35rem; padding: .45rem 1rem; border: 0; border-bottom: 1px solid #d5ddd4; }
 .panel-pages button { border: 0; background: transparent; font-size: .88rem; }
 .panel-pages button[aria-current="page"] { background: #dce9df; color: #174a36; font-weight: 600; }
-.review-launcher { align-self: start; margin-block: .25rem; }
 .review-editor { min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 1rem clamp(14px, 2vw, 28px); }
 .review-editor > * + * { margin-top: 1rem; }
 .review-editor fieldset { display: grid; gap: .75rem; min-width: 0; margin-inline: 0; padding: 0; border: 0; }
