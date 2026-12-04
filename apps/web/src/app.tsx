@@ -21,7 +21,7 @@ import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
-import { type ProjectPage, ProjectWorkspace } from "./ProjectWorkspace.tsx";
+import { type ProjectDestination, type ProjectPage, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
@@ -105,7 +105,7 @@ function Login({ enter }: { enter: (token: string) => void }) {
   );
 }
 
-const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean } = {
+const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean; destination?: ProjectDestination | undefined } = {
   projectPage: null, tool: null, side: true,
 };
 
@@ -623,7 +623,6 @@ function Workspace({ token }: { token: string }) {
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
   const panelOpener = useRef<HTMLButtonElement | null>(null);
-  const selectCurrentSection = useRef<() => void>(null);
   function dismissPanel() {
     const target = panelOpener.current;
     closePanel();
@@ -635,14 +634,14 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, tool);
     setPanel(previous => ({ ...previous, tool }));
   }
-  function showProject(page: ProjectPage, side = panel.side) {
+  function showProject(page: ProjectPage, side = panel.side, destination?: ProjectDestination) {
     rememberPanelPage(id, page);
-    setPanel({ projectPage: page, tool: null, side });
+    setPanel({ projectPage: page, tool: null, side, destination });
   }
   function openSectionFiles(opener: HTMLButtonElement) {
     panelOpener.current = opener;
-    selectCurrentSection.current?.();
-    showProject("files", Boolean(activePage) && panel.side);
+    showProject("files", Boolean(activePage) && panel.side, currentSession?.projectId && currentSession.sectionId
+      ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
   const [settings, setSettings] = useState(false);
@@ -851,6 +850,10 @@ function Workspace({ token }: { token: string }) {
           {showArchived ? "일반 대화 보기" : "보관함 보기"}
         </button>}
         <SessionList sessions={visibleSessions} catalog={sidebarCatalog} current={currentSession} searching={terms.length > 0}
+          manageProject={(projectId, action, opener) => {
+            panelOpener.current = opener;
+            showProject("files", Boolean(activePage) && panel.side, { projectId, action });
+          }}
           sectionAction={(project, section, label) => <SectionChatMenu token={token} project={project}
             label={label} disabled={locked || !ready} providers={options} customPresets={customPresets}
             create={preset => void create(section, preset)} />}
@@ -888,7 +891,7 @@ function Workspace({ token }: { token: string }) {
       {panel.projectPage && (
         <ProjectWorkspace
           onCatalog={setSidebarCatalog}
-          selectCurrentSectionRef={selectCurrentSection}
+          destination={panel.destination}
           open={!panel.tool}
           tab={panel.projectPage}
           showProject={showProject}

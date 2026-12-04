@@ -8,7 +8,8 @@ import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
-import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import type { ProjectAction } from "./ProjectActions.tsx";
 import type {
   DirectoryPage,
   FilePage,
@@ -493,7 +494,7 @@ function ProjectFolder({
   }
   return (
     <>
-      <details open={!project.root}>
+      <details data-project-action="folder" open={!project.root}>
         <summary>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</summary>
         <form
           onSubmit={(e) => {
@@ -534,10 +535,11 @@ function ProjectFolder({
 }
 
 export type ProjectPage = "files" | "activity" | "knowledge";
+export type ProjectDestination = { projectId: string; sectionId?: string; action?: ProjectAction };
 
 export function ProjectWorkspace({
   onCatalog,
-  selectCurrentSectionRef,
+  destination,
   open,
   tab,
   showProject,
@@ -557,7 +559,7 @@ export function ProjectWorkspace({
   onSectionChanged,
   streaming,
 }: {
-  selectCurrentSectionRef: Ref<() => void>;
+  destination: ProjectDestination | undefined;
   onCatalog: (catalog: WorkspaceCatalog) => void;
   token: string;
   open: boolean;
@@ -590,25 +592,18 @@ export function ProjectWorkspace({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const route = "/api/projects";
-  useImperativeHandle(selectCurrentSectionRef, () => () => {
+  useEffect(() => {
     if (current?.projectId && current.sectionId) {
       setProject(current.projectId);
       setSection(current.sectionId);
     }
-  }, [current?.projectId, current?.sectionId]);
-  useEffect(() => {
     let alive = true;
     api(token, route)
       .then((r) => r.json())
       .then((data: WorkspaceCatalog) => {
         if (!alive) return;
-        const selected = data.sections.find((s) => s.id === current?.sectionId);
         setCatalog(data);
         onCatalog(data);
-        if (selected) {
-          setProject(selected.projectId);
-          setSection(selected.id);
-        }
       })
       .catch((e) => {
         if (alive) setError(message(e));
@@ -616,10 +611,29 @@ export function ProjectWorkspace({
     return () => {
       alive = false;
     };
-  }, [token, current?.sectionId, onCatalog]);
-  const project = catalog?.projects.find((p) => p.id === projectId) ?? catalog?.projects[0];
+  }, [token, current?.projectId, current?.sectionId, onCatalog]);
+  useEffect(() => {
+    if (!destination) return;
+    setProject(destination.projectId);
+    if (destination.sectionId) setSection(destination.sectionId);
+  }, [destination]);
+  const selectedProject = catalog?.projects.find((p) => p.id === projectId);
+  const missingDestination = catalog && destination?.projectId === projectId && !selectedProject;
+  const project = selectedProject ?? (missingDestination ? undefined : catalog?.projects[0]);
   const sections = catalog?.sections.filter((s) => s.projectId === project?.id) ?? [];
   const section = sections.find((s) => s.id === sectionId) ?? sections[0];
+  const layout = useRef<HTMLDivElement>(null);
+  const focused = useRef<ProjectDestination>(undefined);
+  useLayoutEffect(() => {
+    if (!open || tab !== "files" || !destination?.action || project?.id !== destination.projectId ||
+        focused.current === destination) return;
+    const details = layout.current?.querySelector<HTMLDetailsElement>(`details[data-project-action="${destination.action}"]`);
+    if (!details) return;
+    details.open = true;
+    const control = destination.action === "presets" ? "summary" : "input:not(:disabled)";
+    (details.querySelector<HTMLElement>(control) ?? details.querySelector("summary"))?.focus();
+    focused.current = destination;
+  }, [open, tab, project?.id, destination]);
   function choose(id: string) {
     setProject(id);
     setSection("");
@@ -669,8 +683,9 @@ export function ProjectWorkspace({
         "첨부 자료":current ? openReferences : undefined, "독립 검토":current ? openReview : undefined,
         "구간 요약":current?.sectionId ? openCheckpoint : undefined, "인수인계 노트":current ? openHandoff : undefined}}
       close={close} closeLabel={knowledge ? "지식 안내도 닫기" : "작업공간 닫기"} toggleSide={toggleSide}>
-      {(visitedFiles || !knowledge) && <div className="project-body project-layout" hidden={knowledge}>
+      {(visitedFiles || !knowledge) && <div ref={layout} className="project-body project-layout" hidden={knowledge}>
         {error && <p role="alert">{error}</p>}
+        {missingDestination && <p role="alert">선택한 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 확인하세요.</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
         <div className="project-navigation">
           {catalog && (
@@ -678,7 +693,8 @@ export function ProjectWorkspace({
               {!!catalog.projects.length && (
                 <label>
                   프로젝트 선택
-                  <select value={project?.id} onChange={(e) => choose(e.target.value)}>
+                  <select value={project?.id ?? ""} onChange={(e) => choose(e.target.value)}>
+                    {missingDestination && <option value="" disabled>프로젝트 선택</option>}
                     {catalog.projects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -714,7 +730,7 @@ export function ProjectWorkspace({
                   ))}
                 </select>
               </label>
-              <details>
+              <details data-project-action="section">
                 <summary>새 섹션</summary>
                 <NameForm
                   label="섹션"
