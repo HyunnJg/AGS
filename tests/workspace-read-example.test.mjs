@@ -7,7 +7,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
+import { openBrowserWorkspace, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 페이지와 스크롤을 복원한다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
@@ -946,6 +946,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await project.getByRole("button", { name: "INDEX.md", exact: true }).waitFor();
   await project.getByRole("button", { name: "섹션에서 새 대화" }).click();
   const grant = page.getByRole("checkbox", { name: "이번 요청에서 작업 폴더 읽기 허용" });
+  await openFolderReadOptions(page);
   assert.equal(await grant.isChecked(), false);
   await grant.click();
   await page.getByText(/문구 검색은 “검색어”/).waitFor();
@@ -955,7 +956,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await input.press("Enter");
   const turn = page.getByRole("article").filter({ has: page.getByText(question, { exact: true }) });
   await turn.getByText(/원문 · notes\/register\.md · 5줄\s+11월 9일 · 인쇄본을 자료실로 이관했다\./).waitFor();
-  assert.equal(await grant.isChecked(), false);
+  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
   async function checkReads(container) {
     await container.getByText("작업 폴더 조회 · 2회", { exact: true }).click();
     await container.getByText("본문 검색 · “인쇄본” · notes/register.md · 5줄", { exact: true }).waitFor();
@@ -987,6 +988,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await page.getByRole("button", { name: "기록", exact: true }).click();
   await checkReads(page.getByRole("region", { name: "호출 상세" }));
   await page.getByRole("button", {name:"기록 닫기"}).click();
+  await openFolderReadOptions(page);
   await grant.click();
   await page.getByText(/문구 검색은 “검색어”/).waitFor();
   await input.fill("“어느 문서에도 없는 표식”을 찾아줘");

@@ -8,6 +8,12 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 
+export async function openFolderReadOptions(page) {
+  const options = page.getByRole("dialog", { name: "이번 전송의 폴더 읽기" });
+  if (!await options.isVisible()) await page.getByRole("button", { name: /^폴더 읽기 ·/ }).click();
+  await options.waitFor();
+}
+
 export async function openBrowserWorkspace(t, providerPort, extensionPython = "") {
   const dir = await mkdtemp(join(tmpdir(), "ags-browser-"));
   const token = randomBytes(32).toString("hex");
