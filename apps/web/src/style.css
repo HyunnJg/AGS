@@ -51,8 +51,7 @@ textarea:focus-visible {
 }
 .brand,
 .byline,
-.actions,
-.preset {
+.actions {
   display: flex;
   align-items: center;
   gap: 0.65rem;
@@ -193,17 +192,10 @@ header h2 {
   text-overflow: ellipsis;
   font-size: 1rem;
 }
-.preset,
 .actions small {
   font-size: 0.8rem;
   white-space: nowrap;
   color: #526559;
-}
-.preset select {
-  border: 1px solid #d3dacd;
-  border-radius: 7px;
-  background: #fff;
-  padding: 5px;
 }
 .messages {
   overflow: auto;
@@ -985,13 +977,24 @@ header h2 {
   .handoff-editor { grid-template-columns: minmax(0,2fr) minmax(0,3fr); }
   .handoff-editor section:last-child { grid-column: 1 / -1; }
 }
-.dialog-top, .preset-controls { display: flex; align-items: center; gap: .5rem; }
+.dialog-top { display: flex; align-items: center; gap: .5rem; }
 .dialog-top { justify-content: space-between; margin-bottom: 1rem; }
 .dialog-top h2, .model-group h3, .conversation-title h2 { margin: 0; }
 .conversation-title h2 { font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.preset-controls { justify-content: flex-end; flex-wrap: wrap; max-width: 58%; }
-.preset-controls > button { font-size: .8rem; padding: .3rem .5rem; }
-.preset-controls output { font-size: .75rem; color: #345c46; }
+.composer-preset {
+  display: inline-flex; align-items: stretch; max-width: 100%; min-width: 0; margin: 0; padding: 0;
+  border: 1px solid #cbd8cc; border-radius: 8px; background: #f5f8f2;
+}
+.composer-preset label { display: flex; align-items: center; gap: .25rem; min-width: 0; padding-left: .5rem; }
+.composer-preset label span { font-size: .8rem; color: #596f60; white-space: nowrap; }
+.composer-preset select {
+  field-sizing: content; min-width: 0; max-width: 12rem; padding: .3rem .15rem; text-overflow: ellipsis;
+  font: inherit; font-size: .84rem; border: 0; background: transparent; color: inherit;
+}
+.composer-preset button {
+  flex: none; border: 0; border-inline-start: 1px solid #cbd8cc; border-radius: 0 7px 7px 0;
+  background: transparent; padding: .3rem .5rem;
+}
 .session-operations, .preset-editor-form, .preset-editor-form label, .model-group { display: grid; gap: .5rem; }
 .session-operations { margin-top: 1rem; }
 .chat-dialog input, .chat-dialog textarea { width: 100%; min-width: 0; padding: .55rem; border: 1px solid #b7c5ba; border-radius: 7px; background: white; }
@@ -1006,7 +1009,6 @@ header h2 {
 @media (max-width:680px) {
   .list-heading { grid-column: 2; grid-row: 1; margin: 0; }
   .session-row { flex: none; }
-  .preset-controls { gap: 4px; }
   .layout nav:has(.rename-conversation) { max-height: 7rem; }
   .session-row:has(.rename-conversation) { width: 100%; }
 

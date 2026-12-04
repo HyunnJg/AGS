@@ -9,6 +9,7 @@ import { SessionRow } from "./SessionRow.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
+import { ComposerPreset } from "./ComposerPreset.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor } from "./ReviewEditor.tsx";
 import { HandoffNotes } from "./HandoffNotes.tsx";
@@ -23,7 +24,7 @@ import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { turnStatusLabel, presets, isCustomPresetId, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
+import { turnStatusLabel, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
 import { api, chatEvents, outputBudgetMessage } from "./api.ts";
 import {
   isModelSelection,
@@ -383,6 +384,11 @@ function Conversation({
     }
   }
   const [tool, setTool] = useState<"model" | "preset" | null>(null);
+  const presetEditButton = useRef<HTMLButtonElement>(null);
+  function closePresetEditor() {
+    setTool(null);
+    requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
+  }
   const [action, setAction] = useState<{turn: string; extension: string}>();
   const reviewOpen = panelTool === "review";
   const referencesOpen = panelTool === "references";
@@ -393,7 +399,6 @@ function Conversation({
   const reviewDraft = useRef<{prepare:(text:string)=>boolean}>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
-  const selectablePresets = customPresets.filter((item) => !item.archived || item.id === session.preset);
   return (
     <>
     <section className="conversation" hidden={!visible}>
@@ -408,34 +413,8 @@ function Conversation({
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
-        <div className="preset-controls"><label className="preset">
-          프리셋{" "}
-          <select
-            aria-label="프리셋"
-            value={session.preset}
-            disabled={busy || remoteStreaming || savingPreset || !ready}
-            onChange={e => void changeSettings({ preset: e.target.value as Preset })}
-          >
-            {Object.entries(presets).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-            {isCustomPresetId(session.preset) && !customPresets.some((item) => item.id === session.preset) && (
-              <option value={session.preset}>사용자 프리셋</option>
-            )}
-            {selectablePresets.length > 0 && <optgroup label="사용자 프리셋">
-              {selectablePresets.map((item) => (
-                <option key={item.id} value={item.id}>{item.name}{item.archived && " (보관됨)"}</option>
-              ))}
-            </optgroup>}
-          </select>
-        </label>
-          <button type="button" disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("preset")}>지침 편집</button>
-          {isCustomPresetId(session.preset) && <output>내 프리셋 적용됨</output>}
-        </div>
       </header>
-      {visible && tool === "preset" && <ChatPresetEditor token={token} preset={session.preset} close={() => setTool(null)}
+      {visible && tool === "preset" && <ChatPresetEditor token={token} preset={session.preset} close={closePresetEditor}
         disabled={!ready || busy || remoteStreaming || savingPreset} apply={async saved => {
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
@@ -517,6 +496,9 @@ function Conversation({
               disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
               <span>모델</span> {session.model || providerNames[session.provider]} ▾
             </button>
+            <ComposerPreset value={session.preset} customPresets={customPresets} editButton={presetEditButton}
+              disabled={!ready || busy || remoteStreaming || savingPreset}
+              change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
             {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
               id={`references-launcher-${session.id}`} aria-haspopup="dialog" aria-expanded={referencesOpen}
               aria-controls={panelId} onClick={referencesOpen ? dismissPanel : () => openTool("references")}>

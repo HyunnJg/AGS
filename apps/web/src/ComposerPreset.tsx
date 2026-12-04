@@ -1,0 +1,23 @@
+import type { RefObject } from "react";
+import { isCustomPresetId, presets, type CustomPresetSummary, type Preset } from "../../../packages/contracts/src/sessions.ts";
+
+export function ComposerPreset({ value, customPresets, disabled, change, edit, editButton }: {
+  value: Preset; customPresets: CustomPresetSummary[]; disabled: boolean;
+  change: (preset: Preset) => void; edit: () => void; editButton: RefObject<HTMLButtonElement | null>;
+}) {
+  const custom = isCustomPresetId(value);
+  const available = customPresets.filter(item => !item.archived || item.id === value);
+  return <fieldset className="composer-preset" aria-label="대화 프리셋" disabled={disabled}>
+    <label>
+      <span>{custom ? "내 프리셋" : "프리셋"}</span>
+      <select aria-label="프리셋" value={value} onChange={event => change(event.target.value as Preset)}>
+        {Object.entries(presets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        {custom && !available.some(item => item.id === value) && <option value={value}>사용자 프리셋</option>}
+        {available.length > 0 && <optgroup label="사용자 프리셋">
+          {available.map(item => <option key={item.id} value={item.id}>{item.name}{item.archived && " (보관됨)"}</option>)}
+        </optgroup>}
+      </select>
+    </label>
+    <button ref={editButton} type="button" aria-haspopup="dialog" onClick={edit}>지침 편집</button>
+  </fieldset>;
+}
