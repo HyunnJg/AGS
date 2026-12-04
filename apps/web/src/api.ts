@@ -34,11 +34,11 @@ const workspaceMessages: Record<string, string> = {
   embedding_request_failed: "임베딩 결과를 받지 못했습니다. 모델의 임베딩 지원 여부와 연결·입력 한도를 확인하세요.",
   folder_picker_open: "이미 열린 Windows 폴더 선택 창을 확인하세요.",
   folder_picker_unavailable: "폴더 선택 창을 열 수 없습니다. 경로를 직접 입력하세요.",
-  preset_unavailable: "분야 지침이 보관되었거나 삭제됐습니다. 설정에서 복원하거나 다른 조합을 선택하세요.",
-  provider_unavailable: "이 조합의 모델 공급자 연결을 확인하세요.",
-  unknown_project_preset: "이 프로젝트에서 조합을 찾을 수 없습니다. 작업환경 프리셋을 다시 열어 주세요.",
-  project_preset_name_taken: "이 프로젝트에 같은 이름의 조합이 있습니다. 다른 이름을 입력하세요.",
-  invalid_project_preset: "작업환경 이름과 모델·분야 설정을 확인하세요.",
+  preset_unavailable: "분야 지침이 보관되었거나 삭제됐습니다. 설정에서 복원하거나 다른 작업 템플릿을 선택하세요.",
+  provider_unavailable: "이 작업 템플릿의 모델 공급자 연결을 확인하세요.",
+  unknown_project_preset: "이 프로젝트에서 작업 템플릿을 찾을 수 없습니다. 작업 템플릿을 다시 열어 주세요.",
+  project_preset_name_taken: "이 프로젝트에 같은 이름의 작업 템플릿이 있습니다. 다른 이름을 입력하세요.",
+  invalid_project_preset: "작업 템플릿 이름과 모델·분야 설정을 확인하세요.",
   workspace_read_failed: "작업 폴더 조회를 마치지 못했습니다. 파일 변경 여부와 줄 길이를 확인하세요.",
   workspace_read_unavailable: "현재 대화 모델과 연결 폴더를 확인한 뒤 읽기를 다시 허용하세요.",
   invalid_tool_folder: "폴더 목록 뒤에 큰따옴표로 감싼 상대 경로를 입력하세요. 숨김·제외 폴더는 조회할 수 없습니다.",
@@ -53,14 +53,14 @@ const workspaceMessages: Record<string, string> = {
   review_busy: "이 대화에서 요청한 검토가 진행 중입니다.",
   review_id_conflict: "요청 내용이 변경됐습니다. 새 검토를 요청하세요.",
   review_cancelled: "검토가 중단됐거나 제한 시간을 넘었습니다.",
-  review_disabled: "설정 → 토글형 모듈에서 AI 협업 허용을 켜세요.",
+  review_disabled: "설정 → 토글형 모듈에서 독립 검토 요청 허용을 켜세요.",
   review_target_unavailable: "선택한 검토 모델의 연결 설정을 확인하세요.",
   review_empty: "검토 모델이 빈 응답을 반환했습니다.",
   review_too_long: "검토 결과가 길이 제한을 넘었습니다.",
   checkpoint_too_long: "생성된 요약이 너무 깁니다. 다시 생성하세요.",
   checkpoint_busy: "이 대화의 구간 요약을 처리 중입니다.",
   no_checkpoint_turns: "아직 기록할 새 완료 턴이 없습니다.",
-  checkpoint_disabled: "설정 → 기억·지식 검색에서 작업기억 갱신을 켜세요.",
+  checkpoint_disabled: "설정 → 기억·지식 검색에서 구간 요약 작성을 켜세요.",
   checkpoint_model_changed: "대화 모델이 바뀌었습니다. 새로 열어 확인하세요.",
   checkpoint_changed: "다른 창에서 이 구간을 먼저 기록했습니다. 다음 구간을 확인하세요.",
   invalid_checkpoint: "폴더 연결과 요약 내용을 확인하고 초안을 다시 만드세요.",
@@ -231,6 +231,10 @@ export async function api(
       throw new Error("이 대화에서 응답이 진행 중입니다.");
     }
     throw new Error(`요청을 완료하지 못했습니다 (HTTP ${res.status}).`);
+  }
+  if (method === "PUT" || method === "PATCH" || method === "DELETE" ||
+      (method === "POST" && /\/(attach|checkpoint|state-source|approve|presets)$/.test(path))) {
+    window.dispatchEvent(new Event("ags-context-changed"));
   }
   return res;
 }

@@ -276,6 +276,18 @@ header h2 {
   background: transparent;
   padding: 5px;
 }
+.send-composition {
+  display: block;
+  max-width: 100%;
+  margin-bottom: .25rem;
+  padding: .25rem .4rem;
+  border: 0;
+  background: transparent;
+  color: #3c5447;
+  font-size: .8rem;
+  text-align: start;
+}
+.send-composition:hover { background: #e9efe9; }
 .actions {
   justify-content: space-between;
 }
@@ -811,8 +823,8 @@ header h2 {
 .attached-references article { margin-top: 1rem; padding-block: 1rem; border-top: 1px solid #d5ddd4; overflow-wrap: anywhere; }
 .attached-references strong { display: block; }
 .attached-references article button { margin: .35rem .35rem .35rem 0; }
-.composer .actions { flex-wrap: wrap; justify-content: flex-start; gap: .375rem; }
-.composer .actions > button:not(.quick-model) { padding-inline: .55rem; }
+.composer .actions { flex-wrap: wrap; justify-content: flex-start; gap: .375rem .25rem; }
+.composer .actions > button:not(.quick-model) { padding-inline: .5rem; }
 .composer .actions > button:last-child { margin-inline-start: auto; }
 .folder-read-chip[data-granted="true"] { background: #dce9df; color: #174a36; border-color: #69927b; }
 .folder-read-options, .conversation-tasks {

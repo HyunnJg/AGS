@@ -40,7 +40,7 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "검색 순위를 비교하지 못했습니다.");
     } finally { request.current = null; setBusy(false); }
   }
-  return <><ChatDialog title="장기기억 검색 비교" close={close}>
+  return <><ChatDialog title="구간 요약 검색 비교" close={close}>
     <div className="embedding-compare">
       <fieldset disabled={busy}>
         <label>비교 질문<input maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setResult(undefined); }} /></label>

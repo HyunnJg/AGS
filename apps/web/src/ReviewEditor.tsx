@@ -319,7 +319,7 @@ export function ReviewEditor({
   }}));
   return (
     <div className="review-editor" hidden={!open}>
-      {!enabled && <small>설정 → 토글형 모듈에서 AI 협업 허용을 켜세요.</small>}
+      {!enabled && <small>설정 → 토글형 모듈에서 독립 검토 요청 허용을 켜세요.</small>}
       <fieldset disabled={!enabled || pending}>
         <label>
           검토 모델

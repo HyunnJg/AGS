@@ -315,7 +315,7 @@ export function SettingsCenter({
           <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? section}</h3>
           {section === "대화 설정" && (
             <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
-              {["컨텍스트 제어", "공용 프롬프트", "분야 프리셋", "응답 언어"].map((item) => (
+              {["컨텍스트 제어", "공용 지침", "분야 프리셋", "응답 언어"].map((item) => (
                 <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
                   {item}
                 </button>
@@ -326,7 +326,7 @@ export function SettingsCenter({
             <PresetLibrary token={token} />
           ) : section === "화면 환경" ? (
             <><h4>답변 표시 규칙 · 정규식</h4><DisplayRules token={token} onSaved={onRulesSaved} /></>
-          ) : section === "대화 설정" && tab === "공용 프롬프트" ? (
+          ) : section === "대화 설정" && tab === "공용 지침" ? (
             <SharedPrompt token={token} session={session} />
           ) : section === "대화 설정" && tab === "응답 언어" ? (
             <LanguageSetting token={token} />
