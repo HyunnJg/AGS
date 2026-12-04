@@ -10,6 +10,7 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api, SearchResultChanged } from "./api.ts";
 import { EmbeddingComparison } from "./EmbeddingSearch.tsx";
 import { CopyText } from "./CopyText.tsx";
+import { usePanelReadingPosition } from "./usePanelReadingPosition.ts";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 
 const changed = "ags-file-references";
@@ -248,6 +249,7 @@ export function AttachedReferences({ token, session, references }: {
 }) {
   const route = `/api/sessions/${session}/references`;
   const { refs, error, setError } = references;
+  const list = usePanelReadingPosition<HTMLDivElement>(session, "references", refs.length > 0);
   const [comparing, setComparing] = useState(false);
   async function remove(id: string) {
     try {
@@ -261,12 +263,12 @@ export function AttachedReferences({ token, session, references }: {
     <>
       {error && <p role="alert">{error}</p>}
       {comparing && <EmbeddingComparison token={token} session={session} refs={refs} close={() => setComparing(false)} />}
-      <div className="attached-references">
+      <div className="attached-references" ref={list}>
         {!refs.length && !error && <p>프로젝트 파일에서 필요한 줄을 골라 이 대화에 첨부하세요.</p>}
         {refs.length > 0 && <>
           <button type="button" onClick={() => setComparing(true)}>문구·의미 검색 비교</button>
           {refs.map((r) => (
-            <article key={r.id}>
+            <article key={r.id} data-reading-item={r.id}>
               <strong>
                 {r.project} / {r.path} · {r.start}–{r.end}줄
                 {r.kind === "file" && referenceVersionLabel(r, refs)}

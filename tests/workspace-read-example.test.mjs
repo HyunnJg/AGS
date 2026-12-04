@@ -9,6 +9,104 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace } from "./fixtures/browser-workspace.mjs";
 
+test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정된 위치는 비운다", {timeout:60_000}, async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(),"ags-reading-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const api = async (method,path,data) => {
+    const response = await page.request.fetch(base+path,{method,headers:{authorization:"Bearer "+token},data});
+    assert.ok(response.ok(),path+" "+response.status());
+    return response;
+  };
+  const project = await (await api("POST","/api/projects",{name:"전시 자료"})).json();
+  const route = "/api/projects/"+project.id;
+  const {root} = await (await api("PUT",route+"/root",{previous:null,path:folder})).json();
+  const other = await (await api("POST","/api/sessions")).json();
+  const otherPath = "/api/sessions/"+other.id;
+  await api("POST",otherPath+"/chat",{message:"별도 전시 자료"});
+  const {id} = await (await api("POST","/api/sessions")).json();
+  const session = "/api/sessions/"+id;
+  await api("POST",session+"/chat",{message:"합성 전시 자료 확인"});
+  const {turns} = await (await api("GET",session)).json();
+  const file = "전시.md";
+  const lines = Array.from({length:60},(_,i)=>`${i+1}번째 기록. ${"전시 문서에서 확인한 근거입니다. ".repeat(5)}`);
+  await writeFile(join(folder,file),lines.join("\n"));
+  const {version} = await (await api("POST",route+"/file",{path:file,root})).json();
+  for (let start=1;start<=60;start+=10) {
+    await api("POST",route+"/attach",{path:file,root,session:id,version,start,end:start+9});
+  }
+  const refs = await (await api("GET",session+"/references")).json();
+  const catalog = await (await api("GET","/api/settings/extensions")).json();
+  await api("PUT","/api/settings/extensions/handoff",{enabled:true,approved:true,digest:catalog.find(x=>x.id==="handoff").digest});
+  const notePath = session+"/handoff";
+  const items = refs.map((r,i)=>({id:r.id,kind:"근거",text:lines.slice(i*10,(i+1)*10).join("\n"),source:{type:"reply",id:turns[0].id}}));
+  const note = await (await api("PUT",notePath,{revision:0,items})).json();
+  const otherTurn = (await (await api("GET",otherPath)).json()).turns[0];
+  await api("PUT",otherPath+"/handoff",{revision:0,items:items.map(item=>({...item,source:{type:"reply",id:otherTurn.id}}))});
+  await page.reload();
+  const openTab = name => page.locator(".workspace-panel[open]").getByRole("button",{name,exact:true}).click();
+  const attached = ".attached-references", notes = ".handoff-overview";
+  async function scrollToItem(selector, id) {
+    const list = page.locator(selector);
+    await list.locator(`[data-reading-item="${id}"]`).waitFor();
+    await list.evaluate((el,id) => {
+      const row = el.querySelector(`[data-reading-item="${id}"]`).getBoundingClientRect();
+      el.scrollTop += row.top - el.getBoundingClientRect().top + row.height * .4;
+    },id);
+    await atItem(selector,id);
+  }
+  async function atItem(selector,id) {
+    await page.waitForFunction(({selector,id}) => {
+      const list = document.querySelector(selector);
+      const row = list?.querySelector(`[data-reading-item="${id}"]`)?.getBoundingClientRect();
+      return row && Math.abs((list.getBoundingClientRect().top-row.top)/row.height-.4)<.015;
+    },{selector,id});
+  }
+  async function atStart(selector) {
+    const list = page.locator(selector);
+    await list.locator("[data-reading-item]").first().waitFor();
+    const top = await list.evaluate(async el => {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return el.scrollTop;
+    });
+    assert.equal(top,0);
+  }
+  const launch = name => page.getByRole("button",{name:"작업 패널 "+name,exact:true}).click();
+  await page.getByRole("button",{name:"첨부 자료 6개"}).click();
+  await scrollToItem(attached,refs[2].id);
+  await openTab("인수인계 노트");
+  await scrollToItem(notes,items[3].id);
+  const nav = page.getByRole("navigation",{name:"대화 목록"});
+  await nav.getByRole("button",{name:"별도 전시 자료",exact:true}).click();
+  await launch("프로젝트 파일");
+  await openTab("인수인계 노트");
+  await atStart(notes);
+  await page.getByRole("button",{name:"작업 인수인계 노트 닫기"}).click();
+  await nav.getByRole("button",{name:"합성 전시 자료 확인",exact:true}).click();
+  await launch("인수인계 노트");
+  await atItem(notes,items[3].id);
+  await openTab("첨부 자료");
+  await atItem(attached,refs[2].id);
+  await api("DELETE",session+"/references/"+refs[0].id);
+  // Reload after deleting an earlier row, then resume at a different reading width.
+  await page.setViewportSize({width:390,height:820});
+  await page.reload();
+  await launch("첨부 자료");
+  await atItem(attached,refs[2].id);
+  await openTab("인수인계 노트");
+  await atItem(notes,items[3].id);
+  await openTab("독립 검토");
+  await api("DELETE",session+"/references/"+refs[2].id);
+  await api("PUT",notePath,{revision:note.revision,items:[...items].reverse()});
+  await page.reload();
+  await launch("독립 검토");
+  await openTab("첨부 자료");
+  await atStart(attached);
+  await openTab("인수인계 노트");
+  await atStart(notes);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때만 복원한다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};
