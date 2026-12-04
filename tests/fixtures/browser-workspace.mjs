@@ -8,6 +8,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 
+export async function openConversationTask(page, task) {
+  await page.getByRole("button", { name: "대화 작업", exact: true }).click();
+  await page.getByRole("dialog", { name: "대화 작업" }).getByRole("button", { name: task, exact: true }).click();
+}
+
 export async function openFolderReadOptions(page) {
   const options = page.getByRole("dialog", { name: "이번 전송의 폴더 읽기" });
   if (!await options.isVisible()) await page.getByRole("button", { name: /^폴더 읽기 ·/ }).click();
