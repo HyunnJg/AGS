@@ -76,7 +76,7 @@ export function ProjectChatPresets({
     }
   }
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details data-project-action="presets" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>작업환경 프리셋</summary>
       {open && (
         <fieldset className="source-fields" disabled={busy || !loaded}>

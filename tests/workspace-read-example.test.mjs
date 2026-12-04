@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -201,6 +201,95 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   await openTab("인수인계 노트");
   await atStart(notes);
   assert.deepEqual(pageErrors,[]);
+});
+
+test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관리하고 이전 대화로 돌아간다", {timeout:60_000}, async t => {
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { authorization: `Bearer ${token}` };
+  const post = async (path, data) => {
+    const response = await page.request.post(base + path, { headers, data });
+    assert.ok(response.ok());
+    return response.json();
+  };
+  const get = async path => (await page.request.get(base + path, { headers })).json();
+  const home = await post("/api/projects", { name: "대화 프로젝트" });
+  const target = await post("/api/projects", { name: "다른 / 프로젝트" });
+  const catalog = await get("/api/projects");
+  const section = catalog.sections.find(item => item.projectId === home.id);
+  const chat = await post("/api/sessions", { sectionId: section.id });
+  const folder = await mkdtemp(join(tmpdir(), "ags-menu-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await page.reload();
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.fill("작성 중인 초안");
+  const name = "다른 / 프로젝트 프로젝트 관리";
+  const trigger = page.getByRole("button", { name, exact: true });
+  const menu = page.getByRole("dialog", { name, exact: true });
+  const panel = page.getByRole("dialog", { name: "프로젝트 · 파일", exact: true });
+  async function manage(action) {
+    await trigger.click();
+    await menu.getByRole("button", { name: action, exact: true }).click();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.focus();
+  await trigger.press("Enter");
+  await menu.getByRole("button", { name: "폴더 연결" }).and(page.locator(":focus")).waitFor();
+  const bounds = await menu.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391);
+  await page.keyboard.press("Escape");
+  await trigger.and(page.locator(":focus")).waitFor();
+  assert.equal(await panel.count(), 0);
+  await manage("폴더 연결");
+  const path = panel.getByLabel("작업 폴더 절대 경로");
+  await path.and(page.locator(":focus")).waitFor();
+  await panel.and(page.locator(":modal")).waitFor();
+  assert.equal(await panel.getByLabel("프로젝트 선택").inputValue(), target.id);
+  await path.fill(folder);
+  const linked = page.waitForResponse(r => r.url() === `${base}/api/projects/${target.id}/root` && r.request().method() === "PUT");
+  await panel.getByRole("button", { name: "읽기 전용 연결" }).click();
+  assert.ok((await linked).ok());
+  await panel.getByText("연결 폴더 변경", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await trigger.and(page.locator(":focus")).waitFor();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "대화 프로젝트 / 일반 파일 열기" }).click();
+  await panel.getByRole("button", { name: "대화와 나란히 보기" }).click();
+  await manage("섹션 추가");
+  const sectionName = panel.getByLabel("섹션 이름");
+  await sectionName.and(page.locator(":focus")).waitFor();
+  assert.equal(await panel.evaluate(el => el.matches(":modal")), false);
+  await sectionName.fill("검토");
+  await panel.getByRole("button", { name: "섹션 만들기" }).click();
+  await page.getByRole("button", { name: "다른 / 프로젝트 / 검토 대화 만들기", exact: true }).waitFor();
+  await manage("작업환경 프리셋");
+  await panel.locator("summary:focus").filter({ hasText: "작업환경 프리셋" }).waitFor();
+  await panel.getByLabel("작업환경 이름").fill("자료 검토");
+  await panel.getByRole("button", { name: "현재 모델·분야 저장" }).click();
+  await panel.getByRole("button", { name: "자료 검토 조합 삭제" }).waitFor();
+  await manage("폴더 연결");
+  await path.and(page.locator(":focus")).waitFor();
+  assert.equal(await path.inputValue(), await realpath(folder));
+  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await trigger.and(page.locator(":focus")).waitFor();
+  const updated = await get("/api/projects");
+  assert.equal(updated.projects.find(p => p.id === home.id).root, null);
+  assert.equal(updated.sections.find(s => s.name === "검토").projectId, target.id);
+  assert.deepEqual(await get(`/api/projects/${home.id}/chat-presets`), []);
+  assert.equal((await get(`/api/projects/${target.id}/chat-presets`))[0].name, "자료 검토");
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), chat.id);
+  assert.equal(await draft.inputValue(), "작성 중인 초안");
+  // The sidebar may predate a catalog refresh. Never open another project's form for a missing target.
+  await page.route("**/api/projects", route => route.fulfill({ json: {
+    ...updated, projects: updated.projects.filter(p => p.id !== target.id),
+    sections: updated.sections.filter(s => s.projectId !== target.id),
+  } }));
+  await manage("섹션 추가");
+  await panel.getByRole("alert").filter({ hasText: "선택한 프로젝트를 찾을 수 없습니다" }).waitFor();
+  assert.equal(await panel.getByLabel("섹션 이름").count(), 0);
+  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await page.getByRole("button", { name: /^작업 패널 / }).and(page.locator(":focus")).waitFor();
+  assert.deepEqual(pageErrors, []);
 });
 
 test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아온다", {timeout:60_000}, async t => {

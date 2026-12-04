@@ -37,7 +37,7 @@ export function SectionChatMenu({ token, project, label, disabled, providers, cu
   return <>
     <button type="button" className="section-create" disabled={disabled} aria-label={`${label} 대화 만들기`}
       title="이 섹션에서 대화 만들기" aria-haspopup="dialog" popoverTarget={id}>＋</button>
-    <dialog ref={menu} id={id} popover="auto" className="section-chat-menu" aria-label={`${label} 대화 만들기`}
+    <dialog ref={menu} id={id} popover="auto" className="sidebar-action-menu" aria-label={`${label} 대화 만들기`}
       onToggle={e => {
         const shown = e.currentTarget.matches(":popover-open");
         setOpen(shown);

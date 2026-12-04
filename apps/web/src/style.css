@@ -940,12 +940,12 @@ header h2 {
 .session-group { min-width: 0; }
 .group-heading { display: flex; align-items: center; }
 .group-heading .group-toggle { flex: 1; min-width: 0; }
-.layout nav .section-create { flex: none; padding: .2rem .4rem; }
-.section-chat-menu { padding: .3rem; width: min(15rem, 90vw); max-height: 48dvh; overflow: auto; border: 1px solid #bdcdbf; border-radius: .6rem; color: inherit; box-shadow: 0 .4rem 1rem #20352a26; }
-.layout nav .section-chat-menu button { display: block; width: 100%; max-width: none; white-space: normal; overflow-wrap: anywhere; }
-.section-chat-menu small { display: block; color: #53665a; }
+.layout nav .section-create, .layout nav .project-actions { flex: none; padding: .2rem .4rem; }
+.sidebar-action-menu { padding: .3rem; width: min(15rem, 90vw); max-height: 48dvh; overflow: auto; border: 1px solid #bdcdbf; border-radius: .6rem; color: inherit; box-shadow: 0 .4rem 1rem #20352a26; }
+.layout nav .sidebar-action-menu button { display: block; width: 100%; max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.sidebar-action-menu small { display: block; color: #53665a; }
 @supports (position-area: bottom) {
-  .section-chat-menu { position-area: bottom; position-try-fallbacks: flip-block; margin: .25rem 0; justify-self: anchor-center; }
+  .sidebar-action-menu { position-area: bottom; position-try-fallbacks: flip-block; margin: .25rem 0; justify-self: anchor-center; }
 }
 .group-children { margin-inline-start: .5rem; padding-inline-start: .25rem; border-inline-start: 1px solid #c5d1c4; }
 .layout nav .group-toggle { width: 100%; max-width: 100%; padding: .35rem; font-size: .85rem; font-weight: 600; color: #375445; }

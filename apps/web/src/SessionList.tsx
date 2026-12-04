@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { ProjectActions, type ProjectAction } from "./ProjectActions.tsx";
 
 type SectionGroup = { name: string; rows: Session[] };
 type ProjectGroup = { name: string; sections: Map<string, SectionGroup> };
 
-export function SessionList({ sessions, catalog, current, searching, archived, renderRow, sectionAction }: {
+export function SessionList({ sessions, catalog, current, searching, archived, renderRow, sectionAction, manageProject }: {
   sessions: Session[];
   catalog: WorkspaceCatalog | undefined;
   current?: Session;
@@ -13,6 +14,7 @@ export function SessionList({ sessions, catalog, current, searching, archived, r
   archived: boolean;
   renderRow: (session: Session) => ReactNode;
   sectionAction: (project: string, section: string, label: string) => ReactNode;
+  manageProject: (project: string, action: ProjectAction, opener: HTMLButtonElement) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const project = current?.projectId;
@@ -82,7 +84,8 @@ export function SessionList({ sessions, catalog, current, searching, archived, r
       {projects.size ? <>
         {[...projects].map(([id, owner]) => group(id, owner.name,
           [...owner.sections].map(([key, item]) => group(key, item.name, item.rows.map(renderRow),
-            sectionAction(id, key, `${owner.name} / ${item.name}`)))))}
+            sectionAction(id, key, `${owner.name} / ${item.name}`))),
+          <ProjectActions name={owner.name} open={(action, opener) => manageProject(id, action, opener)} />))}
         {unassigned.length > 0 && group("unassigned", "미소속 대화", unassigned.map(renderRow))}
       </> : sessions.map(renderRow)}
     </nav>
