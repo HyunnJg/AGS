@@ -134,6 +134,7 @@ function Conversation({
   openTool,
   dismissPanel,
   showProject,
+  openSectionFiles,
 }: {
   token: string;
   replyActions: LocalExtension[];
@@ -150,6 +151,7 @@ function Conversation({
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
   dismissPanel: () => void;
   showProject: (page: ProjectPage) => void;
+  openSectionFiles: (opener: HTMLButtonElement) => void;
   openModelSettings: () => void;
   favorites: ModelSelection[];
   customPresets: CustomPresetSummary[];
@@ -408,7 +410,10 @@ function Conversation({
     <section className="conversation" hidden={!visible}>
       <header>
         <div className="conversation-title">
-          {session.sectionId && <small>{session.sectionLabel}</small>}
+          {session.sectionId && <button type="button" className="section-shortcut"
+            aria-label={`${session.sectionLabel} 파일 열기`} title={`${session.sectionLabel} 파일 열기`}
+            aria-haspopup="dialog" aria-controls="project-workspace"
+            onClick={e => openSectionFiles(e.currentTarget)}>{session.sectionLabel}</button>}
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
@@ -615,6 +620,7 @@ function Workspace({ token }: { token: string }) {
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
   const panelOpener = useRef<HTMLButtonElement | null>(null);
+  const selectCurrentSection = useRef<() => void>(null);
   function dismissPanel() {
     const target = panelOpener.current;
     closePanel();
@@ -626,9 +632,15 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, tool);
     setPanel(previous => ({ ...previous, tool }));
   }
-  function showProject(page: ProjectPage) {
+  function showProject(page: ProjectPage, side = panel.side) {
     rememberPanelPage(id, page);
-    setPanel(previous => ({ ...previous, projectPage: page, tool: null }));
+    setPanel({ projectPage: page, tool: null, side });
+  }
+  function openSectionFiles(opener: HTMLButtonElement) {
+    panelOpener.current = opener;
+    selectCurrentSection.current?.();
+    showProject("files", Boolean(activePage) && panel.side);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
@@ -862,6 +874,7 @@ function Workspace({ token }: { token: string }) {
         }} />}
       {panel.projectPage && (
         <ProjectWorkspace
+          selectCurrentSectionRef={selectCurrentSection}
           open={!panel.tool}
           tab={panel.projectPage}
           showProject={showProject}
@@ -923,6 +936,7 @@ function Workspace({ token }: { token: string }) {
             openTool={openTool}
             dismissPanel={dismissPanel}
             showProject={showProject}
+            openSectionFiles={openSectionFiles}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}
             setText={value => saveDraft(current.id, value)}
