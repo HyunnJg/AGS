@@ -1,4 +1,5 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
+import { DocumentText, documentLocation, readDocumentPosition, type DocumentLocation } from "./DocumentText.tsx";
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
@@ -60,6 +61,7 @@ type View = {
   end?: number;
   version?: string;
   excerpt?: string;
+  resume?: boolean;
 };
 const top: View = { path: "", folder: true, position: 0 };
 function FileBrowser({
@@ -79,7 +81,7 @@ function FileBrowser({
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(knowledge ? { path: "INDEX.md", position: 1, folder: false } : top);
+  const [view, setView] = useState<View>(knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
   const [trail, setTrail] = useState<View[]>([]);
   const [saved, setSaved] = useState("");
   const [data, setData] = useState<{
@@ -87,24 +89,58 @@ function FileBrowser({
     rescan: number;
     dir?: DirectoryPage;
     file?: FilePage;
+    location?: DocumentLocation | undefined;
+    position?: ReturnType<typeof readDocumentPosition>;
+    resetPosition?: boolean;
     error?: string;
     stale?: boolean;
   }>();
   const [line, setLine] = useState("1");
+  const session = current?.id;
+  const readingScope = JSON.stringify([session, section.id]);
+  const [previousScope, setPreviousScope] = useState(readingScope);
+  if (previousScope !== readingScope) {
+    setPreviousScope(readingScope);
+    if (!view.folder) {
+      setView({ path: view.path, folder: false, position: 1, resume: true });
+      setLine("1");
+      setTrail([]);
+    }
+  }
   const [rescan, setRescan] = useState(0);
   useEffect(() => {
     if (!active) return;
     let current = true;
-    const key = view.folder ? "entries" : "file";
-    api(token, `/api/projects/${project.id}/${key}`, "POST", {
-      root: project.root,
-      path: view.path,
-      ...(view.folder ? { offset: view.position } : { start: view.position, version: view.version }),
-    })
-      .then((r) => r.json())
-      .then((result) => {
-        if (current) setData(view.folder ? { view, rescan, dir: result } : { view, rescan, file: result });
-      })
+    const base = { root: project.root, path: view.path };
+    async function load() {
+      if (view.folder) {
+        const dir = await (await api(token, `/api/projects/${project.id}/entries`, "POST", { ...base, offset: view.position })).json();
+        if (current) setData({ view, rescan, dir });
+        return;
+      }
+      const location = await documentLocation(session, knowledge, [project.id, project.root ?? "", section.id, view.path]);
+      if (!current) return;
+      let position = view.resume ? readDocumentPosition(location) : undefined;
+      const read = async (start: number, version?: string): Promise<FilePage> => {
+        const response = await api(token, `/api/projects/${project.id}/file`, "POST", { ...base, start, version });
+        return response.json();
+      };
+      let file: FilePage;
+      let resetPosition = false;
+      try {
+        file = await read(position?.start ?? view.position, position?.version ?? view.version);
+      } catch (e) {
+        if (!position || !(e instanceof SearchResultChanged) || !current) throw e;
+        position = undefined;
+        resetPosition = true;
+        file = await read(1);
+      }
+      if (current) {
+        setData({ view, rescan, file, location, position, resetPosition });
+        if (position || resetPosition) setLine(previous => previous === String(view.position) ? String(file.start) : previous);
+      }
+    }
+    void load()
       .catch((e) => {
         if (current) {
           setData((previous) => ({
@@ -119,13 +155,16 @@ function FileBrowser({
     return () => {
       current = false;
     };
-  }, [active, project.id, token, view, project.root, rescan]);
+  }, [active, project.id, token, view, project.root, rescan, session, section.id, knowledge]);
   const result = data?.view === view ? data : undefined;
+  // Keep an open write proposal while the same file's reading position loads for another conversation.
+  const editResult = data?.view.path === view.path && data.view.folder === view.folder ? data : undefined;
+  const pageStart = result?.file?.start ?? view.position;
   const nextOffset = result?.dir?.next;
-  const enter = (path: string, folder: boolean, position = 1, end?: number) => {
+  const enter = (path: string, folder: boolean, position?: number, end?: number) => {
     setSaved("");
-    setView({ path, folder, position: folder ? 0 : position, ...(end !== undefined && { end }) });
-    setLine(String(position));
+    setView({ path, folder, position: folder ? 0 : position ?? 1, resume: !folder && position === undefined, ...(end !== undefined && { end }) });
+    setLine(String(position ?? 1));
   };
   const jump = (position: number) => {
     setView({
@@ -155,12 +194,12 @@ function FileBrowser({
             이전 문서
           </button>
         )}
-        {knowledge && (trail.length > 0 || view.position > 1) && (
+        {knowledge && (trail.length > 0 || pageStart > 1) && (
           <button
             type="button"
             onClick={() => {
               setTrail([]);
-              enter("INDEX.md", false);
+              enter("INDEX.md", false, 1);
             }}
           >
             처음 안내도
@@ -213,16 +252,16 @@ function FileBrowser({
           />
         </>
       )}
-      {!knowledge && project.writable && result && (result.dir || result.file) && (
+      {!knowledge && project.writable && editResult && (editResult.dir || editResult.file) && (
         <FileWrite
-          key={`${view.path}:${result.file?.version ?? "directory"}`}
+          key={`${view.path}:${editResult.file?.version ?? "directory"}`}
           token={token}
           project={project}
           path={view.path}
           session={current?.id}
-          version={result.file?.version ?? null}
+          version={editResult.file?.version ?? null}
           saved={(p) => {
-            enter(p, false);
+            enter(p, false, 1);
             setSaved(p);
           }}
         />
@@ -236,7 +275,7 @@ function FileBrowser({
             <small>연결한 작업 폴더의 INDEX.md가 지식 안내도의 시작 문서입니다.</small>
           )}
           {(result.stale || (view.end !== undefined && view.position > 1)) && (
-            <button type="button" onClick={() => enter(view.path, false)}>
+            <button type="button" onClick={() => enter(view.path, false, 1)}>
               최신 파일 1줄부터 열기
             </button>
           )}
@@ -281,14 +320,15 @@ function FileBrowser({
               : "빈 파일"}
           </small>
           {view.excerpt && result.file.clipped && <p>검색 일치 부분 · {view.excerpt}</p>}
-          <pre>{result.file.text}</pre>
+          <DocumentText key={JSON.stringify([session, result.location?.document, result.file.version, result.file.start])}
+            file={result.file} location={result.location} position={result.position} rememberStart={!view.resume || !!result.resetPosition} />
           {((knowledge && /\.md$/i.test(view.path)) ||
             view.path.split("/").at(-1)?.toLowerCase() === "index.md") && (
             <IndexLinks
               path={view.path}
               text={result.file.text}
               open={(p, line, end) => {
-                if (knowledge) setTrail((previous) => [...previous.slice(-31), view]);
+                if (knowledge) setTrail((previous) => [...previous.slice(-31), { ...view, position: pageStart }]);
                 enter(p, false, line, end);
               }}
             />
@@ -303,7 +343,7 @@ function FileBrowser({
               rangeEnd={view.end}
               kind={knowledge ? "knowledge" : "file"}
               session={current}
-              reopen={() => enter(view.path, false)}
+              reopen={() => enter(view.path, false, 1)}
             />
           )}
           {knowledge && !current && <small>대화를 열면 선택한 줄을 지식 발췌로 추가할 수 있습니다.</small>}
@@ -328,12 +368,12 @@ function FileBrowser({
               </label>
               <button type="submit">줄 이동</button>
               {result.file.start > 1 && (
-                <button type="button" onClick={() => jump(Math.max(1, view.position - 80))}>
+                <button type="button" onClick={() => jump(Math.max(1, pageStart - 80))}>
                   이전 줄
                 </button>
               )}
               {result.file.end < result.file.total && (
-                <button type="button" onClick={() => jump(view.position + 80)}>
+                <button type="button" onClick={() => jump(pageStart + 80)}>
                   다음 줄
                 </button>
               )}
@@ -351,9 +391,9 @@ function IndexLinks({
 }: {
   path: string;
   text: string;
-  open: (p: string, line: number, end?: number) => void;
+  open: (p: string, line?: number, end?: number) => void;
 }) {
-  const links = new Map<string, { label: string; path: string; line: number; end?: number }>();
+  const links = new Map<string, { label: string; path: string; line?: number; end?: number }>();
   for (const match of text.matchAll(/(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g)) {
     const [target, anchor] = (match[2] ?? "").split("#");
     const line = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(anchor ?? "");
@@ -378,10 +418,10 @@ function IndexLinks({
     }
     if (valid && parts.length) {
       const path = parts.join("/");
-      links.set(`${path}#${position}-${end ?? ""}`, {
+      links.set(`${path}#${line ? position : ""}-${end ?? ""}`, {
         label: match[1] ?? target,
         path,
-        line: position,
+        ...(line && { line: position }),
         ...(end !== undefined && { end }),
       });
     }
@@ -392,7 +432,7 @@ function IndexLinks({
         {[...links].map(([key, link]) => (
           <button type="button" key={key} onClick={() => open(link.path, link.line, link.end)}>
             {link.label} · {link.path}
-            {link.end !== undefined ? ` · ${link.line}–${link.end}줄` : link.line > 1 && ` · ${link.line}줄`}
+            {link.end !== undefined ? ` · ${link.line}–${link.end}줄` : (link.line ?? 1) > 1 && ` · ${link.line}줄`}
           </button>
         ))}
       </section>

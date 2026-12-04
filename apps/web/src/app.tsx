@@ -17,6 +17,7 @@ import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
 import { type ProjectPage, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
+import { forgetDocumentPositions } from "./DocumentText.tsx";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -782,6 +783,7 @@ function Workspace({ token }: { token: string }) {
   const forgetSession = useCallback((deleted: string) => {
     forgetPanelPage(deleted);
     forgetReadingPositions(deleted);
+    forgetDocumentPositions(deleted);
     try { sessionStorage.removeItem(`ags-draft:${deleted}`); } catch { /* Storage may be unavailable. */ }
     setSessions(prev => prev.filter(s => s.id !== deleted));
     setDrafts(prev => {
