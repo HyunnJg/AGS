@@ -453,6 +453,7 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   await panel.locator("pre").filter({ hasText: "축약한 한 줄" }).waitFor();
   assert.deepEqual(await refs(third), []);
 
+  await panel.getByText("프로젝트 관리", { exact: true }).click();
   await panel.getByText("새 프로젝트", { exact: true }).click();
   await panel.getByLabel("프로젝트 이름").fill("별도 검토");
   await button("프로젝트 만들기").click();
@@ -488,6 +489,7 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   await openProject.click();
   await panel.getByLabel("프로젝트 이름").fill("기록 검토");
   await panel.getByRole("button", { name: "프로젝트 만들기" }).click();
+  await panel.getByText("프로젝트 관리", { exact: true }).click();
   await panel.getByText("작업 템플릿", { exact: true }).click();
   await panel.getByText(/현재 대화 설정.*fixture\/favorite.*자료 조사/).waitFor();
   await panel.getByLabel("작업 템플릿 이름").fill("전시 자료");
@@ -520,6 +522,7 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   assert.equal((await post(sessions, { projectPresetId, sectionId: chat.sectionId })).status(), 409);
   await page.reload();
   await openProject.click();
+  await panel.getByText("프로젝트 관리", { exact: true }).click();
   await panel.getByText("작업 템플릿", { exact: true }).click();
   await panel.getByText(/분야 지침이 보관되어 있습니다/).first().waitFor();
   await panel.getByText(/공급자가 연결되어 있지 않습니다/).waitFor();
@@ -530,6 +533,14 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   const restore = panel.getByRole("button", { name: "전시 자료의 분야 프리셋 복원" });
   const archivePath = `/api/settings/presets/${custom.id}/archive`;
   await panel.getByLabel("작업 템플릿 이름").fill("작성 중인 템플릿");
+  const management = panel.getByText("프로젝트 관리", { exact: true });
+  await management.click();
+  for (const label of ["새 프로젝트", "새 섹션", "작업 템플릿"]) {
+    assert.equal(await panel.getByText(label, { exact: true }).isVisible(), false);
+  }
+  assert.ok(await panel.getByLabel("섹션 선택").isVisible());
+  await management.click();
+  assert.equal(await panel.getByLabel("작업 템플릿 이름").inputValue(), "작성 중인 템플릿");
   await page.route(base + archivePath, route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
   await restore.click();
   await panel.getByRole("alert").waitFor();
@@ -556,6 +567,7 @@ test("작업환경 조합으로 새 대화를 열고 프로젝트 범위와 보�
   assert.equal((await data(sessions)).length, 3);
   await page.keyboard.press("Escape");
   await openProject.click();
+  await panel.getByText("프로젝트 관리", { exact: true }).click();
   await panel.getByText("작업 템플릿", { exact: true }).click();
   await panel.getByText(/공급자가 연결되어 있지 않습니다/).waitFor();
   assert.ok((await page.request.put(`${base}/api/settings/connections/openai`, {
@@ -1229,6 +1241,7 @@ test(
     const projectName = `역사 자료 ${"긴이름".repeat(25)}`;
     await page.getByLabel("프로젝트 이름").fill(projectName);
     await page.getByRole("button", { name: "프로젝트 만들기" }).click();
+    await page.getByText("프로젝트 관리", { exact: true }).click();
     await page.getByText("새 섹션", { exact: true }).click();
     await page.getByLabel("섹션 이름").fill("사료 검토");
     await page.getByRole("button", { name: "섹션 만들기" }).click();
@@ -2580,6 +2593,7 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
   const original = await page.evaluate(() => sessionStorage.getItem("ags-session"));
   await page.getByRole("button", { name: /^작업 패널 / }).click();
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+  await panel.getByText("프로젝트 관리", { exact: true }).click();
   await panel.getByText("새 프로젝트", { exact: true }).click();
   await panel.getByLabel("프로젝트 이름").fill("기록");
   await panel.getByRole("button", { name: "프로젝트 만들기" }).click();

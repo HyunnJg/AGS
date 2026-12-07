@@ -791,6 +791,7 @@ header h2 {
 .project-body form label { flex: 1; min-width: 9rem; }
 .project-body details { margin: var(--space-3) 0; }
 .project-body summary { cursor: pointer; }
+.project-management details { margin-inline-start: var(--space-3); }
 .project-body p[role=alert] { color: var(--danger); }
 .file-browser { border-top: 1px solid var(--border-control); margin-top: var(--space-4); }
 .file-browser header { justify-content: space-between; align-items: center; overflow-wrap: anywhere; }
