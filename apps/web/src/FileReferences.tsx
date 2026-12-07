@@ -24,6 +24,7 @@ export function AttachLines({
   rangeEnd,
   reopen,
   kind = "file",
+  onAttached,
 }: {
   token: string;
   session: Session;
@@ -33,6 +34,7 @@ export function AttachLines({
   rangeEnd?: number | undefined;
   reopen: () => void;
   kind?: FileReference["kind"];
+  onAttached?: (() => void) | undefined;
 }) {
   const [first, setFirst] = useState(String(page.start)),
     [last, setLast] = useState(String(Math.min(rangeEnd ?? page.end, page.end)));
@@ -71,6 +73,7 @@ export function AttachLines({
       });
       window.dispatchEvent(new CustomEvent(changed, { detail: session.id }));
       setNotice(`${start}–${end}줄을 첨부했습니다.`);
+      onAttached?.();
     } catch (e) {
       setError(
         e instanceof SearchResultChanged
@@ -207,11 +210,12 @@ function ReferenceVersion({ token, route, checkOnOpen }: {
   );
 }
 
-export function useFileReferences(token: string, session: string) {
+export function useFileReferences(token: string, session: string | undefined) {
   const [refs, setRefs] = useState<FileReference[]>([]),
     [error, setError] = useState("");
   const route = `/api/sessions/${session}/references`;
   useEffect(() => {
+    if (!session) return;
     let pending: AbortController | undefined;
     async function load() {
       pending?.abort();
