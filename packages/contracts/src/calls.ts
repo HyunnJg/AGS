@@ -14,6 +14,7 @@ export const callKinds = {
 export type CallKind = keyof typeof callKinds;
 export type CallStatus = "completed" | "failed" | "cancelled" | "timeout";
 export interface CallSummary extends ModelSelection {
+  failedTurnId?: string;
   id: string;
   session: string | null;
   kind: CallKind;

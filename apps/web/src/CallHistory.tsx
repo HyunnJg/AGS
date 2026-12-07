@@ -37,7 +37,9 @@ function download(value: unknown, filename: string) {
   downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }), filename);
 }
 
-export function CallDetail({ token, id, sessionTitle }: { token: string; id: string; sessionTitle?: string }) {
+export function CallDetail({ token, id, sessionTitle, showFailureBody = false }: {
+  token: string; id: string; sessionTitle?: string; showFailureBody?: boolean;
+}) {
   const [log, setLog] = useState<CallLog>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -47,19 +49,25 @@ export function CallDetail({ token, id, sessionTitle }: { token: string; id: str
       .then((data) => {
         if (!c.signal.aborted) setLog(data);
       })
-      .catch(() => {
-        if (!c.signal.aborted) setError("기록을 열 수 없습니다. 목록을 새로고침하세요.");
+      .catch((e: Error) => {
+        if (!c.signal.aborted) setError(e.message);
       });
     return () => c.abort();
   }, [token, id]);
   if (!log) return <output>{error || "기록을 여는 중…"}</output>;
   const noHttp = log.provider === "mock" ? "로컬 mock 호출" : "HTTP 응답 없음";
+  const responseBody = <details open={showFailureBody}>
+    <summary>응답 본문</summary>
+    <pre>{log.body || (log.httpStatus ? "수신한 본문 없음" : noHttp)}</pre>
+    {log.bodyLimited && <small>본문 일부만 기록했습니다.</small>}
+  </details>;
   return (
     <section className="call-detail" aria-label="호출 상세">
       <p>
         <strong>{statuses[log.status]} · {log.httpStatus ? `HTTP ${log.httpStatus}` : noHttp}</strong>
         {" · "}{callKinds[log.kind]} · {providerNames[log.provider]} {log.model} · {log.durationMs}ms
       </p>
+      {showFailureBody && responseBody}
       <small>{new Date(log.started).toLocaleString()} · 호출 ID {log.id}{log.session && <> · 대화 {sessionTitle && `${sessionTitle} · `}{log.session}</>}</small>
       <button type="button" onClick={() => download(log, `AGS-call-${id}.json`)}>
         이 호출 JSON 다운로드
@@ -114,11 +122,7 @@ export function CallDetail({ token, id, sessionTitle }: { token: string; id: str
         <summary>응답 헤더</summary>
         <pre>{log.httpStatus ? JSON.stringify(log.headers, null, 2) : noHttp}</pre>
       </details>
-      <details>
-        <summary>응답 본문</summary>
-        <pre>{log.body || (log.httpStatus ? "수신한 본문 없음" : noHttp)}</pre>
-        {log.bodyLimited && <small>본문 일부만 기록했습니다.</small>}
-      </details>
+      {!showFailureBody && responseBody}
       <details>
         <summary>{log.status === "completed" ? "최종 답변" : "종료 전까지 받은 답변"}</summary>
         <pre>{log.answer || (log.kind === "catalog" ? "모델 목록 조회" : "수신한 답변 없음")}</pre>
