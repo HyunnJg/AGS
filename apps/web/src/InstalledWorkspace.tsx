@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { WorkspaceField, WorkspaceModelCall, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { api } from "./api.ts";
+import { WorkspaceDraftAction } from "./WorkspaceDraftAction.tsx";
 import { WorkspaceModelAction } from "./WorkspaceModelAction.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 
-export function InstalledWorkspace({name, fields, path, token, modelCall, modelsPath, close}: {
+export function InstalledWorkspace({name, fields, path, token, modelCall, modelsPath, canInsertDraft, destination, append, close}: {
   modelCall?: WorkspaceModelCall; modelsPath?: string;
+  canInsertDraft:boolean; destination:{id:string; title:string} | undefined; append:(text:string)=>void;
   name:string; fields:WorkspaceField[]; path:string; token:string; close:()=>void;
 }) {
   const [rows,setRows] = useState<WorkspaceRecord[]>([]);
@@ -49,6 +51,12 @@ export function InstalledWorkspace({name, fields, path, token, modelCall, models
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+  const answer = modelCall ? (current?.values ?? values)[modelCall.outputField] ?? "" : "";
+  const draftAction = canInsertDraft && modelCall && (destination
+    ? <WorkspaceDraftAction key={JSON.stringify([current?.id ?? draftId.current,destination.id,answer])}
+        token={token} path={path} destination={destination.title} append={append} answer={answer} />
+    : <p>초안에 추가하려면 응답이 끝난 대화를 열어 주세요.</p>);
+
   function select(id:string) { setSelected(id); setConfirmDelete(false); setError(""); }
 
   return <ChatDialog title={name} close={close} className="installed-workspace">
@@ -61,6 +69,7 @@ export function InstalledWorkspace({name, fields, path, token, modelCall, models
       </section>
       {current ? <section aria-label="기록 상세"><dl>{fields.map(field => <div key={field.key}>
         <dt>{field.label}</dt><dd>{current.values[field.key] || "—"}</dd></div>)}</dl>
+        {draftAction}
         {confirmDelete ? <><button type="button" disabled={busy} onClick={() => void change("DELETE")}>기록 삭제 확인</button>
           <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}>취소</button></>
           : <button type="button" disabled={busy} onClick={() => setConfirmDelete(true)}>기록 삭제</button>}
@@ -71,6 +80,7 @@ export function InstalledWorkspace({name, fields, path, token, modelCall, models
         {modelCall && modelsPath && <WorkspaceModelAction token={token} path={modelsPath} input={values[modelCall.inputField] ?? ""}
           outputLabel={fields.find(f => f.key === modelCall.outputField)?.label ?? modelCall.outputField}
           onApply={answer => setValues(prev => ({...prev,[modelCall.outputField]:answer}))} />}
+        {draftAction}
         <button type="submit" className="primary" disabled={busy || !values[titleKey]?.trim()}>기록 저장</button>
       </form>}
     </div>

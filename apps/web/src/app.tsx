@@ -621,6 +621,10 @@ function Workspace({ token }: { token: string }) {
     }
     setDrafts(prev => ({ ...prev, [id]: { text, unsaved } }));
   }
+  function appendPluginDraft(text:string) {
+    const existing = drafts[id]?.text;
+    saveDraft(id, existing ? existing + "\n\n" + text : text);
+  }
   const [panel, setPanel] = useState(closedPanel);
   const panelLauncher = useRef<HTMLButtonElement>(null);
   const activePage = panel.tool ?? panel.projectPage;
@@ -653,7 +657,7 @@ function Workspace({ token }: { token: string }) {
   const extensions = useLocalExtensions(token, settings);
   const [workspacePath,setWorkspacePath] = useState("");
   const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
-    ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords,modelCall:item.modelCall,modelsPath:item.workspaceModels}] : []);
+    ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords,modelCall:item.modelCall,modelsPath:item.workspaceModels,canInsertDraft:item.permissions.includes("draft:insert")}] : []);
   const workspace = workspaces.find(item => item.workspaceRecords === workspacePath);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
   useEffect(() => {
@@ -904,7 +908,9 @@ function Workspace({ token }: { token: string }) {
         </div>
       </aside>
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
-        token={token} close={() => setWorkspacePath("")} />}
+        canInsertDraft={workspace.canInsertDraft}
+        destination={currentSession && !running.includes(id) && remoteId !== id ? currentSession : undefined}
+        append={appendPluginDraft} token={token} close={() => setWorkspacePath("")} />}
       {moving && <MoveSession key={moving.id} token={token} session={moving}
         running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {
           setMoveId("");
@@ -947,8 +953,7 @@ function Workspace({ token }: { token: string }) {
           openProviderHistory={setRecords}
           openHandoff={()=>{setSettings(false); openTool("handoff");}}
           insertPluginDraft={text => {
-            const existing = drafts[id]?.text;
-            saveDraft(id, existing ? existing + "\n\n" + text : text);
+            appendPluginDraft(text);
             setSettings(false);
           }}
           selection={currentSession ?? { provider: "mock", model: "" }}

@@ -96,10 +96,15 @@ function inspectWorkspace(source: string) {
   fields(meta,["format","id","name","version","description","slots","permissions","fields","modelCall"]);
   const id = label(meta.id,45);
   if (meta.format !== 1 || !idPattern.test(id) || !Array.isArray(meta.fields) || !meta.fields.length || meta.fields.length > 8) throw invalid();
+  const requested = meta.permissions;
+  const permissions: ExtensionManifest["permissions"] = ["plugin-storage:readwrite"];
+  if (meta.modelCall !== undefined) {
+    permissions.push("models:invoke");
+    if (Array.isArray(requested) && requested.includes("draft:insert")) permissions.push("draft:insert");
+  }
   if (!Array.isArray(meta.slots) || meta.slots.length !== 1 || meta.slots[0] !== "workspace" ||
-      !Array.isArray(meta.permissions) || !meta.permissions.includes("plugin-storage:readwrite") ||
-      meta.permissions.length !== (meta.modelCall === undefined ? 1 : 2) ||
-      (meta.modelCall !== undefined && !meta.permissions.includes("models:invoke")))
+      !Array.isArray(requested) || requested.length !== permissions.length ||
+      !permissions.every(permission => requested.includes(permission)))
     throw new WorkspaceError(400,"workspace_permissions");
   const schema = meta.fields.map(raw => {
     const field = record(raw);
@@ -119,7 +124,7 @@ function inspectWorkspace(source: string) {
     modelCall = {inputField,outputField};
   }
   const manifest: ExtensionManifest = {id,name:label(meta.name,64),description:label(meta.description,320),version:label(meta.version,32),
-    fields:schema,inputLabel:"",runtime:"AGS",slots:["workspace"],permissions:modelCall ? ["plugin-storage:readwrite","models:invoke"] : ["plugin-storage:readwrite"], ...(modelCall && {modelCall}),args:[],sourceDigest:digest};
+    fields:schema,inputLabel:"",runtime:"AGS",slots:["workspace"],permissions, ...(modelCall && {modelCall}),args:[],sourceDigest:digest};
   return {manifest,digest,source};
 }
 export function pluginFile(directory: string, id: string, workspace = false) {

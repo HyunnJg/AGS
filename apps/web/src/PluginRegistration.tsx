@@ -47,6 +47,7 @@ export function PluginRegistration({token,update}: {token:string; update:(items:
       <p>{preview.fileName} · {preview.manifest.id}</p>
       {preview.manifest.fields ? <><p>기능 · 왼쪽 메뉴 작업실</p><p>허용 범위 · 이 작업실의 기록 읽기·저장·삭제</p>
         {preview.manifest.modelCall && <p>모델 권한 · 등록 모델을 조회하고, 모델과 입력을 확인한 후 한 번 호출합니다.</p>}
+        {preview.manifest.permissions.includes("draft:insert") && <p>초안 권한 · 채택한 답변을 확인한 뒤 현재 대화 초안 끝에 추가합니다.</p>}
         <p>기록 항목 · {preview.manifest.fields.map(field => field.label).join(", ")}</p></> : preview.manifest.slots.includes("panel") ? <>
         <p>기능 · 전용 도구 화면</p><p>허용 범위 · 도구에 직접 입력한 내용으로 문구를 제안합니다. 확인하면 현재 대화 초안 끝에 추가합니다.</p>
       </> : <><p>기능 · 답변 표시</p><p>허용 범위 · 켜면 열린 대화에서 완료된 답변의 표시문을 자동으로 읽습니다.</p>
