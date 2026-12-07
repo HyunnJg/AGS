@@ -641,7 +641,7 @@ test("사용자 JS의 권한 미리보기와 등록·설정·실행·삭제", {t
   const preview = async () => (await page.request.post(plugins + "/preview",{headers,data:{source}})).json();
   await settings();
   await upload(source.replace("reply-display:read","selected-excerpts:read"));
-  await page.getByText("사용자 JS는 답변 표시 기능과 완료된 답변 표시문 읽기 권한만 요청할 수 있습니다.").waitFor();
+  await page.getByText("플러그인 기능과 권한 조합을 확인하세요. 답변 표시는 표시문 읽기, 전용 도구 화면은 초안 추가를 사용합니다.").waitFor();
   await upload(source);
   await page.getByText("등록 전 권한 미리보기").waitFor();
   await page.getByText(/기본값 작업 노트/).waitFor();
@@ -693,6 +693,67 @@ test("사용자 JS의 권한 미리보기와 등록·설정·실행·삭제", {t
   const fresh = await find();
   assert.equal(fresh.enabled,false);
   assert.equal(fresh.values.prefix,"작업 노트");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("격리된 프롬프트 도구의 제안만 확인 후 초안에 추가한다", {timeout:60_000}, async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:`Bearer ${token}`};
+  const button = name => page.getByRole("button",{name,exact:true});
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await button("첫 대화 시작").click();
+  await draft.fill("작성 중인 메모");
+  await button("설정").click();
+  await button("확장 관리").click();
+  const example = await readFile(resolve("examples/extensions/user-prompt-helper.js"),"utf8");
+  const source = example.replace("return input.trim()",`if (input === "오류") throw Error();
+    if (input === "시간 초과") { while (true) {} }
+    if ([typeof document, typeof sessionStorage, typeof fetch].some(value => value !== "undefined")) throw Error();
+    return input.trim()`);
+  await page.getByLabel("플러그인 파일 (.js)").setInputFiles({name:"helper.js",mimeType:"text/javascript",buffer:Buffer.from(source)});
+  await page.getByText("기능 · 전용 도구 화면").waitFor();
+  await button("확인하고 꺼진 상태로 등록").click();
+  await button("프롬프트 도우미 권한 확인하고 켜기").click();
+  await button("사용자 · 프롬프트 도우미").click();
+  const frame = page.frameLocator('iframe[title="프롬프트 도우미 도구 입력"]');
+  const input = frame.getByLabel("도구 입력");
+  const propose = async value => { await input.fill(value); await frame.getByRole("button",{name:"초안 문구 제안"}).click(); };
+  assert.equal(await input.evaluate(() => {
+    try { return parent.document.title; } catch (error) { return error.name; }
+  }),"SecurityError");
+  assert.equal(await input.evaluate(() => {
+    try { return sessionStorage.length; } catch (error) { return error.name; }
+  }),"SecurityError");
+  const result = page.getByRole("region",{name:"제안한 초안 문구"});
+  for (const value of ["오류","시간 초과"]) {
+    await propose(value);
+    await page.getByRole("alert").filter({hasText:"유효한 문구"}).waitFor();
+    await frame.locator("button:enabled").waitFor();
+    assert.equal(await result.count(),0);
+  }
+  await propose("첫 문구");
+  await button("제안 취소").click();
+  await propose("설계 검토");
+  await result.getByText(/설계 검토/).waitFor();
+  await button("확인하고 현재 초안에 추가").click();
+  await page.getByRole("dialog",{name:"설정",exact:true}).waitFor({state:"detached"});
+  const saved = "작성 중인 메모\n\n설계 검토\n\n위 주제를 검토하고 근거와 남은 과제를 정리해 주세요.";
+  assert.equal(await draft.inputValue(),saved);
+  assert.equal(await page.locator("article .reply").count(),0);
+  await button("설정").click();
+  await button("사용자 · 프롬프트 도우미").click();
+  await propose("승인 철회");
+  await result.waitFor();
+  const extensions = base + "/api/settings/extensions";
+  const items = await (await page.request.get(extensions,{headers})).json();
+  const item = items.find(entry => entry.id === "user-prompt-helper");
+  const disabled = await page.request.put(extensions + "/" + item.id,{headers,data:{enabled:false,digest:item.digest}});
+  assert.equal(disabled.status(),200);
+  await button("확인하고 현재 초안에 추가").click();
+  // Leaving the frame may also refresh the catalog and remove the revoked panel.
+  await page.getByRole("alert").filter({hasText:"도구 권한"}).or(button("프롬프트 도우미 권한 확인하고 켜기")).first().waitFor();
+  await button("설정 닫기").click();
+  assert.equal(await draft.inputValue(),saved);
   assert.deepEqual(pageErrors,[]);
 });
 

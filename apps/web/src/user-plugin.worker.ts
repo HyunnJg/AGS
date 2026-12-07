@@ -4,7 +4,7 @@ import { maxText } from "../../../packages/contracts/src/display.ts";
 import type { ExtensionValues } from "../../../packages/contracts/src/extensions.ts";
 
 // Only the packaged interpreter runs as browser code. The guest has no host functions or module loader.
-self.onmessage = async ({data}: MessageEvent<{source:string; text:string; args:ExtensionValues}>) => {
+self.onmessage = async ({data}: MessageEvent<{source:string; text:string; args:ExtensionValues; slot:"panel" | "display"}>) => {
   try {
     const engine = await newQuickJSWASMModuleFromVariant(variant);
     const vm = engine.newContext();
@@ -13,7 +13,8 @@ self.onmessage = async ({data}: MessageEvent<{source:string; text:string; args:E
       vm.runtime.setMaxStackSize(256 * 1024);
       const deadline = performance.now() + 1500;
       vm.runtime.setInterruptHandler(() => performance.now() > deadline);
-      const program = data.source + "\n;display(" + JSON.stringify(data.text) + "," + JSON.stringify(data.args) + ")";
+      const entry = data.slot === "panel" ? "panel" : "display";
+      const program = data.source + "\n;" + entry + "(" + JSON.stringify(data.text) + "," + JSON.stringify(data.args) + ")";
       const result = vm.evalCode(program,"plugin.js",{type:"global"});
       if (result.error) { result.error.dispose(); throw new Error(); }
       try {

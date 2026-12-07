@@ -1,6 +1,7 @@
 import { ThemeSetting } from "./ThemeSetting.tsx";
 import { ConversationExport } from "./ConversationExport.tsx";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
+import { PluginPanel } from "./PluginPanel.tsx";
 import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./LocalExtensions.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
@@ -219,6 +220,7 @@ function Runtime({ token }: { token: string }) {
 
 export function SettingsCenter({
   openHandoff,
+  insertPluginDraft,
   openProviderHistory,
   token,
   extensions,
@@ -235,6 +237,7 @@ export function SettingsCenter({
   token: string;
   extensions: ReturnType<typeof useLocalExtensions>;
   openHandoff:()=>void;
+  insertPluginDraft:(text:string)=>void;
   openProviderHistory: (provider: ProviderId) => void;
   selection: ModelSelection;
   options: ProviderOption[];
@@ -415,6 +418,9 @@ export function SettingsCenter({
             <ExtensionManager token={token} catalog={extensions} />
           ) : extension?.slots.includes("handoff") ? (
             <><p>{extension.description}</p><button type="button" disabled={!session} onClick={openHandoff}>현재 대화의 노트 열기</button></>
+          ) : extension?.slots.includes("panel") ? (
+            session && !streaming ? <PluginPanel key={[extension.id,extension.digest,extension.revision,extension.panelFrame,session.id].join(":")}
+              item={extension} insert={insertPluginDraft} /> : <p>대화를 열고 답변 생성이 끝난 뒤 도구를 사용하세요.</p>
           ) : extension?.slots.includes("display") ? (
             <><p>{extension.description}</p><p>열린 대화에 자동 적용 중입니다. 답변의 ‘원문 보기’에서 저장된 내용을 확인할 수 있습니다.</p>
               <button type="button" onClick={() => setSection("확장 관리")}>확장 관리 열기</button></>

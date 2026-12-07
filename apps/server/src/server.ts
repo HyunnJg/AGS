@@ -15,6 +15,7 @@ import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
 import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
+import { servePanelFrame } from "./panel-frame.ts";
 import { serveDisplayFrame } from "./display-frame.ts";
 import { inspectPlugin } from "./user-plugins.ts";
 import { updateHandoff } from "./handoff.ts";
@@ -166,11 +167,13 @@ export function createChatServer(
       throw new RequestError(403, "invalid_origin");
     }
     const path = req.url ?? "";
-    const frame = /^\/display-(frame|script)\/([a-z0-9-]+)\/([a-f0-9-]{36})$/.exec(path);
+    const frame = /^\/(display-frame|display-script|panel-frame|panel-script)\/([a-z0-9-]+)\/([a-f0-9-]{36})$/.exec(path);
     if (req.method === "GET" && frame?.[2] && frame[3]) {
-      const userScript = frame[1] === "script";
-      const source = extensions.displaySource(frame[2],frame[3],userScript);
-      if (!userScript) return serveDisplayFrame(res,source);
+      const kind = frame[1];
+      if (kind !== "panel-frame" && kind !== "display-frame" && kind !== "panel-script" && kind !== "display-script") throw new RequestError(404,"not_found");
+      const source = extensions.browserSource(frame[2],frame[3],kind);
+      if (kind === "panel-frame") return servePanelFrame(res);
+      if (kind === "display-frame") return serveDisplayFrame(res,source);
       res.writeHead(200,{"content-type":"application/json","cache-control":"no-store","x-content-type-options":"nosniff",
         "content-security-policy":"sandbox; default-src 'none'","referrer-policy":"no-referrer"}).end(JSON.stringify({source}));
       return;

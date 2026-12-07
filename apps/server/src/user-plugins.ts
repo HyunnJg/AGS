@@ -74,16 +74,18 @@ export function inspectPlugin(raw: unknown) {
   fields(meta,["id","name","description","version","slots","permissions","args"]);
   const id = label(meta.id,45);
   if (!idPattern.test(id)) throw invalid();
-  if (!Array.isArray(meta.slots) || meta.slots.length !== 1 || meta.slots[0] !== "display" ||
-      !Array.isArray(meta.permissions) || meta.permissions.length !== 1 || meta.permissions[0] !== "reply-display:read")
+  const slot = Array.isArray(meta.slots) && meta.slots.length === 1 ? meta.slots[0] : undefined;
+  if (slot !== "display" && slot !== "panel") throw new WorkspaceError(400,"plugin_permissions");
+  const permission = slot === "panel" ? "draft:insert" : "reply-display:read";
+  if (!Array.isArray(meta.permissions) || meta.permissions.length !== 1 || meta.permissions[0] !== permission)
     throw new WorkspaceError(400,"plugin_permissions");
   if (!Array.isArray(meta.args) || meta.args.length > 12) throw invalid();
   const args = meta.args.map(argument);
   if (new Set(args.map(a => a.key)).size !== args.length) throw invalid();
   const digest = createHash("sha256").update(source).digest("hex");
   const manifest: ExtensionManifest = {id,name:label(meta.name,64),description:label(meta.description,320),
-    version:label(meta.version,32),inputLabel:"답변 표시문",runtime:"Browser JavaScript",slots:["display"],
-    permissions:["reply-display:read"],args,sourceDigest:digest};
+    version:label(meta.version,32),inputLabel:slot === "panel" ? "도구 입력" : "답변 표시문",runtime:"Browser JavaScript",slots:[slot],
+    permissions:[permission],args,sourceDigest:digest};
   return {manifest,digest,source};
 }
 export function pluginFile(directory: string, id: string) {
