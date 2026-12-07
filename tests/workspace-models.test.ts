@@ -34,6 +34,13 @@ test("모델 호출 작업실에는 명시적 권한과 서로 다른 유효한 
   const pkg = JSON.parse(readFileSync("examples/extensions/question-check.ags.json","utf8"));
   const inspect = (changes:object) => inspectPlugin(JSON.stringify({...pkg,...changes}));
   assert.deepEqual(inspect({}).manifest.modelCall,pkg.modelCall);
+  assert.ok(inspect({}).manifest.permissions.includes("draft:insert"));
+  const previous = inspect({permissions:["models:invoke","plugin-storage:readwrite"]});
+  assert.ok(previous.manifest.modelCall && !previous.manifest.permissions.includes("draft:insert"));
+  for (const extra of ["models:invoke","other"]) {
+    assert.throws(() => inspect({permissions:[...pkg.permissions,extra]}));
+  }
+  assert.throws(() => inspect({modelCall:undefined,permissions:["plugin-storage:readwrite","draft:insert"]}));
   assert.throws(() => inspect({permissions:["plugin-storage:readwrite"]}));
   assert.throws(() => inspect({modelCall:undefined}));
   for (const outputField of ["unknown","title","question"]) {

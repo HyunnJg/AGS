@@ -2,14 +2,15 @@
   "format": 1,
   "id": "user-question-check",
   "name": "질문 검토 노트",
-  "version": "1.0",
+  "version": "1.1",
   "description": "질문을 등록 모델에 보내고 채택한 답변을 노트에 보관합니다.",
   "slots": [
     "workspace"
   ],
   "permissions": [
     "plugin-storage:readwrite",
-    "models:invoke"
+    "models:invoke",
+    "draft:insert"
   ],
   "fields": [
     {
