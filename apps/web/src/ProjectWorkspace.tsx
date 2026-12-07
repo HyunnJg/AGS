@@ -540,10 +540,24 @@ function ProjectFolder({
   );
 }
 
-function ProjectChooser({ catalog, projectId, choose, token, refresh }: {
-  catalog: WorkspaceCatalog;
+function ProjectSelect({ projects, projectId, choose }: {
+  projects: Project[];
   projectId: string;
   choose: (id: string) => void;
+}) {
+  return (
+    <label>
+      프로젝트 선택
+      <select value={projectId} onChange={(e) => choose(e.target.value)}>
+        {!projectId && <option value="" disabled>프로젝트 선택</option>}
+        {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function ProjectCreation({ first, token, refresh }: {
+  first: boolean;
   token: string;
   refresh: (id: string) => Promise<void>;
 }) {
@@ -560,7 +574,7 @@ function ProjectChooser({ catalog, projectId, choose, token, refresh }: {
     }
   }
   const nameForm = <NameForm label="프로젝트" save={name => create("/api/projects", { name })} />;
-  if (!catalog.projects.length) return (
+  if (first) return (
     <fieldset className="first-project" disabled={creating} aria-label="첫 프로젝트 시작">
       <section>
         <h3>내 폴더 연결</h3>
@@ -577,19 +591,12 @@ function ProjectChooser({ catalog, projectId, choose, token, refresh }: {
       </section>
     </fieldset>
   );
-  return <>
-    <label>
-      프로젝트 선택
-      <select value={projectId} onChange={(e) => choose(e.target.value)}>
-        {!projectId && <option value="" disabled>프로젝트 선택</option>}
-        {catalog.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
-    </label>
+  return (
     <details>
       <summary>새 프로젝트</summary>
       {nameForm}
     </details>
-  </>;
+  );
 }
 
 export function ProjectExcerptPicker({ token, session, close }: { token: string; session: Session; close: (attached: boolean) => void }) {
@@ -615,8 +622,10 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
     <div className="project-body">
       {error && <p role="alert">{error}</p>}
       {!catalog && !error && <p>프로젝트를 불러오는 중…</p>}
-      {catalog && <ProjectChooser catalog={catalog} projectId={project?.id ?? ""} choose={setSelected}
-        token={token} refresh={refresh} />}
+      {catalog && <>
+        {catalog.projects.length > 0 && <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={setSelected} />}
+        <ProjectCreation first={!catalog.projects.length} token={token} refresh={refresh} />
+      </>}
       {catalog && project && <ProjectFolder key={`${project.id}:${project.root}`} token={token} project={project}
         current={session} section={section} refresh={refresh} pickerEnabled={Boolean(catalog.folderPicker)} onAttached={() => close(true)} />}
     </div>
@@ -720,6 +729,8 @@ export function ProjectWorkspace({
         focused.current === destination) return;
     const details = layout.current?.querySelector<HTMLDetailsElement>(`details[data-project-action="${destination.action}"]`);
     if (!details) return;
+    const management = details.closest<HTMLDetailsElement>(".project-management");
+    if (management) management.open = true;
     details.open = true;
     const control = destination.action === "presets" ? "summary" : "input:not(:disabled)";
     (details.querySelector<HTMLElement>(control) ?? details.querySelector("summary"))?.focus();
@@ -779,8 +790,9 @@ export function ProjectWorkspace({
         {missingDestination && <p role="alert">선택한 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 확인하세요.</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
         <div className="project-navigation">
-          {catalog && <ProjectChooser catalog={catalog} projectId={project?.id ?? ""} choose={choose}
-            token={token} refresh={refresh} />}
+          {catalog && (catalog.projects.length
+            ? <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={choose} />
+            : <ProjectCreation first token={token} refresh={refresh} />)}
           {project && (
             <section key={project.id}>
               <label>
@@ -801,22 +813,30 @@ export function ProjectWorkspace({
                   sessions={sessions} current={current} locked={busy || streaming}
                   changeSection={changeCurrentSection} openSession={openSession} />}
               </div>
-              <details data-project-action="section">
-                <summary>새 섹션</summary>
-                <NameForm
-                  label="섹션"
-                  save={async (name) => {
-                    const s = await (
-                      await api(token, `${route}/${project.id}/sections`, "POST", { name })
-                    ).json();
-                    await refresh(project.id);
-                    setSection(s.id);
-                  }}
-                />
-              </details>
-              {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
-                current={current} providers={providers} customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
             </section>
+          )}
+          {catalog && catalog.projects.length > 0 && (
+            <details className="project-management">
+              <summary>프로젝트 관리</summary>
+              <ProjectCreation first={false} token={token} refresh={refresh} />
+              {project && <div key={project.id}>
+                <details data-project-action="section">
+                  <summary>새 섹션</summary>
+                  <NameForm
+                    label="섹션"
+                    save={async (name) => {
+                      const s = await (
+                        await api(token, `${route}/${project.id}/sections`, "POST", { name })
+                      ).json();
+                      await refresh(project.id);
+                      setSection(s.id);
+                    }}
+                  />
+                </details>
+                {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
+                  current={current} providers={providers} customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
+              </div>}
+            </details>
           )}
         </div>
         {project && (
