@@ -1234,13 +1234,18 @@ test(
     await start(new URL(base).port);
     await page.reload();
     await openWorkspace();
-    await page.getByRole("dialog").getByRole("button", { name: "연표 확인" }).waitFor();
+    const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+    const sectionList = panel.getByRole("button", { name: /^섹션 대화 \d+개$/ });
+    const sectionChats = panel.getByRole("dialog", { name: "사료 검토 섹션 대화" });
+    await sectionList.click();
+    await sectionChats.getByRole("button", { name: "연표 확인" }).waitFor();
     assert.equal(await page.getByLabel("섹션 선택").locator("option:checked").innerText(), "사료 검토");
     await page.getByRole("button", { name: "INDEX.md" }).waitFor();
     assert.equal(
-      await page.getByRole("dialog").getByRole("button", { name: "첫 작업", exact: true }).count(),
+      await sectionChats.getByRole("button", { name: "첫 작업", exact: true }).count(),
       0,
     );
+    await page.keyboard.press("Escape");
     const selectedSectionId = await page.getByLabel("섹션 선택").inputValue();
     const projectId = await page.getByLabel("프로젝트 선택").inputValue();
     const projectPath = `${base}/api/projects/${projectId}`;
@@ -1251,7 +1256,6 @@ test(
     await page.waitForFunction(() =>
       document.querySelector("#project-workspace")?.matches("[open]:not(:modal)"),
     );
-    const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
     async function assertSelectorsFit() {
       const box = await panel.boundingBox();
       for (const label of ["프로젝트 선택", "섹션 선택"]) {
@@ -2392,8 +2396,6 @@ test(
     await openWorkspace();
     await panel.getByLabel("프로젝트 선택").selectOption(projectId);
     await panel.getByLabel("섹션 선택").selectOption(selectedSectionId);
-    const sectionList = panel.getByRole("button", { name: /^섹션 대화 \d+개$/ });
-    const sectionChats = panel.getByRole("dialog", { name: "사료 검토 섹션 대화" });
     const relink = sectionChats.getByRole("button", {name:"현재 대화를 ‘사료 검토’ 섹션에 연결"});
     assert.equal(await relink.isVisible(), false);
     await sectionList.click();
