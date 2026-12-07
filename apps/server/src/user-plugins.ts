@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ExtensionArg, ExtensionManifest } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionArg, ExtensionManifest, WorkflowPreview, WorkflowStepKind } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 export const maxPluginBytes = 32_768;
@@ -63,10 +63,16 @@ function argument(raw: unknown): ExtensionArg {
 }
 
 export function inspectPlugin(raw: unknown) {
+  const {manifest, digest, source} = previewPlugin(raw);
+  if ("workflow" in manifest) throw new WorkspaceError(409, "workflow_preview_only");
+  return {manifest, digest, source};
+}
+
+export function previewPlugin(raw: unknown) {
   if (typeof raw !== "string" || !raw || raw.includes("\0")) throw invalid();
   if (Buffer.byteLength(raw) > maxPluginBytes) throw new WorkspaceError(413,"extension_size");
   const source = raw.replace(/^\uFEFF/,"").replaceAll("\r\n","\n");
-  if (source.trimStart().startsWith("{")) return inspectWorkspace(source);
+  if (source.trimStart().startsWith("{")) return inspectPackage(source);
   const header = /^\/\* @ags-plugin\s+([\s\S]*?)\*\//.exec(source);
   if (!header || !source.slice(header[0].length).trim()) throw invalid();
   let parsed: unknown;
@@ -89,10 +95,47 @@ export function inspectPlugin(raw: unknown) {
     permissions:[permission],args,sourceDigest:digest};
   return {manifest,digest,source};
 }
-function inspectWorkspace(source: string) {
+function inspectWorkflow(meta: Record<string, unknown>, source: string) {
+  fields(meta, ["format", "id", "name", "description", "version", "slots", "permissions", "workflow"]);
+  const id = label(meta.id, 45);
+  if (meta.format !== 1 || !idPattern.test(id)) throw invalid();
+  const workflow = record(meta.workflow);
+  fields(workflow, ["timeoutSeconds", "steps"]);
+  const {timeoutSeconds, steps: rawSteps} = workflow;
+  if (typeof timeoutSeconds !== "number" || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 120 ||
+      !Array.isArray(rawSteps) || rawSteps.length < 1 || rawSteps.length > 4) throw invalid();
+
+  const ids = new Set(["input"]);
+  let previous = "input";
+  const steps = rawSteps.map(raw => {
+    const step = record(raw);
+    fields(step, ["id", "kind", "input"]);
+    const stepId = label(step.id, 32);
+    if (!/^[a-z][a-z0-9-]*$/.test(stepId) || ids.has(stepId) || step.input !== previous) throw invalid();
+    if (step.kind !== "trim-text" && step.kind !== "model-call") throw invalid();
+    const kind: WorkflowStepKind = step.kind;
+    const input = previous;
+    ids.add(stepId);
+    previous = stepId;
+    return {id: stepId, kind, input};
+  });
+  const permissions: WorkflowPreview["permissions"] = ["input:read"];
+  if (steps.some(step => step.kind === "model-call")) permissions.push("models:invoke");
+  const requested = meta.permissions;
+  if (!Array.isArray(requested) || requested.length !== permissions.length ||
+      !permissions.every(permission => requested.includes(permission))) throw new WorkspaceError(400, "plugin_permissions");
+  const manifest: WorkflowPreview = {
+    id, name: label(meta.name, 64), version: label(meta.version, 32), description: label(meta.description, 320),
+    slots: ["workflow"], permissions, workflow: {timeoutSeconds, steps},
+  };
+  return {manifest, digest: createHash("sha256").update(source).digest("hex"), source};
+}
+
+function inspectPackage(source: string) {
   let parsed: unknown;
   try { parsed = JSON.parse(source); } catch { throw invalid(); }
   const meta = record(parsed);
+  if (Array.isArray(meta.slots) && meta.slots.length === 1 && meta.slots[0] === "workflow") return inspectWorkflow(meta, source);
   fields(meta,["format","id","name","version","description","slots","permissions","fields","modelCall"]);
   const id = label(meta.id,45);
   if (meta.format !== 1 || !idPattern.test(id) || !Array.isArray(meta.fields) || !meta.fields.length || meta.fields.length > 8) throw invalid();

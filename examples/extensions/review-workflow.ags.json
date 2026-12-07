@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "user-review-workflow",
+  "name": "문구 검토 순서",
+  "description": "입력 문구의 앞뒤 공백을 정리한 뒤 등록한 모델에 보냅니다.",
+  "version": "1.0",
+  "slots": ["workflow"],
+  "permissions": ["input:read", "models:invoke"],
+  "workflow": {
+    "timeoutSeconds": 60,
+    "steps": [
+      {"id": "clean", "kind": "trim-text", "input": "input"},
+      {"id": "review", "kind": "model-call", "input": "clean"}
+    ]
+  }
+}

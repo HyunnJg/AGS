@@ -18,7 +18,7 @@ import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
 import { servePanelFrame } from "./panel-frame.ts";
 import { serveDisplayFrame } from "./display-frame.ts";
-import { inspectPlugin } from "./user-plugins.ts";
+import { previewPlugin } from "./user-plugins.ts";
 import { updateHandoff } from "./handoff.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
@@ -208,7 +208,7 @@ export function createChatServer(
       if (req.method !== "POST") return allow("POST");
       const body = await readBody(req,200_000);
       if (path.endsWith("/preview")) {
-        const {manifest,digest} = inspectPlugin(body && typeof body === "object" && "source" in body ? body.source : undefined);
+        const {manifest,digest} = previewPlugin(body && typeof body === "object" && "source" in body ? body.source : undefined);
         return json({manifest,digest});
       }
       return json(extensions.install(body),201);

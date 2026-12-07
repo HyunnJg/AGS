@@ -624,6 +624,35 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   assert.deepEqual(pageErrors,[]);
 });
 
+test("순차 처리 파일을 열면 실행 순서와 비용 범위를 확인하고 등록 없이 닫을 수 있다", async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button", {name, exact:true});
+  await button("첫 대화 시작").click();
+  await button("설정").click();
+  await button("확장 관리").click();
+  const file = resolve("examples/extensions/review-workflow.ags.json");
+  await page.getByLabel(/^플러그인 파일/).setInputFiles(file);
+  await page.getByText("실행 계획 · 2단계 · 최대 60초").waitFor();
+  const preview = page.getByRole("group", {name:"등록 전 권한 미리보기"});
+  assert.deepEqual(await preview.getByRole("listitem").allTextContents(), [
+    "앞뒤 공백 정리 · 입력은 직접 입력한 문구", "등록 모델 호출 · 입력은 이전 단계의 결과",
+  ]);
+  await preview.getByText(/외부 모델 최대 1회 호출/).waitFor();
+  assert.equal(await button("확인하고 꺼진 상태로 등록").count(), 0);
+  const headers = {authorization:"Bearer " + token};
+  const source = await readFile(file, "utf8");
+  const response = await page.request.post(base + "/api/settings/plugins/preview", {headers, data:{source}});
+  assert.ok(response.ok());
+  const {digest} = await response.json();
+  const install = await page.request.post(base + "/api/settings/plugins", {headers, data:{source, digest, reviewed:true}});
+  assert.equal(install.status(), 409);
+  await button("미리보기 닫기").click();
+  assert.equal(await preview.count(), 0);
+  const list = await page.request.get(base + "/api/settings/extensions", {headers});
+  assert.equal((await list.json()).some(item => item.id === "user-review-workflow"), false);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 복원해 선택한 답변만 초안에 추가한다", {timeout:60_000}, async t => {
   const calls = [];
   let failSecond = false;
