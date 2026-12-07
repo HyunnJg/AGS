@@ -136,6 +136,7 @@ export async function api(
     if (path.includes("/extensions") || path.startsWith("/api/settings/plugins")) {
       const { error } = await res.json().catch(() => ({}));
       const messages: Record<string, string> = {
+        workflow_preview_only: "순차 처리 플러그인은 현재 미리보기만 지원합니다.",
         plugin_manifest: "플러그인 선언과 파일 형식을 확인하세요.",
         workspace_model_changed: "모델 등록 또는 연결이 변경됐습니다. 모델 목록을 새로고침하고 다시 선택하세요.",
         workspace_call_approval: "사용할 수 없는 확인 요청입니다. 모델과 입력을 다시 확인하세요.",

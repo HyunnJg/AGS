@@ -88,6 +88,14 @@
 | `POST /api/settings/plugins` | `{source,digest,reviewed:true}`를 다시 검증해 꺼진 상태로 저장한다. 201 응답은 확장 목록이다. 같은 ID를 다시 등록하거나 등록 한도 16개를 넘기면 409다. |
 | `DELETE /api/settings/plugins/{id}` | 현재 `{digest}`를 보내면 해당 등록 사본·설정·실행 승인을 삭제하고 갱신된 목록을 반환한다. 다시 등록하면 기본 설정과 꺼진 상태에서 시작한다. |
 
+순차 처리 패키지의 예시는 `examples/extensions/review-workflow.ags.json`에 있다.
+형식 1의 `slots: ["workflow"]` 패키지는 미리보기에서 순서대로 1~4개의 단계를 반환한다.
+첫 단계의 `input`은 예약어 `input`이고 이후에는 바로 앞 단계의 고유 ID를 가리킨다.
+`trim-text`는 앞뒤 공백을 정리하고 `model-call` 한 단계는 최대 한 번의 모델 호출을 뜻한다.
+`timeoutSeconds`는 전체 실행에 대한 1~120초 정수다.
+권한은 `input:read`와 모델 단계가 있을 때의 `models:invoke`로 한정한다.
+현재는 선언을 검사하고 보여주는 단계이며 등록 API는 `409 workflow_preview_only`를 반환한다.
+
 켜기·끄기와 설정 저장은 아래 표의 기존 관리 경로를 사용한다. 승인된 사용자 표시 확장에 `displayScript`가 있다. 작업실은 전용 티켓 URL에서 소스를 JSON 문자열로 받고 별도 브라우저 워커의 QuickJS 안에서 동기 함수 `display(text, args)`를 실행한다. 함수에는 표시문과 자신의 전역 설정만 전달되며 브라우저·파일·네트워크 API, 모듈 로더는 제공하지 않는다. 게스트 힙은 8 MiB, 실행 한도는 1.5초, 작업 전체 대기는 최대 5초다. 결과는 기존 표시 길이 제한과 Markdown 처리 규칙을 따른다. 사용자 플러그인 사본·설정·승인은 작업실 백업 대상에서 제외한다.
 
 ### 표시와 실행 계약

@@ -33,6 +33,20 @@ export interface ExtensionManifest {
   sourceDigest: string;
 }
 
+export type WorkflowStepKind = "trim-text" | "model-call";
+export interface WorkflowPreview {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  slots: ["workflow"];
+  permissions: ("input:read" | "models:invoke")[];
+  workflow: {
+    timeoutSeconds: number;
+    steps: { id: string; kind: WorkflowStepKind; input: string }[];
+  };
+}
+
 export interface LocalExtension extends ExtensionManifest {
   displayFrame?: string;
   displayScript?: string;

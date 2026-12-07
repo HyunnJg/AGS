@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { LocalExtensions } from "../apps/server/src/local-extensions.ts";
-import { inspectPlugin } from "../apps/server/src/user-plugins.ts";
+import { inspectPlugin, previewPlugin } from "../apps/server/src/user-plugins.ts";
 
 const example = readFileSync(new URL("../examples/extensions/user-prefix.js",import.meta.url),"utf8");
 const {manifest} = inspectPlugin(example);
@@ -118,4 +118,29 @@ test("손상된 사용자 사본만 사용할 수 없고 삭제 후 다시 등�
   assert.throws(() => store.remove(manifest.id,{digest}));
   store.remove(manifest.id,{digest:damaged.digest});
   assert.equal(install().find(row => row.id === manifest.id)?.enabled,false);
+});
+
+test("순차 처리 미리보기는 유한한 직렬 단계와 그에 필요한 권한만 허용한다", () => {
+  const source = readFileSync(new URL("../examples/extensions/review-workflow.ags.json", import.meta.url), "utf8");
+  const meta = JSON.parse(source);
+  const {steps} = meta.workflow;
+  function inspect(workflow: unknown, permissions = meta.permissions) {
+    return previewPlugin(JSON.stringify({...meta, workflow, permissions})).manifest;
+  }
+  const result = previewPlugin(source);
+  assert.ok("workflow" in result.manifest);
+  assert.deepEqual(result.manifest.workflow, meta.workflow);
+  assert.equal(previewPlugin("\uFEFF" + result.source.replaceAll("\n", "\r\n")).digest, result.digest);
+  assert.throws(() => inspectPlugin(source), /workflow_preview_only/);
+  assert.ok(inspect({timeoutSeconds: 1, steps: [steps[0]]}, ["input:read"]));
+  const four = [...steps, {id:"three", kind:"trim-text", input:"review"}, {id:"four", kind:"trim-text", input:"three"}];
+  assert.ok(inspect({timeoutSeconds: 120, steps: four}));
+  for (const timeoutSeconds of [0, 121, 1.5, "60"]) assert.throws(() => inspect({timeoutSeconds, steps}));
+  for (const invalidSteps of [[], [...four, {id:"five", kind:"trim-text", input:"four"}],
+    [{...steps[0], id:"input"}], [steps[1]], [steps[0], {...steps[1], id:"clean"}],
+    [steps[0], {...steps[1], input:"input"}], [{...steps[0], kind:"unknown"}],
+    [{...steps[0], script:"extra"}]]) assert.throws(() => inspect({timeoutSeconds: 60, steps: invalidSteps}));
+  for (const permissions of [[], ["input:read"], ["models:invoke", "models:invoke"],
+    [...meta.permissions, "draft:insert"]]) assert.throws(() => inspect(meta.workflow, permissions));
+  assert.throws(() => inspect({steps:[steps[0]], timeoutSeconds:1}, meta.permissions));
 });
