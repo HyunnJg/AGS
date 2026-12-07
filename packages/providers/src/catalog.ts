@@ -66,7 +66,7 @@ export function createCatalog(
             continue;
           // OpenAI's models endpoint exposes IDs without a list of supported operations.
           if (provider === "openai" && (purpose === "embedding") !== id.startsWith("text-embedding-")) continue;
-          if (provider === "openai" && id.startsWith("gpt-realtime")) continue;
+          if (provider === "openai" && (id.startsWith("gpt-realtime") || id.startsWith("gpt-image-") || id === "chatgpt-image-latest")) continue;
           const label = native ? item.displayName : provider === "anthropic" ? item.display_name : item.name;
           const name = typeof label === "string" && !(key && label.includes(key)) ? label.slice(0, 256) : id;
           // Gemini publishes separate input/output limits, not a combined context window.

@@ -1603,6 +1603,89 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.deepEqual(pageErrors, []);
 });
 
+test("이미지 작업실은 확인한 발췌만 보내고 재시작 뒤에도 생성 결과를 연다", {timeout:60_000}, async t => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const calls = [];
+  const arrived = Promise.withResolvers(), finish = Promise.withResolvers();
+  const fixture = createServer(async (req,res) => {
+    if (req.url !== "/openai/v1/images/generations") { res.writeHead(404).end(); return; }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push({body: JSON.parse(Buffer.concat(chunks)), auth: req.headers.authorization});
+    if (calls.length === 1) {
+      arrived.resolve();
+      await finish.promise;
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
+    } else res.writeHead(429).end("private upstream detail");
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => { finish.resolve(); fixture.close(); });
+  const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const send = (method,path,data) => page.request.fetch(base + path,{method,data,headers});
+  async function json(method,path,data) {
+    const res = await send(method,path,data); assert.ok(res.ok(),path+" "+res.status()); return res.json();
+  }
+  const folder = await mkdtemp(join(tmpdir(),"ags-image-refs-"));
+  t.after(() => rm(folder,{recursive:true,force:true}));
+  const file = "비공개파일명.md";
+  await writeFile(join(folder,file),"보낼 색상은 파랑\n보내지 않을 문장");
+  const project = await json("POST","/api/projects",{name:"그림"});
+  const path = `/api/projects/${project.id}`;
+  const {root} = await json("PUT",path+"/root",{previous:null,path:folder});
+  const session = await json("POST","/api/sessions");
+  await send("POST",`/api/sessions/${session.id}/chat`,{message:"이미지 테스트 대화"});
+  const {version} = await json("POST",path+"/file",{path:file,root});
+  for (const line of [1,2]) await json("POST",path+"/attach",{path:file,root,session:session.id,version,start:line,end:line});
+  const button = name => page.getByRole("button",{name,exact:true});
+  await page.reload();
+  await button("이미지 테스트 대화").click();
+  await button("이미지 작업실").click();
+  await button("OpenAI 연결 설정 · 키 미등록").click();
+  await page.getByLabel("API 키",{exact:true}).fill("image-fixture");
+  await button("연결 저장").click();
+  await button("OpenAI 연결 설정 · 키 등록됨").waitFor();
+  await page.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
+  await page.getByLabel("이미지 프롬프트").fill("잔잔한 호수");
+  await page.getByRole("checkbox",{name:/1–1줄/}).check();
+  await button("보낼 내용 확인").click();
+  const preview = "잔잔한 호수\n\n보낼 색상은 파랑";
+  assert.equal(await page.locator(".image-preview pre").innerText(),preview);
+  assert.equal(calls.length,0);
+  const posted = page.waitForRequest(req => req.url().endsWith("/api/images") && req.method() === "POST");
+  await button("확인하고 이미지 생성").click();
+  const request = (await posted).postDataJSON();
+  await arrived.promise;
+  await page.getByText(/작업실을 닫아도 계속/).waitFor();
+  assert.equal((await send("POST","/api/images",request)).status(),202);
+  assert.equal((await send("POST","/api/images",{...request,id:crypto.randomUUID()})).status(),409);
+  await button("이미지 작업실 닫기").click();
+  await button("이미지 작업실").click();
+  await page.getByText(/작업실을 닫아도 계속/).waitFor();
+  finish.resolve();
+  await button("결과 열기").click();
+  const image = page.getByRole("img",{name:"잔잔한 호수"});
+  await image.evaluate(el => el.decode());
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0],{auth:"Bearer image-fixture",body:{model:"gpt-image-2",prompt:preview,size:"1024x1024",n:1,output_format:"png"}});
+  assert.equal((await send("POST","/api/images",{...request,id:crypto.randomUUID(),preview:"다른 내용"})).status(),409);
+  assert.equal((await send("POST","/api/images",{...request,id:crypto.randomUUID(),revision:-1})).status(),409);
+  await page.getByLabel("이미지 프롬프트").fill("실패 예제");
+  await button("보낼 내용 확인").click();
+  await button("확인하고 이미지 생성").click();
+  await page.getByText("이미지를 받지 못했습니다.", {exact:false}).waitFor();
+  assert.equal(calls.length,2);
+  const jobs = await json("GET","/api/images");
+  assert.deepEqual(jobs.map(j => j.status),["failed","completed"]);
+  assert.doesNotMatch(JSON.stringify(jobs),/private upstream detail|image-fixture|보낼 색상|비공개파일명/);
+  assert.equal((await page.request.get(base+`/api/images/${request.id}/result`)).status(),401);
+  await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await button("이미지 작업실").click(); await button("결과 열기").click();
+  await image.evaluate(el => el.decode());
+  assert.equal(calls.length,2);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("선택한 답변만 OpenAI 음성으로 요청하고 정지·재생에는 다시 호출하지 않는다", { timeout: 60_000 }, async t => {
   const fixture = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(fixture, "listening");

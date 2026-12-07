@@ -349,8 +349,11 @@ export function SettingsCenter({
                 <button type="button" aria-pressed={role === "chat"} onClick={() => setRole("chat")}>대화 모델</button>
                 <button type="button" aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
                 <button type="button" aria-pressed={role === "speech"} onClick={() => setRole("speech")}>음성 모델</button>
+                <button type="button" aria-pressed={role === "image"} onClick={() => setRole("image")}>이미지 모델</button>
               </fieldset>
-              {role === "speech" ? <SpeechOptions token={token} onOptions={onOptions} /> : role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
+              {role === "image" ? <section><h4>OpenAI</h4><p>이미지 작업실에서 모델을 선택해 생성합니다.</p>
+                <ProviderConnection provider="openai" token={token} enabled={options.some(o => supportsRole(o.id,"image") && o.enabled)}
+                  locked={saving} onBusy={setSaving} onSave={onOptions} /></section> : role === "speech" ? <SpeechOptions token={token} onOptions={onOptions} /> : role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
                 initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} /> : <>
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">

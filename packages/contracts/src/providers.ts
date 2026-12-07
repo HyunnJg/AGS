@@ -8,15 +8,15 @@ export const providerNames = {
   custom: "사용자 지정 API",
 } as const;
 export type ProviderId = keyof typeof providerNames;
-export type ProviderRole = "chat" | "embedding" | "speech";
+export type ProviderRole = "chat" | "embedding" | "speech" | "image";
 export const providerRoles = {
-  openai:     { chat:true,  embedding:true, speech:true },
-  gemini:     { chat:true,  embedding:true, speech:false },
-  voyage:     { chat:false, embedding:true, speech:false },
-  openrouter: { chat:true,  embedding:true, speech:false },
-  custom:     { chat:true,  embedding:true, speech:false },
-  anthropic:  { chat:true,  embedding:false, speech:false },
-  mock:       { chat:true,  embedding:false, speech:false },
+  openai:     { chat:true,  embedding:true, speech:true, image:true },
+  gemini:     { chat:true,  embedding:true, speech:false, image:false },
+  voyage:     { chat:false, embedding:true, speech:false, image:false },
+  openrouter: { chat:true,  embedding:true, speech:false, image:false },
+  custom:     { chat:true,  embedding:true, speech:false, image:false },
+  anthropic:  { chat:true,  embedding:false, speech:false, image:false },
+  mock:       { chat:true,  embedding:false, speech:false, image:false },
 } as const satisfies Record<ProviderId, Record<ProviderRole, boolean>>;
 
 type ProviderForRole<R extends ProviderRole> = {

@@ -21,6 +21,7 @@ import {
 import { defaultLimits, type ContextLimits } from "../../../packages/contracts/src/context.ts";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToServer } from "node:timers/promises";
+import { ImageJobs } from "./image-jobs.ts";
 import { DatabaseSync } from "node:sqlite";
 import { DeveloperKeys } from "./developer-keys.ts";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
@@ -28,7 +29,7 @@ import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type 
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
-export const sessionSchemaVersion = 18;
+export const sessionSchemaVersion = 19;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -76,6 +77,7 @@ function sessionFromRow(row: Record<string, unknown>): Session {
 }
 
 export class SessionStore {
+  readonly images: ImageJobs;
   private db: DatabaseSync;
   private readonly rootRegistrations = new Map<string, string>();
   private deleteConfirmations = new Map<string, { token: string; snapshot: string }>();
@@ -84,6 +86,7 @@ export class SessionStore {
   readonly developerKeys: DeveloperKeys;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    this.images = new ImageJobs(this.db);
     this.developerKeys = new DeveloperKeys(this.db);
     try {
       // A second server must not mark the first server's live turns as interrupted.
@@ -245,9 +248,13 @@ export class SessionStore {
         this.db.exec(`CREATE TABLE IF NOT EXISTS handoff_notes(session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
           revision INTEGER NOT NULL, items TEXT NOT NULL); PRAGMA user_version=18`);
       }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 18) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS image_jobs(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, model TEXT NOT NULL,
+          title TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL, png TEXT); PRAGMA user_version=19`);
+      }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
-      this.db.exec("COMMIT");
+      this.db.exec("UPDATE image_jobs SET status='interrupted' WHERE status='running'; COMMIT");
     } catch (error) {
       this.db.close();
       throw error;
@@ -1011,6 +1018,7 @@ export class SessionStore {
     this.db.prepare("UPDATE turns SET status=? WHERE id=? AND status='streaming'").run(status, id);
   }
   close() {
+    this.images.stop();
     this.db.close();
   }
 }

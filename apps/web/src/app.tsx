@@ -45,6 +45,7 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter } from "./RecordsCenter.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
+import { ImageStudio } from "./ImageStudio.tsx";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import "./style.css";
@@ -659,6 +660,7 @@ function Workspace({ token }: { token: string }) {
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
+  const [imagesOpen, setImagesOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
@@ -910,10 +912,12 @@ function Workspace({ token }: { token: string }) {
             onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
         </section>}
         <div className="sidebar-tools">
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setImagesOpen(true)}>이미지 작업실</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
+      {imagesOpen && <ImageStudio token={token} session={currentSession?.id ?? ""} onOptions={setOptions} close={() => setImagesOpen(false)} />}
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
         canInsertDraft={workspace.canInsertDraft}
         destination={currentSession && !running.includes(id) && remoteId !== id ? currentSession : undefined}

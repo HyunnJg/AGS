@@ -1,26 +1,7 @@
 import { callStatus, type CallCapture } from "./capture.ts";
 import type { EmbeddingProvider } from "../../contracts/src/embeddings.ts";
 
-// A comparison contains at most nine vectors (one question plus eight excerpts).
-async function boundedJson(response: Response) {
-  if (!response.body) throw new Error("embedding_response");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > 4 * 1024 * 1024) throw new Error("embedding_response");
-      chunks.push(value);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-}
+import { boundedJson } from "./bounded-json.ts";
 
 export async function fetchEmbeddings(provider: EmbeddingProvider, base: string, key: string | undefined,
   model: string, input: string[], signal: AbortSignal, capture?: CallCapture, inputType?: "query" | "document"): Promise<number[][]> {
@@ -45,7 +26,7 @@ export async function fetchEmbeddings(provider: EmbeddingProvider, base: string,
       await response.body?.cancel();
       throw new Error("embedding_provider_failed");
     }
-    const data = await boundedJson(response);
+    const data = await boundedJson(response, 4 * 1024 * 1024);
     if (!google) capture?.recordCompatibleUsage(data?.usage);
     const vectors = normalizedVectors(google ? data?.embeddings : data?.data, input.length, google);
     capture?.finish("completed");

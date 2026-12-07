@@ -35,6 +35,7 @@ import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
 import { serveWeb } from "./web.ts";
 
+import { isImageRequest } from "../../../packages/contracts/src/images.ts";
 import { maxSpeechText } from "../../../packages/contracts/src/speech.ts";
 
 const maxBodyBytes = 64 * 1024;
@@ -616,6 +617,22 @@ export function createChatServer(
         res.off("close", abort);
       }
     }
+    if (store && connections && path === "/api/images") {
+      if (req.method === "GET") return json(store.images.list());
+      if (req.method !== "POST") return allow("GET, POST");
+      const body = await readBody(req, 128 * 1024);
+      if (!isImageRequest(body)) throw new RequestError(400, "invalid_image_request");
+      store.images.start(body, body.references.length ? store.references(body.session) : [], connections, totalTimeoutMs);
+      return json({ id: body.id }, 202);
+    }
+    const image = /^\/api\/images\/([a-f0-9-]{36})\/result$/.exec(path);
+    if (store && image?.[1]) {
+      if (req.method !== "GET") return allow("GET");
+      const png = store.images.result(image[1]);
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      res.end(png);
+      return;
+    }
     if (connections && path === "/api/settings/speech") {
       if (req.method === "GET") return json(connections.speechSettings());
       if (req.method !== "PUT") return allow("GET, PUT");
@@ -1068,6 +1085,7 @@ export function createChatServer(
   });
   return Object.assign(server, {
     stopStreams() {
+      store?.images.stop();
       extensions.stop();
       for (const controller of active.values()) controller.abort();
     },

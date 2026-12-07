@@ -372,6 +372,9 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 - `GET /api/providers/{openai|gemini}/embedding-models`는 연결된 공급자의 임베딩 후보를 채팅 모델 목록과 별도로 조회한다. 응답 형식과 5분 캐시, `?refresh=1`은 기존 모델 목록과 같다. OpenAI는 모델 목록에 기능 정보가 없어 ID가 `text-embedding-`으로 시작하는 항목을 임베딩 목록에 표시하고 대화 카탈로그에서 제외한다. Gemini는 전체 페이지에서 `embedContent` 또는 `batchEmbedContents`를 지원하는 모델을 표시한다. 직접 입력도 가능하다.
 
+- `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 목록에는 PNG와 발췌 본문이 포함되지 않는다.
+- `POST /api/images`는 `{id,model,revision,prompt,session,references,preview}`를 받는다. id는 요청별 UUID이고 revision은 OpenAI 연결 버전이다. 참조가 없으면 빈 목록을 보낸다. 서버는 선택한 현재 대화의 활성 발췌 본문을 순서대로 프롬프트에 붙여 preview와 대조한다. 8,000자 이내의 최종 문구만 OpenAI Images API에 전달한다. 응답은 202와 `{id}`다. 동일 요청 재전송은 기존 작업을 반환한다. 한 번에 한 건을 생성하며 중복 ID의 다른 입력, 진행 중인 별도 요청, 변경된 발췌나 연결은 409다.
+- `GET /api/images/{id}/result`는 완료된 작업의 인증된 `image/png` 결과다. 작업실 닫기는 요청을 취소하지 않는다. 서버 재시작 시 미완료 작업은 중단 상태로 남으며 자동 재전송하지 않는다.
 - `GET /api/settings/speech`는 OpenAI 음성 설정 `{revision,hasKey,model,voice}`를 반환한다. `PUT`은 `{revision,model,voice}`를 받으며 OpenAI 연결과 revision을 공유한다. 초기값은 `gpt-realtime-2.1-mini`, `marin`이다. 백업에는 음성 모델과 목소리를 포함한다.
 - `POST /api/sessions/{session}/turns/{turn}/speech`는 명시적 재생 동작에서 `{revision,text}`를 받는다. 같은 대화의 완료된 답변에 포함된 연속 구간(1~2,000 UTF-16 코드 단위)만 OpenAI Realtime에 전달한다. 성공하면 `audio/wav`(24 kHz, mono PCM16), 재생성 없는 다시 듣기는 열린 창의 메모리를 사용한다. 원문 오류는 400, 연결 변경 또는 키 누락은 409, 공급자 오류나 제한 시간 초과는 502다.
 - `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled,hasKey}`를 반환한다. `hasKey`는 해당 공급자 키의 등록 상태이고, `enabled`는 연결 사용 가능 여부다. 키 없는 로컬 서버는 `hasKey: false`, `enabled: true`일 수 있다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.

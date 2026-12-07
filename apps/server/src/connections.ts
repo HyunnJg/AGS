@@ -14,6 +14,8 @@ import type { CallCapture } from "../../../packages/providers/src/capture.ts";
 import { fetchEmbeddings } from "../../../packages/providers/src/embeddings.ts";
 
 import { isSpeechSelection, speechModels, speechVoices, type SpeechSelection, type SpeechSettings } from "../../../packages/contracts/src/speech.ts";
+import { generateImage } from "../../../packages/providers/src/images.ts";
+import type { ImageModel } from "../../../packages/contracts/src/images.ts";
 import { synthesizeSpeech } from "../../../packages/providers/src/speech.ts";
 
 const ids = ["custom", "openrouter", "openai", "gemini", "anthropic", "voyage"] as const;
@@ -180,6 +182,14 @@ export class Connections {
     if (!record.baseUrl || (!key && (provider !== "custom" || record.source === "supplied")))
       throw new ConnectionError(409, "provider_unavailable");
     return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin(), inputType);
+  }
+
+  imageGenerator(revision: number) {
+    const record = this.records.get("openai") ?? this.defaults("openai");
+    if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
+    const key = this.key("openai", record);
+    if (!key) throw new ConnectionError(409, "image_key_required");
+    return (model: ImageModel, prompt: string, signal: AbortSignal) => generateImage(key, model, prompt, signal);
   }
 
   speechSettings(): SpeechSettings {
