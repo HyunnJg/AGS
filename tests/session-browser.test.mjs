@@ -29,16 +29,18 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   await page.evaluate(() => localStorage.setItem("ags-theme", "light"));
   await page.reload();
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
-  async function appearance() {
+  async function openSettings() {
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "화면 환경" }).click();
   }
-  await appearance();
-  const opener = page.getByRole("button", { name: "테마 설정 열기" });
+  await openSettings();
+  const opener = page.getByRole("button", { name: "테마", exact: true });
   const editor = page.getByRole("dialog", { name: "테마", exact: true });
   const mode = editor.getByLabel("화면 밝기");
   const apply = editor.getByRole("button", { name: "테마 적용" });
   const pick = name => editor.getByRole("radio", { name, exact: true }).check();
+  await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+  await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
+  await page.getByText(/정규식 규칙은 모든 대화에 적용/).waitFor();
   const sample = page.getByLabel("테스트 문장");
   await sample.fill("편집 중인 설정");
   await opener.click();
@@ -67,7 +69,7 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   await other.locator("html[data-palette=sky][data-theme=light]").waitFor();
   assert.equal(await root.evaluate(canvas), skyLight);
   await page.reload();
-  await appearance();
+  await openSettings();
   await opener.click();
   assert.ok(await editor.getByRole("radio", { name: "하늘" }).isChecked());
   await mode.selectOption("system");
@@ -110,12 +112,11 @@ test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져�
   const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
   await page.emulateMedia({ colorScheme: "light" });
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
-  async function appearance() {
+  async function openSettings() {
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "화면 환경" }).click();
   }
-  await appearance();
-  const open = page.getByRole("button", { name: "테마 설정 열기" });
+  await openSettings();
+  const open = page.getByRole("button", { name: "테마", exact: true });
   const editor = page.getByRole("dialog", { name: "테마", exact: true });
   const upload = editor.getByLabel("테마 JSON 가져오기");
   const preview = editor.locator(".palette-chat");
@@ -165,7 +166,7 @@ test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져�
   await editor.getByRole("button", { name: "테마 적용" }).click();
   await other.waitForFunction(() => getComputedStyle(document.documentElement).backgroundColor === "rgb(20, 43, 43)");
   await page.reload();
-  await appearance();
+  await openSettings();
   assert.equal(await root.evaluate(canvas), "rgb(237, 250, 250)");
   assert.equal(await open.evaluate(el => getComputedStyle(el).borderTopLeftRadius), "18px");
   await open.click();
@@ -1069,7 +1070,8 @@ test(
     assert.ok(await page.getByRole("dialog", { name: "설정", exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth));
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "화면 환경", exact: true }).click();
+    await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+    await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
     await page.getByRole("button", { name: "규칙 추가" }).click();
     await page.getByLabel("이름", { exact: true }).fill("응답 머리말");
     await page.getByLabel("패턴", { exact: true }).fill("수신한 (메시지)");
@@ -1142,7 +1144,8 @@ test(
       .waitFor();
     await page.getByText(original, { exact: true }).waitFor();
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "화면 환경", exact: true }).click();
+    await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+    await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
     await page.getByLabel("사용", { exact: true }).uncheck();
     const disabledRule = page.waitForResponse(
       (r) => r.url().endsWith("/display-rules") && r.request().method() === "PUT" && r.ok(),

@@ -302,8 +302,8 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["AI 제공자", "화면 환경", "대화 설정", "기억·지식 검색", "토글형 모듈", "개발자 API", "고급 기능", "확장 관리", ...enabledExtensions.map(item => item.id)].map(
-            (item) => (
+          {["AI 제공자", "테마", "대화 설정", "기억·지식 검색", "토글형 모듈", "개발자 API", "고급 기능", "확장 관리", ...enabledExtensions.map(item => item.id)].map(
+            (item) => item === "테마" ? <ThemeSetting key={item} /> : (
               <button
                 type="button"
                 key={item}
@@ -319,7 +319,7 @@ export function SettingsCenter({
           <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? section}</h3>
           {section === "대화 설정" && (
             <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
-              {["컨텍스트 제어", "공용 지침", "분야 프리셋", "응답 언어"].map((item) => (
+              {["컨텍스트 제어", "공용 지침", "분야 프리셋", "응답 언어", "답변 표시 규칙"].map((item) => (
                 <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
                   {item}
                 </button>
@@ -328,8 +328,8 @@ export function SettingsCenter({
           )}
           {section === "대화 설정" && tab === "분야 프리셋" ? (
             <PresetLibrary token={token} />
-          ) : section === "화면 환경" ? (
-            <><ThemeSetting /><h4>답변 표시 규칙 · 정규식</h4><DisplayRules token={token} onSaved={onRulesSaved} /></>
+          ) : section === "대화 설정" && tab === "답변 표시 규칙" ? (
+            <DisplayRules token={token} onSaved={onRulesSaved} />
           ) : section === "대화 설정" && tab === "공용 지침" ? (
             <SharedPrompt token={token} session={session} />
           ) : section === "대화 설정" && tab === "응답 언어" ? (
