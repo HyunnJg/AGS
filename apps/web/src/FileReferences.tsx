@@ -198,24 +198,25 @@ function ReferenceVersion({ token, route, checkOnOpen }: {
     return <button type="button" onClick={() => setRequest({ route })}>원본 확인</button>;
   }
   const busy = !result && !error;
-  let changedMessage = "원본 변경됨";
-  if (result?.linesMatch !== undefined) {
-    changedMessage += result.linesMatch
-      ? " · 같은 줄의 내용은 발췌와 일치합니다."
-      : " · 같은 줄의 내용이 발췌와 다릅니다.";
-  }
-  const labels = {
-    current: "발췌 당시와 같은 버전",
-    changed: `${changedMessage} 대화에는 저장한 발췌를 사용합니다.`,
-    unavailable: "현재 연결 폴더에서 원본을 확인할 수 없습니다.",
-  };
+  const labels = { current: "원본 일치", changed: "원본 변경됨", unavailable: "확인 불가" };
   return (
-    <div>
-      <output>
-        {result
-          ? `${new Date(result.checkedAt).toLocaleTimeString()} 확인 · ${labels[result.status]}`
-          : error || "원본 확인 중…"}
-      </output>
+    <details className="reference-version">
+      <summary data-status={result?.status}>
+        <span aria-live="polite">{result ? labels[result.status] : error ? "조회 오류" : "원본 확인 중…"}</span>
+      </summary>
+      {result && (
+        <p>
+          {new Date(result.checkedAt).toLocaleTimeString()} 확인 ·{" "}
+          {result.status === "current" && "발췌 당시와 같은 버전입니다."}
+          {result.status === "unavailable" && "현재 연결 폴더에서 원본을 확인할 수 없습니다."}
+          {result.status === "changed" && <>
+            {result.linesMatch === true && "같은 줄의 내용은 발췌와 일치합니다. "}
+            {result.linesMatch === false && "같은 줄의 내용이 발췌와 다릅니다. "}
+            대화에는 저장한 발췌를 사용합니다.
+          </>}
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
       <button
         type="button"
         disabled={busy}
@@ -227,7 +228,7 @@ function ReferenceVersion({ token, route, checkOnOpen }: {
       >
         원본 다시 확인
       </button>
-    </div>
+    </details>
   );
 }
 

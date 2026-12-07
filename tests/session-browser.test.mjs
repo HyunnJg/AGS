@@ -1279,6 +1279,10 @@ test(
     await page.locator(".attached-references pre").filter({ hasText: "근거 2" }).waitFor();
     const sourceStatus = page.locator(".attached-references:visible");
     await sourceStatus.getByRole("button", { name: "원본 확인", exact: true }).click();
+    const fileBadge = sourceStatus.locator("summary").filter({ hasText: "원본 일치" });
+    await fileBadge.waitFor();
+    assert.equal(await sourceStatus.getByRole("button", { name: "원본 다시 확인" }).isVisible(), false);
+    await fileBadge.press("Enter");
     await sourceStatus.getByText(/발췌 당시와 같은 버전/).waitFor();
     const previewRefs = async () =>
       await (
@@ -1293,7 +1297,8 @@ test(
     // The file moved on after preview. A fresh attachment needs a fresh version, while the earlier snapshot stays intact.
     await writeFile(join(folder, "INDEX.md"), `변경된 줄\n${notes}`);
     await sourceStatus.getByRole("button", { name: "원본 다시 확인" }).click();
-    await sourceStatus.getByText(/원본 변경됨 · 같은 줄의 내용은 발췌와 일치합니다/).waitFor();
+    await sourceStatus.getByText("원본 변경됨", { exact: true }).waitFor();
+    await sourceStatus.getByText(/같은 줄의 내용은 발췌와 일치합니다/).waitFor();
     const fileCitation = `- ${projectName} / INDEX.md#L2-L3 (첨부 당시 버전 ${(await refs())[0].version})`;
     const copyLocation = sourceStatus.getByRole("button", { name: "첨부 위치 복사" });
     await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
@@ -1436,10 +1441,17 @@ test(
     assert.equal((await refs())[0].paused, false);
     await page.getByRole("button",{name:"설정 닫기"}).click();
     await openAttachments.click();
+    await attached.getByText("원본 일치", { exact: true }).click();
     await attached.getByText(/발췌 당시와 같은 버전/).waitFor();
     await writeFile(join(example, "notes", "register.md"), "새 원본 기록");
     await attached.getByRole("button", {name:"원본 다시 확인"}).click();
-    await attached.getByText(/원본 변경됨 · 같은 줄의 내용이 발췌와 다릅니다/).waitFor();
+    await attached.getByText("원본 변경됨", { exact: true }).waitFor();
+    await attached.getByText(/같은 줄의 내용이 발췌와 다릅니다/).waitFor();
+    await rm(join(example, "notes", "register.md"));
+    await attached.getByRole("button", {name:"원본 다시 확인"}).click();
+    await attached.getByText("확인 불가", { exact: true }).waitFor();
+    await attached.getByText(/현재 연결 폴더에서 원본을 확인할 수 없습니다/).waitFor();
+    await writeFile(join(example, "notes", "register.md"), "새 원본 기록");
     await attached.getByRole("button", {name:"첨부 위치 복사"}).click();
     await attached.getByText("복사했습니다.", {exact:true}).waitFor();
     const copiedKnowledgeLocation = await page.evaluate(() => navigator.clipboard.readText());
