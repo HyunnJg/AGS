@@ -3768,7 +3768,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     let body = "";
     for await (const chunk of req) body += chunk;
     prompts.push(JSON.parse(body).messages);
-    if (prompts.length === 1) {
+    if (prompts.length <= 2) {
       const event = {choices:[{delta:{content:reply}, finish_reason:"stop"}]};
       res.writeHead(200, {"content-type":"text/event-stream"}).end(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
     } else {
@@ -3840,6 +3840,33 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     }
   });
 
+  await openProject.click();
+  await button(project, "섹션에서 새 대화").click();
+  await project.waitFor({state:"hidden"});
+  const question = "선택한 줄의 결정을 알려줘";
+  await draft.fill("선택한 줄의");
+  const picker = page.getByRole("dialog", {name:"프로젝트 파일 발췌 첨부", exact:true});
+  await openConversationTask(page, "파일 줄 첨부");
+  await picker.waitFor();
+  await page.keyboard.press("Escape");
+  await button(page, "대화 작업").and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "선택한 줄의");
+  assert.equal(prompts.length, 1);
+  await measure("대화 작업에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, async () => {
+    await openConversationTask(page, "파일 줄 첨부");
+    await button(picker, "STATUS.md").click();
+    await button(picker, "3줄 선택").click();
+    await button(picker, "4줄 선택").click({modifiers:["Shift"]});
+    await button(picker, "현재 대화에 첨부").click();
+    await draft.and(page.locator(":focus")).waitFor();
+    assert.equal(await draft.inputValue(), "선택한 줄의");
+    assert.equal(prompts.length, 1);
+    await draft.fill(question);
+    await button(page, "전송 ↑").click();
+    await page.getByRole("article").getByText(reply, {exact:true}).waitFor();
+    assert.deepEqual(prompts[1], prompts[0]);
+  });
+
   await draft.fill("기존 초안");
   await measure("독립 검토 의견을 초안에 반영", {clicks:7, transitions:2}, async () => {
     await openConversationTask(page, "독립 검토");
@@ -3855,7 +3882,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     await button(review, "입력창에 추가").click();
     await button(review, "독립 검토 닫기").click();
     assert.equal(await draft.inputValue(), "기존 초안\n\n안내문을 확정하세요.");
-    assert.equal(prompts.length, 1);
+    assert.equal(prompts.length, 2);
   });
 
   await draft.fill("실패 예제");
@@ -3867,7 +3894,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     const log = page.getByRole("dialog", {name:"실패한 호출", exact:true});
     await log.getByText("실패 · HTTP 429", {exact:true}).waitFor();
     await log.locator("pre").filter({hasText:"fixture quota reached"}).waitFor();
-    assert.equal(prompts.length, 2);
+    assert.equal(prompts.length, 3);
   });
   assert.deepEqual(pageErrors, []);
 });

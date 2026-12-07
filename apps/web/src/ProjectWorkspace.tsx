@@ -609,7 +609,8 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
     setSelected(id);
   }
   const project = catalog?.projects.find(p => p.id === selected) ?? catalog?.projects[0];
-  const section = catalog?.sections.find(s => s.projectId === project?.id);
+  const projectSections = catalog?.sections.filter(s => s.projectId === project?.id);
+  const section = projectSections?.find(s => s.id === session.sectionId) ?? projectSections?.[0];
   return <ChatDialog title="프로젝트 파일 발췌 첨부" close={() => close(false)} className="excerpt-picker">
     <div className="project-body">
       {error && <p role="alert">{error}</p>}

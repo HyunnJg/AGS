@@ -65,6 +65,7 @@ export function DocumentExcerpt({
   async function attach(e: FormEvent) {
     e.preventDefault();
     if (!session) return;
+    const form = e.currentTarget;
     setBusy(true);
     setError("");
     setNotice("");
@@ -80,7 +81,7 @@ export function DocumentExcerpt({
       });
       window.dispatchEvent(new CustomEvent(changed, { detail: session.id }));
       setNotice(`${start}–${end}줄을 첨부했습니다.`);
-      onAttached?.();
+      if (form.isConnected) onAttached?.();
     } catch (e) {
       setError(
         e instanceof SearchResultChanged

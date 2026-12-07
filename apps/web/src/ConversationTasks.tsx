@@ -1,7 +1,8 @@
 import { useId, useRef } from "react";
 
-export function ConversationTasks({ hasSection, panelId, open }: {
+export function ConversationTasks({ hasSection, panelId, open, attachFile }: {
   hasSection: boolean; panelId: string;
+  attachFile: (opener: HTMLButtonElement) => void;
   open: (task: "review" | "checkpoint", opener: HTMLButtonElement) => void;
 }) {
   const id = useId();
@@ -23,6 +24,10 @@ export function ConversationTasks({ hasSection, panelId, open }: {
       }}>
       <button type="button" aria-controls={panelId} aria-haspopup="dialog" onClick={() => choose("review")}>독립 검토</button>
       {hasSection && <button type="button" aria-controls={panelId} aria-haspopup="dialog" onClick={() => choose("checkpoint")}>구간 요약</button>}
+      <button type="button" aria-haspopup="dialog" onClick={() => {
+        choices.current?.hidePopover();
+        if (trigger.current) attachFile(trigger.current);
+      }}>파일 줄 첨부</button>
     </dialog>
   </>;
 }
