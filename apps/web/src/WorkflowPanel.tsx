@@ -18,6 +18,7 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
   const [ready,setReady] = useState(false);
   const generation = useRef(0);
   const pending = run?.status === "awaiting" || run?.status === "running";
+  const failed = run?.status === "failed";
   const needsModel = workflow.steps.some(step => step.kind === "model-call");
 
   useEffect(() => {
@@ -26,7 +27,7 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
     let timer:ReturnType<typeof setTimeout>;
     async function refresh() {
       const version = generation.current;
-      let delay = pending ? 600 : 0;
+      let delay = pending ? 600 : failed ? 3000 : 0;
       try {
         const response = await api(token,path,"GET",undefined,controller.signal);
         const data = await response.json();
@@ -43,7 +44,7 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  },[token,path,pending,busy]);
+  },[token,path,pending,failed,busy]);
 
   async function action(name:string, body:object) {
     generation.current++;
@@ -65,12 +66,15 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
       {models.map(m => <option key={JSON.stringify(m)} value={JSON.stringify(m)}>{modelName(m)}</option>)}
     </select></label>}
     {!pending && <button type="button" disabled={!ready || busy || !input.trim() || (needsModel && !target)}
-      onClick={() => void action("start",{approved:true, input, target})}>계획 확인하고 시작</button>}
+      onClick={() => void action("start",{approved:true, input, target})}>{failed ? "처음부터 새로 시작" : "계획 확인하고 시작"}</button>}
     {run && <section aria-label="실행 상태"><output>{labels[run.status]} · {Math.min(run.index+1,workflow.steps.length)} / {workflow.steps.length}단계</output>
       {run.target && <p>전송 대상 · {modelName(run.target)} {run.destination}</p>}
-      {run.status === "awaiting" && step && <><h4>이번에 보낼 문구</h4><pre>{run.text}</pre>
-        <button type="button" disabled={busy || !ready} onClick={() => void action("invoke",{approved:true,run:run.id,step:step.id})}>이 문구로 한 번 호출</button></>}
-      {pending && <button type="button" disabled={busy} onClick={() => void action("stop",{run:run.id})}>실행 중단</button>}
+      {(run.status === "awaiting" || failed) && step && <><h4>{failed ? "다시 보낼 문구" : "이번에 보낼 문구"}</h4><pre>{run.text}</pre>
+        {failed && <p>실패 후 2분 안에 이 단계부터 재개할 수 있습니다. 다시 호출하면 비용이 발생할 수 있습니다.</p>}
+        <button type="button" disabled={busy || !ready} onClick={() => void action(failed ? "resume" : "invoke",{approved:true,run:run.id,step:step.id})}>
+          {failed ? "이 문구로 실패 단계 다시 호출" : "이 문구로 한 번 호출"}
+        </button></>}
+      {(pending || failed) && <button type="button" disabled={busy} onClick={() => void action("stop",{run:run.id})}>{failed ? "재개 취소" : "실행 중단"}</button>}
       {run.status === "completed" && <><h4>처리 결과</h4><pre>{run.text}</pre></>}
       {run.error && <p role="alert">{run.error}</p>}
     </section>}
