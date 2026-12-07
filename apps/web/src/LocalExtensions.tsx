@@ -87,7 +87,7 @@ function ExtensionPreferences({item, token, update}: {
 const permissionNames = {"models:invoke":"등록 모델 조회와 사용자가 확인한 문구 전송", "plugin-storage:readwrite":"이 작업실의 기록 읽기·저장·삭제", "draft:insert":"사용자가 확인한 문구를 대화 초안에 추가", "selected-replies:read":"선택한 답변 읽기", "handoff:edit":"대화별 노트 저장과 선택 항목의 초안 전달",
   "input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기",
   "selected-summaries:read": "선택한 구간 요약 본문 읽기", "reply-display:read": "열린 대화에서 완료된 답변의 표시문 자동 읽기"};
-const slotNames = {workspace:"왼쪽 메뉴 작업실", panel:"전용 도구 화면", ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시", handoff:"작업 인수인계"};
+const slotNames = {workflow:"순차 처리", workspace:"왼쪽 메뉴 작업실", panel:"전용 도구 화면", ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시", handoff:"작업 인수인계"};
 
 export function ExtensionManager({ token, catalog }: {
   token: string; catalog: ReturnType<typeof useLocalExtensions>;
@@ -116,7 +116,7 @@ export function ExtensionManager({ token, catalog }: {
     <PluginRegistration token={token} update={catalog.setItems} />
     <p>작업실 패키지를 켜면 왼쪽 대화 목록에, 다른 확장은 설정 메뉴에 추가됩니다. 확장마다 실행 방식과 허용할 자료를 확인하세요.</p>
     {catalog.items.map(item => <section key={item.id}>
-      <h4>{item.title} · {item.fields ? "작업실 패키지" : item.id.startsWith("user-") ? "사용자 JS" : item.runtime}</h4>
+      <h4>{item.title} · {item.workflow ? "순차 처리 패키지" : item.fields ? "작업실 패키지" : item.id.startsWith("user-") ? "사용자 JS" : item.runtime}</h4>
       <p>{item.description}</p>
       <details><summary>배포본 확인 정보</summary><p>{item.id.startsWith("user-") ? "사용자 파일" : "AGS 동봉본"} v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")} · {item.id}</p>
         <p>승인 대상 SHA-256</p><code>{item.digest}</code></details>

@@ -635,22 +635,92 @@ test("순차 처리 파일을 열면 실행 순서와 비용 범위를 확인하
   await page.getByText("실행 계획 · 2단계 · 최대 60초").waitFor();
   const preview = page.getByRole("group", {name:"등록 전 권한 미리보기"});
   assert.deepEqual(await preview.getByRole("listitem").allTextContents(), [
-    "앞뒤 공백 정리 · 입력은 직접 입력한 문구", "등록 모델 호출 · 입력은 이전 단계의 결과",
+    "앞뒤 공백 정리 · 입력은 직접 입력한 문구", "등록 모델 호출 · 입력은 이전 단계의 결과지시문 · 문구에서 확인할 점을 짚어 주세요.",
   ]);
   await preview.getByText(/외부 모델 최대 1회 호출/).waitFor();
-  assert.equal(await button("확인하고 꺼진 상태로 등록").count(), 0);
+  assert.equal(await button("확인하고 꺼진 상태로 등록").count(), 1);
   const headers = {authorization:"Bearer " + token};
   const source = await readFile(file, "utf8");
   const response = await page.request.post(base + "/api/settings/plugins/preview", {headers, data:{source}});
   assert.ok(response.ok());
   const {digest} = await response.json();
-  const install = await page.request.post(base + "/api/settings/plugins", {headers, data:{source, digest, reviewed:true}});
+  const install = await page.request.post(base + "/api/settings/plugins", {headers, data:{source, digest, reviewed:false}});
   assert.equal(install.status(), 409);
-  await button("미리보기 닫기").click();
+  await button("등록 취소").click();
   assert.equal(await preview.count(), 0);
   const list = await page.request.get(base + "/api/settings/extensions", {headers});
   assert.equal((await list.json()).some(item => item.id === "user-review-workflow"), false);
   assert.deepEqual(pageErrors, []);
+});
+
+test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단하면 후속 전송과 초안 변경이 없다", {timeout:60_000}, async t => {
+  const calls = [];
+  let mode = "answer";
+  const held = Promise.withResolvers();
+  const fixture = createServer(async (req,res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    calls.push(JSON.parse(raw).messages.at(-1).content);
+    if (mode === "hold") { res.writeHead(200, {"content-type":"text/event-stream"}); res.flushHeaders(); held.resolve(); return; }
+    if (mode === "fail") { res.writeHead(503).end(); return; }
+    const event = {choices:[{delta:{content:"검토 결과"},finish_reason:"stop"}]};
+    res.writeHead(200, {"content-type":"text/event-stream"}).end("data: "+JSON.stringify(event)+"\n\ndata: [DONE]\n\n");
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const api = (method,path,data) => page.request.fetch(base+path,{method,headers,data});
+  assert.ok((await api("PUT","/api/settings/connections/openai",{revision:0,defaultModel:"fixture-a",key:"fixture-only",baseUrl:""})).ok());
+  assert.ok((await api("PUT","/api/settings/call-logs",{enabled:true})).ok());
+  const button = name => page.getByRole("button",{name,exact:true});
+  await button("첫 대화 시작").click();
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("보존할 초안");
+  await button("설정").click(); await button("확장 관리").click();
+  const pkg = JSON.parse(await readFile(resolve("examples/extensions/review-workflow.ags.json"), "utf8"));
+  pkg.workflow.steps.push({id:"final",kind:"model-call",input:"review",instruction:"다시 확인"});
+  await page.getByLabel(/^플러그인 파일/).setInputFiles({name:"review.ags.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(pkg))});
+  await button("확인하고 꺼진 상태로 등록").click();
+  await button("문구 검토 순서 권한 확인하고 켜기").click();
+  await button("사용자 · 문구 검토 순서").click();
+  const path = (await (await api("GET","/api/settings/extensions")).json()).find(i => i.id === pkg.id).workflowPath;
+  await page.getByLabel("실행 입력").fill("  내 문구  ");
+  await page.getByLabel("실행 모델").selectOption({label:"OpenAI · fixture-a"});
+  const start = button("계획 확인하고 시작"), invoke = button("이 문구로 한 번 호출");
+  await start.click();
+  const region = page.getByRole("region",{name:"실행 상태"});
+  const expected = "문구에서 확인할 점을 짚어 주세요.\n\n내 문구";
+  await region.getByText("이번에 보낼 문구").waitFor();
+  assert.equal(await region.locator("pre").textContent(),expected);
+  assert.deepEqual(calls,[]);
+  const {run} = await (await api("GET",path)).json();
+  const approval = {approved:true,run:run.id,step:"review"};
+  assert.equal((await api("POST",path+"/invoke",{...approval,approved:false})).status(),400);
+  await invoke.click();
+  await region.getByText("다시 확인 검토 결과",{exact:true}).waitFor();
+  assert.deepEqual(calls,[expected]);
+  assert.equal((await api("POST",path+"/invoke",approval)).status(),409);
+  await invoke.click();
+  await region.getByText("처리 결과").waitFor();
+  assert.deepEqual(calls,[expected,"다시 확인\n\n검토 결과"]);
+  mode = "hold";
+  await start.click(); await invoke.click();
+  await region.getByText(/모델 응답 대기/).waitFor();
+  await held.promise;
+  await button("실행 중단").click();
+  await region.getByText(/중단됨/).waitFor();
+  const stopped = (await (await api("GET",path)).json()).run.id;
+  assert.equal((await api("POST",path+"/invoke",{approved:true,run:stopped,step:"final"})).status(),409);
+  mode = "fail";
+  await start.click(); await invoke.click();
+  await region.getByRole("alert").waitFor();
+  assert.equal(calls.length,4);
+  const logs = await (await api("GET","/api/call-logs/export")).json();
+  assert.deepEqual(logs.filter(log => log.kind === "workflow").map(log => log.status).sort(),["cancelled","completed","completed","failed"]);
+  await button("설정 닫기").click();
+  assert.equal(await draft.inputValue(),"보존할 초안");
+  assert.deepEqual(pageErrors,[]);
 });
 
 test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 복원해 선택한 답변만 초안에 추가한다", {timeout:60_000}, async t => {

@@ -18,6 +18,7 @@ export interface WorkspaceRecord { id: string; values: Record<string,string>; co
 
 export interface WorkspaceModelCall { inputField: string; outputField: string; targetCount?: 2 }
 export interface ExtensionManifest {
+  workflow?: WorkflowPreview["workflow"];
   modelCall?: WorkspaceModelCall;
   fields?: WorkspaceField[];
   id: ExtensionId;
@@ -26,7 +27,7 @@ export interface ExtensionManifest {
   inputLabel: string;
   version: string;
   runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS";
-  slots: ("ranker" | "message-action" | "display" | "handoff" | "panel" | "workspace")[];
+  slots: ("ranker" | "message-action" | "display" | "handoff" | "panel" | "workspace" | "workflow")[];
   permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert" | "plugin-storage:readwrite" | "models:invoke")[];
   args: ExtensionArg[];
   compatibleSettingsDigests?: string[];
@@ -43,8 +44,18 @@ export interface WorkflowPreview {
   permissions: ("input:read" | "models:invoke")[];
   workflow: {
     timeoutSeconds: number;
-    steps: { id: string; kind: WorkflowStepKind; input: string }[];
+    steps: { id: string; kind: WorkflowStepKind; input: string; instruction?: string }[];
   };
+}
+
+export interface WorkflowRun {
+  id: string;
+  status: "awaiting" | "running" | "completed" | "cancelled" | "timeout" | "failed";
+  index: number;
+  text: string;
+  target: ModelSelection | null;
+  destination: string;
+  error?: string;
 }
 
 export interface LocalExtension extends ExtensionManifest {
@@ -52,6 +63,7 @@ export interface LocalExtension extends ExtensionManifest {
   displayScript?: string;
   panelFrame?: string;
   panelScript?: string;
+  workflowPath?: string;
   workspaceRecords?: string;
   workspaceModels?: string;
   title: string;

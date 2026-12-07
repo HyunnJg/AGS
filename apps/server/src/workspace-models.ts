@@ -70,13 +70,13 @@ export class WorkspaceApprovals {
 }
 
 export async function invokeWorkspaceModel(db:SessionStore, providers:ReturnType<typeof configureProviders>,
-  {input,target}:WorkspaceCallPreview, signal:AbortSignal, idleMs:number):Promise<WorkspaceCallResult> {
+  {input,target}:Pick<WorkspaceCallPreview, "input" | "target">, signal:AbortSignal, idleMs:number, kind:"workspace" | "workflow" = "workspace"):Promise<WorkspaceCallResult> {
   const messages = [{role:"user" as const,content:input}];
   const maxTokens = 1024;
   const window = providers.contextWindow(target.provider,target.model);
   if (window && messageCost(input) + maxTokens > window) throw new WorkspaceError(422,"workspace_call_budget");
   signal.throwIfAborted();
-  const capture = db.startCall("workspace",target,null);
+  const capture = db.startCall(kind,target,null);
   const idle = new AbortController();
   const bounded = AbortSignal.any([signal,idle.signal]);
   const timer = setTimeout(() => idle.abort("timeout"),idleMs);

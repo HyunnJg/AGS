@@ -180,7 +180,7 @@ export class LocalExtensions {
     const {manifest,digest,source} = inspectPlugin(body.source);
     if (!("reviewed" in body) || body.reviewed !== true || !("digest" in body) || body.digest !== digest)
       throw new WorkspaceError(409,"extension_consent");
-    const path = pluginFile(this.directory,manifest.id,!!manifest.fields);
+    const path = pluginFile(this.directory,manifest.id,!!(manifest.fields || manifest.workflow));
     if (existsSync(pluginFile(this.directory,manifest.id))) throw new WorkspaceError(409,"plugin_exists");
     if (pluginIds(this.directory).length >= 16) throw new WorkspaceError(409,"plugin_limit");
     // A fresh installation always starts disabled, including recovery after partial removal.
@@ -239,10 +239,11 @@ export class LocalExtensions {
       const {values, revision} = this.preferences(manifest, digest);
       const enabled = this.approved(id, digest);
       const item: LocalExtension = {...manifest, title: manifest.name, digest, available, enabled, values, revision};
-      if (available && enabled && (manifest.runtime === "Browser JavaScript" || manifest.slots.includes("workspace"))) {
+      if (available && enabled && (manifest.runtime === "Browser JavaScript" || manifest.slots.includes("workspace") || manifest.workflow)) {
         const ticket = this.frameTickets.get(id) ?? randomUUID();
         this.frameTickets.set(id, ticket);
-        if (manifest.slots.includes("workspace")) {
+        if (manifest.workflow) item.workflowPath = `/api/settings/plugins/${id}/workflow/${ticket}`;
+        else if (manifest.slots.includes("workspace")) {
           item.workspaceRecords = `/api/settings/plugins/${id}/records/${ticket}`;
           if (manifest.modelCall) item.workspaceModels = `/api/settings/plugins/${id}/models/${ticket}`;
         }
@@ -278,6 +279,20 @@ export class LocalExtensions {
     }
     return this.list();
   }
+  requireWorkflow(id: string, ticket: string) {
+    const {manifest, digest} = this.definition(id);
+    if (!manifest.workflow || this.frameTickets.get(id) !== ticket || !this.approved(id, digest))
+      throw new WorkspaceError(403, "extension_disabled");
+    return manifest.workflow;
+  }
+
+  reserveWorkflow(id: string) {
+    if (this.active.has(id)) throw new WorkspaceError(409, "extension_busy");
+    const controller = new AbortController();
+    this.active.set(id, controller);
+    return {signal:controller.signal, release:() => this.active.delete(id)};
+  }
+
   private recordsPath(id: string) { return join(this.directory,`extension-${id}.records.json`); }
   requireWorkspace(id: string, ticket: string, permission: "plugin-storage:readwrite" | "models:invoke") {
     const {manifest,digest} = this.definition(id);

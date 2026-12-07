@@ -4,6 +4,7 @@ import { ThemeSetting } from "./ThemeSetting.tsx";
 import { ConversationExport } from "./ConversationExport.tsx";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
 import { PluginPanel } from "./PluginPanel.tsx";
+import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./LocalExtensions.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
@@ -432,6 +433,8 @@ export function SettingsCenter({
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>
           ) : section === "확장 관리" ? (
             <ExtensionManager token={token} catalog={extensions} />
+          ) : extension?.workflow && extension.workflowPath ? (
+            <WorkflowPanel key={extension.workflowPath} token={token} path={extension.workflowPath} workflow={extension.workflow}/>
           ) : extension?.slots.includes("handoff") ? (
             <><p>{extension.description}</p><button type="button" disabled={!session} onClick={openHandoff}>현재 대화의 노트 열기</button></>
           ) : extension?.slots.includes("panel") ? (
