@@ -1163,6 +1163,12 @@ header h2 {
 .workspace-record-layout form, .workspace-field, .workspace-model-action { display: grid; align-content: start; gap: var(--space-2); }
 .workspace-draft-action pre, .workspace-model-action pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-model-action select { max-width: 100%; }
+.chat-dialog.multi-model-workspace { width: min(1240px, calc(100vw - 24px)); }
+.multi-model-workspace .workspace-record-layout { grid-template-columns: minmax(10rem, 1fr) minmax(0, 4fr); }
+.workspace-result-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--space-3); }
+.workspace-result-grid .workspace-result { border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--space-3); }
+.workspace-result pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .multi-model-workspace .workspace-record-layout, .workspace-result-grid { grid-template-columns: minmax(0,1fr); } }
 .workspace-record-layout ul { list-style: none; padding: 0; }
 .workspace-record-layout dd { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--space-1) 0 var(--space-3); }
 @media (max-width: 640px) { .workspace-record-layout { grid-template-columns: minmax(0, 1fr); } }

@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkspaceField, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
+import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 import { inspectPlugin, installedPlugin, pluginFile, pluginIds } from "./user-plugins.ts";
@@ -112,7 +113,33 @@ function atomicWrite(path: string, data: string) {
 
 const workspaceRecordId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
-function workspaceRecord(value: unknown, fields: WorkspaceField[]): WorkspaceRecord {
+function readComparison(value: unknown): WorkspaceComparison {
+  const invalid = () => new WorkspaceError(400,"workspace_record");
+  if (!value || typeof value !== "object" || !("outcomes" in value) || !Array.isArray(value.outcomes) ||
+      value.outcomes.length !== 2 || !("selected" in value)) throw invalid();
+  const outcomes: WorkspaceOutcome[] = value.outcomes.map((entry:unknown) => {
+    if (!entry || typeof entry !== "object" || !("target" in entry) || !isModelSelection(entry.target) ||
+        !("result" in entry) || !entry.result || typeof entry.result !== "object") throw invalid();
+    const {provider,model} = entry.target;
+    const result = entry.result;
+    const logId = "logId" in result ? result.logId : undefined;
+    if (logId !== undefined && (typeof logId !== "string" || !workspaceRecordId.test(logId))) throw invalid();
+    const log = logId ? {logId} : {};
+    if (!("ok" in result)) throw invalid();
+    if (result.ok === true && "answer" in result && typeof result.answer === "string" && result.answer.trim() &&
+        result.answer.length <= 16_000 && "limited" in result && typeof result.limited === "boolean")
+      return {target:{provider,model},result:{ok:true,answer:result.answer,limited:result.limited,...log}};
+    if (result.ok === false && "error" in result && typeof result.error === "string" && result.error.trim() && result.error.length <= 1000)
+      return {target:{provider,model},result:{ok:false,error:result.error,...log}};
+    throw invalid();
+  });
+  if (new Set(outcomes.map(o => JSON.stringify(o.target))).size !== 2) throw invalid();
+  const selected = value.selected;
+  if (selected !== null && !((selected === 0 || selected === 1) && outcomes[selected]?.result.ok)) throw invalid();
+  return {outcomes,selected};
+}
+
+function workspaceRecord(value: unknown, fields: WorkspaceField[], modelCall?:WorkspaceModelCall): WorkspaceRecord {
   const invalid = () => new WorkspaceError(400,"workspace_record");
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" ||
       !workspaceRecordId.test(value.id) || !("values" in value)) throw invalid();
@@ -120,10 +147,19 @@ function workspaceRecord(value: unknown, fields: WorkspaceField[]): WorkspaceRec
   if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== fields.length) throw invalid();
   const entries = fields.map(({key},index) => {
     const text = Object.hasOwn(data,key) ? (data as Record<string,unknown>)[key] : undefined;
-    if (typeof text !== "string" || text.length > (index === 0 ? 120 : 4000) || (index === 0 && !text.trim())) throw invalid();
+    const limit = modelCall?.targetCount === 2 && modelCall.outputField === key ? 16_000 : index === 0 ? 120 : 4000;
+    if (typeof text !== "string" || text.length > limit || (index === 0 && !text.trim())) throw invalid();
     return [key,text];
   });
-  return {id:value.id,values:Object.fromEntries(entries)};
+  const values = Object.fromEntries(entries);
+  if (modelCall?.targetCount === 2) {
+    if (!("comparison" in value) || !values[modelCall.inputField]?.trim()) throw invalid();
+    const comparison = readComparison(value.comparison);
+    const chosen = comparison.selected === null ? undefined : comparison.outcomes[comparison.selected]?.result;
+    if (values[modelCall.outputField] !== (chosen?.ok ? chosen.answer : "")) throw invalid();
+    return {id:value.id,values,comparison};
+  }
+  return {id:value.id,values};
 }
 
 export class LocalExtensions {
@@ -249,7 +285,7 @@ export class LocalExtensions {
     if (!fields || !manifest.slots.includes("workspace") || !manifest.permissions.includes(permission))
       throw new WorkspaceError(403,"workspace_permissions");
     if (this.frameTickets.get(id) !== ticket || !this.approved(id,digest)) throw new WorkspaceError(403,"extension_disabled");
-    return fields;
+    return {...manifest,fields};
   }
   async withWorkspaceCall<T>(id: string, ticket: string, run: (signal:AbortSignal)=>Promise<T>) {
     this.requireWorkspace(id,ticket,"models:invoke");
@@ -259,7 +295,7 @@ export class LocalExtensions {
     try { return await run(controller.signal); } finally { this.active.delete(id); }
   }
   workspaceRecords(id: string, ticket: string, method: "GET" | "PUT" | "DELETE", body?: unknown) {
-    const fields = this.requireWorkspace(id,ticket,"plugin-storage:readwrite");
+    const {fields,modelCall} = this.requireWorkspace(id,ticket,"plugin-storage:readwrite");
     const path = this.recordsPath(id);
     let rows: WorkspaceRecord[] = [];
     if (existsSync(path)) {
@@ -268,7 +304,7 @@ export class LocalExtensions {
         if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error();
         const data = JSON.parse(readFileSync(path,"utf8"));
         if (!Array.isArray(data) || data.length > 100) throw new Error();
-        rows = data.map(row => workspaceRecord(row,fields));
+        rows = data.map(row => workspaceRecord(row,fields,modelCall));
       } catch { throw new WorkspaceError(503,"extension_storage"); }
     }
     if (method === "GET") return rows;
@@ -277,7 +313,7 @@ export class LocalExtensions {
         throw new WorkspaceError(400,"workspace_record");
       rows = rows.filter(row => row.id !== body.id);
     } else {
-      const row = workspaceRecord(body,fields);
+      const row = workspaceRecord(body,fields,modelCall);
       const previous = rows.find(item => item.id === row.id);
       if (previous) {
         if (JSON.stringify(previous) !== JSON.stringify(row)) throw new WorkspaceError(409,"workspace_record_conflict");

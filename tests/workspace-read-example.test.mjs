@@ -623,6 +623,85 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   assert.deepEqual(pageErrors,[]);
 });
 
+test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 복원해 선택한 답변만 초안에 추가한다", {timeout:60_000}, async t => {
+  const calls = [];
+  let failSecond = false;
+  const answers = {"fixture-a":"A의 근거", "fixture-b":"B의 제안"};
+  const fixture = createServer(async (req,res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    calls.push(body);
+    if (failSecond && body.model === "fixture-b") { res.writeHead(503).end("fixture offline"); return; }
+    const event = {choices:[{delta:{content:answers[body.model]},finish_reason:"stop"}]};
+    res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+JSON.stringify(event)+"\n\ndata: [DONE]\n\n");
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => fixture.close());
+  const {page,base,token,pageErrors,stop,start} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const api = (method,path,data) => page.request.fetch(base+path,{method,headers,data});
+  assert.ok((await api("PUT","/api/settings/connections/openai",{revision:0,defaultModel:"fixture-a",key:"fixture-only",baseUrl:""})).ok());
+  assert.ok((await api("PUT","/api/settings/favorites",{provider:"openai",model:"fixture-b",pinned:true})).ok());
+  const button = name => page.getByRole("button",{name,exact:true});
+  const menu = button("모델 비교 작업실");
+  assert.equal(await menu.count(),0);
+  await button("첫 대화 시작").click();
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("기존 초안");
+  await button("설정").click(); await button("확장 관리").click();
+  await page.getByLabel(/^플러그인 파일/).setInputFiles(resolve("examples/extensions/model-comparison.ags.json"));
+  await page.getByText(/모델 권한 ·.*각각 한 번/).waitFor();
+  await button("확인하고 꺼진 상태로 등록").click(); await button("모델 비교 작업실 권한 확인하고 켜기").click();
+  await button("설정 닫기").click(); await menu.click();
+  const panel = page.getByRole("dialog",{name:"모델 비교 작업실"});
+  const field = name => panel.getByLabel(name,{exact:true});
+  const results = panel.getByRole("region",{name:"모델 호출 결과"});
+  const card = id => results.getByRole("region",{name:"OpenAI · fixture-"+id});
+  const invoke = button("확인하고 두 모델에 각각 한 번 호출");
+  const question = " 두 줄의\n공통 질문 ";
+  async function configure(title) {
+    await field("비교 제목").fill(title); await field("공통 질문").fill(question);
+    await field("모델 1").selectOption({label:"OpenAI · fixture-a"});
+    assert.ok(await field("모델 2").getByRole("option",{name:"OpenAI · fixture-a"}).isDisabled());
+    await field("모델 2").selectOption({label:"OpenAI · fixture-b"});
+    await button("전송 내용 확인").click();
+    const preview = panel.getByRole("region",{name:"모델 호출 확인"});
+    assert.equal(await preview.locator("pre").textContent(),question);
+    for (const id of ["a","b"]) await preview.getByText("OpenAI · fixture-"+id).waitFor();
+  }
+  await configure("양쪽 성공");
+  await button("호출 취소").click(); assert.equal(calls.length,0);
+  await button("전송 내용 확인").click(); await invoke.click();
+  assert.equal(await card("a").locator(":scope > pre").textContent(),answers["fixture-a"]); assert.equal(await card("b").locator(":scope > pre").textContent(),answers["fixture-b"]);
+  const left = await card("a").boundingBox(), right = await card("b").boundingBox();
+  assert.ok(left.x < right.x && Math.abs(left.y-right.y) < 2);
+  await card("b").getByRole("button",{name:"이 답변 채택"}).click();
+  await field("선택 이유").fill("두 번째 답변이 구체적임");
+  await button("기록 저장").click(); await panel.getByRole("region",{name:"기록 상세"}).waitFor();
+  await button("새 기록").click(); failSecond = true;
+  await configure("부분 실패"); assert.equal(calls.length,2); await invoke.click();
+  await card("b").getByRole("alert").waitFor(); assert.equal(await card("a").locator(":scope > pre").textContent(),answers["fixture-a"]);
+  assert.equal(await card("b").getByRole("button",{name:"이 답변 채택"}).count(),0);
+  await card("a").getByRole("button",{name:"이 답변 채택"}).click();
+  await button("기록 저장").click(); await panel.getByRole("region",{name:"기록 상세"}).waitFor();
+  assert.deepEqual(calls.map(c=>c.model).sort(),["fixture-a","fixture-a","fixture-b","fixture-b"]);
+  for (const call of calls) assert.deepEqual(call.messages,[{role:"user",content:question}]);
+  await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await menu.click(); await button("부분 실패").click();
+  await card("b").getByRole("alert").waitFor(); await card("a").getByText("채택한 답변").waitFor();
+  await button("양쪽 성공").click();
+  await panel.getByText("두 번째 답변이 구체적임").waitFor(); await card("b").getByText("채택한 답변").waitFor();
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth));
+  await card("a").getByRole("button",{name:"초안에 사용할 답변 선택"}).click();
+  await button("대화 초안에 추가…").click(); await button("확인하고 현재 초안에 추가").click();
+  await panel.getByText(/대화 초안에 추가했습니다/).waitFor();
+  await button("모델 비교 작업실 닫기").click();
+  assert.equal(await draft.inputValue(),"기존 초안\n\n"+answers["fixture-a"]);
+  assert.equal(calls.length,4); assert.deepEqual(pageErrors,[]);
+});
+
 test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연결로 한 번 보낸다", {timeout:60_000}, async t => {
   const calls = [];
   const fixture = createServer(async (req,res) => {
