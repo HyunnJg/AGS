@@ -1,5 +1,6 @@
 import { defaultClaudeOutput } from "../../../packages/providers/src/anthropic.ts";
 import { callStatus } from "../../../packages/providers/src/capture.ts";
+import { WorkspaceApprovals, registeredModels, invokeWorkspaceModel } from "./workspace-models.ts";
 import { runReview } from "./reviews.ts";
 import { type Connections, ConnectionError } from "./connections.ts";
 import { CheckpointService } from "./checkpoints.ts";
@@ -28,7 +29,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { encodeEvent, isChatRequest, type ChatEvent } from "../../../packages/contracts/src/chat.ts";
 import { type Session, maxTurnSearchQuery, validSessionTitle, isPreset, isCustomPresetId, isPresetDraft } from "../../../packages/contracts/src/sessions.ts";
-import { isFolderProvider, folderShareFlags, searchShareFor, candidateShareFor, contextShareFor, lineShareFor, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { type ModelSelection, isFolderProvider, folderShareFlags, searchShareFor, candidateShareFor, contextShareFor, lineShareFor, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, ProviderError } from "../../../packages/providers/src/compatible.ts";
 import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -94,6 +95,7 @@ export function createChatServer(
     };
   let pickerOpen = false;
   const extensions = new LocalExtensions(stateDirectory);
+  const workspaceApprovals = new WorkspaceApprovals();
   const authorization = Buffer.from(`Bearer ${token}`);
   const active = new Map<string, AbortController>();
 
@@ -206,6 +208,30 @@ export function createChatServer(
         return json({manifest,digest});
       }
       return json(extensions.install(body),201);
+    }
+    const modelRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/models\/([a-f0-9-]{36})(?:\/(preview|invoke))?$/.exec(path);
+    if (store && modelRoute?.[1] && modelRoute[2]) {
+      const [,id,ticket,action] = modelRoute;
+      if (req.method !== (action ? "POST" : "GET")) return allow(action ? "POST" : "GET");
+      const body = action ? await readBody(req) : undefined;
+      extensions.requireWorkspace(id,ticket,"models:invoke");
+      const choices = registeredModels(providers.options,store.favorites());
+      if (!action) return json(choices);
+      const connection = ({provider}:ModelSelection) => {
+        const view = isConnectionId(provider) ? connections?.view(provider) : undefined;
+        return {revision:view?.revision ?? 0,destination:provider === "custom" && view?.baseUrl ? new URL(view.baseUrl).origin : ""};
+      };
+      if (action === "preview") return json(workspaceApprovals.preview(ticket,body,choices,connection));
+      const preview = workspaceApprovals.take(ticket,body,choices,m => connection(m).revision);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close",cancel);
+      try {
+        const result = await extensions.withWorkspaceCall(id,ticket,signal => invokeWorkspaceModel(store,providers,preview,
+          AbortSignal.any([signal,controller.signal,AbortSignal.timeout(totalTimeoutMs)]),timeoutMs));
+        if (!res.destroyed) return json(result);
+      } finally { res.off("close",cancel); }
+      return;
     }
     const recordsRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/records\/([a-f0-9-]{36})$/.exec(path);
     if (store && recordsRoute?.[1] && recordsRoute[2]) {

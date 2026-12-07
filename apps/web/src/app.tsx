@@ -653,7 +653,7 @@ function Workspace({ token }: { token: string }) {
   const extensions = useLocalExtensions(token, settings);
   const [workspacePath,setWorkspacePath] = useState("");
   const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
-    ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords}] : []);
+    ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords,modelCall:item.modelCall,modelsPath:item.workspaceModels}] : []);
   const workspace = workspaces.find(item => item.workspaceRecords === workspacePath);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
   useEffect(() => {
@@ -903,7 +903,7 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
-      {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath}
+      {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
         token={token} close={() => setWorkspacePath("")} />}
       {moving && <MoveSession key={moving.id} token={token} session={moving}
         running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {

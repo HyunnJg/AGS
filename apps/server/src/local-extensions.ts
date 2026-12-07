@@ -159,6 +159,7 @@ export class LocalExtensions {
     const {digest} = installedPlugin(this.directory,id);
     if (!body || typeof body !== "object" || !("digest" in body) || body.digest !== digest)
       throw new WorkspaceError(409,"extension_settings_changed");
+    this.active.get(id)?.abort();
     this.frameTickets.delete(id);
     rmSync(this.receipt(id),{force:true});
     rmSync(join(this.directory,`extension-${id}.settings.json`),{force:true});
@@ -205,7 +206,10 @@ export class LocalExtensions {
       if (available && enabled && (manifest.runtime === "Browser JavaScript" || manifest.slots.includes("workspace"))) {
         const ticket = this.frameTickets.get(id) ?? randomUUID();
         this.frameTickets.set(id, ticket);
-        if (manifest.slots.includes("workspace")) item.workspaceRecords = `/api/settings/plugins/${id}/records/${ticket}`;
+        if (manifest.slots.includes("workspace")) {
+          item.workspaceRecords = `/api/settings/plugins/${id}/records/${ticket}`;
+          if (manifest.modelCall) item.workspaceModels = `/api/settings/plugins/${id}/models/${ticket}`;
+        }
         else if (manifest.slots.includes("panel") && manifest.permissions.includes("draft:insert")) {
           item.panelFrame = `/panel-frame/${id}/${ticket}`;
           item.panelScript = `/panel-script/${id}/${ticket}`;
@@ -229,6 +233,7 @@ export class LocalExtensions {
       verifiedSource(script, manifest.sourceDigest);
       if (!this.list().find(row => row.id === id)?.available) throw new WorkspaceError(409, "extension_runtime");
       atomicWrite(path, digest);
+      this.active.get(id)?.abort();
       this.frameTickets.delete(id);
     } else {
       this.frameTickets.delete(id);
@@ -238,12 +243,23 @@ export class LocalExtensions {
     return this.list();
   }
   private recordsPath(id: string) { return join(this.directory,`extension-${id}.records.json`); }
-  workspaceRecords(id: string, ticket: string, method: "GET" | "PUT" | "DELETE", body?: unknown) {
+  requireWorkspace(id: string, ticket: string, permission: "plugin-storage:readwrite" | "models:invoke") {
     const {manifest,digest} = this.definition(id);
     const fields = manifest.fields;
-    if (!fields || !manifest.slots.includes("workspace") || !manifest.permissions.includes("plugin-storage:readwrite"))
+    if (!fields || !manifest.slots.includes("workspace") || !manifest.permissions.includes(permission))
       throw new WorkspaceError(403,"workspace_permissions");
     if (this.frameTickets.get(id) !== ticket || !this.approved(id,digest)) throw new WorkspaceError(403,"extension_disabled");
+    return fields;
+  }
+  async withWorkspaceCall<T>(id: string, ticket: string, run: (signal:AbortSignal)=>Promise<T>) {
+    this.requireWorkspace(id,ticket,"models:invoke");
+    if (this.active.has(id)) throw new WorkspaceError(409,"extension_busy");
+    const controller = new AbortController();
+    this.active.set(id,controller);
+    try { return await run(controller.signal); } finally { this.active.delete(id); }
+  }
+  workspaceRecords(id: string, ticket: string, method: "GET" | "PUT" | "DELETE", body?: unknown) {
+    const fields = this.requireWorkspace(id,ticket,"plugin-storage:readwrite");
     const path = this.recordsPath(id);
     let rows: WorkspaceRecord[] = [];
     if (existsSync(path)) {

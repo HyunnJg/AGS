@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { WorkspaceField, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
+import type { WorkspaceField, WorkspaceModelCall, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { api } from "./api.ts";
+import { WorkspaceModelAction } from "./WorkspaceModelAction.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 
-export function InstalledWorkspace({name, fields, path, token, close}: {
+export function InstalledWorkspace({name, fields, path, token, modelCall, modelsPath, close}: {
+  modelCall?: WorkspaceModelCall; modelsPath?: string;
   name:string; fields:WorkspaceField[]; path:string; token:string; close:()=>void;
 }) {
   const [rows,setRows] = useState<WorkspaceRecord[]>([]);
@@ -63,9 +65,12 @@ export function InstalledWorkspace({name, fields, path, token, close}: {
           <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}>취소</button></>
           : <button type="button" disabled={busy} onClick={() => setConfirmDelete(true)}>기록 삭제</button>}
       </section> : <form onSubmit={e => { e.preventDefault(); void change("PUT"); }}>
-        {fields.map(({key,label},index) => <label key={key} htmlFor={"workspace-field-" + key}>{label}{index === 0 ?
+        {fields.map(({key,label},index) => <div key={key} className="workspace-field"><label htmlFor={"workspace-field-" + key}>{label}</label>{index === 0 ?
           <input id={"workspace-field-" + key} required maxLength={120} disabled={busy} value={values[key] ?? ""} onChange={e => setValues({...values,[key]:e.target.value})}/> :
-          <textarea id={"workspace-field-" + key} maxLength={4000} rows={3} disabled={busy} value={values[key] ?? ""} onChange={e => setValues({...values,[key]:e.target.value})}/>}</label>)}
+          <textarea id={"workspace-field-" + key} maxLength={4000} rows={3} disabled={busy} value={values[key] ?? ""} onChange={e => setValues({...values,[key]:e.target.value})}/>}</div>)}
+        {modelCall && modelsPath && <WorkspaceModelAction token={token} path={modelsPath} input={values[modelCall.inputField] ?? ""}
+          outputLabel={fields.find(f => f.key === modelCall.outputField)?.label ?? modelCall.outputField}
+          onApply={answer => setValues(prev => ({...prev,[modelCall.outputField]:answer}))} />}
         <button type="submit" className="primary" disabled={busy || !values[titleKey]?.trim()}>기록 저장</button>
       </form>}
     </div>

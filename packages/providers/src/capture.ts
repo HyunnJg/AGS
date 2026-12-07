@@ -8,6 +8,7 @@ const visibleHeaders =
   /^(content-type|content-length|content-encoding|cache-control|date|server|retry-after|request-id|x-request-id|cf-ray|x-ratelimit-[a-z-]+|openai-processing-ms)$/i;
 
 export class CallCapture {
+  readonly id = randomUUID();
   private readonly started = Date.now();
   private readonly redactor = new CallLogRedactor();
   private readonly meta: Pick<CallLog, "kind" | "session" | "model" | "provider">;
@@ -96,7 +97,7 @@ export class CallCapture {
         ...this.meta,
         ...(this.workspaceReads.length && { workspaceReads: this.workspaceReads }),
         model: this.redactor.clean(this.meta.model),
-        id: randomUUID(),
+        id: this.id,
         started: this.started,
         durationMs: Date.now() - this.started,
         status,
