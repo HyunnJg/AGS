@@ -31,6 +31,7 @@ import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
 import { turnStatusLabel, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
 import { api, chatEvents, createSectionChat, outputBudgetMessage } from "./api.ts";
@@ -404,6 +405,11 @@ function Conversation({
     setTool(null);
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
+  const [failedCall, setFailedCall] = useState<{id: string; opener: HTMLButtonElement}>();
+  function closeFailedCall() {
+    setFailedCall(undefined);
+    requestAnimationFrame(() => failedCall?.opener.focus({preventScroll:true}));
+  }
   const [speechTurn, setSpeechTurn] = useState<string>();
   const speech = visible && speechTurn && turns.find(t => t.id === speechTurn && t.status === "completed");
   const [action, setAction] = useState<{turn: string; extension: string}>();
@@ -468,6 +474,8 @@ function Conversation({
               {(t.status !== "completed" || t.finishReason === "output_limit") && (
                 <div className="turn-status">
                   {t.finishReason === "output_limit" ? <PartialReplyStatus /> : <small className="status">{turnStatusLabel(t)}</small>}
+                  {t.failedCallId && <button type="button" aria-haspopup="dialog"
+                    onClick={event => { if (t.failedCallId) setFailedCall({id:t.failedCallId, opener:event.currentTarget}); }}>실패한 호출 보기</button>}
                   {t.status !== "streaming" && t.status !== "completed" && (
                     <button type="button" onClick={() => restoreQuestion(t.message)}>
                       {text ? "초안 끝에 질문 추가" : "질문 다시 편집"}
@@ -480,6 +488,9 @@ function Conversation({
           <div ref={end} />
         </div>
       </div>
+      {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
+        <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
+      </ChatDialog>}
       {speech && <AnswerSpeech key={speech.id} token={token} session={session.id} turn={speech.id} reply={speech.reply}
         close={() => setSpeechTurn(undefined)} />}
       {visible && actionItem && actionTurn && <ChatDialog title={`답변에서 ${actionItem.name}`} close={() => setAction(undefined)}>

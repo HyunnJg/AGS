@@ -185,6 +185,47 @@ test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져�
   assert.deepEqual(pageErrors, []);
 });
 
+test("실패한 턴에서 해당 호출의 본문을 열고 작성하던 대화로 돌아온다", async t => {
+  let calls = 0;
+  const fixture = createServer((req, res) => {
+    assert.equal(req.url, "/openai/v1/chat/completions");
+    res.writeHead(429, {"content-type":"application/json"}).end(JSON.stringify({error:`fixture failure ${++calls}`}));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise(resolve => fixture.close(resolve)));
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t, fixture.address().port, "", true);
+  const headers = {authorization: `Bearer ${token}`};
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByLabel("메시지", {exact:true});
+  const button = {name:"실패한 호출 보기", exact:true};
+  for (const question of ["첫 질문", "둘째 질문"]) {
+    await draft.fill(question);
+    await page.getByRole("button", {name:"전송 ↑"}).click();
+    await page.getByRole("article").filter({hasText:question}).getByRole("button", button).waitFor();
+  }
+  await page.reload();
+  await draft.fill("이어 쓸 질문");
+  const first = page.getByRole("article").filter({hasText:"첫 질문"}).getByRole("button", button);
+  await first.click();
+  const log = page.getByRole("dialog", {name:"실패한 호출", exact:true});
+  await log.getByText("실패 · HTTP 429", {exact:true}).waitFor();
+  await log.locator("pre").filter({hasText:"fixture failure 1"}).waitFor();
+  await page.keyboard.press("Escape");
+  await first.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "이어 쓸 질문");
+  assert.equal(calls, 2);
+
+  assert.ok((await page.request.delete(`${base}/api/call-logs`, {headers})).ok());
+  await first.click();
+  await log.getByText("이 호출 로그는 더 이상 보관되어 있지 않습니다.").waitFor();
+  await log.getByRole("button", {name:"실패한 호출 닫기"}).click();
+  await page.reload();
+  await page.getByRole("article").filter({hasText:"첫 질문"}).waitFor();
+  assert.equal(await page.getByRole("button", button).count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 설정과 대화로 돌아온다", async t => {
   let requests = 0;
   const fixture = createServer((req, res) => {

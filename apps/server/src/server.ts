@@ -1091,7 +1091,7 @@ export function createChatServer(
       capture?.finish("completed");
       res.end(encodeEvent({ type: "done" }));
     } catch (error) {
-      capture?.finish(storageFailed ? "failed" : callStatus(signal));
+      capture?.finish(storageFailed ? "failed" : callStatus(signal), session ? id : undefined);
       try {
         flush();
       } catch {

@@ -363,6 +363,8 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 ### 호출 기록
 
+실패 또는 시간 초과로 끝난 세션 채팅 호출의 로그 요약에는 `failedTurnId`가 포함될 수 있다. `GET /api/sessions/{id}`의 실패 턴은 해당 로그가 보관되어 있을 때만 `failedCallId`를 반환한다. 도구를 거쳐 여러 모델 호출이 발생한 턴에서는 실패한 호출 한 건을 연결한다. 기존 로그와 기록을 끈 상태에서 발생한 실패는 이 필드를 생략한다.
+
 인증된 `GET /api/call-logs`는 종료 순서가 최신인 호출부터 최대 100건의 요약을 반환한다. `GET /api/call-logs?usage=1`은 같은 요약에 공급자가 보고한 `usage` 필드만 추가한다. 사용량 기록이 없는 호출은 필드를 생략한다.
 
 `GET /api/usage/monthly?month=YYYY-MM`은 UTC 종료 월의 모델 호출을 시작 당시 프로젝트, 공급자, 모델, 호출 종류로 묶어 반환한다. 미소속은 `projectId: ""`, `projectName: null`이다. 각 행의 `calls`는 호출 횟수, `tokens`의 각 보고 항목은 정밀도를 보존하는 10진 문자열 `total`과 보고 횟수 `reports`를 담는다. 한 번도 보고되지 않은 항목은 생략한다. 형식이 잘못된 월은 400이다. v13부터 새로 기록하는 호출이 대상이며 `DELETE /api/call-logs`는 월간 집계도 비운다.

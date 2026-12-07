@@ -845,6 +845,11 @@ export class SessionStore {
       )
       .all(id) as unknown as Turn[];
     const byId = new Map(turns.map(turn => [turn.id, turn]));
+    for (const row of this.db.prepare(`SELECT id, json_extract(summary,'$.failedTurnId') AS turn FROM call_log
+      WHERE json_extract(summary,'$.session')=? AND json_extract(summary,'$.failedTurnId') IS NOT NULL`).iterate(id)) {
+      const turn = byId.get(String(row.turn));
+      if (turn?.status === "failed") turn.failedCallId = String(row.id);
+    }
     for (const row of this.db.prepare(`SELECT r.turn,r.detail FROM turns t JOIN turn_workspace_reads r ON r.turn=t.id
       WHERE t.session_id=? ORDER BY t.rowid,r.sequence`).iterate(id)) {
       const turn = byId.get(String(row.turn));

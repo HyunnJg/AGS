@@ -5,6 +5,30 @@ import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 
+test("실패 턴은 보관 중인 연결 로그만 가리킨다", t => {
+  const db = new SessionStore(":memory:");
+  t.after(() => db.close());
+  const session = db.create();
+  const turn = "failed-turn";
+  db.begin(session, turn, "진단");
+  db.startCall("chat", session, session.id)?.finish("completed");
+  const failure = db.startCall("chat", session, session.id);
+  assert.ok(failure);
+  failure.finish("failed", turn);
+  db.finish(turn, "failed");
+  assert.equal(db.turns(session.id)[0]?.failedCallId, failure.id);
+
+  db.setLogsEnabled(false);
+  db.begin(session, "unlogged", "기록 끔");
+  assert.equal(db.startCall("chat", session, session.id), undefined);
+  db.finish("unlogged", "failed");
+  db.setLogsEnabled(true);
+  db.startCall("chat", session, session.id)?.finish("failed"); // Older logs have no turn ID.
+  assert.equal(db.turns(session.id)[1]?.failedCallId, undefined);
+  for (let i = 0; i < 100; i++) db.startCall("chat", session, session.id)?.finish("completed");
+  assert.equal(db.turns(session.id)[0]?.failedCallId, undefined);
+});
+
 test("월간 사용량은 종료 월과 시작 프로젝트로 합산하고 상세 기록 교체 후에도 유지한다", t => {
   const folder = mkdtempSync(join(tmpdir(), "ags-monthly-"));
   let db = new SessionStore(join(folder, "sessions.sqlite"));

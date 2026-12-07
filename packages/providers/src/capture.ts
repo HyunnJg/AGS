@@ -86,7 +86,7 @@ export class CallCapture {
     this.text += part.slice(0, remaining);
     if (part.length > remaining) this.textClipped = true;
   }
-  finish(status: CallStatus) {
+  finish(status: CallStatus, failedTurnId?: string) {
     if (this.done) return;
     this.done = true;
     try {
@@ -95,6 +95,7 @@ export class CallCapture {
       const sensitiveAnswer = this.redactor.containsSecret(this.text);
       this.save({
         ...this.meta,
+        ...(failedTurnId && (status === "failed" || status === "timeout") && { failedTurnId }),
         ...(this.workspaceReads.length && { workspaceReads: this.workspaceReads }),
         model: this.redactor.clean(this.meta.model),
         id: this.id,

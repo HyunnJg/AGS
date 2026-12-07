@@ -332,7 +332,9 @@ test(
       const wire = await (await send("failure")).text();
       assert.ok(!wire.includes(secret) && !wire.includes("Bearer"));
       assert.ok(wire.includes(expected ?? "") && !wire.includes("event: done"));
-      assert.equal(store.turns(a.id).at(-1)?.status, "failed");
+      const failureTurn = store.turns(a.id).at(-1);
+      assert.equal(failureTurn?.status, "failed");
+      assert.equal(failureTurn.failedCallId, store.callList()[0]?.id);
       checkSummary();
     }
     const exported = await (await call("/api/call-logs/export", "GET")).json();
@@ -397,6 +399,8 @@ test(
     const [timedOut, cancelled] = store.callDetails();
     assert.equal(timedOut?.status, "timeout");
     assert.equal(cancelled?.status, "cancelled");
+    assert.equal(cancelled.failedTurnId, undefined);
+    assert.equal(store.turns(a.id).at(-1)?.failedCallId, timedOut?.id);
     assert.equal(cancelled?.answer, "한글");
     assert.equal((await call(langPath, "PUT", {language: "auto", previous: "ja"})).status, 200);
     const automatic = await (await call(`${path}/context-preview`, "POST", {message: "자동", limits})).json();
@@ -412,6 +416,7 @@ test(
     assert.deepEqual(await (await call(logsPath, "DELETE")).json(), { deleted: 0 });
     assert.equal((await call(`${logsPath}/${authFailure.id}`, "GET")).status, 404);
     assert.deepEqual(await (await call(`${logsPath}/export`, "GET")).json(), []);
+    for (const turn of turns) delete turn.failedCallId;
     assert.deepEqual(store.turns(a.id), turns);
     const b = await (await call("/api/sessions", "POST")).json();
     assert.equal(store.history(b.id).length, 0);
