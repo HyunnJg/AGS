@@ -658,6 +658,12 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   let mode = "answer";
   const held = Promise.withResolvers();
   const fixture = createServer(async (req,res) => {
+    if (req.method === "GET" && req.url === "/openai/v1/models") {
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{id:"fixture-a"}]}));
+      return;
+    }
+    assert.equal(req.method,"POST");
+    assert.equal(req.url,"/openai/v1/chat/completions");
     let raw = "";
     for await (const chunk of req) raw += chunk;
     calls.push(JSON.parse(raw).messages.at(-1).content);
@@ -712,12 +718,30 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   await region.getByText(/중단됨/).waitFor();
   const stopped = (await (await api("GET",path)).json()).run.id;
   assert.equal((await api("POST",path+"/invoke",{approved:true,run:stopped,step:"final"})).status(),409);
-  mode = "fail";
+  mode = "answer";
   await start.click(); await invoke.click();
+  await region.getByText("다시 확인 검토 결과",{exact:true}).waitFor();
+  mode = "fail";
+  await invoke.click();
   await region.getByRole("alert").waitFor();
-  assert.equal(calls.length,4);
+  const failed = (await (await api("GET",path)).json()).run;
+  const retry = {approved:true,run:failed.id,step:"final"};
+  assert.equal((await api("POST",path+"/resume",{...retry,approved:false})).status(),400);
+  assert.equal((await api("POST",path+"/resume",{...retry,step:"review"})).status(),409);
+  await button("설정 닫기").click();
+  assert.equal(await draft.inputValue(),"보존할 초안");
+  await button("설정").click(); await button("사용자 · 문구 검토 순서").click();
+  await region.getByText("다시 보낼 문구").waitFor();
+  const finalText = "다시 확인\n\n검토 결과";
+  assert.equal(await region.locator("pre").textContent(),finalText);
+  assert.deepEqual(calls,[expected,finalText,expected,expected,finalText]);
+  mode = "answer";
+  await button("이 문구로 실패 단계 다시 호출").click();
+  await region.getByText("처리 결과").waitFor();
+  assert.equal((await api("POST",path+"/resume",retry)).status(),409);
+  assert.deepEqual(calls,[expected,finalText,expected,expected,finalText,finalText]);
   const logs = await (await api("GET","/api/call-logs/export")).json();
-  assert.deepEqual(logs.filter(log => log.kind === "workflow").map(log => log.status).sort(),["cancelled","completed","completed","failed"]);
+  assert.deepEqual(logs.filter(log => log.kind === "workflow").map(log => log.status).sort(),["cancelled","completed","completed","completed","completed","failed"]);
   await button("설정 닫기").click();
   assert.equal(await draft.inputValue(),"보존할 초안");
   assert.deepEqual(pageErrors,[]);

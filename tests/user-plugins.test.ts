@@ -177,3 +177,55 @@ test("순차 실행은 전체 시간 제한과 권한 회수를 따르고 다른
   t.mock.timers.tick(120_000);
   assert.equal(runs.current("ticket"),null);
 });
+
+test("실패 단계 재개는 이전 승인을 소비하고 입력·연결·권한과 보관 기한을 지킨다", async t => {
+  t.mock.timers.enable({apis:["Date","setTimeout"]});
+  const runs = new WorkflowRuns(1000);
+  const plan = {steps:[{id:"check",kind:"model-call" as const,input:"input",instruction:"검토"},
+    {id:"final",kind:"model-call" as const,input:"check",instruction:"마무리"}], timeoutSeconds:1};
+  const model = {target:{provider:"mock" as const,model:""}, revision:1, destination:""};
+  const inputs:string[] = [];
+  const grant = new AbortController();
+  let active = false;
+  const reserve = () => {
+    assert.equal(active,false);
+    active = true;
+    return {signal:grant.signal,release:() => { assert.equal(active,true); active = false; }};
+  };
+  const fail = async (text:string) => { inputs.push(text); return {ok:false as const,error:"일시적 오류"}; };
+  const start = runs.start("ticket",plan,"입력",model,reserve());
+  runs.invoke("ticket",start.id,"check",model,fail);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(1100);
+  assert.equal(start.status,"failed");
+  const retry = (id:string, conn = model) => runs.invoke("ticket",id,"check",conn,fail,reserve);
+  assert.throws(() => retry(start.id,{...model,revision:2}), /workspace_model_changed/);
+  assert.equal(active,false);
+  const again = retry(start.id);
+  assert.notEqual(again.id,start.id);
+  assert.throws(() => retry(start.id), /workflow_changed/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(again.status,"failed");
+  assert.throws(() => retry(start.id), /workflow_changed/);
+  const resumed = runs.invoke("ticket",again.id,"check",model,async text => {
+    inputs.push(text); return {ok:true,answer:"확인함",limited:false};
+  },reserve);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(inputs,Array(3).fill("검토\n\n입력"));
+  assert.equal(resumed.status,"awaiting");
+  assert.equal(resumed.index,1);
+  assert.equal(resumed.text,"마무리\n\n확인함");
+  grant.abort();
+  assert.equal(resumed.status,"cancelled");
+  assert.throws(() => retry(resumed.id), /workflow_changed/);
+
+  for (const cancel of [true,false]) {
+    const lease = () => ({signal:new AbortController().signal, release:() => {}});
+    const run = runs.start("ticket",plan,"문구",model,lease());
+    runs.invoke("ticket",run.id,"check",model,fail);
+    await new Promise(resolve => setImmediate(resolve));
+    if (cancel) runs.stop("ticket",run.id);
+    else t.mock.timers.tick(120_000);
+    assert.throws(() => retry(run.id), /workflow_changed/);
+  }
+});

@@ -220,7 +220,7 @@ export function createChatServer(
       }
       return json(extensions.install(body),201);
     }
-    const workflowRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/workflow\/([a-f0-9-]{36})(?:\/(start|invoke|stop))?$/.exec(path);
+    const workflowRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/workflow\/([a-f0-9-]{36})(?:\/(start|invoke|resume|stop))?$/.exec(path);
     if (store && workflowRoute?.[1] && workflowRoute[2]) {
       const [,id,ticket,action] = workflowRoute;
       if (req.method !== (action ? "POST" : "GET")) return allow(action ? "POST" : "GET");
@@ -241,7 +241,8 @@ export function createChatServer(
         return json(workflows.start(ticket,plan,body.input,model,extensions.reserveWorkflow(id)));
       }
       return json(workflows.invoke(ticket, "run" in body && body.run, "step" in body && body.step, model,
-        (input,target,signal) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow")));
+        (input,target,signal) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow"),
+        action === "resume" ? () => extensions.reserveWorkflow(id) : undefined));
     }
     const modelRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/models\/([a-f0-9-]{36})(?:\/(preview|invoke))?$/.exec(path);
     if (store && modelRoute?.[1] && modelRoute[2]) {
