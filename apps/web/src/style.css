@@ -849,15 +849,15 @@ header h2 {
 .attached-references { min-height: 0; overflow: auto; padding: 1rem clamp(14px, 2vw, 28px); }
 .attached-references article { margin-top: var(--space-4); padding-block: var(--space-4); border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .attached-references strong { display: block; }
-.reference-version { margin-block: var(--space-1-5); }
-.reference-version summary {
+.partial-reply, .reference-version { margin-block: var(--space-1-5); }
+.partial-reply summary, .reference-version summary {
   width: fit-content; cursor: pointer; padding: var(--space-half) var(--space-2);
   border: 1px solid var(--border-control); border-radius: 999px; background: var(--surface-subtle);
   color: var(--text-muted); font-size: .85rem; font-weight: 600;
 }
 .reference-version summary[data-status="current"] { color: var(--accent-text); background: var(--accent-tint); }
-.reference-version summary[data-status="changed"] { color: var(--warning); }
-.reference-version p { margin: var(--space-1) 0 0; }
+.partial-reply summary, .reference-version summary[data-status="changed"] { color: var(--warning); }
+.partial-reply p, .reference-version p { margin: var(--space-1) 0 0; }
 .attached-references article button { margin: var(--space-1-5) var(--space-1-5) var(--space-1-5) 0; }
 .composer .actions { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-1-5) var(--space-1); }
 .composer .actions > button:not(.quick-model) { padding-inline: var(--space-2); }
