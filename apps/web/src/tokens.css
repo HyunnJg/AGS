@@ -1,0 +1,44 @@
+/* Surface and control roles resolve through the browser's active color scheme. */
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#ffffff, #17181c);
+  --surface: light-dark(#ffffff, #212228);
+  --surface-sidebar: light-dark(#f6f7f9, #131418);
+  --surface-subtle: light-dark(#f1f2f5, #292b33);
+  --surface-hover: light-dark(#e9ebf0, #32353e);
+  --text: light-dark(#202126, #eff0f4);
+  --text-muted: light-dark(#585d69, #b0b4c0);
+  --border: light-dark(#e0e2e8, #363941);
+  --border-control: light-dark(#c3c7d1, #59606f);
+  --accent: light-dark(#5042bc, #b4aaff);
+  --accent-hover: light-dark(#403398, #c8bfff);
+  --on-accent: light-dark(#ffffff, #21194b);
+  --accent-text: light-dark(#4435a6, #c6bfff);
+  --accent-tint: light-dark(#eeecff, #322d4f);
+  --accent-border: light-dark(#9b90d8, #8378b9);
+  --focus: light-dark(#5b49cc, #bdb1ff);
+  --warning: light-dark(#805110, #edc580);
+  --danger: light-dark(#a1343e, #ffadb4);
+  --added: light-dark(#e2f3e9, #203d30);
+  --removed: light-dark(#fbe6e9, #472a30);
+  --backdrop: light-dark(#15162255, #050509aa);
+  --shadow-composer: 0 3px 16px light-dark(#1b1d2a0d, #00000024);
+  --shadow-popover: 0 6px 22px light-dark(#1b1d2a23, #00000055);
+  --shadow-dialog: 0 16px 60px light-dark(#1b1d2a2b, #00000066);
+
+  --space-half: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --section-gap: var(--space-8);
+  --chat-gutter: clamp(var(--space-4), 4vw, 56px);
+  --settings-gutter: clamp(var(--space-5), 4vw, 56px);
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
