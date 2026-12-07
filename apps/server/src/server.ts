@@ -207,6 +207,13 @@ export function createChatServer(
       }
       return json(extensions.install(body),201);
     }
+    const recordsRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/records\/([a-f0-9-]{36})$/.exec(path);
+    if (store && recordsRoute?.[1] && recordsRoute[2]) {
+      const method = req.method;
+      if (method !== "GET" && method !== "PUT" && method !== "DELETE") return allow("GET, PUT, DELETE");
+      const body = method === "GET" ? undefined : await readBody(req,200_000);
+      return json(extensions.workspaceRecords(recordsRoute[1],recordsRoute[2],method,body));
+    }
     const pluginRemoval = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)$/.exec(path);
     if (store && pluginRemoval?.[1]) {
       if (req.method !== "DELETE") return allow("DELETE");

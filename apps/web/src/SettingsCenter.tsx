@@ -253,7 +253,7 @@ export function SettingsCenter({
   const [tab, setTab] = useState("컨텍스트 제어");
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSection] = useState("AI 제공자");
-  const enabledExtensions = extensions.items.filter(item => item.enabled && item.available);
+  const enabledExtensions = extensions.items.filter(item => item.enabled && item.available && !item.slots.includes("workspace"));
   const extension = enabledExtensions.find(item => item.id === selected);
   const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
   const layout = useRef<HTMLDivElement>(null);

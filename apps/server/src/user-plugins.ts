@@ -66,6 +66,7 @@ export function inspectPlugin(raw: unknown) {
   if (typeof raw !== "string" || !raw || raw.includes("\0")) throw invalid();
   if (Buffer.byteLength(raw) > maxPluginBytes) throw new WorkspaceError(413,"extension_size");
   const source = raw.replace(/^\uFEFF/,"").replaceAll("\r\n","\n");
+  if (source.trimStart().startsWith("{")) return inspectWorkspace(source);
   const header = /^\/\* @ags-plugin\s+([\s\S]*?)\*\//.exec(source);
   if (!header || !source.slice(header[0].length).trim()) throw invalid();
   let parsed: unknown;
@@ -88,14 +89,40 @@ export function inspectPlugin(raw: unknown) {
     permissions:[permission],args,sourceDigest:digest};
   return {manifest,digest,source};
 }
-export function pluginFile(directory: string, id: string) {
+function inspectWorkspace(source: string) {
+  let parsed: unknown;
+  try { parsed = JSON.parse(source); } catch { throw invalid(); }
+  const meta = record(parsed);
+  fields(meta,["format","id","name","version","description","slots","permissions","fields"]);
+  const id = label(meta.id,45);
+  if (meta.format !== 1 || !idPattern.test(id) || !Array.isArray(meta.fields) || !meta.fields.length || meta.fields.length > 8) throw invalid();
+  if (!Array.isArray(meta.slots) || meta.slots.length !== 1 || meta.slots[0] !== "workspace" ||
+      !Array.isArray(meta.permissions) || meta.permissions.length !== 1 || meta.permissions[0] !== "plugin-storage:readwrite")
+    throw new WorkspaceError(400,"workspace_permissions");
+  const schema = meta.fields.map(raw => {
+    const field = record(raw);
+    fields(field,["key","label"]);
+    const key = label(field.key,32);
+    if (!/^[a-z][a-zA-Z0-9]*$/.test(key) || key in Object.prototype || key === "prototype") throw invalid();
+    return {key,label:label(field.label,64)};
+  });
+  if (new Set(schema.map(f => f.key)).size !== schema.length) throw invalid();
+  const digest = createHash("sha256").update(source).digest("hex");
+  const manifest: ExtensionManifest = {id,name:label(meta.name,64),description:label(meta.description,320),version:label(meta.version,32),
+    fields:schema,inputLabel:"",runtime:"AGS",slots:["workspace"],permissions:["plugin-storage:readwrite"],args:[],sourceDigest:digest};
+  return {manifest,digest,source};
+}
+export function pluginFile(directory: string, id: string, workspace = false) {
   if (!directory || !idPattern.test(id)) throw new WorkspaceError(404,"unknown_extension");
-  return join(directory,"plugin-" + id + ".js");
+  const json = join(directory,"plugin-" + id + ".ags.json");
+  return workspace || existsSync(json) ? json : join(directory,"plugin-" + id + ".js");
 }
 export function pluginIds(directory: string) {
   if (!directory || !existsSync(directory)) return [];
-  return readdirSync(directory).filter(name => name.startsWith("plugin-") && name.endsWith(".js"))
-    .map(name => name.slice(7,-3)).filter(id => idPattern.test(id)).sort();
+  return [...new Set(readdirSync(directory).flatMap(name => {
+    const match = /^plugin-(user-[a-z][a-z0-9-]{0,39})\.(?:js|ags\.json)$/.exec(name);
+    return match?.[1] ? [match[1]] : [];
+  }))].sort();
 }
 export function installedPlugin(directory: string, id: string) {
   const path = pluginFile(directory,id);

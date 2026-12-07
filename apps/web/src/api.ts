@@ -136,7 +136,11 @@ export async function api(
     if (path.includes("/extensions") || path.startsWith("/api/settings/plugins")) {
       const { error } = await res.json().catch(() => ({}));
       const messages: Record<string, string> = {
-        plugin_manifest: "파일 첫 주석의 AGS 플러그인 선언과 전역 설정 형식을 확인하세요.",
+        plugin_manifest: "플러그인 선언과 파일 형식을 확인하세요.",
+        workspace_record: "첫 항목은 필수입니다. 제목은 120자, 나머지 항목은 각각 4,000자까지 저장할 수 있습니다.",
+        workspace_record_conflict: "이미 사용한 기록 ID입니다. 작업실을 다시 열어 확인하세요.",
+        workspace_permissions: "작업실 패키지는 자신의 기록 읽기·저장·삭제 권한이 필요합니다.",
+        workspace_full: "저장 한도에 도달했습니다. 이전 기록을 삭제하고 다시 저장하세요.",
         plugin_permissions: "플러그인 기능과 권한 조합을 확인하세요. 답변 표시는 표시문 읽기, 전용 도구 화면은 초안 추가를 사용합니다.",
         plugin_exists: "같은 ID가 이미 등록되어 있습니다. 교체하려면 기존 등록을 먼저 삭제하세요.",
         plugin_limit: "사용자 플러그인은 최대 16개까지 등록할 수 있습니다.",

@@ -43,6 +43,7 @@ import {
   type ModelSelection,
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter } from "./RecordsCenter.tsx";
+import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import "./style.css";
@@ -650,6 +651,10 @@ function Workspace({ token }: { token: string }) {
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
+  const [workspacePath,setWorkspacePath] = useState("");
+  const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
+    ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords}] : []);
+  const workspace = workspaces.find(item => item.workspaceRecords === workspacePath);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
   useEffect(() => {
     if (!handoffEnabled) setPanel(previous => previous.tool === "handoff" ? closedPanel : previous);
@@ -889,11 +894,17 @@ function Workspace({ token }: { token: string }) {
             </SessionRow>
           )} />
         {error && <p role="alert">{error}</p>}
+        {workspaces.length > 0 && <section className="installed-workspaces" aria-label="플러그인 작업실">
+          {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
+            onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
+        </section>}
         <div className="sidebar-tools">
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
+      {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath}
+        token={token} close={() => setWorkspacePath("")} />}
       {moving && <MoveSession key={moving.id} token={token} session={moving}
         running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {
           setMoveId("");

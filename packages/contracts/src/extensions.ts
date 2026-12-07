@@ -7,15 +7,19 @@ export type ExtensionArg = { key: string; label: string; description: string } &
   | { type: "select"; default: string; options: {value: string; label: string}[] }
 );
 
+export interface WorkspaceField { key: string; label: string }
+export interface WorkspaceRecord { id: string; values: Record<string,string> }
+
 export interface ExtensionManifest {
+  fields?: WorkspaceField[];
   id: ExtensionId;
   name: string;
   description: string;
   inputLabel: string;
   version: string;
   runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS";
-  slots: ("ranker" | "message-action" | "display" | "handoff" | "panel")[];
-  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert")[];
+  slots: ("ranker" | "message-action" | "display" | "handoff" | "panel" | "workspace")[];
+  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert" | "plugin-storage:readwrite")[];
   args: ExtensionArg[];
   compatibleSettingsDigests?: string[];
   sourceDigest: string;
@@ -26,6 +30,7 @@ export interface LocalExtension extends ExtensionManifest {
   displayScript?: string;
   panelFrame?: string;
   panelScript?: string;
+  workspaceRecords?: string;
   title: string;
   digest: string;
   available: boolean;

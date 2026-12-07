@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkspaceField, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 import { inspectPlugin, installedPlugin, pluginFile, pluginIds } from "./user-plugins.ts";
@@ -110,6 +110,22 @@ function atomicWrite(path: string, data: string) {
   finally { rmSync(temporary, {force: true}); }
 }
 
+const workspaceRecordId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+function workspaceRecord(value: unknown, fields: WorkspaceField[]): WorkspaceRecord {
+  const invalid = () => new WorkspaceError(400,"workspace_record");
+  if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" ||
+      !workspaceRecordId.test(value.id) || !("values" in value)) throw invalid();
+  const data = value.values;
+  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== fields.length) throw invalid();
+  const entries = fields.map(({key},index) => {
+    const text = Object.hasOwn(data,key) ? (data as Record<string,unknown>)[key] : undefined;
+    if (typeof text !== "string" || text.length > (index === 0 ? 120 : 4000) || (index === 0 && !text.trim())) throw invalid();
+    return [key,text];
+  });
+  return {id:value.id,values:Object.fromEntries(entries)};
+}
+
 export class LocalExtensions {
   private directory: string;
   private python: string;
@@ -128,12 +144,13 @@ export class LocalExtensions {
     const {manifest,digest,source} = inspectPlugin(body.source);
     if (!("reviewed" in body) || body.reviewed !== true || !("digest" in body) || body.digest !== digest)
       throw new WorkspaceError(409,"extension_consent");
-    const path = pluginFile(this.directory,manifest.id);
-    if (existsSync(path)) throw new WorkspaceError(409,"plugin_exists");
+    const path = pluginFile(this.directory,manifest.id,!!manifest.fields);
+    if (existsSync(pluginFile(this.directory,manifest.id))) throw new WorkspaceError(409,"plugin_exists");
     if (pluginIds(this.directory).length >= 16) throw new WorkspaceError(409,"plugin_limit");
     // A fresh installation always starts disabled, including recovery after partial removal.
     rmSync(this.receipt(manifest.id),{force:true});
     rmSync(join(this.directory,`extension-${manifest.id}.settings.json`),{force:true});
+    rmSync(this.recordsPath(manifest.id),{force:true});
     atomicWrite(path,source);
     return this.list();
   }
@@ -145,6 +162,7 @@ export class LocalExtensions {
     this.frameTickets.delete(id);
     rmSync(this.receipt(id),{force:true});
     rmSync(join(this.directory,`extension-${id}.settings.json`),{force:true});
+    rmSync(this.recordsPath(id),{force:true});
     rmSync(path);
     return this.list();
   }
@@ -184,10 +202,11 @@ export class LocalExtensions {
       const {values, revision} = this.preferences(manifest, digest);
       const enabled = this.approved(id, digest);
       const item: LocalExtension = {...manifest, title: manifest.name, digest, available, enabled, values, revision};
-      if (available && enabled && manifest.runtime === "Browser JavaScript") {
+      if (available && enabled && (manifest.runtime === "Browser JavaScript" || manifest.slots.includes("workspace"))) {
         const ticket = this.frameTickets.get(id) ?? randomUUID();
         this.frameTickets.set(id, ticket);
-        if (manifest.slots.includes("panel") && manifest.permissions.includes("draft:insert")) {
+        if (manifest.slots.includes("workspace")) item.workspaceRecords = `/api/settings/plugins/${id}/records/${ticket}`;
+        else if (manifest.slots.includes("panel") && manifest.permissions.includes("draft:insert")) {
           item.panelFrame = `/panel-frame/${id}/${ticket}`;
           item.panelScript = `/panel-script/${id}/${ticket}`;
         } else if (id.startsWith("user-")) item.displayScript = `/display-script/${id}/${ticket}`;
@@ -217,6 +236,43 @@ export class LocalExtensions {
       rmSync(path, {force: true});
     }
     return this.list();
+  }
+  private recordsPath(id: string) { return join(this.directory,`extension-${id}.records.json`); }
+  workspaceRecords(id: string, ticket: string, method: "GET" | "PUT" | "DELETE", body?: unknown) {
+    const {manifest,digest} = this.definition(id);
+    const fields = manifest.fields;
+    if (!fields || !manifest.slots.includes("workspace") || !manifest.permissions.includes("plugin-storage:readwrite"))
+      throw new WorkspaceError(403,"workspace_permissions");
+    if (this.frameTickets.get(id) !== ticket || !this.approved(id,digest)) throw new WorkspaceError(403,"extension_disabled");
+    const path = this.recordsPath(id);
+    let rows: WorkspaceRecord[] = [];
+    if (existsSync(path)) {
+      try {
+        const stat = lstatSync(path);
+        if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error();
+        const data = JSON.parse(readFileSync(path,"utf8"));
+        if (!Array.isArray(data) || data.length > 100) throw new Error();
+        rows = data.map(row => workspaceRecord(row,fields));
+      } catch { throw new WorkspaceError(503,"extension_storage"); }
+    }
+    if (method === "GET") return rows;
+    if (method === "DELETE") {
+      if (!body || typeof body !== "object" || !("id" in body) || typeof body.id !== "string" || !workspaceRecordId.test(body.id))
+        throw new WorkspaceError(400,"workspace_record");
+      rows = rows.filter(row => row.id !== body.id);
+    } else {
+      const row = workspaceRecord(body,fields);
+      const previous = rows.find(item => item.id === row.id);
+      if (previous) {
+        if (JSON.stringify(previous) !== JSON.stringify(row)) throw new WorkspaceError(409,"workspace_record_conflict");
+        return rows;
+      }
+      rows.unshift(row);
+    }
+    const serialized = JSON.stringify(rows);
+    if (rows.length > 100 || Buffer.byteLength(serialized) > 1024 * 1024) throw new WorkspaceError(409,"workspace_full");
+    atomicWrite(path,serialized);
+    return rows;
   }
   stop() { for (const controller of this.active.values()) controller.abort(); }
   requireHandoff() {

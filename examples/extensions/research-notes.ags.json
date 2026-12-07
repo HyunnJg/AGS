@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "user-research-notes",
+  "name": "조사 노트",
+  "version": "1.0",
+  "description": "주제별로 발견한 내용과 다음 질문을 기록합니다.",
+  "slots": [
+    "workspace"
+  ],
+  "permissions": [
+    "plugin-storage:readwrite"
+  ],
+  "fields": [
+    {
+      "key": "topic",
+      "label": "주제"
+    },
+    {
+      "key": "findings",
+      "label": "발견한 내용"
+    },
+    {
+      "key": "questions",
+      "label": "다음 질문"
+    }
+  ]
+}

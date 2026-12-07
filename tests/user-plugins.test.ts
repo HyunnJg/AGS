@@ -29,6 +29,51 @@ test("플러그인 선언은 지원하는 권한과 유효한 전역 설정만 �
   ]) assert.throws(() => inspectPlugin(source));
 });
 
+test("작업실 기록은 승인한 패키지에만 저장되고 비활성화·재시작·삭제에 따라 접근이 바뀐다", t => {
+  const directory = mkdtempSync(join(tmpdir(),"ags-workspace-package-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const source = readFileSync(new URL("../examples/extensions/research-notes.ags.json",import.meta.url),"utf8");
+  const meta = JSON.parse(source);
+  for (const changes of [{format:2}, {fields:[]}, {permissions:["draft:insert"]}, {fields:[meta.fields[0],meta.fields[0]]},
+    {fields:[{key:"constructor",label:"제목"}]}, {script:"extra"}]) {
+    assert.throws(() => inspectPlugin(JSON.stringify({...meta,...changes})));
+  }
+  let store = new LocalExtensions(directory);
+  const {digest,manifest:{id}} = inspectPlugin(source);
+  const install = () => store.install({source,digest,reviewed:true}).find(x => x.id === id);
+  const enable = (key = id, fingerprint = digest) => {
+    const rows = store.configure(key,{enabled:true,digest:fingerprint,approved:true});
+    const ticket = rows.find(x => x.id === key)?.workspaceRecords?.split("/").pop();
+    assert.ok(ticket);
+    return ticket;
+  };
+  assert.equal(install()?.workspaceRecords,undefined);
+  assert.throws(() => store.install({source:example.replaceAll("user-prefix",id),digest:inspectPlugin(example.replaceAll("user-prefix",id)).digest,reviewed:true}));
+  const ticket = enable();
+  const row = {id:"11111111-1111-4111-8111-111111111111",values:{topic:"비교",findings:"결과",questions:""}};
+  assert.deepEqual(store.workspaceRecords(id,ticket,"PUT",row),[row]);
+  assert.deepEqual(store.workspaceRecords(id,ticket,"PUT",row),[row]);
+  assert.throws(() => store.workspaceRecords(id,ticket,"PUT",{...row,values:{...row.values,topic:"다른 기록"}}));
+  assert.throws(() => store.workspaceRecords(id,ticket,"PUT",{...row,values:{topic:"비교"}}));
+  const secondSource = source.replace(id,"user-other");
+  const second = inspectPlugin(secondSource);
+  store.install({source:secondSource,digest:second.digest,reviewed:true});
+  const otherTicket = enable("user-other",second.digest);
+  assert.deepEqual(store.workspaceRecords("user-other",otherTicket,"GET"),[]);
+  assert.throws(() => store.workspaceRecords("user-other",ticket,"GET"));
+  assert.throws(() => store.workspaceRecords(id,ticket,"DELETE",{id:""}));
+  assert.throws(() => store.workspaceRecords(id,ticket,"PUT",{...row,values:{...row.values,findings:"긴".repeat(4001)}}));
+  assert.deepEqual(store.workspaceRecords(id,ticket,"GET"),[row]);
+  store.configure(id,{enabled:false});
+  assert.throws(() => store.workspaceRecords(id,ticket,"PUT",row));
+  const renewed = enable();
+  assert.deepEqual(store.workspaceRecords(id,renewed,"GET"),[row]);
+  store = new LocalExtensions(directory);
+  assert.throws(() => store.workspaceRecords(id,renewed,"GET"));
+  store.remove(id,{digest}); install();
+  assert.deepEqual(store.workspaceRecords(id,enable(),"GET"),[]);
+});
+
 test("패널 슬롯은 독립된 승인을 받아야 하고 끄거나 삭제하면 티켓을 회수한다", t => {
   const source = readFileSync(new URL("../examples/extensions/user-prompt-helper.js",import.meta.url),"utf8");
   const {manifest,digest} = inspectPlugin(source);
