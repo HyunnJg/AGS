@@ -52,6 +52,18 @@
 
 작업실당 100건·직렬화된 JSON 1 MiB까지 보관한다. 비활성화·서버 재시작 후에도 같은 설치의 기록은 보존되고, 제거하면 해당 작업실의 로컬 기록도 지워진다. 작업실 백업 명령의 내보내기 대상에는 포함되지 않는다.
 
+#### 등록 모델 호출
+
+[질문 검토 노트 예제](../examples/extensions/question-check.ags.json)는 기록 권한에 `models:invoke`를 추가하고 `modelCall: {inputField, outputField}`로 서로 다른 두 필드를 지정한다. 결과를 받을 필드는 본문 항목이어야 한다. 활성 카탈로그의 `workspaceModels`는 이 권한을 승인한 작업실의 인증된 호스트 UI에서 사용한다.
+
+| 요청 | 본문 | 응답 |
+| --- | --- | --- |
+| GET workspaceModels | 없음 | 사용 가능한 연결의 기본·등록 모델과 로컬 mock. 각 항목은 `{provider,model}`이다. |
+| POST workspaceModels/preview | `{target:{provider,model},input}` | `{approval,target,input,destination}`. 입력은 공백만으로 구성할 수 없으며 최대 4,000자다. 사용자 지정 연결이면 목적지 origin을 함께 표시한다. |
+| POST workspaceModels/invoke | `{approved:true,approval}` | 성공 시 `{ok:true,answer,limited}`, 호출 중 실패 시 `{ok:false,error}`. 로그 기록이 켜져 있으면 해당 호출의 `logId`를 포함한다. |
+
+목록 조회와 미리보기는 로컬에서 처리한다. 확인 후 서버는 해당 작업실의 2분짜리 일회용 승인으로 모델과 연결 버전을 재확인하고, 표시한 입력 하나를 사용자 메시지로 보낸다. 승인이 만료됐거나 모델·연결이 바뀌면 409를 반환한다. 출력 요청 한도는 1,024토큰이다. 사용자가 결과 반영과 기록 저장을 각각 선택한다.
+
 ### 사용자 JS 등록
 
 아래 관리 요청은 작업실 로컬 토큰을 사용한다. 등록 대상은 UTF-8 단일 JS 파일(최대 32 KiB)이다. 첫 주석 `/* @ags-plugin { ... } */`에 `user-`로 시작하는 ID, 이름, 설명, 버전, 슬롯, 권한과 `args`를 선언한다. 한 파일은 슬롯과 권한을 하나씩 선언한다. 지원 조합은 `display` + `reply-display:read`, `panel` + `draft:insert`다. 전역 설정은 동봉 확장과 같은 네 가지 자료형을 사용한다. [단일 파일 예제](../examples/extensions/user-prefix.js)

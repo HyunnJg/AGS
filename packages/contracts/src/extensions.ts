@@ -1,3 +1,7 @@
+import type { ModelSelection } from "./providers.ts";
+export interface WorkspaceCallPreview { approval:string; target:ModelSelection; input:string; destination:string }
+export type WorkspaceCallResult = ({ok:true; answer:string; limited:boolean} | {ok:false; error:string}) & {logId?:string};
+
 export type ExtensionId = string;
 export type ExtensionValues = Record<string, string | number | boolean>;
 export type ExtensionArg = { key: string; label: string; description: string } & (
@@ -10,7 +14,9 @@ export type ExtensionArg = { key: string; label: string; description: string } &
 export interface WorkspaceField { key: string; label: string }
 export interface WorkspaceRecord { id: string; values: Record<string,string> }
 
+export interface WorkspaceModelCall { inputField: string; outputField: string }
 export interface ExtensionManifest {
+  modelCall?: WorkspaceModelCall;
   fields?: WorkspaceField[];
   id: ExtensionId;
   name: string;
@@ -19,7 +25,7 @@ export interface ExtensionManifest {
   version: string;
   runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS";
   slots: ("ranker" | "message-action" | "display" | "handoff" | "panel" | "workspace")[];
-  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert" | "plugin-storage:readwrite")[];
+  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert" | "plugin-storage:readwrite" | "models:invoke")[];
   args: ExtensionArg[];
   compatibleSettingsDigests?: string[];
   sourceDigest: string;
@@ -31,6 +37,7 @@ export interface LocalExtension extends ExtensionManifest {
   panelFrame?: string;
   panelScript?: string;
   workspaceRecords?: string;
+  workspaceModels?: string;
   title: string;
   digest: string;
   available: boolean;

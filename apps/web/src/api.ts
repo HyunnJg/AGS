@@ -137,9 +137,13 @@ export async function api(
       const { error } = await res.json().catch(() => ({}));
       const messages: Record<string, string> = {
         plugin_manifest: "플러그인 선언과 파일 형식을 확인하세요.",
+        workspace_model_changed: "모델 등록 또는 연결이 변경됐습니다. 모델 목록을 새로고침하고 다시 선택하세요.",
+        workspace_call_approval: "사용할 수 없는 확인 요청입니다. 모델과 입력을 다시 확인하세요.",
+        workspace_call_input: "등록 모델과 4,000자 이내의 입력을 확인하세요.",
+        workspace_call_budget: "이 모델의 입력·출력 예산을 초과했습니다.",
         workspace_record: "첫 항목은 필수입니다. 제목은 120자, 나머지 항목은 각각 4,000자까지 저장할 수 있습니다.",
         workspace_record_conflict: "이미 사용한 기록 ID입니다. 작업실을 다시 열어 확인하세요.",
-        workspace_permissions: "작업실 패키지는 자신의 기록 읽기·저장·삭제 권한이 필요합니다.",
+        workspace_permissions: "작업실의 기록 권한과 모델 호출 기능에 필요한 권한을 확인하세요.",
         workspace_full: "저장 한도에 도달했습니다. 이전 기록을 삭제하고 다시 저장하세요.",
         plugin_permissions: "플러그인 기능과 권한 조합을 확인하세요. 답변 표시는 표시문 읽기, 전용 도구 화면은 초안 추가를 사용합니다.",
         plugin_exists: "같은 ID가 이미 등록되어 있습니다. 교체하려면 기존 등록을 먼저 삭제하세요.",

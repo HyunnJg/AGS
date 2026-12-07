@@ -37,7 +37,7 @@ function download(value: unknown, filename: string) {
   downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }), filename);
 }
 
-function CallDetail({ token, id, sessionTitle }: { token: string; id: string; sessionTitle?: string }) {
+export function CallDetail({ token, id, sessionTitle }: { token: string; id: string; sessionTitle?: string }) {
   const [log, setLog] = useState<CallLog>();
   const [error, setError] = useState("");
   useEffect(() => {

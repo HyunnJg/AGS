@@ -1160,7 +1160,9 @@ header h2 {
 .chat-dialog.installed-workspace { width: min(960px, calc(100vw - 24px)); max-height: 92dvh; }
 .workspace-record-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-6); }
 .workspace-record-layout section, .workspace-record-layout form { min-width: 0; overflow-wrap: anywhere; }
-.workspace-record-layout form, .workspace-record-layout label { display: grid; align-content: start; gap: var(--space-2); }
+.workspace-record-layout form, .workspace-field, .workspace-model-action { display: grid; align-content: start; gap: var(--space-2); }
+.workspace-model-action pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-model-action select { max-width: 100%; }
 .workspace-record-layout ul { list-style: none; padding: 0; }
 .workspace-record-layout dd { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--space-1) 0 var(--space-3); }
 @media (max-width: 640px) { .workspace-record-layout { grid-template-columns: minmax(0, 1fr); } }
