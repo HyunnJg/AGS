@@ -12,9 +12,11 @@ export type ExtensionArg = { key: string; label: string; description: string } &
 );
 
 export interface WorkspaceField { key: string; label: string }
-export interface WorkspaceRecord { id: string; values: Record<string,string> }
+export interface WorkspaceOutcome { target: ModelSelection; result: WorkspaceCallResult }
+export interface WorkspaceComparison { outcomes: WorkspaceOutcome[]; selected: number | null }
+export interface WorkspaceRecord { id: string; values: Record<string,string>; comparison?: WorkspaceComparison }
 
-export interface WorkspaceModelCall { inputField: string; outputField: string }
+export interface WorkspaceModelCall { inputField: string; outputField: string; targetCount?: 2 }
 export interface ExtensionManifest {
   modelCall?: WorkspaceModelCall;
   fields?: WorkspaceField[];

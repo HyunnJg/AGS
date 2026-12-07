@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "id": "user-model-comparison",
+  "name": "모델 비교 작업실",
+  "version": "1.0",
+  "description": "같은 질문에 대한 두 모델의 답변을 비교하고, 채택한 답변과 선택 이유를 보관합니다.",
+  "slots": [
+    "workspace"
+  ],
+  "permissions": [
+    "plugin-storage:readwrite",
+    "models:invoke",
+    "draft:insert"
+  ],
+  "fields": [
+    {
+      "key": "title",
+      "label": "비교 제목"
+    },
+    {
+      "key": "question",
+      "label": "공통 질문"
+    },
+    {
+      "key": "answer",
+      "label": "채택한 답변"
+    },
+    {
+      "key": "reason",
+      "label": "선택 이유"
+    }
+  ],
+  "modelCall": {
+    "inputField": "question",
+    "outputField": "answer",
+    "targetCount": 2
+  }
+}

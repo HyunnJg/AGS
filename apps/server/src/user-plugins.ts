@@ -118,10 +118,11 @@ function inspectWorkspace(source: string) {
   let modelCall: ExtensionManifest["modelCall"];
   if (meta.modelCall !== undefined) {
     const action = record(meta.modelCall);
-    fields(action,["inputField","outputField"]);
+    fields(action,["inputField","outputField","targetCount"]);
+    if (action.targetCount !== undefined && action.targetCount !== 2) throw invalid();
     const inputField = label(action.inputField,32), outputField = label(action.outputField,32);
     if (!schema.some(f => f.key === inputField) || !schema.slice(1).some(f => f.key === outputField) || inputField === outputField) throw invalid();
-    modelCall = {inputField,outputField};
+    modelCall = {inputField,outputField,...(action.targetCount === 2 && {targetCount:2})};
   }
   const manifest: ExtensionManifest = {id,name:label(meta.name,64),description:label(meta.description,320),version:label(meta.version,32),
     fields:schema,inputLabel:"",runtime:"AGS",slots:["workspace"],permissions, ...(modelCall && {modelCall}),args:[],sourceDigest:digest};

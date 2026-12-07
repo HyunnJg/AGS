@@ -214,7 +214,7 @@ export function createChatServer(
       const [,id,ticket,action] = modelRoute;
       if (req.method !== (action ? "POST" : "GET")) return allow(action ? "POST" : "GET");
       const body = action ? await readBody(req) : undefined;
-      extensions.requireWorkspace(id,ticket,"models:invoke");
+      const {modelCall} = extensions.requireWorkspace(id,ticket,"models:invoke");
       const choices = registeredModels(providers.options,store.favorites());
       if (!action) return json(choices);
       const connection = ({provider}:ModelSelection) => {
@@ -222,14 +222,26 @@ export function createChatServer(
         return {revision:view?.revision ?? 0,destination:provider === "custom" && view?.baseUrl ? new URL(view.baseUrl).origin : ""};
       };
       if (action === "preview") return json(workspaceApprovals.preview(ticket,body,choices,connection));
-      const preview = workspaceApprovals.take(ticket,body,choices,m => connection(m).revision);
+      const paired = body && typeof body === "object" && "approvals" in body;
+      if (paired && modelCall?.targetCount !== 2) throw new WorkspaceError(403,"workspace_permissions");
+      const revision = (m:ModelSelection) => connection(m).revision;
+      const previews = paired ? workspaceApprovals.takePair(ticket,body,choices,revision) : [workspaceApprovals.take(ticket,body,choices,revision)];
       const controller = new AbortController();
       const cancel = () => controller.abort();
       res.once("close",cancel);
       try {
-        const result = await extensions.withWorkspaceCall(id,ticket,signal => invokeWorkspaceModel(store,providers,preview,
-          AbortSignal.any([signal,controller.signal,AbortSignal.timeout(totalTimeoutMs)]),timeoutMs));
-        if (!res.destroyed) return json(result);
+        const results = await extensions.withWorkspaceCall(id,ticket,signal => {
+          const deadline = AbortSignal.any([signal,controller.signal,AbortSignal.timeout(totalTimeoutMs)]);
+          return Promise.all(previews.map(async preview => {
+            try { return await invokeWorkspaceModel(store,providers,preview,deadline,timeoutMs); }
+            catch (error) {
+              if (!paired) throw error;
+              return {ok:false,error:error instanceof WorkspaceError && error.message === "workspace_call_budget"
+                ? "이 모델의 입력·출력 예산을 초과했습니다." : "모델 호출을 완료하지 못했습니다."};
+            }
+          }));
+        });
+        if (!res.destroyed) return json(paired ? results : results[0]);
       } finally { res.off("close",cancel); }
       return;
     }
@@ -237,7 +249,9 @@ export function createChatServer(
     if (store && recordsRoute?.[1] && recordsRoute[2]) {
       const method = req.method;
       if (method !== "GET" && method !== "PUT" && method !== "DELETE") return allow("GET, PUT, DELETE");
-      const body = method === "GET" ? undefined : await readBody(req,200_000);
+      const limit = method === "PUT" && extensions.requireWorkspace(recordsRoute[1],recordsRoute[2],"plugin-storage:readwrite").modelCall?.targetCount === 2
+        ? 512_000 : 200_000;
+      const body = method === "GET" ? undefined : await readBody(req,limit);
       return json(extensions.workspaceRecords(recordsRoute[1],recordsRoute[2],method,body));
     }
     const pluginRemoval = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)$/.exec(path);

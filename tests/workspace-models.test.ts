@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { LocalExtensions } from "../apps/server/src/local-extensions.ts";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import test from "node:test";
 import { registeredModels, WorkspaceApprovals } from "../apps/server/src/workspace-models.ts";
 import { inspectPlugin } from "../apps/server/src/user-plugins.ts";
@@ -28,6 +32,49 @@ test("호출 승인은 작업실·입력·모델·연결에 묶이고 한 번만
   assert.throws(() => approvals.take("ticket",approved,[target],()=>7), /workspace_call_approval/);
   assert.throws(() => approvals.take("ticket",{...approved,approval:preview().approval},[target],()=>8), /workspace_model_changed/);
   assert.throws(() => approvals.take("ticket",{...approved,approval:preview().approval},[],()=>7), /workspace_model_changed/);
+});
+
+test("두 모델 실행에는 서로 다른 등록 모델에 대한 같은 원문의 일회용 승인이 필요하다", () => {
+  const approvals = new WorkspaceApprovals();
+  const other = {...target,model:"other"};
+  const choices = [target,other];
+  const issue = (model:typeof target | typeof other,input = "질문") =>
+    approvals.preview("work",{target:model,input},choices,() => ({revision:0,destination:""})).approval;
+  const take = (tokens:string[]) => approvals.takePair("work",{approved:true,approvals:tokens},choices,()=>0);
+  assert.throws(() => take([issue(target),issue(other,"편집한 질문")]),/workspace_call_approval/);
+  assert.throws(() => take([issue(other),issue(other)]),/workspace_call_approval/);
+  const tokens = [issue(other),issue(target)];
+  assert.deepEqual(take(tokens).map(p => p.target),[other,target]);
+  assert.throws(() => take(tokens),/workspace_call_approval/);
+  const source = JSON.parse(readFileSync("examples/extensions/model-comparison.ags.json","utf8"));
+  assert.equal(inspectPlugin(JSON.stringify(source)).manifest.modelCall?.targetCount,2);
+  source.modelCall.targetCount = 3;
+  assert.throws(() => inspectPlugin(JSON.stringify(source)));
+});
+
+test("비교 기록은 두 모델과 채택한 원문을 검증하고 긴 답변을 잘라내지 않는다", t => {
+  const dir = mkdtempSync(join(tmpdir(),"ags-model-comparison-"));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const store = new LocalExtensions(dir);
+  const source = readFileSync("examples/extensions/model-comparison.ags.json","utf8");
+  const {manifest:{id},digest} = inspectPlugin(source);
+  store.install({source,digest,reviewed:true});
+  const ticket = store.configure(id,{enabled:true,approved:true,digest}).find(item => item.id === id)?.workspaceRecords?.split("/").pop();
+  assert.ok(ticket);
+  const answer = "답".repeat(16_000);
+  const row = {id:randomUUID(),values:{title:"긴 답변",question:"질문",answer,reason:"근거"},
+    comparison:{selected:0,outcomes:[
+      {target,result:{ok:true,answer,limited:true}},
+      {target:{provider:"mock",model:""},result:{ok:false,error:"합성 오류"}},
+    ]}};
+  const put = (body:unknown) => store.workspaceRecords(id,ticket,"PUT",body);
+  assert.deepEqual(put(row),[row]);
+  assert.deepEqual(put(row),[row]);
+  assert.throws(() => put({...row,values:{...row.values,answer:"다른 원문"}}),/workspace_record/);
+  assert.throws(() => put({...row,comparison:{...row.comparison,selected:1}}),/workspace_record/);
+  assert.throws(() => put({...row,comparison:{...row.comparison,outcomes:Array(2).fill(row.comparison.outcomes[0])}}),/workspace_record/);
+  assert.throws(() => put({...row,comparison:undefined}),/workspace_record/);
+  assert.deepEqual(store.workspaceRecords(id,ticket,"GET"),[row]);
 });
 
 test("모델 호출 작업실에는 명시적 권한과 서로 다른 유효한 필드가 필요하다", () => {

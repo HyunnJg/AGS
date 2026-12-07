@@ -45,6 +45,17 @@ export class WorkspaceApprovals {
     this.pending.delete(id);
   }
 
+  takePair(ticket:string, body:unknown, choices:ModelSelection[], revision:(target:ModelSelection)=>number) {
+    if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true || Object.keys(body).length !== 2 ||
+        !("approvals" in body) || !Array.isArray(body.approvals) || body.approvals.length !== 2) throw new WorkspaceError(400,"workspace_call_approval");
+    const previews = body.approvals.map(approval => this.take(ticket,{approved:true,approval},choices,revision));
+    const [left,right] = previews;
+    if (!left || !right || left.input !== right.input ||
+        (left.target.provider === right.target.provider && left.target.model === right.target.model))
+      throw new WorkspaceError(400,"workspace_call_approval");
+    return previews;
+  }
+
   take(ticket:string, body:unknown, choices:ModelSelection[], revision:(target:ModelSelection)=>number) {
     if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
         !("approval" in body) || typeof body.approval !== "string" || Object.keys(body).length !== 2)
