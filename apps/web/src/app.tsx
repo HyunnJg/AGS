@@ -23,7 +23,7 @@ import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
-import { type ProjectDestination, type ProjectPage, ProjectWorkspace } from "./ProjectWorkspace.tsx";
+import { type ProjectDestination, type ProjectPage, ProjectExcerptPicker, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
@@ -405,6 +405,7 @@ function Conversation({
     setTool(null);
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
+  const [excerptOpener, setExcerptOpener] = useState<HTMLButtonElement | null>(null);
   const [failedCall, setFailedCall] = useState<{id: string; opener: HTMLButtonElement}>();
   function closeFailedCall() {
     setFailedCall(undefined);
@@ -488,6 +489,10 @@ function Conversation({
           <div ref={end} />
         </div>
       </div>
+      {visible && excerptOpener && <ProjectExcerptPicker token={token} session={session} close={attached => {
+        setExcerptOpener(null);
+        requestAnimationFrame(() => (attached ? composerInput.current : excerptOpener)?.focus({preventScroll:true}));
+      }} />}
       {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
         <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
       </ChatDialog>}
@@ -536,7 +541,7 @@ function Conversation({
               key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
               id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
               disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
-            {visible && <ConversationTasks hasSection={!!session.sectionId} panelId={panelId} open={openTool} />}
+            {visible && <ConversationTasks hasSection={!!session.sectionId} panelId={panelId} open={openTool} attachFile={setExcerptOpener} />}
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단
