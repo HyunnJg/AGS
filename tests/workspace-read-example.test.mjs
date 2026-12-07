@@ -9,6 +9,57 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
+test("검토 패널에서 작업실 권한을 켠 뒤 별도로 승인한 요청만 보낸다", { timeout: 60_000 }, async t => {
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+  const headers = { Authorization: `Bearer ${token}` };
+  const permission = "/api/settings/collaboration";
+  const stored = async () => (await (await page.request.get(base + permission, { headers })).json()).enabled;
+  let writes = 0, sends = 0;
+  page.on("request", request => {
+    if (request.method() === "PUT" && request.url().endsWith(permission)) writes++;
+    if (request.method() === "POST" && request.url().endsWith("/review")) sends++;
+  });
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.fill("원래 대화의 초안");
+  await openConversationTask(page, "독립 검토");
+  const panel = page.getByRole("dialog", { name: "독립 검토", exact: true });
+  const enable = panel.getByRole("button", { name: "독립 검토 요청 허용", exact: true });
+  const message = panel.getByLabel("검토 모델에 보낼 내용");
+  async function confirmEnable(accept) {
+    const opened = page.waitForEvent("dialog");
+    const click = enable.click();
+    const dialog = await opened;
+    const prompt = dialog.message();
+    if (accept) await dialog.accept(); else await dialog.dismiss();
+    await click;
+    assert.match(prompt, /모든 대화/);
+  }
+  await confirmEnable(false);
+  assert.equal(writes, 0);
+  assert.equal(await stored(), false);
+  assert.ok(await message.isDisabled());
+
+  await page.route("**" + permission, route => route.request().method() === "PUT"
+    ? route.fulfill({ status: 503, json: {} }) : route.continue());
+  await confirmEnable(true);
+  await panel.getByRole("alert").waitFor();
+  assert.ok(await message.isDisabled());
+  await page.unroute("**" + permission);
+  await confirmEnable(true);
+  await panel.getByRole("combobox", { name: /검토 모델/ }).and(page.locator(":focus")).waitFor();
+  await message.fill("이 문장만 검토");
+  assert.equal(await stored(), true);
+  assert.equal(sends, 0);
+  const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/review"));
+  await panel.getByRole("button", { name: "승인하고 검토 요청" }).click();
+  assert.ok((await response).ok());
+  assert.equal(sends, 1);
+  await panel.getByRole("button", { name: "독립 검토 닫기" }).click();
+  assert.equal(await draft.inputValue(), "원래 대화의 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 페이지와 스크롤을 복원한다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(),"ags-document-"));

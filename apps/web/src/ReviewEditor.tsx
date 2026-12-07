@@ -203,7 +203,10 @@ export function ReviewEditor({
   const route = `/api/sessions/${session.id}/review`;
   const [excerptOpen, setExcerptOpen] = useState(false);
   const lastReply = turns.findLast(turn => turn.status === "completed")?.reply ?? "";
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState<boolean>();
+  const [enabling, setEnabling] = useState(false);
+  const modelPicker = useRef<HTMLSelectElement>(null);
+  const focusAfterEnable = useRef(false);
   const [project, setProject] = useState<Project>();
   const [message, setMessage] = useState("");
   const [selection, setSelection] = useState(JSON.stringify(["mock", ""]));
@@ -220,8 +223,12 @@ export function ReviewEditor({
   const attempt = useRef<{ key: string; id: string } | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setEnabled(undefined);
+      return;
+    }
     const c = new AbortController();
+    let settingsRead = 0;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
@@ -240,20 +247,22 @@ export function ReviewEditor({
       }
     }
     async function settings() {
+      const read = ++settingsRead;
       try {
         const setting = await (
           await api(token, "/api/settings/collaboration", "GET", undefined, c.signal)
         ).json();
-        if (!c.signal.aborted) setEnabled(setting.enabled);
+        if (c.signal.aborted || read !== settingsRead) return;
+        setEnabled(setting.enabled);
         if (session.sectionId) {
           const catalog: WorkspaceCatalog = await (
             await api(token, "/api/projects", "GET", undefined, c.signal)
           ).json();
           const parent = catalog.sections.find((s) => s.id === session.sectionId)?.projectId;
-          if (!c.signal.aborted) setProject(catalog.projects.find((p) => p.id === parent));
+          if (!c.signal.aborted && read === settingsRead) setProject(catalog.projects.find((p) => p.id === parent));
         }
       } catch (e) {
-        if (!c.signal.aborted) setError(e instanceof Error ? e.message : "설정을 읽지 못했습니다.");
+        if (!c.signal.aborted && read === settingsRead) setError(e instanceof Error ? e.message : "설정을 읽지 못했습니다.");
       }
     }
     if (!busy) void load();
@@ -268,8 +277,27 @@ export function ReviewEditor({
     };
   }, [open, token, latest, session.sectionId, busy]);
   const available = choices.some((c) => JSON.stringify([c.provider, c.model]) === selection);
+  useEffect(() => {
+    if (open && enabled && focusAfterEnable.current) modelPicker.current?.focus({ preventScroll: true });
+    focusAfterEnable.current = false;
+  }, [open, enabled]);
+  async function enableReviews() {
+    if (enabling || enabled !== false || !window.confirm("이 작업실의 모든 대화에서 독립 검토 요청을 허용할까요? 검토 내용은 각 요청을 승인할 때 전송됩니다.")) return;
+    setEnabling(true);
+    setError("");
+    try {
+      const setting = await (await api(token, "/api/settings/collaboration", "PUT", { enabled: true })).json();
+      focusAfterEnable.current = true;
+      setEnabled(setting.enabled);
+      window.dispatchEvent(new Event("ags-collaboration-setting"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "독립 검토 요청을 허용하지 못했습니다.");
+    } finally {
+      setEnabling(false);
+    }
+  }
   async function send() {
-    if (!available || controller.current || missing || preview.length > reviewInputLimit) return;
+    if (!enabled || !available || controller.current || missing || preview.length > reviewInputLimit) return;
     const [provider, model] = JSON.parse(selection);
     const key = JSON.stringify([selection, message.trim(), selectedIds]);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
@@ -319,11 +347,14 @@ export function ReviewEditor({
   }}));
   return (
     <div className="review-editor" hidden={!open}>
-      {!enabled && <small>설정 → 토글형 모듈에서 독립 검토 요청 허용을 켜세요.</small>}
+      {enabled === false && <div>
+        <p>독립 검토 요청이 꺼져 있습니다. 허용하면 이 작업실의 모든 대화에서 검토를 요청할 수 있습니다.</p>
+        <button type="button" disabled={enabling} onClick={() => void enableReviews()}>독립 검토 요청 허용</button>
+      </div>}
       <fieldset disabled={!enabled || pending}>
         <label>
           검토 모델
-          <select value={available ? selection : ""} onChange={(e) => setSelection(e.target.value)}>
+          <select ref={modelPicker} value={available ? selection : ""} onChange={(e) => setSelection(e.target.value)}>
             {!available && <option value="" disabled>검토 모델을 다시 선택하세요</option>}
             {choices.map((c) => (
               <option
