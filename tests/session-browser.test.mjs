@@ -17,6 +17,60 @@ async function manageCurrent(page) {
   await page.locator(".session-row:has([aria-current]) .manage-session").click();
 }
 
+test("화면 테마는 시스템을 따르거나 직접 선택할 수 있고 새로고침과 다른 탭에도 반영된다", async t => {
+  const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const canvas = tab => tab.locator("html").evaluate(el => getComputedStyle(el).backgroundColor);
+  const light = await canvas(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  const dark = await canvas(page);
+  assert.notEqual(dark, light);
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("button", { name: "화면 환경" }).click();
+  const choice = page.getByLabel("화면 테마");
+  assert.equal(await choice.inputValue(), "system");
+  const sample = page.getByLabel("테스트 문장");
+  await sample.fill("화면 전환 중 작성한 초안");
+  const surface = () => choice.evaluate(el => getComputedStyle(el).backgroundColor);
+  const darkField = await surface();
+  await choice.selectOption("light");
+  assert.equal(await canvas(page), light);
+  assert.notEqual(await surface(), darkField);
+  assert.equal(await sample.inputValue(), "화면 전환 중 작성한 초안");
+  const other = await context.newPage();
+  await other.emulateMedia({ colorScheme: "dark" });
+  await other.goto(base);
+  await other.getByLabel("로컬 인증 토큰").waitFor();
+  assert.equal(await canvas(other), light);
+  await choice.selectOption("dark");
+  await other.locator("html[data-theme=dark]").waitFor();
+  assert.equal(await canvas(other), dark);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("button", { name: "화면 환경" }).click();
+  assert.equal(await choice.inputValue(), "dark");
+  assert.equal(await canvas(page), dark);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await choice.focus();
+  await page.keyboard.press("Home");
+  assert.equal(await choice.inputValue(), "system");
+  assert.equal(await canvas(page), light);
+  await other.locator("html[data-theme=system]").waitFor();
+  assert.equal(await canvas(other), dark);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "등록 모델 선택" }).click();
+  const dialog = page.getByRole("dialog", { name: "대화 모델 선택" });
+  await dialog.waitFor();
+  const dialogColor = () => dialog.evaluate(el => getComputedStyle(el).backgroundColor);
+  const lightDialog = await dialogColor();
+  await page.emulateMedia({ colorScheme: "dark" });
+  assert.notEqual(await dialogColor(), lightDialog);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 설정과 대화로 돌아온다", async t => {
   let requests = 0;
   const fixture = createServer((req, res) => {

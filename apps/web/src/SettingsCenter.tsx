@@ -1,3 +1,4 @@
+import { ThemeSetting } from "./ThemeSetting.tsx";
 import { ConversationExport } from "./ConversationExport.tsx";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
 import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./LocalExtensions.tsx";
@@ -325,7 +326,7 @@ export function SettingsCenter({
           {section === "대화 설정" && tab === "분야 프리셋" ? (
             <PresetLibrary token={token} />
           ) : section === "화면 환경" ? (
-            <><h4>답변 표시 규칙 · 정규식</h4><DisplayRules token={token} onSaved={onRulesSaved} /></>
+            <><ThemeSetting /><h4>답변 표시 규칙 · 정규식</h4><DisplayRules token={token} onSaved={onRulesSaved} /></>
           ) : section === "대화 설정" && tab === "공용 지침" ? (
             <SharedPrompt token={token} session={session} />
           ) : section === "대화 설정" && tab === "응답 언어" ? (

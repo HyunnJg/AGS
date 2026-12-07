@@ -44,6 +44,7 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter } from "./RecordsCenter.tsx";
 import { SettingsCenter } from "./SettingsCenter.tsx";
+import { initializeTheme } from "./ThemeSetting.tsx";
 import "./style.css";
 
 function Mark() {
@@ -1017,4 +1018,5 @@ function App() {
   return token ? <Workspace token={token} /> : <Login enter={setToken} />;
 }
 const root = document.getElementById("root");
+initializeTheme();
 if (root) createRoot(root).render(<App />);
