@@ -907,12 +907,12 @@ function Workspace({ token }: { token: string }) {
             </SessionRow>
           )} />
         {error && <p role="alert">{error}</p>}
-        {workspaces.length > 0 && <section className="installed-workspaces" aria-label="플러그인 작업실">
+        <section className="installed-workspaces" aria-label="작업실 목록">
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setImagesOpen(true)}>이미지 작업실</button>
           {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
             onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
-        </section>}
+        </section>
         <div className="sidebar-tools">
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setImagesOpen(true)}>이미지 작업실</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
