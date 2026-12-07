@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { palettes, parseThemeJson, maxThemeBytes, type TokenTheme, type BuiltinPalette } from "../../../packages/contracts/src/theme.ts";
+import { createPortal } from "react-dom";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { downloadBlob } from "./download.ts";
 import { exportBuiltinTheme } from "./theme-export.ts";
@@ -145,12 +146,13 @@ export function ThemeSetting() {
       returnFocus.current = false;
     }
   }, [open]);
-  return <div className="theme-choice">
-    <button type="button" ref={opener} aria-haspopup="dialog" onClick={() => setOpen(true)}>테마 설정 열기</button>
-    <span>{palette.selected === "custom" ? palette.custom?.name : palettes[palette.selected]} · {modes[mode]}</span>
-    {open && <PaletteEditor mode={mode} palette={palette} close={() => {
+  const activeTheme = palette.selected === "custom" ? palette.custom?.name : palettes[palette.selected];
+  const description = `현재 테마 · ${activeTheme} · ${modes[mode]}`;
+  return <>
+    <button type="button" ref={opener} aria-haspopup="dialog" aria-description={description} title={description} onClick={() => setOpen(true)}>테마</button>
+    {open && createPortal(<PaletteEditor mode={mode} palette={palette} close={() => {
       returnFocus.current = true;
       setOpen(false);
-    }} />}
-  </div>;
+    }} />, document.body)}
+  </>;
 }

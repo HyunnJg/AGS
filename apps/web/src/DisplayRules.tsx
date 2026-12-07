@@ -116,7 +116,7 @@ export function DisplayRules({ token, onSaved }: { token: string; onSaved: (rule
       }}
     >
       <small>
-        응답이 끝나면 위에서 아래 순서로 표시를 바꿉니다. 저장 기록과 다음 요청에는 원문이 쓰입니다.
+        정규식 규칙은 모든 대화에 적용됩니다. 답변이 완료되면 위에서 아래 순서로 표시를 바꿉니다. 저장 기록과 다음 요청에는 원문이 쓰입니다.
       </small>
       <fieldset disabled={busy || !saved} className="rule-controls">
         {rules.map((r, i) => (
