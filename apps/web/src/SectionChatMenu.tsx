@@ -2,15 +2,16 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { CustomPresetSummary, ProjectChatPreset } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
-import { presetAvailability } from "./ProjectChatPresets.tsx";
+import { TemplateChatStart, type RestorePreset } from "./TemplateChatStart.tsx";
 
-export function SectionChatMenu({ token, project, label, disabled, providers, customPresets, create }: {
+export function SectionChatMenu({ token, project, label, disabled, providers, customPresets, restorePreset, create }: {
   token: string;
   project: string;
   label: string;
   disabled: boolean;
   providers: ProviderOption[];
   customPresets: CustomPresetSummary[];
+  restorePreset: RestorePreset;
   create: (preset?: string) => void;
 }) {
   const id = useId();
@@ -46,12 +47,8 @@ export function SectionChatMenu({ token, project, label, disabled, providers, cu
       }}>
       <button type="button" disabled={disabled} onClick={() => choose()}>빈 대화</button>
       {!presets && !error && <small>작업 템플릿을 읽는 중…</small>}
-      {presets?.map(p => {
-        const { archived, disconnected } = presetAvailability(p, providers, customPresets);
-        return <button type="button" key={p.id} disabled={disabled || archived || disconnected} onClick={() => choose(p.id)}>
-          {p.name}<small>{archived ? "보관된 분야 지침" : disconnected ? "공급자 연결 필요" : `${p.provider} · ${p.model || "기본 모델"}`}</small>
-        </button>;
-      })}
+      {presets?.map(p => <TemplateChatStart key={p.id} template={p} providers={providers}
+        customPresets={customPresets} restorePreset={restorePreset} compact disabled={disabled} start={() => choose(p.id)} />)}
       {error && <small role="alert">{error}</small>}
     </dialog>
   </>;
