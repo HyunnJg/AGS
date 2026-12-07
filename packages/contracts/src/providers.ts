@@ -8,15 +8,15 @@ export const providerNames = {
   custom: "사용자 지정 API",
 } as const;
 export type ProviderId = keyof typeof providerNames;
-export type ProviderRole = "chat" | "embedding" | "speech" | "image";
+export type ProviderRole = "chat" | "embedding" | "speech" | "image" | "video";
 export const providerRoles = {
-  openai:     { chat:true,  embedding:true, speech:true, image:true },
-  gemini:     { chat:true,  embedding:true, speech:false, image:false },
-  voyage:     { chat:false, embedding:true, speech:false, image:false },
-  openrouter: { chat:true,  embedding:true, speech:false, image:false },
-  custom:     { chat:true,  embedding:true, speech:false, image:false },
-  anthropic:  { chat:true,  embedding:false, speech:false, image:false },
-  mock:       { chat:true,  embedding:false, speech:false, image:false },
+  openai:     { chat:true,  embedding:true, speech:true, image:true, video:false },
+  gemini:     { chat:true,  embedding:true, speech:false, image:false, video:true },
+  voyage:     { chat:false, embedding:true, speech:false, image:false, video:false },
+  openrouter: { chat:true,  embedding:true, speech:false, image:false, video:false },
+  custom:     { chat:true,  embedding:true, speech:false, image:false, video:false },
+  anthropic:  { chat:true,  embedding:false, speech:false, image:false, video:false },
+  mock:       { chat:true,  embedding:false, speech:false, image:false, video:false },
 } as const satisfies Record<ProviderId, Record<ProviderRole, boolean>>;
 
 type ProviderForRole<R extends ProviderRole> = {

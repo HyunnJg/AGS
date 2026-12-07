@@ -1,3 +1,4 @@
+import { mediaTypes } from "../../../packages/contracts/src/media.ts";
 import { SpeechOptions } from "./Speech.tsx";
 import { ThemeSetting } from "./ThemeSetting.tsx";
 import { ConversationExport } from "./ConversationExport.tsx";
@@ -350,9 +351,10 @@ export function SettingsCenter({
                 <button type="button" aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
                 <button type="button" aria-pressed={role === "speech"} onClick={() => setRole("speech")}>음성 모델</button>
                 <button type="button" aria-pressed={role === "image"} onClick={() => setRole("image")}>이미지 모델</button>
+                <button type="button" aria-pressed={role === "video"} onClick={() => setRole("video")}>영상 모델</button>
               </fieldset>
-              {role === "image" ? <section><h4>OpenAI</h4><p>이미지 작업실에서 모델을 선택해 생성합니다.</p>
-                <ProviderConnection provider="openai" token={token} enabled={options.some(o => supportsRole(o.id,"image") && o.enabled)}
+              {role === "image" || role === "video" ? <section><h4>{providerNames[mediaTypes[role].provider]}</h4><p>{mediaTypes[role].label} 작업실에서 모델을 선택해 생성합니다.</p>
+                <ProviderConnection key={role} provider={mediaTypes[role].provider} token={token} enabled={options.some(o => supportsRole(o.id,role) && o.enabled)}
                   locked={saving} onBusy={setSaving} onSave={onOptions} /></section> : role === "speech" ? <SpeechOptions token={token} onOptions={onOptions} /> : role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
                 initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} /> : <>
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}

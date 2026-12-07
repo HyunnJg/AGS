@@ -45,7 +45,8 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter } from "./RecordsCenter.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
-import { ImageStudio } from "./ImageStudio.tsx";
+import { MediaStudio } from "./MediaStudio.tsx";
+import type { MediaKind } from "../../../packages/contracts/src/media.ts";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import "./style.css";
@@ -660,7 +661,7 @@ function Workspace({ token }: { token: string }) {
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
-  const [imagesOpen, setImagesOpen] = useState(false);
+  const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [settings, setSettings] = useState(false);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
@@ -908,7 +909,8 @@ function Workspace({ token }: { token: string }) {
           )} />
         {error && <p role="alert">{error}</p>}
         <section className="installed-workspaces" aria-label="작업실 목록">
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setImagesOpen(true)}>이미지 작업실</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("image")}>이미지 작업실</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("video")}>영상 작업실</button>
           {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
             onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
         </section>
@@ -917,7 +919,7 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
-      {imagesOpen && <ImageStudio token={token} session={currentSession?.id ?? ""} onOptions={setOptions} close={() => setImagesOpen(false)} />}
+      {mediaKind && <MediaStudio key={mediaKind} kind={mediaKind} token={token} session={currentSession?.id ?? ""} onOptions={setOptions} close={() => setMediaKind(undefined)} />}
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
         canInsertDraft={workspace.canInsertDraft}
         destination={currentSession && !running.includes(id) && remoteId !== id ? currentSession : undefined}

@@ -174,13 +174,15 @@ export async function api(
       const { title } = await res.json();
       throw new TitleConflict(title);
     }
-    if (path === "/api/images" || path.startsWith("/api/images/")) {
+    if (/^\/api\/(images|videos)(?:\/|$)/.test(path)) {
       const body = await res.json().catch(() => ({}));
-      if (body.error === "settings_changed") throw new Error("OpenAI 연결이 바뀌었습니다. 작업실을 다시 열어 확인하세요.");
-      if (body.error === "image_reference_changed") throw new Error("참조 발췌가 바뀌었습니다. 작업실을 다시 열어 선택하세요.");
+      if (body.error === "settings_changed") throw new Error("공급자 연결이 바뀌었습니다. 작업실을 다시 열어 확인하세요.");
+      if (body.error === "image_reference_changed" || body.error === "video_reference_changed") throw new Error("참조 발췌가 바뀌었습니다. 작업실을 다시 열어 선택하세요.");
+      if (body.error === "video_key_required") throw new Error("Gemini 키를 등록하세요.");
+      if (body.error === "video_not_running") throw new Error("이미 종료된 작업입니다.");
       if (body.error === "image_key_required") throw new Error("OpenAI 키를 등록하세요.");
-      if (body.error === "image_busy") throw new Error("이미지를 생성하고 있습니다. 완료 후 다시 시도하세요.");
-      throw new Error("이미지 작업을 처리하지 못했습니다.");
+      if (body.error === "image_busy" || body.error === "video_busy") throw new Error("다른 작업이 진행 중입니다. 완료 후 다시 시도하세요.");
+      throw new Error("미디어 작업을 처리하지 못했습니다.");
     }
     if (path === "/api/settings/speech" || path.endsWith("/speech")) {
       const body = await res.json().catch(() => ({}));

@@ -1,4 +1,4 @@
-import type { ImageModel } from "../../contracts/src/images.ts";
+import type { ImageModel } from "../../contracts/src/media.ts";
 import { boundedJson } from "./bounded-json.ts";
 
 export async function generateImage(key: string, model: ImageModel, prompt: string, signal: AbortSignal): Promise<string> {

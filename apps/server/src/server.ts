@@ -35,7 +35,8 @@ import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
 import { serveWeb } from "./web.ts";
 
-import { isImageRequest } from "../../../packages/contracts/src/images.ts";
+import { isMediaRequest } from "../../../packages/contracts/src/media.ts";
+import { pipeline } from "node:stream/promises";
 import { maxSpeechText } from "../../../packages/contracts/src/speech.ts";
 
 const maxBodyBytes = 64 * 1024;
@@ -617,13 +618,28 @@ export function createChatServer(
         res.off("close", abort);
       }
     }
-    if (store && connections && path === "/api/images") {
-      if (req.method === "GET") return json(store.images.list());
+    if (store && connections && (path === "/api/images" || path === "/api/videos")) {
+      const video = path === "/api/videos";
+      const jobs = video ? store.videos : store.images;
+      if (req.method === "GET") return json(jobs.list());
       if (req.method !== "POST") return allow("GET, POST");
       const body = await readBody(req, 128 * 1024);
-      if (!isImageRequest(body)) throw new RequestError(400, "invalid_image_request");
-      store.images.start(body, body.references.length ? store.references(body.session) : [], connections, totalTimeoutMs);
+      if (!isMediaRequest(body, video ? "video" : "image")) throw new RequestError(400, video ? "invalid_video_request" : "invalid_image_request");
+      jobs.start(body, body.references.length ? store.references(body.session) : [], connections, totalTimeoutMs);
       return json({ id: body.id }, 202);
+    }
+    const video = /^\/api\/videos\/([a-f0-9-]{36})\/(result|stop)$/.exec(path);
+    if (store && video?.[1]) {
+      if (video[2] === "stop") {
+        if (req.method !== "POST") return allow("POST");
+        store.videos.stop(video[1]);
+        return json({ id: video[1] });
+      }
+      if (req.method !== "GET") return allow("GET");
+      const { stream, size } = store.videos.videoResult(video[1]);
+      res.writeHead(200, { "content-type":"video/mp4", "content-length":size, "cache-control":"no-store", "x-content-type-options":"nosniff" });
+      await pipeline(stream,res);
+      return;
     }
     const image = /^\/api\/images\/([a-f0-9-]{36})\/result$/.exec(path);
     if (store && image?.[1]) {
@@ -1086,6 +1102,7 @@ export function createChatServer(
   return Object.assign(server, {
     stopStreams() {
       store?.images.stop();
+      store?.videos.stop();
       extensions.stop();
       for (const controller of active.values()) controller.abort();
     },
