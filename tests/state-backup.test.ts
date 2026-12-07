@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -68,6 +69,13 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.notEqual(run("export", file).status, 0);
   assert.equal(existsSync(file), false);
   db.close();
+  const imageDb = new DatabaseSync(join(source,"sessions.sqlite"));
+  const imageId = randomUUID(), interruptedId = randomUUID();
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const imageRow = imageDb.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)");
+  imageRow.run(imageId,"fixture","gpt-image-2","완료된 그림",1,"completed",png);
+  imageRow.run(interruptedId,"pending","gpt-image-2","중단된 그림",2,"running",null);
+  imageDb.close();
   const original = `${randomUUID()}.bak`;
   mkdirSync(join(source, "backups"));
   writeFileSync(join(source, "backups", original), Buffer.from([239, 187, 191, 65, 13, 10]));
@@ -99,6 +107,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const restored = run("restore", file, target);
   assert.equal(restored.status, 0, restored.stderr);
   const reopened = new SessionStore(join(target, "sessions.sqlite"));
+  assert.deepEqual(reopened.images.result(imageId), Buffer.from(png,"base64"));
+  assert.equal(reopened.images.list().find(row => row.id === interruptedId)?.status,"interrupted");
   assert.deepEqual(reopened.developerKeys.list(), []);
   assert.deepEqual(reopened.handoffNote(session.id),handoff);
   assert.throws(() => reopened.developerKeys.excerpts(`Bearer ${developerKey.secret}`), /invalid_developer_key/);
@@ -164,7 +174,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const preHandoff = payload.replace(/^\["table","handoff_notes",.*\n(?:\["row",.*\n)*/m,"");
+  const preImages = payload.replace(/^\["table","image_jobs",.*\n(?:\["row",.*\n)*/m,"");
+  const v18 = preImages.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,18]');
+  const preHandoff = preImages.replace(/^\["table","handoff_notes",.*\n(?:\["row",.*\n)*/m,"");
   const currentRows = `["table","custom_presets",["id","name","instructions","archived"]]\n["row",1,"${profile.id}","실험","Compare evidence.",1]\n`;
   const legacyRows = `["table","custom_presets",["id","name","instructions"]]\n["row",1,"${profile.id}","실험","Compare evidence."]\n`;
   assert.ok(payload.includes(currentRows));
@@ -204,7 +216,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);

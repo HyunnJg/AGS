@@ -1,0 +1,23 @@
+import type { ImageModel } from "../../contracts/src/images.ts";
+import { boundedJson } from "./bounded-json.ts";
+
+export async function generateImage(key: string, model: ImageModel, prompt: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch("https://api.openai.com/v1/images/generations", {
+    method: "POST", redirect: "error", signal,
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, prompt, size: "1024x1024", n: 1, output_format: "png" }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("image_provider_failed");
+  }
+  const data = await boundedJson(response, 24 * 1024 * 1024);
+  const png = data?.data?.[0]?.b64_json;
+  if (typeof png !== "string" || png.length < 44 || png.length % 4 ||
+    !png.startsWith("iVBORw0KGgo") || !/^[A-Za-z0-9+/]+={0,2}$/.test(png))
+    throw new Error("image_output_invalid");
+  const bytes = Buffer.from(png, "base64");
+  if (bytes.readUInt32BE(8) !== 13 || bytes.toString("ascii", 12, 16) !== "IHDR" ||
+      bytes.toString("ascii", bytes.length - 8, bytes.length - 4) !== "IEND") throw new Error("image_output_invalid");
+  return png;
+}
