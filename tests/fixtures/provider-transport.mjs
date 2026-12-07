@@ -1,6 +1,14 @@
 // Preloaded only in the browser test's server process. All provider traffic stays on its fixture port.
 const send = globalThis.fetch;
 const port = process.env.AGS_TEST_PROVIDER_PORT;
+const NativeSocket = globalThis.WebSocket;
+globalThis.WebSocket = class extends NativeSocket {
+  constructor(input, options) {
+    const url = new URL(input);
+    if (!port || url.origin !== "wss://api.openai.com" || url.pathname !== "/v1/realtime") throw new Error("Unexpected speech provider");
+    super(`ws://127.0.0.1:${port}${url.pathname}${url.search}`, options);
+  }
+};
 const fixture = port ? new URL(`http://127.0.0.1:${port}`) : undefined;
 globalThis.fetch = (input, init) => {
   if (!fixture) throw new Error("Unexpected provider request in mock-only browser test");

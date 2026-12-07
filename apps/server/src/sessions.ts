@@ -793,6 +793,10 @@ export class SessionStore {
     if (!write.changes) throw new WorkspaceError(409,"handoff_changed");
     return {revision:revision+1,items};
   }
+  completedReply(session: string, id: string) {
+    const row = this.db.prepare("SELECT reply FROM turns WHERE session_id=? AND id=? AND status='completed'").get(session,id);
+    return typeof row?.reply === "string" ? row.reply : undefined;
+  }
   hasCompletedReply(session: string, id: string) {
     return Boolean(this.db.prepare("SELECT 1 FROM turns WHERE session_id=? AND id=? AND status='completed' AND reply<>''").get(session,id));
   }

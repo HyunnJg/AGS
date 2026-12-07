@@ -35,6 +35,8 @@ import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
 import { serveWeb } from "./web.ts";
 
+import { maxSpeechText } from "../../../packages/contracts/src/speech.ts";
+
 const maxBodyBytes = 64 * 1024;
 const cancelRoute = /^\/api\/chat\/([a-f0-9-]{36})\/cancel$/;
 
@@ -613,6 +615,33 @@ export function createChatServer(
         if (reviewId) active.delete(reviewId);
         res.off("close", abort);
       }
+    }
+    if (connections && path === "/api/settings/speech") {
+      if (req.method === "GET") return json(connections.speechSettings());
+      if (req.method !== "PUT") return allow("GET, PUT");
+      return json(await connections.saveSpeech(await readBody(req)));
+    }
+    const speech = /^\/api\/sessions\/([a-f0-9-]{36})\/turns\/([a-f0-9-]{36})\/speech$/.exec(path);
+    if (store && connections && speech?.[1] && speech[2]) {
+      if (req.method !== "POST") return allow("POST");
+      const body = await readBody(req);
+      const reply = store.completedReply(speech[1], speech[2]);
+      if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" ||
+        !body.text.trim() || body.text.length > maxSpeechText || !reply?.includes(body.text) ||
+        !("revision" in body) || typeof body.revision !== "number")
+        throw new RequestError(400, "invalid_speech_text");
+      if (active.has(path)) throw new RequestError(409, "speech_busy");
+      const controller = new AbortController();
+      active.set(path, controller);
+      const stop = () => controller.abort();
+      res.once("close", stop);
+      try {
+        const audio = await connections.speak(body.revision, body.text,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(totalTimeoutMs, 120_000))]));
+        res.writeHead(200, { "content-type": "audio/wav", "cache-control": "no-store" });
+        res.end(audio);
+        return;
+      } finally { active.delete(path); res.off("close", stop); }
     }
     if (connections && path === "/api/settings/embeddings") {
       if (req.method === "GET") return json(connections.embeddingTargets());

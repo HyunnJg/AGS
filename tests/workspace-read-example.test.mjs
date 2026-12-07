@@ -1,3 +1,4 @@
+import { WebSocketServer } from "ws";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
@@ -1602,13 +1603,98 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.deepEqual(pageErrors, []);
 });
 
+test("선택한 답변만 OpenAI 음성으로 요청하고 정지·재생에는 다시 호출하지 않는다", { timeout: 60_000 }, async t => {
+  const fixture = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(fixture, "listening");
+  t.after(() => fixture.close());
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const disconnected = Promise.withResolvers();
+  fixture.on("connection", (socket, req) => {
+    socket.on("message", data => {
+      calls.push({ request: JSON.parse(data.toString()), auth: req.headers.authorization, path: req.url });
+      if (calls.length === 1) {
+        socket.send(JSON.stringify({type:"error",error:{message:"private upstream detail"}}));
+      } else if (calls.length === 3) {
+        socket.once("close", () => disconnected.resolve());
+        pending.resolve();
+      } else {
+        socket.send(JSON.stringify({type:"response.output_audio.delta",delta:Buffer.alloc(192_000).toString("base64")}));
+        socket.send(JSON.stringify({type:"response.done",response:{status:"completed"}}));
+      }
+    });
+  });
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t, fixture.address().port);
+  const button = name => page.getByRole("button", {name, exact:true});
+  await button("첫 대화 시작").click();
+  await page.getByLabel("메시지", {exact:true}).fill("보낼 구절 · 비공개 뒷부분");
+  await button("전송 ↑").click();
+  await button("답변 읽어주기").click();
+  await page.getByText(/OpenAI 키를 등록하세요/).waitFor();
+  assert.ok(await button("선택한 원문 보내고 재생").isDisabled());
+  await button("답변 읽어주기 닫기").click();
+  await button("설정").click();
+  await button("음성 모델").click();
+  await page.getByLabel("API 키", {exact:true}).fill("speech-fixture");
+  await button("연결 저장").click();
+  await page.getByText(/연결 설정 · 키 등록됨/).waitFor();
+  await page.getByLabel("목소리", {exact:true}).selectOption("cedar");
+  await button("음성 설정 저장").click();
+  await page.getByText("음성 설정을 저장했습니다.", {exact:true}).waitFor();
+  await button("설정 닫기").click();
+  await button("답변 읽어주기").click();
+  await page.getByText(/OpenAI · gpt-realtime-2.1-mini · cedar/).waitFor();
+  const source = page.getByLabel("답변 원문", {exact:true});
+  const excerpt = "보낼 구절";
+  await source.focus();
+  await source.evaluate((el, phrase) => {
+    const start = el.value.indexOf(phrase);
+    if (start < 0) throw new Error("원문에 선택 구간이 없습니다.");
+    el.setSelectionRange(start, start + phrase.length);
+  }, excerpt);
+  await page.locator("blockquote").filter({hasText:excerpt}).waitFor();
+  assert.equal(calls.length, 0);
+  const result = page.waitForResponse(r => r.url().endsWith("/speech") && r.request().method() === "POST");
+  await button("선택한 원문 보내고 재생").click();
+  const failed = await result;
+  assert.equal(failed.status(), 502);
+  assert.doesNotMatch(await failed.text(), /private upstream detail/);
+  await page.getByRole("alert").filter({hasText:"음성 요청"}).waitFor();
+  const settings = await (await page.request.get(base+"/api/settings/speech", {headers:{authorization:"Bearer "+token}})).json();
+  const post = (url, data) => page.request.post(url, {headers:{authorization:"Bearer "+token}, data});
+  const payload = {text:excerpt,revision:settings.revision};
+  assert.equal((await post(failed.url(), {...payload,text:"대화에 없는 문장"})).status(),400);
+  assert.equal((await post(failed.url(), {...payload,revision:-1})).status(),409);
+  assert.equal(calls.length, 1);
+  await button("선택한 원문 보내고 재생").click();
+  await button("재생 정지").click();
+  await button("다시 듣기").click();
+  await button("재생 정지").waitFor();
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.equal(call.path,"/v1/realtime?model=gpt-realtime-2.1-mini");
+    assert.equal(call.auth,"Bearer speech-fixture");
+    assert.deepEqual(call.request.response.input,[{type:"message",role:"user",content:[{type:"input_text",text:excerpt}]}]);
+    assert.equal(call.request.response.audio.output.voice,"cedar");
+    assert.doesNotMatch(JSON.stringify(call.request),/비공개 뒷부분|speech-fixture/);
+  }
+  await button("다른 구간 선택").click();
+  await button("선택한 원문 보내고 재생").click();
+  await pending.promise;
+  assert.equal((await post(failed.url(), payload)).status(), 409);
+  await button("답변 읽어주기 닫기").click();
+  await disconnected.promise;
+  assert.equal(calls.length, 3);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("역할별 AI 설정에서 한 키로 대화·임베딩 모델을 따로 선택하고 기존 대화로 돌아온다", {timeout:60_000}, async t => {
   const auth = [];
   const fixture = createServer((req,res) => {
     auth.push(req.headers.authorization);
     assert.equal(req.url,"/openai/v1/models");
     res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[
-      {id:"chat-registered"},{id:"text-embedding-registered"}
+      {id:"chat-registered"},{id:"text-embedding-registered"},{id:"gpt-realtime-2.1-mini"}
     ]}));
   });
   fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
@@ -1625,6 +1711,7 @@ test("역할별 AI 설정에서 한 키로 대화·임베딩 모델을 따로 �
   const chatList = page.getByRole("list",{name:"모델 목록"});
   await chatList.getByRole("button",{name:"chat-registered",exact:true}).waitFor();
   assert.equal(await chatList.getByText("text-embedding-registered").count(),0);
+  assert.equal(await chatList.getByText("gpt-realtime-2.1-mini").count(),0);
   await button("임베딩 모델").click();
   await page.getByText(/공급자 키 · 등록됨.*모델 선택 필요/).waitFor();
   const selector = page.getByLabel("임베딩 공급자");

@@ -78,6 +78,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
       baseUrl: "https://api.openai.com/v1/",
       defaultModel: "fixture-model",
       embeddingModel: "vector-model",
+      speech: { model: "gpt-realtime-2.1", voice: "cedar", ignored: "plaintext-fixture" },
       source: "supplied",
       encrypted: "encrypted-fixture",
       key: "plaintext-fixture",
@@ -147,6 +148,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   }
   const connections = new Connections(target, {});
   assert.equal(connections.embeddingTargets().find(t => t.provider === "openai")?.model, "vector-model");
+  assert.deepEqual(connections.speechSettings(), { revision: 0, model: "gpt-realtime-2.1", voice: "cedar", hasKey: false });
   const voyage = connections.embeddingTargets().find(t => t.provider === "voyage");
   assert.equal(voyage?.model, "voyage-4");
   assert.equal(voyage?.enabled, false);

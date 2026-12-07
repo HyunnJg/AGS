@@ -13,6 +13,9 @@ import { embeddingProviders, isEmbeddingProvider, validEmbeddingModel, type Embe
 import type { CallCapture } from "../../../packages/providers/src/capture.ts";
 import { fetchEmbeddings } from "../../../packages/providers/src/embeddings.ts";
 
+import { isSpeechSelection, speechModels, speechVoices, type SpeechSelection, type SpeechSettings } from "../../../packages/contracts/src/speech.ts";
+import { synthesizeSpeech } from "../../../packages/providers/src/speech.ts";
+
 const ids = ["custom", "openrouter", "openai", "gemini", "anthropic", "voyage"] as const;
 const windows = process.platform === "win32";
 
@@ -21,6 +24,7 @@ interface RecordData {
   baseUrl: string;
   defaultModel: string;
   embeddingModel?: string;
+  speech?: SpeechSelection;
   // Only Windows stores a supplied key on disk, encrypted for the current OS user.
   source: "environment" | "none" | "supplied";
   encrypted?: string;
@@ -178,7 +182,30 @@ export class Connections {
     return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin(), inputType);
   }
 
-  async save(id: ConnectionId, body: unknown, embeddingModel?: string) {
+  speechSettings(): SpeechSettings {
+    const record = this.records.get("openai") ?? this.defaults("openai");
+    const { model, voice } = record.speech ?? { model: speechModels[0], voice: speechVoices[0] };
+    return { model, voice, revision: record.revision, hasKey: !!this.key("openai", record) };
+  }
+
+  async saveSpeech(body: unknown) {
+    if (!isSpeechSelection(body) || !("revision" in body)) throw new ConnectionError(400, "invalid_speech_settings");
+    const view = this.view("openai");
+    await this.save("openai", { ...view, revision: body.revision }, undefined, { model: body.model, voice: body.voice });
+    return this.speechSettings();
+  }
+
+  async speak(revision: number, text: string, signal: AbortSignal) {
+    const record = this.records.get("openai") ?? this.defaults("openai");
+    if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
+    const key = this.key("openai", record);
+    if (!key) throw new ConnectionError(409, "speech_key_required");
+    try {
+      return await synthesizeSpeech(key, this.speechSettings(), text, signal);
+    } catch { throw new ConnectionError(502, "speech_failed"); }
+  }
+
+  async save(id: ConnectionId, body: unknown, embeddingModel?: string, speech?: SpeechSelection) {
     const old = this.records.get(id) ?? this.defaults(id);
     if (
       !body ||
@@ -215,6 +242,7 @@ export class Connections {
     const record: RecordData = {
       ...old,
       ...(embeddingModel !== undefined && { embeddingModel }),
+      ...(speech && { speech }),
       revision: old.revision + 1,
       baseUrl,
       defaultModel: body.defaultModel,

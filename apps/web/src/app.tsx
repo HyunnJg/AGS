@@ -1,6 +1,7 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
+import { AnswerSpeech } from "./Speech.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { ExtensionForm, useLocalExtensions } from "./LocalExtensions.tsx";
 import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
@@ -400,6 +401,8 @@ function Conversation({
     setTool(null);
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
+  const [speechTurn, setSpeechTurn] = useState<string>();
+  const speech = visible && speechTurn && turns.find(t => t.id === speechTurn && t.status === "completed");
   const [action, setAction] = useState<{turn: string; extension: string}>();
   const reviewOpen = panelTool === "review";
   const referencesOpen = panelTool === "references";
@@ -454,6 +457,8 @@ function Conversation({
                 finished={t.status !== "streaming" && visible} />}
               {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
+              {t.status === "completed" && t.reply.trim() && <button type="button" aria-haspopup="dialog"
+                onClick={() => setSpeechTurn(t.id)}>답변 읽어주기</button>}
               {t.status === "completed" && t.reply.trim() && replyActions.map(item =>
                 <button key={item.id} type="button" aria-haspopup="dialog"
                   onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
@@ -472,6 +477,8 @@ function Conversation({
           <div ref={end} />
         </div>
       </div>
+      {speech && <AnswerSpeech key={speech.id} token={token} session={session.id} turn={speech.id} reply={speech.reply}
+        close={() => setSpeechTurn(undefined)} />}
       {visible && actionItem && actionTurn && <ChatDialog title={`답변에서 ${actionItem.name}`} close={() => setAction(undefined)}>
         <ExtensionForm key={actionTurn.id + actionItem.digest} token={token} session={session.id} item={actionItem}
           refs={references.refs} initialInput={actionTurn.reply} />

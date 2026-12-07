@@ -1,3 +1,4 @@
+import { isSpeechSelection } from "../packages/contracts/src/speech.ts";
 import { isEmbeddingProvider, validEmbeddingModel } from "../packages/contracts/src/embeddings.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -23,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { SessionStore, migrateCheckpointSections, recoverCheckpointTimes, migrateUntitledSessions, sessionSchemaVersion } from "../apps/server/src/sessions.ts";
-import { isConnectionId, isModelSelection } from "../packages/contracts/src/providers.ts";
+import { isConnectionId, isModelSelection, supportsRole } from "../packages/contracts/src/providers.ts";
 import { customEndpoint, officialBaseUrls } from "../packages/providers/src/compatible.ts";
 
 const format = "AGS-private-state";
@@ -65,7 +66,9 @@ function connection(id: unknown, record: Record<string, unknown>) {
   const embeddingModel = record.embeddingModel;
   if (embeddingModel !== undefined && (!isEmbeddingProvider(id) || typeof embeddingModel !== "string" ||
     !validEmbeddingModel(id, embeddingModel))) throw invalid();
-  return { revision: 0, baseUrl, defaultModel: record.defaultModel, source: record.source,
+  const speech = record.speech;
+  if (speech !== undefined && (!supportsRole(id, "speech") || !isSpeechSelection(speech))) throw invalid();
+  return { ...(speech && { speech: { model: speech.model, voice: speech.voice } }), revision: 0, baseUrl, defaultModel: record.defaultModel, source: record.source,
     ...(embeddingModel !== undefined && {embeddingModel}) };
 }
 
