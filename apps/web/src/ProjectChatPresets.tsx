@@ -11,12 +11,7 @@ import {
 } from "../../../packages/contracts/src/sessions.ts";
 import { api, createSectionChat } from "./api.ts";
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
-
-export function presetAvailability(preset: ProjectChatPreset, providers: ProviderOption[], customPresets: CustomPresetSummary[]) {
-  const archived = customPresets.some(item => item.id === preset.preset && item.archived);
-  const disconnected = providers.some(option => option.id === preset.provider && !option.enabled);
-  return { archived, disconnected };
-}
+import { TemplateChatStart, type RestorePreset } from "./TemplateChatStart.tsx";
 
 export function ProjectChatPresets({
   token,
@@ -25,6 +20,7 @@ export function ProjectChatPresets({
   current,
   providers,
   customPresets,
+  restorePreset,
   openSession,
 }: {
   token: string;
@@ -33,6 +29,7 @@ export function ProjectChatPresets({
   current: Session | undefined;
   providers: ProviderOption[];
   customPresets: CustomPresetSummary[];
+  restorePreset: RestorePreset;
   openSession: (session: Session) => void;
 }) {
   const path = `/api/projects/${project}/chat-presets`;
@@ -109,47 +106,30 @@ export function ProjectChatPresets({
           )}
           {loaded && !rows.length && <small>이 프로젝트에 저장한 작업 템플릿이 없습니다.</small>}
           {loaded &&
-            rows.map((p) => {
-              const { archived, disconnected } = presetAvailability(p, providers, customPresets);
-              const unavailable = archived || disconnected;
-              return (
-                <div key={p.id}>
-                  <strong>{p.name}</strong>
-                  <small>
-                    {p.provider} {p.model} · {label(p.preset)}
-                  </small>
-                  {unavailable && <div id={`unavailable-${p.id}`}>
-                    {archived && <small>분야 지침이 보관되어 있습니다. 설정 → 대화 설정 → 분야 프리셋에서 복원하세요.</small>}
-                    {disconnected && <small>공급자가 연결되어 있지 않습니다. 설정 → AI 제공자에서 연결하세요.</small>}
-                  </div>}
-                  <button
-                    type="button"
-                    aria-label={`${p.name} 설정으로 새 대화`}
-                    aria-describedby={unavailable ? `unavailable-${p.id}` : undefined}
-                    disabled={unavailable}
-                    onClick={() =>
-                      void run(async () => {
-                        openSession(await createSectionChat(token, section, p.id));
-                      })
-                    }
-                  >
-                    이 설정으로 새 대화
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${p.name} 템플릿 삭제`}
-                    onClick={() =>
-                      void run(async () => {
-                        await api(token, `${path}/${p.id}`, "DELETE");
-                        setRows((prev) => prev.filter((row) => row.id !== p.id));
-                      })
-                    }
-                  >
-                    템플릿 삭제
-                  </button>
-                </div>
-              );
-            })}
+            rows.map((p) => (
+              <div key={p.id}>
+                <strong>{p.name}</strong>
+                <small>
+                  {p.provider} {p.model} · {label(p.preset)}
+                </small>
+                <TemplateChatStart template={p} providers={providers} customPresets={customPresets}
+                  restorePreset={restorePreset} start={() => void run(async () => {
+                    openSession(await createSectionChat(token, section, p.id));
+                  })} />
+                <button
+                  type="button"
+                  aria-label={`${p.name} 템플릿 삭제`}
+                  onClick={() =>
+                    void run(async () => {
+                      await api(token, `${path}/${p.id}`, "DELETE");
+                      setRows((prev) => prev.filter((row) => row.id !== p.id));
+                    })
+                  }
+                >
+                  템플릿 삭제
+                </button>
+              </div>
+            ))}
         </fieldset>
       )}
       {open && error && <p role="alert">{error}</p>}

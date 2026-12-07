@@ -4,6 +4,7 @@ import { DocumentText, documentLocation, readDocumentPosition, type DocumentLoca
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
+import type { RestorePreset } from "./TemplateChatStart.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { AttachLines } from "./FileReferences.tsx";
@@ -625,6 +626,7 @@ export function ProjectWorkspace({
   token,
   providers,
   customPresets,
+  restorePreset,
   sessions,
   current,
   close,
@@ -646,6 +648,7 @@ export function ProjectWorkspace({
   toggleSide: () => void;
   providers: ProviderOption[];
   customPresets: CustomPresetSummary[];
+  restorePreset: RestorePreset;
   sessions: Session[];
   current?: Session | undefined;
   close: () => void;
@@ -789,7 +792,7 @@ export function ProjectWorkspace({
                 />
               </details>
               {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
-                current={current} providers={providers} customPresets={customPresets} openSession={openSession} />}
+                current={current} providers={providers} customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
               <div className="section-sessions">
                 <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
                   섹션에서 새 대화

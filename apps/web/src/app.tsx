@@ -658,6 +658,12 @@ function Workspace({ token }: { token: string }) {
   const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);
+  const presetRevision = useRef(0);
+  async function restorePreset(id: CustomPresetSummary["id"]) {
+    await api(token, `/api/settings/presets/${id}/archive`, "PUT", { archived: false });
+    presetRevision.current++;
+    setCustomPresets(rows => rows.map(row => row.id === id ? { ...row, archived: false } : row));
+  }
   const [favorites, setFavorites] = useState<ModelSelection[]>([]);
   useEffect(() => {
     if (settings) return;
@@ -676,7 +682,10 @@ function Workspace({ token }: { token: string }) {
         }
       }
       void read<ProviderOption[]>("/api/providers", setOptions);
-      void read<CustomPresetSummary[]>("/api/settings/presets?includeArchived=1", setCustomPresets);
+      const revision = presetRevision.current;
+      void read<CustomPresetSummary[]>("/api/settings/presets?includeArchived=1", rows => {
+        if (revision === presetRevision.current) setCustomPresets(rows);
+      });
       void read<ModelSelection[]>("/api/settings/favorites", setFavorites);
       void read<{ rules: DisplayRule[] }>("/api/settings/display-rules", ({ rules }) => {
         setDisplayRules((prev) => JSON.stringify(prev) === JSON.stringify(rules) ? prev : rules);
@@ -857,7 +866,7 @@ function Workspace({ token }: { token: string }) {
             showProject("files", Boolean(activePage) && panel.side, { projectId, action });
           }}
           sectionAction={(project, section, label) => <SectionChatMenu token={token} project={project}
-            label={label} disabled={locked || !ready} providers={options} customPresets={customPresets}
+            label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
             create={preset => void create(section, preset)} />}
           archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
@@ -906,6 +915,7 @@ function Workspace({ token }: { token: string }) {
           token={token}
           providers={options}
           customPresets={customPresets}
+          restorePreset={restorePreset}
           current={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           onSectionChanged={sectionChanged}
