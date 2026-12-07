@@ -1266,7 +1266,7 @@ test("OpenAI·Gemini 연결에서 조회한 임베딩 모델을 선택해 저장
   for (const provider of ["openai", "gemini"]) {
     const url = `${base}/api/settings/connections/${provider}`;
     const view = await (await page.request.get(url, { headers })).json();
-    assert.ok((await page.request.put(url, { headers, data: { ...view, defaultModel: "chat-only", key: `fixture-${provider}` } })).ok());
+    assert.ok((await page.request.put(url, { headers, data: { ...view, defaultModel: "chat-only" } })).ok());
   }
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await page.getByRole("button", { name: "기억·지식 검색" }).click();
@@ -1274,6 +1274,42 @@ test("OpenAI·Gemini 연결에서 조회한 임베딩 모델을 선택해 저장
   const candidates = page.getByLabel("계정에서 조회한 임베딩 모델");
   for (const [provider, id] of [["openai", "text-embedding-fixture"], ["gemini", "vector"]]) {
     await page.getByLabel("임베딩 공급자").selectOption(provider);
+    const modelInput = page.getByLabel("임베딩 모델 ID");
+    await modelInput.fill("draft-vector");
+    assert.ok(await load.isDisabled());
+    const name = (provider === "openai" ? "OpenAI" : "Google Gemini") + " 연결 설정";
+    const connectionButton = page.getByRole("button", { name, exact:true });
+    const editor = page.getByRole("dialog", { name, exact:true });
+    await connectionButton.click();
+    const apiKey = editor.getByLabel("API 키", { exact:true });
+    if (provider === "gemini") {
+      await apiKey.fill("discard-this-fixture");
+      await page.keyboard.press("Escape");
+      await connectionButton.and(page.locator(":focus")).waitFor();
+      assert.equal(await modelInput.inputValue(), "draft-vector");
+      assert.ok(await load.isDisabled());
+      await connectionButton.click();
+      await apiKey.waitFor();
+      assert.equal(await apiKey.inputValue(), "");
+      await apiKey.fill("invalid fixture");
+      await editor.getByRole("button", { name:"연결 저장" }).click();
+      await editor.getByText(/공백이나 허용되지 않는 문자/).waitFor();
+    }
+    await apiKey.fill(`fixture-${provider}`);
+    if (provider === "openai") {
+      await page.route("**/api/settings/embeddings", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    }
+    await editor.getByRole("button", { name:"연결 저장" }).click();
+    await modelInput.and(page.locator(":focus")).waitFor();
+    if (provider === "openai") {
+      const retry = page.getByRole("button", { name:"임베딩 설정 다시 읽기" });
+      await retry.waitFor();
+      assert.ok(await load.isDisabled());
+      assert.ok(await page.getByRole("button", { name:"임베딩 모델 저장" }).isDisabled());
+      await retry.click();
+    }
+    assert.equal(await modelInput.inputValue(), "draft-vector");
+    assert.equal(await page.getByLabel("임베딩 공급자").inputValue(), provider);
     await load.click();
     await candidates.selectOption(id);
     assert.equal(await candidates.locator("option").count(), 2);

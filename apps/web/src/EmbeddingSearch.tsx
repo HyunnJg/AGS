@@ -1,36 +1,63 @@
 import { useEffect, useRef, useState } from "react";
 import type { EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
 import { voyageTextModels } from "../../../packages/contracts/src/embeddings.ts";
-import { providerNames, type CatalogModel } from "../../../packages/contracts/src/providers.ts";
+import { providerNames, type CatalogModel, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api, SettingsConflict } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { SourceDialog } from "./GroundingSources.tsx";
 import { RankerActions } from "./LocalExtensions.tsx";
+import { ProviderConnection } from "./ProviderConnection.tsx";
 
 const settingsPath = "/api/settings/embeddings";
 export function useTargets(token: string) {
   const [targets, setTargets] = useState<EmbeddingTarget[]>([]);
   const [error, setError] = useState("");
+  const [ready, setReady] = useState(false);
   const [requestPath, setRequestPath] = useState({ path: settingsPath });
   useEffect(() => {
     const request = new AbortController();
     api(token, requestPath.path, "GET", undefined, request.signal).then(r => r.json()).then(rows => {
-      if (!request.signal.aborted) setTargets(rows);
+      if (request.signal.aborted) return;
+      setTargets(rows);
+      setReady(true);
     }).catch(e => { if (!request.signal.aborted) setError(e.message); });
     return () => request.abort();
   }, [token, requestPath]);
-  return { targets, setTargets, error, setError, refresh: () => setRequestPath({path: settingsPath}) };
+  return { targets, setTargets, error, setError, ready, refresh: () => {
+    setReady(false);
+    setRequestPath({path: settingsPath});
+  } };
 }
 
-export function EmbeddingSettings({ token }: { token: string }) {
-  const { targets, setTargets, error, setError, refresh } = useTargets(token);
+export function EmbeddingSettings({ token, onOptions }: { token: string; onOptions: (options: ProviderOption[]) => void }) {
+  const { targets, setTargets, error, setError, ready, refresh } = useTargets(token);
   const [selected, setSelected] = useState("openai");
   const target = targets.find(t => t.provider === selected);
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [models, setModels] = useState<CatalogModel[]>();
+  const [connectionOpen, setConnectionOpen] = useState(false);
+  const [savingConnection, setSavingConnection] = useState(false);
+  const connectionButton = useRef<HTMLButtonElement>(null);
+  const modelInput = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (connectionOpen || !returnFocus.current) return;
+    returnFocus.current.focus({ preventScroll: true });
+    returnFocus.current = null;
+  }, [connectionOpen]);
+  function closeConnection(saved: boolean) {
+    returnFocus.current = saved ? modelInput.current : connectionButton.current;
+    setConnectionOpen(false);
+    if (saved) {
+      setModels(undefined);
+      setError("");
+      setNotice("연결 설정을 저장했습니다.");
+      refresh();
+    }
+  }
   const canList = selected === "openai" || selected === "gemini";
   const candidates = selected === "voyage" ? voyageTextModels.map(id => ({id, name:id})) : models;
   async function loadModels() {
@@ -60,10 +87,18 @@ export function EmbeddingSettings({ token }: { token: string }) {
   return <section className="embedding-setting">
     <h3>임베딩 전용 모델</h3>
     <p>AI 제공자에 등록한 API 연결을 사용합니다. 저장한 모델로 첨부 자료와 구간 요약의 의미를 비교할 수 있습니다.</p>
-    <label>임베딩 공급자<select value={selected} disabled={busy} onChange={e => {
+    <label>임베딩 공급자<select value={selected} disabled={busy || !ready} onChange={e => {
       setSelected(e.target.value); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }}>{targets.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]}</option>)}</select></label>
-    {canList && <button type="button" disabled={!target?.enabled || busy} onClick={() => void loadModels()}>
+    {target && <>
+      <button type="button" ref={connectionButton} aria-haspopup="dialog" disabled={busy || !ready}
+        onClick={() => setConnectionOpen(true)}>{providerNames[target.provider]} 연결 설정</button>
+      {connectionOpen && <ChatDialog title={`${providerNames[target.provider]} 연결 설정`} pending={savingConnection} close={() => closeConnection(false)}>
+        <ProviderConnection provider={target.provider} token={token} enabled={target.enabled} locked={savingConnection}
+          onBusy={setSavingConnection} onSave={options => { onOptions(options); closeConnection(true); }} />
+      </ChatDialog>}
+    </>}
+    {canList && <button type="button" disabled={!ready || !target?.enabled || busy} onClick={() => void loadModels()}>
       임베딩 모델 목록 불러오기
     </button>}
     {candidates && (candidates.length ? <label>{selected === "voyage" ? "기본 제공 임베딩 모델" : "계정에서 조회한 임베딩 모델"}<select disabled={busy}
@@ -72,11 +107,12 @@ export function EmbeddingSettings({ token }: { token: string }) {
       <option value="" disabled>모델 선택</option>
       {candidates.map(m => <option key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} · ${m.id}`}</option>)}
     </select></label> : <p>조회된 임베딩 모델이 없습니다. 모델 ID를 직접 입력할 수 있습니다.</p>)}
-    <label>임베딩 모델 ID<input placeholder="직접 입력" value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
+    <label>임베딩 모델 ID<input ref={modelInput} placeholder="직접 입력" value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
       onChange={e => { setDraft(e.target.value); setNotice(""); }} /></label>
-    {target && !target.enabled && <small>사용하려면 설정 → AI 제공자에서 이 공급자의 API 연결을 등록하세요.</small>}
-    <button type="button" disabled={busy || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
+    {ready && target && !target.enabled && <small>모델을 사용하려면 {providerNames[target.provider]} 연결을 등록하세요.</small>}
+    <button type="button" disabled={!ready || busy || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
     {notice && <output>{notice}</output>}{error && <p role="alert">{error}</p>}
+    {!ready && error && <button type="button" onClick={() => { setError(""); refresh(); }}>임베딩 설정 다시 읽기</button>}
   </section>;
 }
 

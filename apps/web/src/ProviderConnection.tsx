@@ -20,14 +20,15 @@ export function ProviderConnection({
   provider: ConnectionId;
   token: string;
   enabled: boolean;
-  selectedModel: string;
-  children: ReactNode;
+  selectedModel?: string;
+  children?: ReactNode;
   locked: boolean;
   onSave: (options: ProviderOption[], model: string, previous: string, connectionChanged: boolean) => void;
   onBusy: (value: boolean) => void;
 }) {
   const path = `/api/settings/connections/${provider}`;
-  const [expanded, setExpanded] = useState(!enabled);
+  const manageChatModel = selectedModel !== undefined;
+  const [expanded, setExpanded] = useState(!enabled || !manageChatModel);
   const [view, setView] = useState<ConnectionView>();
   const [url, setUrl] = useState("");
   const [model, setModel] = useState("");
@@ -67,7 +68,7 @@ export function ProviderConnection({
         await api(token, path, "PUT", {
           revision: view.revision,
           baseUrl: connectionChanged ? url.trim() : view.baseUrl,
-          defaultModel: defaultOnly ?? (enabled ? view.defaultModel : model.trim()),
+          defaultModel: defaultOnly ?? (manageChatModel && !enabled ? model.trim() : view.defaultModel),
           ...(connectionChanged && remove ? { key: null } : entry ? { key: entry } : {}),
         })
       ).json();
@@ -146,7 +147,7 @@ export function ProviderConnection({
                   저장 시 기존 키 제거
                 </label>
               )}
-              {!enabled && provider !== "voyage" && (
+              {manageChatModel && !enabled && provider !== "voyage" && (
                 <label>
                   기본 모델 ID
                   <input
@@ -163,7 +164,7 @@ export function ProviderConnection({
         )}
       </details>
       {children}
-      {enabled && view && (
+      {manageChatModel && enabled && view && (
         <div className="default-model">
           <small>공급자 기본 모델 · {view.defaultModel || "미지정"}</small>
           {selectedModel &&

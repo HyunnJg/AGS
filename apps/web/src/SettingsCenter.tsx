@@ -409,7 +409,7 @@ export function SettingsCenter({
               </form>}
             </div>
           ) : section === "기억·지식 검색" ? (
-            <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} /></>
+            <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>
           ) : section === "확장 관리" ? (
             <ExtensionManager token={token} catalog={extensions} />
           ) : extension?.slots.includes("handoff") ? (
