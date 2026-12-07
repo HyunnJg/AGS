@@ -159,7 +159,7 @@ function Conversation({
   side: boolean;
   toggleSide: () => void;
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
-  dismissPanel: () => void;
+  dismissPanel: (target?: HTMLElement | null) => void;
   showProject: (page: ProjectPage) => void;
   openSectionFiles: (opener: HTMLButtonElement) => void;
   openModelSettings: () => void;
@@ -561,7 +561,7 @@ function Conversation({
       </div>
     </section>
     <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side={side} toggleSide={toggleSide}
-      close={dismissPanel} closeLabel={`${panelTitle} 닫기`}
+      close={() => dismissPanel()} closeLabel={`${panelTitle} 닫기`}
       pages={{"프로젝트 파일":() => showProject("files"), "지식 안내도":() => showProject("knowledge"),
         "첨부 자료":referencesOpen ? null : () => openTool("references"),
         "독립 검토":reviewOpen ? null : () => openTool("review"),
@@ -577,7 +577,10 @@ function Conversation({
         references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
       <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
-        insert={value => editDraft(text ? `${text}\n\n${value}` : value)} />
+        insert={value => {
+          editDraft(text ? `${text}\n\n${value}` : value);
+          if (document.getElementById(panelId)?.matches(":modal")) dismissPanel(composerInput.current);
+        }} />
     </WorkspacePanel>
     </>
   );
@@ -657,8 +660,7 @@ function Workspace({ token }: { token: string }) {
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
   const panelOpener = useRef<HTMLButtonElement | null>(null);
-  function dismissPanel() {
-    const target = panelOpener.current;
+  function dismissPanel(target: HTMLElement | null = panelOpener.current) {
     closePanel();
     requestAnimationFrame(() => (target?.getClientRects().length ? target : panelLauncher.current)?.focus({preventScroll:true}));
   }
@@ -968,7 +970,7 @@ function Workspace({ token }: { token: string }) {
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           onSectionChanged={sectionChanged}
           sessions={sessions}
-          close={dismissPanel}
+          close={() => dismissPanel()}
           openSession={(s) => {
             setSessions((prev) => (prev.some((item) => item.id === s.id) ? prev : [s, ...prev]));
             select(s.id);

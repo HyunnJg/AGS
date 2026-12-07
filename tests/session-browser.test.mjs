@@ -3868,7 +3868,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   });
 
   await draft.fill("기존 초안");
-  await measure("독립 검토 의견을 초안에 반영", {clicks:7, transitions:2}, async () => {
+  await measure("독립 검토 의견을 초안에 반영", {clicks:6, transitions:2}, async () => {
     await openConversationTask(page, "독립 검토");
     const review = page.getByRole("dialog", {name:"독립 검토", exact:true});
     assert.equal(await review.getByRole("combobox").inputValue(), JSON.stringify(["mock", ""]));
@@ -3880,8 +3880,11 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     await excerpt.click();
     await excerpt.fill("안내문을 확정하세요.");
     await button(review, "입력창에 추가").click();
-    await button(review, "독립 검토 닫기").click();
+    await review.waitFor({state:"hidden"});
+    await draft.and(page.locator(":focus")).waitFor();
     assert.equal(await draft.inputValue(), "기존 초안\n\n안내문을 확정하세요.");
+    await page.keyboard.type("!");
+    assert.equal(await draft.inputValue(), "기존 초안\n\n안내문을 확정하세요.!");
     assert.equal(prompts.length, 2);
   });
 
