@@ -921,15 +921,41 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   await writeFile(join(folder,file),"승인한 줄\n비공개 줄\n지식 줄");
   const {version} = await api("POST",`${projectPath}/file`,{path:file,root});
   const attach = (line,kind) => api("POST",`${projectPath}/attach`,{path:file,root,session:session.id,version,start:line,end:line,kind});
-  await attach(1,"file"); await attach(2,"file"); await attach(3,"knowledge");
+
   await page.reload();
   const settings = async () => {
     await page.getByRole("button",{name:"설정",exact:true}).click();
     await page.getByRole("button",{name:"개발자 API",exact:true}).click();
   };
   await settings();
+  const add = page.getByRole("button",{name:"프로젝트 파일 발췌 첨부"});
+  const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
+  async function attachFromPicker(line) {
+    await add.click();
+    await picker.getByRole("button",{name:file,exact:true}).click();
+    await picker.getByLabel("첨부 시작 줄").fill(String(line));
+    await picker.getByLabel("첨부 끝 줄").fill(String(line));
+    await picker.getByRole("button",{name:"현재 대화에 첨부"}).click();
+    await picker.waitFor({state:"hidden"});
+  }
+  await attachFromPicker(1);
+  const first = page.getByRole("checkbox",{name:/기록.md · 1–1줄/});
+  await first.waitFor();
+  assert.equal(await first.isChecked(),false);
   await page.getByLabel("외부 앱 이름").fill("검색 실험");
-  await page.getByRole("checkbox",{name:/기록.md · 1–1줄/}).check();
+  await first.check();
+  await add.click();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({state:"hidden"});
+  assert.equal(await add.evaluate(el => el === document.activeElement),true);
+  await attach(3,"knowledge");
+  await attachFromPicker(2);
+  const second = page.getByRole("checkbox",{name:/기록.md · 2–2줄/});
+  await second.waitFor();
+  assert.equal(await second.isChecked(),false);
+  assert.equal(await first.isChecked(),true);
+  assert.equal(await page.getByLabel("외부 앱 이름").inputValue(),"검색 실험");
+  assert.deepEqual(await api("GET","/api/settings/developer-keys"),[]);
   await page.getByRole("checkbox",{name:/기록.md · 3–3줄/}).check();
   assert.equal(await page.locator(".developer-api pre").first().textContent(),"승인한 줄");
   await page.getByRole("button",{name:"선택한 발췌 읽기 승인 및 키 발급"}).click();

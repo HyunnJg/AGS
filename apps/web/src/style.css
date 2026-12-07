@@ -1070,7 +1070,7 @@ header h2 {
 .embedding-compare select { max-width: 100%; }
 .embedding-compare { overflow-wrap: anywhere; }
 
-.chat-dialog:has(.embedding-compare) { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
+.chat-dialog.excerpt-picker, .chat-dialog:has(.embedding-compare) { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
 .comparison-results { display: grid; gap: 1rem; margin-top: 1.25rem; }
 .comparison-results section { min-width: 0; border-top: 1px solid #c7d0c5; }
 .developer-api { display: grid; gap: 1rem; max-width: 52rem; overflow-wrap: anywhere; }

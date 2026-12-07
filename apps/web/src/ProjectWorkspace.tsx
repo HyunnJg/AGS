@@ -1,3 +1,4 @@
+import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { DocumentText, documentLocation, readDocumentPosition, type DocumentLocation } from "./DocumentText.tsx";
 import { SectionStateSource } from "./SectionMemory.tsx";
@@ -71,9 +72,11 @@ function FileBrowser({
   current,
   section,
   refresh,
+  onAttached,
   knowledge = false,
   active = true,
 }: {
+  onAttached?: (() => void) | undefined;
   knowledge?: boolean;
   active?: boolean;
   section: Section;
@@ -219,7 +222,7 @@ function FileBrowser({
       </header>
       {!knowledge && (
         <>
-          <SectionStateSource
+          {!onAttached && <SectionStateSource
             key={section.id}
             token={token}
             project={project}
@@ -227,7 +230,7 @@ function FileBrowser({
             path={view.path}
             file={result?.file}
             refresh={refresh}
-          />
+          />}
           <WorkspaceSearch
             token={token}
             project={project}
@@ -253,7 +256,7 @@ function FileBrowser({
           />
         </>
       )}
-      {!knowledge && project.writable && editResult && (editResult.dir || editResult.file) && (
+      {!knowledge && !onAttached && project.writable && editResult && (editResult.dir || editResult.file) && (
         <FileWrite
           key={`${view.path}:${editResult.file?.version ?? "directory"}`}
           token={token}
@@ -342,6 +345,7 @@ function FileBrowser({
               path={view.path}
               page={result.file}
               rangeEnd={view.end}
+              onAttached={onAttached}
               kind={knowledge ? "knowledge" : "file"}
               session={current}
               reopen={() => enter(view.path, false, 1)}
@@ -441,6 +445,7 @@ function IndexLinks({
   );
 }
 function ProjectFolder({
+  onAttached,
   pickerEnabled,
   section,
   current,
@@ -448,6 +453,7 @@ function ProjectFolder({
   project,
   refresh,
 }: {
+  onAttached?: (() => void) | undefined;
   pickerEnabled: boolean;
   section: Section | undefined;
   token: string;
@@ -494,7 +500,7 @@ function ProjectFolder({
   }
   return (
     <>
-      <details data-project-action="folder" open={!project.root}>
+      {(!onAttached || !project.root) && <details data-project-action="folder" open={!project.root}>
         <summary>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</summary>
         <form
           onSubmit={(e) => {
@@ -526,12 +532,79 @@ function ProjectFolder({
           )}
         </form>
         {error && <p role="alert">{error}</p>}
-      </details>
+      </details>}
       {project.root && section && (
-        <FileBrowser token={token} project={project} current={current} section={section} refresh={refresh} />
+        <FileBrowser token={token} project={project} current={current} section={section} refresh={refresh} onAttached={onAttached} />
       )}
     </>
   );
+}
+
+function ProjectChooser({ catalog, projectId, choose, token, refresh }: {
+  catalog: WorkspaceCatalog;
+  projectId: string;
+  choose: (id: string) => void;
+  token: string;
+  refresh: (id: string) => Promise<void>;
+}) {
+  return <>
+    {!!catalog.projects.length && (
+      <label>
+        프로젝트 선택
+        <select value={projectId} onChange={(e) => choose(e.target.value)}>
+          {!projectId && <option value="" disabled>프로젝트 선택</option>}
+          {catalog.projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    )}
+    <details
+      key={catalog.projects.length === 0 ? "initial" : "existing"}
+      open={!catalog.projects.length}
+    >
+      <summary>새 프로젝트</summary>
+      <NameForm
+        label="프로젝트"
+        save={async (name) => {
+          const p = await (await api(token, "/api/projects", "POST", { name })).json();
+          await refresh(p.id);
+        }}
+      />
+    </details>
+  </>;
+}
+
+export function ProjectExcerptPicker({ token, session, close }: { token: string; session: Session; close: (attached: boolean) => void }) {
+  const [catalog, setCatalog] = useState<WorkspaceCatalog>();
+  const [selected, setSelected] = useState(session.projectId ?? "");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api(token, "/api/projects", "GET", undefined, controller.signal)
+      .then(response => response.json())
+      .then(data => { if (!controller.signal.aborted) setCatalog(data); })
+      .catch(e => { if (!controller.signal.aborted) setError(message(e)); });
+    return () => controller.abort();
+  }, [token]);
+  async function refresh(id: string) {
+    setCatalog(await (await api(token, "/api/projects")).json());
+    setSelected(id);
+  }
+  const project = catalog?.projects.find(p => p.id === selected) ?? catalog?.projects[0];
+  const section = catalog?.sections.find(s => s.projectId === project?.id);
+  return <ChatDialog title="프로젝트 파일 발췌 첨부" close={() => close(false)} className="excerpt-picker">
+    <div className="project-body">
+      {error && <p role="alert">{error}</p>}
+      {!catalog && !error && <p>프로젝트를 불러오는 중…</p>}
+      {catalog && <ProjectChooser catalog={catalog} projectId={project?.id ?? ""} choose={setSelected}
+        token={token} refresh={refresh} />}
+      {catalog && project && <ProjectFolder key={`${project.id}:${project.root}`} token={token} project={project}
+        current={session} section={section} refresh={refresh} pickerEnabled={Boolean(catalog.folderPicker)} onAttached={() => close(true)} />}
+    </div>
+  </ChatDialog>;
 }
 
 export type ProjectPage = "files" | "activity" | "knowledge";
@@ -688,36 +761,8 @@ export function ProjectWorkspace({
         {missingDestination && <p role="alert">선택한 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 확인하세요.</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
         <div className="project-navigation">
-          {catalog && (
-            <>
-              {!!catalog.projects.length && (
-                <label>
-                  프로젝트 선택
-                  <select value={project?.id ?? ""} onChange={(e) => choose(e.target.value)}>
-                    {missingDestination && <option value="" disabled>프로젝트 선택</option>}
-                    {catalog.projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <details
-                key={catalog.projects.length === 0 ? "initial" : "existing"}
-                open={!catalog.projects.length}
-              >
-                <summary>새 프로젝트</summary>
-                <NameForm
-                  label="프로젝트"
-                  save={async (name) => {
-                    const p = await (await api(token, route, "POST", { name })).json();
-                    await refresh(p.id);
-                  }}
-                />
-              </details>
-            </>
-          )}
+          {catalog && <ProjectChooser catalog={catalog} projectId={project?.id ?? ""} choose={choose}
+            token={token} refresh={refresh} />}
           {project && (
             <section key={project.id}>
               <label>
