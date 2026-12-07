@@ -69,12 +69,14 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   const lines = Array.from({length:180},(_,i)=>`원본 ${i+1}줄`);
   await writeFile(join(folder,name),lines.join("\n"));
   await writeFile(join(folder,"copy.md"),lines.join("\n"));
-  await writeFile(join(folder,"INDEX.md"),`[문서](${name})\n[첫 줄](${name}#L1)\n[발췌](${name}#L42-L43)`);
+  const links = Array.from({length:40}, (_, i) => `[항목 ${i + 2}](${name}#L${i + 2})`);
+  await writeFile(join(folder,"INDEX.md"), [`[문서](${name})`, `[첫 줄](${name}#L1)`, `[발췌](${name}#L42-L43)`, ...links].join("\n"));
   const api = async (method,path,data) => {
     const r = await page.request.fetch(base+path,{method,headers:{authorization:`Bearer ${token}`},data});
     assert.ok(r.ok(),path+" "+r.status());
     return r;
   };
+  await api("PUT","/api/settings/knowledge",{enabled:true});
   const project = await (await api("POST","/api/projects",{name:"독서"})).json();
   await api("PUT",`/api/projects/${project.id}/root`,{previous:null,path:folder});
   const sessions = [];
@@ -106,7 +108,32 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await click("다음 줄");
   await at(81,0);
   await scroll(300);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({width:390, height:420});
   await click("지식 안내도");
+  const line = panel.getByRole("button", {name:"2줄 선택", exact:true});
+  await line.waitFor();
+  // Leave only the first few lines in view, with the rest of the document below the panel edge.
+  await line.evaluate(el => {
+    const scroller = el.closest(".project-body");
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom + 90;
+  });
+  const attach = panel.getByRole("button", {name:"지식 발췌 추가", exact:true});
+  const hitAtCenter = el => {
+    const {left, top, width, height} = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  };
+  assert.ok(await line.evaluate(hitAtCenter));
+  assert.ok(await attach.evaluate(hitAtCenter));
+  assert.ok(await body.evaluate(el => el.getBoundingClientRect().bottom > el.closest(".project-body").getBoundingClientRect().bottom));
+  await line.click();
+  await panel.getByText("2줄 · 범위 직접 입력", {exact:true}).waitFor();
+  await attach.click();
+  await panel.getByText("2–2줄을 첨부했습니다.", {exact:true}).waitFor();
+  const lastLink = panel.getByRole("button", {name:"항목 41 · "+name+" · 41줄", exact:true});
+  await lastLink.scrollIntoViewIfNeeded();
+  assert.ok(await lastLink.evaluate(hitAtCenter));
+  await page.setViewportSize(viewport);
   await click("문서 · "+name);
   await at(1,0);
   await scroll(190);
