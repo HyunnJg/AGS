@@ -849,20 +849,26 @@ header h2 {
 .composer .actions > button:not(.quick-model) { padding-inline: var(--space-2); }
 .composer .actions > button:last-child { margin-inline-start: auto; }
 .folder-read-chip[data-granted="true"] { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-border); }
-.folder-read-options, .conversation-tasks {
+.context-limit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.context-limit-heading small { overflow-wrap: anywhere; }
+.context-limit-heading button { font-size: .85rem; padding: var(--space-1) var(--space-2); }
+.folder-read-options, .context-budget-help, .conversation-tasks {
   max-width: calc(100vw - 2rem); max-height: 65dvh; overflow: auto;
   border: 1px solid var(--border-control); border-radius: .75rem; color: inherit;
   box-shadow: var(--shadow-popover);
 }
-.folder-read-options { width: min(26rem, calc(100vw - 2rem)); padding: var(--space-3) var(--space-4); }
+.folder-read-options, .context-budget-help { width: min(26rem, calc(100vw - 2rem)); padding: var(--space-3) var(--space-4); }
 .conversation-tasks { padding: var(--space-1); }
 .conversation-tasks button { display: block; width: 100%; text-align: start; border: 0; padding: var(--space-2) var(--space-4); }
 @supports (position-area: top) {
+  @media (min-width: 720px) {
+    .context-budget-help { position-area: bottom; position-try-fallbacks: flip-block; margin: var(--space-1) 0 0; justify-self: anchor-center; }
+  }
   .folder-read-options, .conversation-tasks { position-area: top; position-try-fallbacks: flip-block; margin: 0 0 var(--space-1-5); justify-self: anchor-center; }
 }
-.folder-read-options header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.folder-read-options header, .context-budget-help header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .folder-read-options label { display: flex; align-items: baseline; gap: var(--space-2); padding-block: var(--space-1-5); }
-.folder-read-options p { font-size: .88rem; overflow-wrap: anywhere; margin: var(--space-2) 0 0; }
+.folder-read-options p, .context-budget-help p { font-size: .88rem; overflow-wrap: anywhere; margin: var(--space-2) 0 0; }
 .composer .attachment-chip[aria-expanded="true"] { background: var(--accent-tint); color: var(--accent-text); }
 .attached-references pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .file-write { margin: var(--space-2) 0; }
