@@ -25,7 +25,7 @@ export function SectionChatMenu({ token, project, label, disabled, providers, cu
       .then(response => response.json()).then(rows => {
         if (!request.signal.aborted) setPresets(rows);
       }).catch(e => {
-        if (!request.signal.aborted) setError(e instanceof Error ? e.message : "작업환경 프리셋을 읽지 못했습니다.");
+        if (!request.signal.aborted) setError(e instanceof Error ? e.message : "작업 템플릿을 읽지 못했습니다.");
       });
     return () => request.abort();
   }, [open, project, token]);
@@ -45,7 +45,7 @@ export function SectionChatMenu({ token, project, label, disabled, providers, cu
         else { setPresets(undefined); setError(""); }
       }}>
       <button type="button" disabled={disabled} onClick={() => choose()}>빈 대화</button>
-      {!presets && !error && <small>프리셋을 읽는 중…</small>}
+      {!presets && !error && <small>작업 템플릿을 읽는 중…</small>}
       {presets?.map(p => {
         const { archived, disconnected } = presetAvailability(p, providers, customPresets);
         return <button type="button" key={p.id} disabled={disabled || archived || disconnected} onClick={() => choose(p.id)}>

@@ -86,7 +86,7 @@ export function SectionStateSource({
 }
 
 export function CollaborationSetting({ token }: { token: string }) {
-  return <MemoryToggle token={token} path="/api/settings/collaboration" label="AI 협업 허용"
+  return <MemoryToggle token={token} path="/api/settings/collaboration" label="독립 검토 요청 허용"
     detail="대화에서 승인한 요청을 선택한 모델의 독립 검토 대화로 보냅니다." />;
 }
 
@@ -97,7 +97,7 @@ export function SectionMemorySetting({ token }: { token: string }) {
         token={token}
         path="/api/settings/section-memory"
         label="섹션 기억 참조"
-        detail="지정한 상태 파일과 최근 구간 요약을 같은 섹션의 대화에 포함합니다."
+        detail="지정한 상태 파일과 승인한 구간 요약을 같은 섹션에서 참고합니다. 각 대화에 직접 쓴 메모는 따로 적용됩니다."
       />
       <MemoryToggle
         token={token}
@@ -108,7 +108,7 @@ export function SectionMemorySetting({ token }: { token: string }) {
       <MemoryToggle
         token={token}
         path="/api/settings/memory-update"
-        label="작업기억 갱신"
+        label="구간 요약 작성"
         detail="대화에서 구간 요약 초안을 만들고 검토한 내용을 작업 폴더에 저장할 수 있습니다."
       />
     </>

@@ -262,11 +262,11 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   await sectionName.fill("검토");
   await panel.getByRole("button", { name: "섹션 만들기" }).click();
   await page.getByRole("button", { name: "다른 / 프로젝트 / 검토 대화 만들기", exact: true }).waitFor();
-  await manage("작업환경 프리셋");
-  await panel.locator("summary:focus").filter({ hasText: "작업환경 프리셋" }).waitFor();
-  await panel.getByLabel("작업환경 이름").fill("자료 검토");
+  await manage("작업 템플릿");
+  await panel.locator("summary:focus").filter({ hasText: "작업 템플릿" }).waitFor();
+  await panel.getByLabel("작업 템플릿 이름").fill("자료 검토");
   await panel.getByRole("button", { name: "현재 모델·분야 저장" }).click();
-  await panel.getByRole("button", { name: "자료 검토 조합 삭제" }).waitFor();
+  await panel.getByRole("button", { name: "자료 검토 템플릿 삭제" }).waitFor();
   await manage("폴더 연결");
   await path.and(page.locator(":focus")).waitFor();
   assert.equal(await path.inputValue(), await realpath(folder));
@@ -978,8 +978,8 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
   await page.reload();
   await openConversationTask(page,"구간 요약");
-  await page.getByRole("button",{name:"장기기억 검색 비교"}).click();
-  const dialog = page.getByRole("dialog",{name:"장기기억 검색 비교"});
+  await page.getByRole("button",{name:"구간 요약 검색 비교"}).click();
+  const dialog = page.getByRole("dialog",{name:"구간 요약 검색 비교"});
   await dialog.getByLabel("비교 질문").fill(query);
   await dialog.getByRole("checkbox",{name:new RegExp(old)}).check();
   await dialog.getByRole("checkbox",{name:new RegExp(fresh)}).check();

@@ -1,6 +1,6 @@
 import { useId, useRef } from "react";
 
-const actions = { folder: "폴더 연결", section: "섹션 추가", presets: "작업환경 프리셋" } as const;
+const actions = { folder: "폴더 연결", section: "섹션 추가", presets: "작업 템플릿" } as const;
 export type ProjectAction = keyof typeof actions;
 
 export function ProjectActions({ name, open }: {
