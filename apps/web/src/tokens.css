@@ -1,5 +1,6 @@
 /* Surface and control roles resolve through the browser's active color scheme. */
 :root, [data-palette] {
+  --radius-control: 9px;
   --canvas: light-dark(#ffffff, #17181c);
   --surface: light-dark(#ffffff, #212228);
   --surface-sidebar: light-dark(#f6f7f9, #131418);

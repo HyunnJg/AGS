@@ -44,7 +44,7 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter } from "./RecordsCenter.tsx";
 import { SettingsCenter } from "./SettingsCenter.tsx";
-import { initializeTheme } from "./ThemeSetting.tsx";
+import { initializeTheme } from "./theme-preferences.ts";
 import "./style.css";
 
 function Mark() {
