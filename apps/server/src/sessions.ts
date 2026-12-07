@@ -31,7 +31,8 @@ import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type 
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
-export const sessionSchemaVersion = 20;
+import { WorkflowHistory } from "./workflow-history.ts";
+export const sessionSchemaVersion = 21;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -79,6 +80,7 @@ function sessionFromRow(row: Record<string, unknown>): Session {
 }
 
 export class SessionStore {
+  readonly workflowHistory:WorkflowHistory;
   readonly images: MediaJobs;
   readonly videos: MediaJobs;
   private db: DatabaseSync;
@@ -89,6 +91,7 @@ export class SessionStore {
   readonly developerKeys: DeveloperKeys;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    this.workflowHistory = new WorkflowHistory(this.db);
     this.images = new MediaJobs(this.db,"image",dirname(path));
     this.videos = new MediaJobs(this.db,"video",dirname(path));
     this.developerKeys = new DeveloperKeys(this.db);
@@ -260,8 +263,20 @@ export class SessionStore {
         this.db.exec(`CREATE TABLE IF NOT EXISTS video_jobs(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, model TEXT NOT NULL,
           title TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL, bytes INTEGER); PRAGMA user_version=20`);
       }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 20) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS workflow_history(id TEXT PRIMARY KEY,plugin TEXT NOT NULL,digest TEXT NOT NULL,
+          parent TEXT UNIQUE,started INTEGER NOT NULL,updated INTEGER NOT NULL,status TEXT NOT NULL,stepIndex INTEGER NOT NULL,
+          snapshot TEXT NOT NULL,revision INTEGER NOT NULL,blocked INTEGER NOT NULL DEFAULT 0);
+          CREATE INDEX IF NOT EXISTS workflow_by_plugin ON workflow_history(plugin,digest);
+          CREATE TRIGGER IF NOT EXISTS trim_workflow_history AFTER INSERT ON workflow_history BEGIN
+            DELETE FROM workflow_history WHERE plugin=NEW.plugin AND rowid <=
+              (SELECT rowid FROM workflow_history WHERE plugin=NEW.plugin ORDER BY rowid DESC LIMIT 1 OFFSET 100);
+          END;
+          PRAGMA user_version=21`);
+      }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
+      this.db.exec("UPDATE workflow_history SET status=CASE status WHEN 'awaiting' THEN 'paused' ELSE 'interrupted' END WHERE status IN ('awaiting','running')");
       for (const row of this.db.prepare("SELECT id FROM video_jobs WHERE status IN ('running','interrupted','failed')").iterate()) {
         if (typeof row.id === "string") discardVideo(dirname(path), row.id);
       }

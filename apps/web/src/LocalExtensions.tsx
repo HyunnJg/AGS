@@ -128,7 +128,7 @@ export function ExtensionManager({ token, catalog }: {
         {item.title} {item.enabled ? "끄기" : "권한 확인하고 켜기"}
       </button>
       {item.id.startsWith("user-") && (removing === item.digest ? <div>
-        <p>{(item.fields || !item.available) ? "등록 사본과 이 플러그인에 저장한 설정·기록을 모두 삭제합니다." : "작업실에 등록한 사본과 전역 설정을 삭제합니다."} 선택했던 원본 파일은 보관됩니다.</p>
+        <p>{(item.workflow || item.fields || !item.available) ? "등록 사본과 이 플러그인에 저장한 설정·기록을 모두 삭제합니다." : "작업실에 등록한 사본과 전역 설정을 삭제합니다."} 선택했던 원본 파일은 보관됩니다.</p>
         <button type="button" disabled={busy} onClick={() => void remove(item)}>등록 사본 삭제 확인</button>
         <button type="button" disabled={busy} onClick={() => setRemoving("")}>삭제 취소</button>
       </div> : <button type="button" disabled={busy} onClick={() => setRemoving(item.digest)}>{item.title} 삭제</button>)}

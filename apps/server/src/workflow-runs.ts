@@ -1,39 +1,74 @@
 import { randomUUID } from "node:crypto";
 import type { WorkflowPreview, WorkflowRun, WorkspaceCallResult } from "../../../packages/contracts/src/extensions.ts";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
+import type { WorkflowHistory, WorkflowScope } from "./workflow-history.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 type Plan = WorkflowPreview["workflow"];
 type Lease = {signal:AbortSignal; release:()=>void};
-type Entry = {plan:Plan; state:WorkflowRun; controller:AbortController; expires:number; revision:number; retention?:NodeJS.Timeout; finish:()=>void};
+type Entry = {scope:WorkflowScope | undefined; parent:string | null; plan:Plan; state:WorkflowRun; controller:AbortController; expires:number; revision:number; retention?:NodeJS.Timeout; finish:()=>void};
 export interface WorkflowTarget {target:ModelSelection; revision:number; destination:string}
+
+function sameConnection(saved:WorkflowRun, revision:number, model:WorkflowTarget) {
+  return model.target.provider === saved.target?.provider && model.target.model === saved.target.model &&
+    model.revision === revision && model.destination === saved.destination;
+}
 
 export class WorkflowRuns {
   private readonly maxDurationMs:number;
-  constructor(maxDurationMs:number) { this.maxDurationMs = maxDurationMs; }
+  private readonly history:WorkflowHistory | undefined;
+  constructor(maxDurationMs:number, history?:WorkflowHistory) { this.maxDurationMs = maxDurationMs; this.history = history; }
   private entries = new Map<string, Entry>();
 
   current(ticket:string) {
     return this.entries.get(ticket)?.state ?? null;
   }
 
-  start(ticket:string, plan:Plan, input:string, model:WorkflowTarget | null, lease:Lease) {
+  start(ticket:string, plan:Plan, input:string, model:WorkflowTarget | null, lease:Lease, scope?:WorkflowScope) {
     const state: WorkflowRun = {id:randomUUID(), status:"awaiting", index:0, text:input,
       target:model?.target ?? null, destination:model?.destination ?? ""};
-    const entry = this.beginAttempt(ticket,plan,state,model?.revision ?? 0,lease);
+    const entry = this.beginAttempt(ticket,plan,state,model?.revision ?? 0,lease,scope);
     this.advance(entry);
     return state;
   }
 
-  private beginAttempt(ticket:string, plan:Plan, state:WorkflowRun, revision:number, lease:Lease) {
+  restore(ticket:string, scope:WorkflowScope, plan:Plan, id:unknown,
+    resolveModel:(target:ModelSelection | null)=>WorkflowTarget | null, reserve:()=>Lease) {
+    const saved = this.history?.read(scope,id);
+    if (!saved?.canRestore || plan.steps[saved.run.index]?.kind !== "model-call") throw new WorkspaceError(409,"workflow_changed");
+    const model = resolveModel(saved.run.target);
+    if (!model || !sameConnection(saved.run,saved.revision,model)) throw new WorkspaceError(409,"workspace_model_changed");
+    const state:WorkflowRun = {...saved.run,id:randomUUID(),status:"awaiting"};
+    delete state.error;
+    const entry = this.beginAttempt(ticket,plan,state,saved.revision,reserve(),scope,saved.run.id);
+    this.save(entry);
+    return state;
+  }
+
+  private save(entry:Entry) {
+    if (!entry.scope || !this.history) return;
+    try { this.history.save(entry.scope,entry.state,entry.revision,entry.parent); }
+    catch {
+      entry.state.status = "cancelled";
+      entry.state.error = "실행 이력을 저장하지 못해 처리를 중단했습니다.";
+      entry.finish();
+      throw new WorkspaceError(503,"extension_storage");
+    }
+  }
+
+  private beginAttempt(ticket:string, plan:Plan, state:WorkflowRun, revision:number, lease:Lease,
+    scope?:WorkflowScope, parent:string | null = null) {
     clearTimeout(this.entries.get(ticket)?.retention);
     const durationMs = Math.min(plan.timeoutSeconds * 1000, this.maxDurationMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort("timeout"), durationMs).unref();
-    const revoked = () => controller.abort();
+    const revoked = () => controller.abort(lease.signal.reason);
     lease.signal.addEventListener("abort", revoked, {once:true});
-    const entry:Entry = {state, plan, controller, expires:Date.now() + durationMs,
+    let finished = false;
+    const entry:Entry = {state, plan, scope, parent, controller, expires:Date.now() + durationMs,
       revision, finish:() => {
+        if (finished) return;
+        finished = true;
         clearTimeout(timer);
         lease.signal.removeEventListener("abort", revoked);
         lease.release();
@@ -43,7 +78,9 @@ export class WorkflowRuns {
         }, 120_000).unref();
       }};
     controller.signal.addEventListener("abort", () => {
-      state.status = controller.signal.reason === "timeout" ? "timeout" : "cancelled";
+      if (controller.signal.reason === "shutdown") state.status = state.status === "running" ? "interrupted" : "paused";
+      else state.status = controller.signal.reason === "timeout" ? "timeout" : "cancelled";
+      try { this.save(entry); } catch { return; }
       entry.finish();
     }, {once:true});
     this.entries.set(ticket, entry);
@@ -58,12 +95,14 @@ export class WorkflowRuns {
       if (step.kind === "model-call") {
         if (step.instruction) state.text = step.instruction + "\n\n" + state.text;
         state.status = "awaiting";
+        this.save(entry);
         return;
       }
       state.text = state.text.trim();
       state.index++;
     }
     state.status = "completed";
+    this.save(entry);
     entry.finish();
   }
 
@@ -74,6 +113,7 @@ export class WorkflowRuns {
     if (entry.state.status === "failed") {
       entry.state.status = "cancelled";
       delete entry.state.error;
+      this.save(entry);
     }
     return entry.state;
   }
@@ -91,8 +131,7 @@ export class WorkflowRuns {
       return previous.state;
     }
     const saved = previous.state;
-    if (!model || model.target.provider !== saved.target?.provider || model.target.model !== saved.target.model ||
-        model.revision !== previous.revision || model.destination !== saved.destination) {
+    if (!model || !sameConnection(saved,previous.revision,model)) {
       if (!reserveResume) previous.controller.abort();
       throw new WorkspaceError(409, "workspace_model_changed");
     }
@@ -101,13 +140,15 @@ export class WorkflowRuns {
     if (reserveResume) {
       const state:WorkflowRun = {id:randomUUID(), status:"awaiting", index:saved.index, text:saved.text,
         target:saved.target, destination:saved.destination};
-      entry = this.beginAttempt(ticket,previous.plan,state,previous.revision,reserveResume());
+      entry = this.beginAttempt(ticket,previous.plan,state,previous.revision,reserveResume(),previous.scope,saved.id);
     }
     const {state, controller} = entry;
     state.status = "running";
+    this.save(entry);
     const failed = (message:string) => {
       state.status = "failed";
       state.error = message;
+      try { this.save(entry); } catch { return; }
       entry.finish();
     };
     void call(state.text, model.target, controller.signal).then(result => {
@@ -118,7 +159,7 @@ export class WorkflowRuns {
       state.index++;
       this.advance(entry);
     }).catch(() => {
-      if (!controller.signal.aborted) failed("모델 호출을 완료하지 못했습니다.");
+      if (!controller.signal.aborted && state.status === "running") failed("모델 호출을 완료하지 못했습니다.");
     });
     return state;
   }

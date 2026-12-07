@@ -7,6 +7,7 @@ import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import type { WorkflowHistory } from "./workflow-history.ts";
 import { inspectPlugin, installedPlugin, pluginFile, pluginIds } from "./user-plugins.ts";
 
 const bundled = new URL(import.meta.url.endsWith(".ts") ? "../../../examples/extensions/" : "../../../../examples/extensions/", import.meta.url);
@@ -167,7 +168,9 @@ export class LocalExtensions {
   private python: string;
   private active = new Map<ExtensionId, AbortController>();
   private frameTickets = new Map<ExtensionId, string>();
-  constructor(directory: string, python = process.env.AGS_EXTENSION_PYTHON ?? "") {
+  private history:WorkflowHistory | undefined;
+  constructor(directory: string, python = process.env.AGS_EXTENSION_PYTHON ?? "", history?:WorkflowHistory) {
+    this.history = history;
     this.directory = directory;
     this.python = python;
   }
@@ -187,6 +190,7 @@ export class LocalExtensions {
     rmSync(this.receipt(manifest.id),{force:true});
     rmSync(join(this.directory,`extension-${manifest.id}.settings.json`),{force:true});
     rmSync(this.recordsPath(manifest.id),{force:true});
+    this.history?.remove(manifest.id);
     atomicWrite(path,source);
     return this.list();
   }
@@ -200,6 +204,7 @@ export class LocalExtensions {
     rmSync(this.receipt(id),{force:true});
     rmSync(join(this.directory,`extension-${id}.settings.json`),{force:true});
     rmSync(this.recordsPath(id),{force:true});
+    this.history?.remove(id);
     rmSync(path);
     return this.list();
   }
@@ -277,13 +282,14 @@ export class LocalExtensions {
       this.active.get(id)?.abort();
       rmSync(path, {force: true});
     }
+    this.history?.revoke(id);
     return this.list();
   }
   requireWorkflow(id: string, ticket: string) {
     const {manifest, digest} = this.definition(id);
     if (!manifest.workflow || this.frameTickets.get(id) !== ticket || !this.approved(id, digest))
       throw new WorkspaceError(403, "extension_disabled");
-    return manifest.workflow;
+    return {plan:manifest.workflow,scope:{plugin:id,digest}};
   }
 
   reserveWorkflow(id: string) {
@@ -341,7 +347,7 @@ export class LocalExtensions {
     atomicWrite(path,serialized);
     return rows;
   }
-  stop() { for (const controller of this.active.values()) controller.abort(); }
+  stop() { for (const controller of this.active.values()) controller.abort("shutdown"); }
   requireHandoff() {
     const {digest} = definition("handoff");
     if (!this.approved("handoff",digest)) throw new WorkspaceError(403,"extension_disabled");

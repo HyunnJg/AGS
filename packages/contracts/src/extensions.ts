@@ -50,13 +50,24 @@ export interface WorkflowPreview {
 
 export interface WorkflowRun {
   id: string;
-  status: "awaiting" | "running" | "completed" | "cancelled" | "timeout" | "failed";
+  status: "awaiting" | "running" | "completed" | "cancelled" | "timeout" | "failed" | "paused" | "interrupted";
   index: number;
   text: string;
   target: ModelSelection | null;
   destination: string;
   error?: string;
 }
+
+export interface WorkflowHistoryItem {
+  id:string;
+  excerpt:string;
+  status:WorkflowRun["status"];
+  index:number;
+  started:number;
+  updated:number;
+  parent:string | null;
+}
+export interface WorkflowHistoryDetail { run:WorkflowRun; canRestore:boolean }
 
 export interface LocalExtension extends ExtensionManifest {
   displayFrame?: string;
