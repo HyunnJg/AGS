@@ -817,6 +817,16 @@ header h2 {
 
 .workspace-views { margin:0; border:0; display:flex; gap:var(--space-1-5); padding:var(--space-2) 0; }
 .project-content > .workspace-views { margin-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.document-line { display: inline-block; min-width: 100%; }
+.document-line[data-selected="true"] { background: var(--accent-tint); }
+.document-line button {
+  position: sticky; left: 0; min-width: 5ch; padding: 0 var(--space-1); margin-inline-end: var(--space-2);
+  border: 0; border-radius: 0; color: var(--text-muted); background: var(--surface-subtle); text-align: right;
+  user-select: none;
+}
+.document-line button::before { content: attr(data-line); }
+.document-line button[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-text); font-weight: 700; }
+.document-line button:focus-visible { outline-offset: -2px; }
 .workspace-views [aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
 .activity-list ol { padding:0; list-style:none; }
 .activity-list li { padding:var(--space-2) 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere; }

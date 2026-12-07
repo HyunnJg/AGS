@@ -1367,7 +1367,11 @@ test(
     await guidePanel.getByRole("button", {name:"첨부 자료", exact:true}).click();
     await page.getByRole("dialog", {name:"첨부 자료",exact:true}).getByRole("button", {name:"지식 안내도"}).click();
     assert.equal(await guide.getByLabel("첨부 끝 줄").inputValue(), "5");
-    await guide.getByLabel("첨부 끝 줄").fill("4");
+    assert.equal(await guide.getByRole("button", { name: "5줄 선택" }).getAttribute("aria-pressed"), "true");
+    await guide.getByRole("button", { name: "3줄 선택" }).click();
+    await guide.getByRole("button", { name: "4줄 선택" }).click({ modifiers: ["Shift"] });
+    assert.equal(await guide.getByRole("button", { name: "5줄 선택" }).getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await refs(), []);
     await guidePanel.getByRole("button", {name:"프로젝트 파일"}).click();
     await panel.getByRole("button", {name:"활동 기록", exact:true}).click();
     await panel.getByRole("button", {name:"지식 안내도", exact:true}).click();

@@ -1680,7 +1680,16 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
   assert.equal(await end.inputValue(), "79");
   await button("현재 대화에 첨부").click();
   await panel.getByText("79–79줄을 첨부했습니다.", { exact: true }).waitFor();
-  await end.fill("83");
+  const row = line => button(`${line}줄 선택`);
+  await row(83).click();
+  assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "83");
+  assert.equal(await end.inputValue(), "83");
+  await row(80).click({modifiers:["Shift"]});
+  assert.equal(await row(81).getAttribute("aria-pressed"), "true");
+  assert.equal(await row(79).getAttribute("aria-pressed"), "false");
+  await row(80).press("Shift+ArrowUp");
+  assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "79");
+  assert.equal(await end.inputValue(), "83");
   await button("현재 대화에 첨부").click();
   await panel.getByText("79–83줄을 첨부했습니다.", { exact: true }).waitFor();
   await button("작업공간 닫기").click();
