@@ -19,7 +19,7 @@ export async function openFolderReadOptions(page) {
   await options.waitFor();
 }
 
-export async function openBrowserWorkspace(t, providerPort, extensionPython = "") {
+export async function openBrowserWorkspace(t, providerPort, extensionPython = "", fixtureOpenAI = false) {
   const dir = await mkdtemp(join(tmpdir(), "ags-browser-"));
   const token = randomBytes(32).toString("hex");
   let browser;
@@ -41,9 +41,9 @@ export async function openBrowserWorkspace(t, providerPort, extensionPython = ""
         AGS_ANTHROPIC_MODEL: "",
         AGS_GEMINI_API_KEY: "",
         AGS_GEMINI_MODEL: "",
-        AGS_OPENAI_API_KEY: "",
+        AGS_OPENAI_API_KEY: providerPort && fixtureOpenAI ? "fixture-only" : "",
         AGS_VOYAGE_API_KEY: "",
-        AGS_OPENAI_MODEL: "",
+        AGS_OPENAI_MODEL: providerPort && fixtureOpenAI ? "fixture-a" : "",
         AGS_CUSTOM_MODEL: "",
         AGS_CUSTOM_API_KEY: "",
         AGS_CUSTOM_BASE_URL: "",

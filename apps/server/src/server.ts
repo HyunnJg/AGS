@@ -99,8 +99,8 @@ export function createChatServer(
       providers.protect(capture);
     };
   let pickerOpen = false;
-  const extensions = new LocalExtensions(stateDirectory);
-  const workflows = new WorkflowRuns(totalTimeoutMs);
+  const extensions = new LocalExtensions(stateDirectory,undefined,store?.workflowHistory);
+  const workflows = new WorkflowRuns(totalTimeoutMs,store?.workflowHistory);
   const workspaceApprovals = new WorkspaceApprovals();
   const authorization = Buffer.from(`Bearer ${token}`);
   const active = new Map<string, AbortController>();
@@ -220,25 +220,36 @@ export function createChatServer(
       }
       return json(extensions.install(body),201);
     }
-    const workflowRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/workflow\/([a-f0-9-]{36})(?:\/(start|invoke|resume|stop))?$/.exec(path);
+    const workflowRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/workflow\/([a-f0-9-]{36})(?:\/(start|invoke|resume|stop|restore|history)(?:\/([a-f0-9-]{36}))?)?$/.exec(path);
     if (store && workflowRoute?.[1] && workflowRoute[2]) {
-      const [,id,ticket,action] = workflowRoute;
-      if (req.method !== (action ? "POST" : "GET")) return allow(action ? "POST" : "GET");
-      const body = action ? await readBody(req) : undefined;
-      const plan = extensions.requireWorkflow(id,ticket);
+      const [,id,ticket,action,historyId] = workflowRoute;
+      if (historyId && action !== "history") throw new WorkspaceError(404,"not_found");
+      const method = !action || action === "history" ? "GET" : "POST";
+      if (req.method !== method) return allow(method);
+      const body = method === "POST" ? await readBody(req) : undefined;
+      const {plan,scope} = extensions.requireWorkflow(id,ticket);
+      if (action === "history") {
+        if (!historyId) return json(store.workflowHistory.list(scope));
+        const {run,canRestore} = store.workflowHistory.read(scope,historyId);
+        return json({run,canRestore});
+      }
       const choices = plan.steps.some(step => step.kind === "model-call") ? registeredModels(providers.options,store.favorites()) : [];
       if (!action) return json({models:choices, run:workflows.current(ticket)});
       if (!body || typeof body !== "object") throw new WorkspaceError(400, "extension_consent");
       if (action === "stop") return json(workflows.stop(ticket,"run" in body && body.run));
       if (!("approved" in body) || body.approved !== true) throw new WorkspaceError(400, "extension_consent");
-      const selected = action === "start" ? ("target" in body && body.target) : workflows.current(ticket)?.target;
-      const target = isModelSelection(selected) ? choices.find(m => m.provider === selected.provider && m.model === selected.model) : undefined;
-      const model = target ? {target, ...modelConnection(target)} : null;
+      const runId = "run" in body && body.run;
+      const resolveModel = (selection:unknown) => {
+        const target = isModelSelection(selection) && choices.find(m => m.provider === selection.provider && m.model === selection.model);
+        return target ? {target, ...modelConnection(target)} : null;
+      };
+      if (action === "restore") return json(workflows.restore(ticket,scope,plan,runId,resolveModel,() => extensions.reserveWorkflow(id)));
+      const model = resolveModel(action === "start" ? ("target" in body && body.target) : workflows.current(ticket)?.target);
       if (action === "start") {
         if (!("input" in body) || typeof body.input !== "string" || !body.input.trim() || body.input.length > 4000)
           throw new WorkspaceError(400,"workspace_call_input");
         if (plan.steps.some(step => step.kind === "model-call") && !model) throw new WorkspaceError(409,"workspace_model_changed");
-        return json(workflows.start(ticket,plan,body.input,model,extensions.reserveWorkflow(id)));
+        return json(workflows.start(ticket,plan,body.input,model,extensions.reserveWorkflow(id),scope));
       }
       return json(workflows.invoke(ticket, "run" in body && body.run, "step" in body && body.step, model,
         (input,target,signal) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow"),

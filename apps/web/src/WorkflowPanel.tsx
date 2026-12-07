@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
+import { WorkflowHistoryPanel, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 import { WorkflowDetails } from "./PluginRegistration.tsx";
 
-const labels = {awaiting:"전송 승인 대기", running:"모델 응답 대기", completed:"완료", cancelled:"중단됨", timeout:"시간 초과", failed:"실패"};
 const modelName = (m:ModelSelection) => [providerNames[m.provider], m.model].filter(Boolean).join(" · ");
 
 export function WorkflowPanel({token,path,workflow}:{token:string; path:string; workflow:WorkflowPreview["workflow"]}) {
@@ -67,7 +67,7 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
     </select></label>}
     {!pending && <button type="button" disabled={!ready || busy || !input.trim() || (needsModel && !target)}
       onClick={() => void action("start",{approved:true, input, target})}>{failed ? "처음부터 새로 시작" : "계획 확인하고 시작"}</button>}
-    {run && <section aria-label="실행 상태"><output>{labels[run.status]} · {Math.min(run.index+1,workflow.steps.length)} / {workflow.steps.length}단계</output>
+    {run && <section aria-label="실행 상태"><output>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,workflow.steps.length)} / {workflow.steps.length}단계</output>
       {run.target && <p>전송 대상 · {modelName(run.target)} {run.destination}</p>}
       {(run.status === "awaiting" || failed) && step && <><h4>{failed ? "다시 보낼 문구" : "이번에 보낼 문구"}</h4><pre>{run.text}</pre>
         {failed && <p>실패 후 2분 안에 이 단계부터 재개할 수 있습니다. 다시 호출하면 비용이 발생할 수 있습니다.</p>}
@@ -78,6 +78,8 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
       {run.status === "completed" && <><h4>처리 결과</h4><pre>{run.text}</pre></>}
       {run.error && <p role="alert">{run.error}</p>}
     </section>}
+    <WorkflowHistoryPanel token={token} path={path} workflow={workflow} current={run} busy={busy}
+      restore={id => action("restore",{approved:true,run:id})}/>
     {error && <p role="alert">{error}</p>}
     {readError && <p role="alert">{readError}</p>}
   </section>;

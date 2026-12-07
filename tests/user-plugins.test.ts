@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { SessionStore } from "../apps/server/src/sessions.ts";
 import { WorkflowRuns } from "../apps/server/src/workflow-runs.ts";
 import { LocalExtensions } from "../apps/server/src/local-extensions.ts";
 import { inspectPlugin, previewPlugin } from "../apps/server/src/user-plugins.ts";
@@ -228,4 +229,35 @@ test("실패 단계 재개는 이전 승인을 소비하고 입력·연결·권�
     else t.mock.timers.tick(120_000);
     assert.throws(() => retry(run.id), /workflow_changed/);
   }
+});
+
+test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기록 접근 수명을 지킨다", t => {
+  const directory = mkdtempSync(join(tmpdir(),"ags-workflow-history-"));
+  const db = new SessionStore(join(directory,"sessions.sqlite"));
+  t.after(() => { db.close(); rmSync(directory,{recursive:true,force:true}); });
+  const history = db.workflowHistory;
+  const source = readFileSync(new URL("../examples/extensions/review-workflow.ags.json",import.meta.url),"utf8");
+  const {digest,manifest} = inspectPlugin(source);
+  const plugin = manifest.id, scope = {plugin,digest};
+  const extensions = new LocalExtensions(directory,"",history);
+  const install = () => extensions.install({source,digest,reviewed:true});
+  install();
+  const row = {status:"failed" as const, index:1, text:"전송할 문구", target:{provider:"mock" as const,model:""}, destination:""};
+  for (let i=0;i<=100;i++) history.save(scope,{...row,id:String(i)},1,null);
+  assert.equal(history.list(scope).length,100);
+  assert.equal(history.list(scope)[0]?.id,"100");
+  assert.throws(() => history.read(scope,"0"));
+  assert.throws(() => history.read({...scope,plugin:"user-other"},"100"));
+  assert.throws(() => history.read({...scope,digest:"different"},"100"));
+  assert.ok(history.read(scope,"100").canRestore);
+  const runs = new WorkflowRuns(60_000,history);
+  const plan = manifest.workflow;
+  assert.ok(plan);
+  assert.throws(() => runs.restore("new-ticket",scope,plan,"100",
+    () => ({target:row.target,revision:2,destination:""}), () => assert.fail("changed model acquired a lease")),
+    /workspace_model_changed/);
+  extensions.configure(plugin,{enabled:false});
+  assert.equal(history.read(scope,"100").canRestore,false);
+  extensions.remove(plugin,{digest}); install();
+  assert.deepEqual(history.list(scope),[]);
 });

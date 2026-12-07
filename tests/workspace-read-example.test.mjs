@@ -747,6 +747,87 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   assert.deepEqual(pageErrors,[]);
 });
 
+test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이력에서 다시 승인한다", {timeout:60_000}, async t => {
+  const inputs = [];
+  const held = Promise.withResolvers();
+  const fixture = createServer(async (req,res) => {
+    if (req.method === "GET") {
+      res.writeHead(200,{"content-type":"application/json"}).end('{"data":[{"id":"fixture-a"}]}');
+      return;
+    }
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    inputs.push(JSON.parse(raw).messages.at(-1).content);
+    if (inputs.length === 2) {
+      res.writeHead(200,{"content-type":"text/event-stream"}); res.flushHeaders(); held.resolve(); return;
+    }
+    const event = {choices:[{delta:{content:inputs.length === 1 ? "첫 결과" : "최종 결과"},finish_reason:"stop"}]};
+    res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+JSON.stringify(event)+"\n\ndata: [DONE]\n\n");
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  const {page,base,token,start,stop,pageErrors} = await openBrowserWorkspace(t,fixture.address().port,"",true);
+  const headers = {authorization:"Bearer "+token};
+  const api = (method,path,data) => page.request.fetch(base+path,{method,headers,data});
+  const button = name => page.getByRole("button",{name,exact:true});
+  const pkg = JSON.parse(await readFile(resolve("examples/extensions/review-workflow.ags.json"),"utf8"));
+  pkg.workflow.steps.push({id:"last",kind:"model-call",input:"review",instruction:"마무리"});
+  const source = JSON.stringify(pkg);
+  const {digest} = await (await api("POST","/api/settings/plugins/preview",{source})).json();
+  assert.ok((await api("POST","/api/settings/plugins",{source,digest,reviewed:true})).ok());
+  assert.ok((await api("PUT","/api/settings/extensions/"+pkg.id,{enabled:true,approved:true,digest})).ok());
+  const getPath = async () => (await (await api("GET","/api/settings/extensions")).json()).find(row => row.id === pkg.id).workflowPath;
+  let path = await getPath();
+  const first = await (await api("POST",path+"/start",{approved:true,input:"본문",target:{provider:"openai",model:"fixture-a"}})).json();
+  assert.ok((await api("POST",path+"/invoke",{approved:true,run:first.id,step:"review"})).ok());
+  async function waitForStatus(status) {
+    await page.waitForFunction(async ({path,token,status}) => {
+      const data = await (await fetch(path,{headers:{authorization:"Bearer "+token}})).json();
+      return data.run?.status === status && data.run.index === 2;
+    },{path,token,status});
+  }
+  await waitForStatus("awaiting");
+  await button("첫 대화 시작").click();
+  async function reboot(signal) {
+    await stop(signal); await start(Number(new URL(base).port)); await page.reload();
+    assert.equal((await api("GET",path)).status(),403);
+    path = await getPath();
+    await button("설정").click(); await button("사용자 · 문구 검토 순서").click(); await button("실행 이력 열기").click();
+    assert.equal((await (await api("GET",path)).json()).run,null);
+  }
+  const history = page.getByRole("region",{name:"실행 상세"});
+  const active = page.getByRole("region",{name:"실행 상태"});
+  const restore = button("이 단계의 승인 화면 복원");
+  const last = "마무리\n\n첫 결과";
+  await reboot("SIGTERM");
+  await page.getByLabel("저장된 실행").selectOption(first.id);
+  await history.getByRole("heading",{name:/승인 전 서버 종료/}).waitFor();
+  assert.equal(await history.locator("pre").textContent(),last);
+  await restore.click(); await active.getByText("이번에 보낼 문구").waitFor();
+  assert.equal(inputs.length,1);
+  const second = (await (await api("GET",path)).json()).run;
+  assert.notEqual(second.id,first.id);
+  assert.equal((await api("POST",path+"/restore",{approved:true,run:first.id})).status(),409);
+  await button("이 문구로 한 번 호출").click(); await held.promise;
+  await reboot("SIGKILL");
+  await page.getByLabel("저장된 실행").selectOption(second.id);
+  await history.getByText(/공급자에서 이전 요청을 처리했을 수 있습니다/).waitFor();
+  await restore.click(); await active.getByText("이번에 보낼 문구").waitFor();
+  assert.equal(await active.locator("pre").textContent(),last);
+  assert.equal(inputs.length,2);
+  await button("이 문구로 한 번 호출").click(); await active.getByText("처리 결과").waitFor();
+  const final = (await (await api("GET",path)).json()).run.id;
+  await reboot("SIGTERM");
+  await page.getByLabel("저장된 실행").selectOption(final);
+  await history.getByText("저장된 결과").waitFor();
+  assert.equal(await history.locator("pre").textContent(),"최종 결과");
+  assert.equal(await restore.count(),0);
+  const rows = await (await api("GET",path+"/history")).json();
+  assert.deepEqual(rows.map(row => [row.status,row.parent]),[["completed",second.id],["interrupted",first.id],["paused",null]]);
+  assert.deepEqual(inputs,["문구에서 확인할 점을 짚어 주세요.\n\n본문",last,last]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 복원해 선택한 답변만 초안에 추가한다", {timeout:60_000}, async t => {
   const calls = [];
   let failSecond = false;
