@@ -137,7 +137,7 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await click("이전 문서");
   await click("발췌 · "+name+" · 42–43줄");
   await at(42,0);
-  assert.equal(await panel.getByRole("spinbutton",{name:"첨부 끝 줄"}).inputValue(),"43");
+  await panel.getByText("42–43줄 · 범위 직접 입력", {exact:true}).waitFor();
   await click("지식 안내도 닫기");
   await writeFile(join(folder,name),"개정한 짧은 문서");
   await launch();
@@ -1495,8 +1495,7 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   async function attachFromPicker(line) {
     await add.click();
     await picker.getByRole("button",{name:file,exact:true}).click();
-    await picker.getByLabel("첨부 시작 줄").fill(String(line));
-    await picker.getByLabel("첨부 끝 줄").fill(String(line));
+    await picker.getByRole("button", {name:`${line}줄 선택`, exact:true}).click();
     await picker.getByRole("button",{name:"현재 대화에 첨부"}).click();
     await picker.waitFor({state:"hidden"});
   }
@@ -1696,21 +1695,30 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
   await button("검색").click();
   await panel.getByRole("button", { name: /02-출시-결정.md · 79줄/ }).click();
   await panel.locator("pre").filter({ hasText: "튜토리얼 예외" }).waitFor();
+  const range = panel.locator("summary").filter({hasText:/범위 직접 입력$/});
+  await panel.getByText("79줄 · 범위 직접 입력", {exact:true}).waitFor();
   const end = panel.getByLabel("첨부 끝 줄");
-  assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "79");
-  assert.equal(await end.inputValue(), "79");
+  assert.equal(await end.isVisible(), false);
   await button("현재 대화에 첨부").click();
   await panel.getByText("79–79줄을 첨부했습니다.", { exact: true }).waitFor();
   const row = line => button(`${line}줄 선택`);
   await row(83).click();
-  assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "83");
-  assert.equal(await end.inputValue(), "83");
+  assert.equal(await range.textContent(), "83줄 · 범위 직접 입력");
   await row(80).click({modifiers:["Shift"]});
   assert.equal(await row(81).getAttribute("aria-pressed"), "true");
   assert.equal(await row(79).getAttribute("aria-pressed"), "false");
   await row(80).press("Shift+ArrowUp");
-  assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "79");
-  assert.equal(await end.inputValue(), "83");
+  assert.equal(await range.textContent(), "79–83줄 · 범위 직접 입력");
+  await range.press("Enter");
+  await end.fill("78");
+  assert.ok(await button("현재 대화에 첨부").isDisabled());
+  await range.press("Enter");
+  assert.equal(await range.textContent(), "범위 확인 필요 · 범위 직접 입력");
+  await range.press("Enter");
+  await end.fill("83");
+  await range.press("Enter");
+  assert.equal(await end.isVisible(), false);
+  assert.equal(await range.textContent(), "79–83줄 · 범위 직접 입력");
   await button("현재 대화에 첨부").click();
   await panel.getByText("79–83줄을 첨부했습니다.", { exact: true }).waitFor();
   await button("작업공간 닫기").click();

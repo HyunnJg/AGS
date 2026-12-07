@@ -116,38 +116,43 @@ export function DocumentExcerpt({
       )}
       {page.clipped && <small>2,048자를 넘는 줄은 첨부 범위에서 빼 주세요.</small>}
       <form onSubmit={attach}>
-        <label>
-          첨부 시작 줄
-          <input
-            required
-            disabled={busy}
-            type="number"
-            min={page.start}
-            max={page.end}
-            value={first}
-            onChange={(e) => {
-              anchor.current = undefined;
-              setFirst(e.target.value);
-              setNotice("");
-            }}
-          />
-        </label>
-        <label>
-          첨부 끝 줄
-          <input
-            required
-            disabled={busy}
-            type="number"
-            min={start || page.start}
-            max={page.end}
-            value={last}
-            onChange={(e) => {
-              anchor.current = undefined;
-              setLast(e.target.value);
-              setNotice("");
-            }}
-          />
-        </label>
+        <details className="excerpt-range">
+          <summary>{valid ? (start === end ? `${start}줄` : `${start}–${end}줄`) : "범위 확인 필요"} · 범위 직접 입력</summary>
+          <div>
+            <label>
+              첨부 시작 줄
+              <input
+                required
+                disabled={busy}
+                type="number"
+                min={page.start}
+                max={page.end}
+                value={first}
+                onChange={(e) => {
+                  anchor.current = undefined;
+                  setFirst(e.target.value);
+                  setNotice("");
+                }}
+              />
+            </label>
+            <label>
+              첨부 끝 줄
+              <input
+                required
+                disabled={busy}
+                type="number"
+                min={start || page.start}
+                max={page.end}
+                value={last}
+                onChange={(e) => {
+                  anchor.current = undefined;
+                  setLast(e.target.value);
+                  setNotice("");
+                }}
+              />
+            </label>
+          </div>
+        </details>
         <button
           type="submit"
           disabled={busy || stale || !selected.trim() || selected.length > maxReferenceChars}
