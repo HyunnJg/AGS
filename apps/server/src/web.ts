@@ -29,7 +29,7 @@ export async function serveWeb(path: string, res: ServerResponse) {
         "content-security-policy": path === "/user-plugin-worker.js"
           ? "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'"
           :
-          "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+          "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
         "referrer-policy": "no-referrer",
       })
       .end(data);

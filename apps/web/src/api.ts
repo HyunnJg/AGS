@@ -174,6 +174,14 @@ export async function api(
       const { title } = await res.json();
       throw new TitleConflict(title);
     }
+    if (path === "/api/settings/speech" || path.endsWith("/speech")) {
+      const body = await res.json().catch(() => ({}));
+      if (body.error === "settings_changed") throw new SettingsConflict();
+      if (body.error === "invalid_speech_text") throw new Error("완료된 답변 원문의 구간을 다시 선택하세요.");
+      if (body.error === "speech_busy") throw new Error("이 답변의 음성을 생성하고 있습니다. 잠시 후 다시 시도하세요.");
+      if (body.error === "speech_key_required") throw new Error("OpenAI 키를 등록하세요.");
+      throw new Error("음성 요청을 완료하지 못했습니다. 모델 접근 권한과 연결을 확인하세요.");
+    }
     if (path === "/api/settings/embeddings" || path.endsWith("/search-comparison") || path.endsWith("/memory-comparison")) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "settings_changed") throw new SettingsConflict();

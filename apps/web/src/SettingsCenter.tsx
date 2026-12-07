@@ -1,3 +1,4 @@
+import { SpeechOptions } from "./Speech.tsx";
 import { ThemeSetting } from "./ThemeSetting.tsx";
 import { ConversationExport } from "./ConversationExport.tsx";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
@@ -347,8 +348,9 @@ export function SettingsCenter({
               <fieldset disabled={saving} className="settings-tabs" aria-label="공급자 역할">
                 <button type="button" aria-pressed={role === "chat"} onClick={() => setRole("chat")}>대화 모델</button>
                 <button type="button" aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
+                <button type="button" aria-pressed={role === "speech"} onClick={() => setRole("speech")}>음성 모델</button>
               </fieldset>
-              {role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
+              {role === "speech" ? <SpeechOptions token={token} onOptions={onOptions} /> : role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
                 initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} /> : <>
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
