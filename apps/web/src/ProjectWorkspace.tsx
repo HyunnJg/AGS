@@ -5,6 +5,7 @@ import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
 import type { RestorePreset } from "./TemplateChatStart.tsx";
+import { SectionConversations } from "./SectionConversations.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
@@ -791,6 +792,14 @@ export function ProjectWorkspace({
                   ))}
                 </select>
               </label>
+              <div className="section-sessions">
+                <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
+                  섹션에서 새 대화
+                </button>
+                {section && open && !knowledge && <SectionConversations key={section.id} section={section}
+                  sessions={sessions} current={current} locked={busy || streaming}
+                  changeSection={changeCurrentSection} openSession={openSession} />}
+              </div>
               <details data-project-action="section">
                 <summary>새 섹션</summary>
                 <NameForm
@@ -806,28 +815,6 @@ export function ProjectWorkspace({
               </details>
               {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
                 current={current} providers={providers} customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
-              <div className="section-sessions">
-                <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
-                  섹션에서 새 대화
-                </button>
-                {current && !current.sectionId && section && (
-                  <button type="button" disabled={busy || streaming} onClick={() => void changeCurrentSection(section.id)}>
-                    현재 대화를 ‘{section.name}’ 섹션에 연결
-                  </button>
-                )}
-                {current?.sectionId && current.sectionId === section?.id && (
-                  <button type="button" disabled={busy || streaming} onClick={() => void changeCurrentSection(null)}>
-                    현재 대화의 섹션 연결 해제
-                  </button>
-                )}
-                {sessions
-                  .filter((s) => s.sectionId === section?.id && !s.archived)
-                  .map((s) => (
-                    <button type="button" key={s.id} onClick={() => openSession(s)}>
-                      {s.title}
-                    </button>
-                  ))}
-              </div>
             </section>
           )}
         </div>

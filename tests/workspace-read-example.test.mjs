@@ -361,7 +361,14 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
   await writeFile(join(folder, "전시.md"), "소속 프로젝트의 원문");
   assert.ok((await page.request.put(`${base}/api/projects/${owner.id}/root`, { headers, data: { previous: null, path: folder } })).ok());
   const session = await post("/api/sessions", { sectionId: section.id });
-  await page.evaluate(id => sessionStorage.setItem(`ags-panel:${id}`, "review"), session.id);
+  const earlier = await post("/api/sessions", { sectionId: section.id });
+  assert.ok((await page.request.put(`${base}/api/sessions/${earlier.id}/title`, { headers, data: { previous: earlier.title, title: "이전 기록" } })).ok());
+  const archived = await post("/api/sessions", { sectionId: section.id });
+  assert.ok((await page.request.put(`${base}/api/sessions/${archived.id}/archive`, { headers, data: { archived: true } })).ok());
+  await page.evaluate(id => {
+    sessionStorage.setItem("ags-session", id);
+    sessionStorage.setItem(`ags-panel:${id}`, "review");
+  }, session.id);
   await page.reload();
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
   await draft.fill("파일 확인 후 이어 쓸 질문");
@@ -392,11 +399,25 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
       assert.equal(await sectionSelect.inputValue(), section.id);
       await panel.getByRole("button", { name: "전시.md", exact: true }).waitFor();
     }
+    const list = panel.getByRole("button", { name: "섹션 대화 2개" });
+    const choices = panel.getByRole("dialog", { name: "자료 섹션 대화", exact: true });
+    await list.press("Enter");
+    await choices.getByRole("button", { name: "이전 기록" }).waitFor();
+    assert.equal(await choices.getByRole("listitem").count(), 2);
+    const bounds = await choices.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
+    await page.keyboard.press("Escape");
+    await list.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("Escape");
     await shortcut.and(page.locator(":focus")).waitFor();
     assert.equal(await draft.inputValue(), "파일 확인 후 이어 쓸 질문");
     await page.getByRole("button", { name: "작업 패널 프로젝트 파일", exact: true }).waitFor();
   }
+  await shortcut.click();
+  await panel.getByRole("button", { name: "섹션 대화 2개" }).click();
+  await panel.getByRole("dialog", { name: "자료 섹션 대화" }).getByRole("button", { name: "이전 기록" }).click();
+  await panel.waitFor({ state: "hidden" });
+  await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, earlier.id);
   await page.getByRole("button", { name: "＋ 새 대화" }).click();
   await page.getByRole("navigation", { name: "대화 목록" }).locator('[aria-current="page"]').waitFor();
   await shortcut.waitFor({ state: "hidden" });
