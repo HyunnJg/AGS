@@ -221,6 +221,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | 요청 | 동작 |
 |---|---|
 | `GET /api/projects` | 프로젝트와 섹션 목록. 프로젝트에는 연결한 서버 폴더의 절대 경로 또는 null을 포함한다. Windows 데스크톱 실행 시 `folderPicker: true`를 포함한다. |
+| `POST /api/projects/example` | 빈 작업공간에서 `{}`를 보내면 동봉된 전시 예제 문서를 작업실 데이터 폴더 옆의 새 `ags-example-*` 폴더에 복사한다. 읽기 전용 프로젝트와 일반 섹션을 함께 생성하고 201과 `{id}`를 반환한다. 이미 프로젝트가 있으면 409, 복사할 수 없으면 503이다. |
 | `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 null이다. 실제 연결은 기존 root 요청으로 확인한다. |
 | `POST /api/projects`, `POST /api/projects/{id}/sections` | `{name}`으로 생성하고 `{id}`를 반환한다. 프로젝트와 기본 ‘일반’ 섹션은 함께 생성한다. |
 | `PUT /api/projects/{id}/root` | `{path,previous,writable?}`로 로컬 폴더를 연결한다. writable의 기본값은 false이고 매 연결마다 기존 수정안은 만료된다. path가 null이면 연결을 해제하고, 기존 경로가 previous와 다르면 409를 반환한다. |

@@ -20,7 +20,8 @@ export async function openFolderReadOptions(page) {
 }
 
 export async function openBrowserWorkspace(t, providerPort, extensionPython = "", fixtureOpenAI = false) {
-  const dir = await mkdtemp(join(tmpdir(), "ags-browser-"));
+  const workspace = await mkdtemp(join(tmpdir(), "ags-browser-"));
+  const dir = join(workspace, "private");
   const token = randomBytes(32).toString("hex");
   let browser;
   let child;
@@ -75,7 +76,7 @@ export async function openBrowserWorkspace(t, providerPort, extensionPython = ""
       try {
         await stop();
       } finally {
-        await rm(dir, { recursive: true, force: true });
+        await rm(workspace, { recursive: true, force: true });
       }
     }
   });

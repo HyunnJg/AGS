@@ -388,11 +388,16 @@ export class SessionStore {
         .all() as unknown as Section[],
     };
   }
-  addProject(name: string) {
+  hasProjects() {
+    return !!this.db.prepare("SELECT 1 FROM projects LIMIT 1").get();
+  }
+  addProject(name: string, firstExampleRoot?: RegisteredRoot) {
     const id = randomUUID();
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.prepare("INSERT INTO projects(id,name) VALUES(?,?)").run(id, name);
+      if (firstExampleRoot && this.hasProjects()) throw new WorkspaceError(409, "workspace_not_empty");
+      this.db.prepare("INSERT INTO projects(id,name,root,identity) VALUES(?,?,?,?)")
+        .run(id, name, firstExampleRoot?.path ?? null, firstExampleRoot?.identity ?? null);
       this.addSection(id, "일반");
       this.db.exec("COMMIT");
       return id;

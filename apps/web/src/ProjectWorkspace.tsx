@@ -546,32 +546,47 @@ function ProjectChooser({ catalog, projectId, choose, token, refresh }: {
   token: string;
   refresh: (id: string) => Promise<void>;
 }) {
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  async function create(route: string, body: { name?: string }) {
+    setCreating(true);
+    setError("");
+    try {
+      const project = await (await api(token, route, "POST", body)).json();
+      await refresh(project.id);
+    } finally {
+      setCreating(false);
+    }
+  }
+  const nameForm = <NameForm label="프로젝트" save={name => create("/api/projects", { name })} />;
+  if (!catalog.projects.length) return (
+    <fieldset className="first-project" disabled={creating} aria-label="첫 프로젝트 시작">
+      <section>
+        <h3>내 폴더 연결</h3>
+        <p>프로젝트 이름을 정한 뒤 작업 폴더와 연결 권한을 선택하세요.</p>
+        {nameForm}
+      </section>
+      <section>
+        <h3>전시 준비 예제</h3>
+        <p>작업실 저장 폴더 옆에 전시 자료를 복사하고 읽기 전용으로 연결합니다.</p>
+        <button type="button" onClick={() => void create("/api/projects/example", {}).catch(e => setError(message(e)))}>
+          예제 프로젝트로 둘러보기
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </fieldset>
+  );
   return <>
-    {!!catalog.projects.length && (
-      <label>
-        프로젝트 선택
-        <select value={projectId} onChange={(e) => choose(e.target.value)}>
-          {!projectId && <option value="" disabled>프로젝트 선택</option>}
-          {catalog.projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-    )}
-    <details
-      key={catalog.projects.length === 0 ? "initial" : "existing"}
-      open={!catalog.projects.length}
-    >
+    <label>
+      프로젝트 선택
+      <select value={projectId} onChange={(e) => choose(e.target.value)}>
+        {!projectId && <option value="" disabled>프로젝트 선택</option>}
+        {catalog.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </label>
+    <details>
       <summary>새 프로젝트</summary>
-      <NameForm
-        label="프로젝트"
-        save={async (name) => {
-          const p = await (await api(token, "/api/projects", "POST", { name })).json();
-          await refresh(p.id);
-        }}
-      />
+      {nameForm}
     </details>
   </>;
 }
