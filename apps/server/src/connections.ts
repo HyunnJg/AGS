@@ -14,8 +14,9 @@ import type { CallCapture } from "../../../packages/providers/src/capture.ts";
 import { fetchEmbeddings } from "../../../packages/providers/src/embeddings.ts";
 
 import { isSpeechSelection, speechModels, speechVoices, type SpeechSelection, type SpeechSettings } from "../../../packages/contracts/src/speech.ts";
+import { generateVideo } from "../../../packages/providers/src/video.ts";
 import { generateImage } from "../../../packages/providers/src/images.ts";
-import type { ImageModel } from "../../../packages/contracts/src/images.ts";
+import type { ImageModel } from "../../../packages/contracts/src/media.ts";
 import { synthesizeSpeech } from "../../../packages/providers/src/speech.ts";
 
 const ids = ["custom", "openrouter", "openai", "gemini", "anthropic", "voyage"] as const;
@@ -182,6 +183,14 @@ export class Connections {
     if (!record.baseUrl || (!key && (provider !== "custom" || record.source === "supplied")))
       throw new ConnectionError(409, "provider_unavailable");
     return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin(), inputType);
+  }
+
+  videoGenerator(revision: number) {
+    const record = this.records.get("gemini") ?? this.defaults("gemini");
+    if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
+    const key = this.key("gemini", record);
+    if (!key) throw new ConnectionError(409, "video_key_required");
+    return (prompt: string, signal: AbortSignal) => generateVideo(key, prompt, signal);
   }
 
   imageGenerator(revision: number) {

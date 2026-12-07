@@ -1603,6 +1603,77 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.deepEqual(pageErrors, []);
 });
 
+test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 재시작 후 MP4 재생을 지원한다", {timeout:60_000}, async t => {
+  const mp4 = await readFile(new URL("./fixtures/indigo.mp4",import.meta.url));
+  const requests = [], keys = [];
+  const secondRequest = Promise.withResolvers();
+  let polling = 0, downloads = 0;
+  const fixture = createServer(async (req,res) => {
+    if (req.url === "/fixture-media/clip.mp4") {
+      assert.equal(req.headers["x-goog-api-key"],undefined);
+      downloads++; res.writeHead(200,{"content-type":"video/mp4"}).end(mp4); return;
+    }
+    keys.push(req.headers["x-goog-api-key"]);
+    if (req.url === "/gemini/v1beta/interactions") {
+      const chunks = []; for await (const chunk of req) chunks.push(chunk);
+      requests.push(JSON.parse(Buffer.concat(chunks)));
+      const uri = requests.length === 3 ? "https://elsewhere.example/v1beta/files/test" : "files/test" + requests.length;
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({steps:[{type:"model_output",content:[{type:"video",uri}]}]}));
+    } else if (req.url === "/gemini/v1beta/files/test1") {
+      res.end(JSON.stringify({state: ++polling === 1 ? "PROCESSING" : "ACTIVE"}));
+    } else if (req.url === "/gemini/v1beta/files/test1:download?alt=media") {
+      res.writeHead(302,{location:"https://storage.googleapis.com/ags-fixture/clip.mp4"}).end();
+    } else if (req.url === "/gemini/v1beta/files/test2") {
+      secondRequest.resolve();
+      res.end(JSON.stringify({state:"PROCESSING"}));
+    } else res.writeHead(404).end();
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => fixture.close());
+  const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const button = name => page.getByRole("button",{name,exact:true});
+  await button("영상 작업실").click();
+  await button("Google Gemini 연결 설정 · 키 미등록").click();
+  await page.getByLabel("API 키",{exact:true}).fill("synthetic-video");
+  await button("연결 저장").click();
+  await button("Google Gemini 연결 설정 · 키 등록됨").waitFor();
+  await page.getByLabel("영상 프롬프트").fill("호숫가에서 흐르는 구름");
+  await button("보낼 내용 확인").click();
+  assert.equal(await page.locator(".image-preview pre").innerText(),"호숫가에서 흐르는 구름");
+  assert.equal(requests.length,0);
+  const posted = page.waitForRequest(r => r.url().endsWith("/api/videos") && r.method() === "POST");
+  await button("확인하고 영상 생성").click();
+  const body = (await posted).postDataJSON();
+  assert.equal((await page.request.post(base+"/api/videos",{headers,data:body})).status(),202);
+  await button("영상 작업실 닫기").click();
+  await button("영상 작업실").click();
+  await button("결과 열기").click();
+  const player = page.locator("video");
+  const loaded = async () => {
+    await page.waitForFunction(() => document.querySelector("video")?.videoWidth === 32);
+    assert.equal(await player.evaluate(el => el.controls),true);
+  };
+  await loaded();
+  assert.deepEqual(requests,[{model:"gemini-omni-1.2-flash",input:"호숫가에서 흐르는 구름",
+    response_format:{type:"video",delivery:"uri",duration:"4s",aspect_ratio:"16:9",resolution:"720p"}}]);
+  assert.equal((await page.request.get(base+"/api/videos/"+body.id+"/result")).status(),401);
+  assert.deepEqual(await readFile(join(dir,"videos",body.id+".mp4")),mp4);
+  await page.getByLabel("영상 프롬프트").fill("중단할 영상");
+  await button("보낼 내용 확인").click(); await button("확인하고 영상 생성").click();
+  await secondRequest.promise;
+  await button("수신 중단").click();
+  await page.getByText(/gemini-omni-1.2-flash · 중단됨/).waitFor();
+  await page.getByLabel("영상 프롬프트").fill("실패할 영상");
+  await button("보낼 내용 확인").click(); await button("확인하고 영상 생성").click();
+  await page.getByText(/gemini-omni-1.2-flash · 생성 실패/).waitFor();
+  await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await button("영상 작업실").click(); await button("결과 열기").click(); await loaded();
+  assert.equal(requests.length,3); assert.equal(downloads,1);
+  assert.ok(keys.every(key => key === "synthetic-video"));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("이미지 작업실은 확인한 발췌만 보내고 재시작 뒤에도 생성 결과를 연다", {timeout:60_000}, async t => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const calls = [];

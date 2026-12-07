@@ -15,6 +15,7 @@ globalThis.fetch = (input, init) => {
   const url = new URL(input);
   if (url.origin === "https://api.voyageai.com") return send(new URL(`/voyage${url.pathname}`, fixture), init);
   if (url.origin === "https://api.openai.com") return send(new URL(`/openai${url.pathname}`, fixture), init);
+  if (url.href === "https://storage.googleapis.com/ags-fixture/clip.mp4") return send(new URL("/fixture-media/clip.mp4",fixture), init);
   if (url.origin === "https://generativelanguage.googleapis.com")
     return send(new URL(`/gemini${url.pathname}${url.search}`, fixture), init);
   if (url.origin === "https://api.anthropic.com")

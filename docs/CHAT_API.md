@@ -372,6 +372,8 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 - `GET /api/providers/{openai|gemini}/embedding-models`는 연결된 공급자의 임베딩 후보를 채팅 모델 목록과 별도로 조회한다. 응답 형식과 5분 캐시, `?refresh=1`은 기존 모델 목록과 같다. OpenAI는 모델 목록에 기능 정보가 없어 ID가 `text-embedding-`으로 시작하는 항목을 임베딩 목록에 표시하고 대화 카탈로그에서 제외한다. Gemini는 전체 페이지에서 `embedContent` 또는 `batchEmbedContents`를 지원하는 모델을 표시한다. 직접 입력도 가능하다.
 
+- `GET /api/videos`와 `POST /api/videos`는 아래 이미지 작업과 같은 목록·승인 요청 구조를 사용한다. 영상 모델은 `gemini-omni-1.2-flash`, revision은 Gemini 연결 버전이다. 서버가 텍스트를 Interactions API에 전송하고 파일 활성화 후 64 MiB 이내의 MP4를 비공개 상태 폴더에 저장한다. [Google 영상 생성 계약](https://aistudio.google.com/docs/omni)
+- `POST /api/videos/{id}/stop`은 실행 중인 해당 작업의 로컬 수신을 중단한다. 이미 끝난 작업은 409다. 공급자 취소와 환불은 보장되지 않는다. `GET /api/videos/{id}/result`는 인증 후 완료된 `video/mp4` 파일을 스트리밍한다. 복원 시 완료 기록과 영상 파일을 함께 검증한다.
 - `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 목록에는 PNG와 발췌 본문이 포함되지 않는다.
 - `POST /api/images`는 `{id,model,revision,prompt,session,references,preview}`를 받는다. id는 요청별 UUID이고 revision은 OpenAI 연결 버전이다. 참조가 없으면 빈 목록을 보낸다. 서버는 선택한 현재 대화의 활성 발췌 본문을 순서대로 프롬프트에 붙여 preview와 대조한다. 8,000자 이내의 최종 문구만 OpenAI Images API에 전달한다. 응답은 202와 `{id}`다. 동일 요청 재전송은 기존 작업을 반환한다. 한 번에 한 건을 생성하며 중복 ID의 다른 입력, 진행 중인 별도 요청, 변경된 발췌나 연결은 409다.
 - `GET /api/images/{id}/result`는 완료된 작업의 인증된 `image/png` 결과다. 작업실 닫기는 요청을 취소하지 않는다. 서버 재시작 시 미완료 작업은 중단 상태로 남으며 자동 재전송하지 않는다.

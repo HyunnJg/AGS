@@ -14,6 +14,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -27,6 +28,9 @@ import { SessionStore, migrateCheckpointSections, recoverCheckpointTimes, migrat
 import { isConnectionId, isModelSelection, supportsRole } from "../packages/contracts/src/providers.ts";
 import { customEndpoint, officialBaseUrls } from "../packages/providers/src/compatible.ts";
 
+import { maxVideoBytes, openVideo, videoPath } from "../apps/server/src/video-files.ts";
+
+const videoChunkBytes = 384 * 1024;
 const format = "AGS-private-state";
 const backupName = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.bak$/;
 class BackupError extends Error {}
@@ -107,6 +111,19 @@ function exportState(source: string, destination: string) {
         );
       }
     }
+    for (const row of db.prepare("SELECT id,bytes FROM video_jobs WHERE status='completed'").iterate()) {
+      if (typeof row.id !== "string" || typeof row.bytes !== "number") throw invalid();
+      const input = openVideo(source, row.id, row.bytes);
+      try {
+        const chunk = Buffer.alloc(videoChunkBytes);
+        for (let offset = 0; offset < row.bytes;) {
+          const n = readSync(input, chunk, 0, Math.min(videoChunkBytes, row.bytes - offset), offset);
+          if (!n) throw invalid();
+          emit("video", row.id, offset, chunk.subarray(0,n).toString("base64"));
+          offset += n;
+        }
+      } finally { closeSync(input); }
+    }
     for (const entry of readdirSync(source, { withFileTypes: true })) {
       const id = /^connection-(\w+)\.json$/.exec(entry.name)?.[1];
       if (!isConnectionId(id)) continue;
@@ -170,6 +187,7 @@ async function restoreInto(file: string, stage: string) {
         if (value === 5) remaining.set("shared_prompt", ["id", "prompt"]);
         if (value === 7) remaining.set("custom_presets", ["id", "name", "instructions"]);
         if (value < 10) remaining.delete("archived_sessions");
+        if (value < 20) remaining.delete("video_jobs");
         if (value < 19) remaining.delete("image_jobs");
         if (value < 18) remaining.delete("handoff_notes");
         if (value < 12) remaining.delete("turn_workspace_reads");
@@ -208,6 +226,16 @@ async function restoreInto(file: string, stage: string) {
       } else if (kind === "row" && insert) {
         if (grantIndex >= 0) record[grantIndex] = null;
         insert.run(...record.slice(1));
+      } else if (kind === "video") {
+        const encoded = record[3];
+        if (typeof key !== "string" || !Number.isSafeInteger(value) || value < 0 || typeof encoded !== "string" ||
+          !encoded.length || encoded.length > videoChunkBytes * 4 / 3 || encoded.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw invalid();
+        const size = db.prepare("SELECT bytes FROM video_jobs WHERE id=? AND status='completed'").get(key)?.bytes;
+        const chunk = Buffer.from(encoded,"base64");
+        if (typeof size !== "number" || size > maxVideoBytes || value + chunk.length > size) throw invalid();
+        const dest = videoPath(stage,key,true);
+        if (value !== 0 && lstatSync(dest).size !== value) throw invalid();
+        writeFileSync(dest,chunk,{flag:value === 0 ? "wx" : "a",mode:0o600});
       } else if (kind === "connection" && isConnectionId(key)) {
         writeFileSync(join(stage, `connection-${key}.json`), JSON.stringify(connection(key, value)), {
           flag: "wx",
@@ -231,6 +259,10 @@ async function restoreInto(file: string, stage: string) {
       db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok"
     )
       throw invalid();
+    for (const row of db.prepare("SELECT id,bytes FROM video_jobs WHERE status='completed'").iterate()) {
+      if (typeof row.id !== "string" || typeof row.bytes !== "number") throw invalid();
+      closeSync(openVideo(stage,row.id,row.bytes));
+    }
     if (legacySections) migrateCheckpointSections(db);
     if (legacyCheckpointTimes) recoverCheckpointTimes(db);
     if (legacyTitles) migrateUntitledSessions(db);
