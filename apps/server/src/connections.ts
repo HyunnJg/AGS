@@ -153,7 +153,7 @@ export class Connections {
     return embeddingProviders.map(provider => {
       const record = this.records.get(provider) ?? this.defaults(provider);
       const key = this.key(provider, record);
-      return { provider, model: record.embeddingModel ?? "", revision: record.revision, baseUrl: record.baseUrl,
+      return { provider, model: record.embeddingModel ?? "", revision: record.revision, baseUrl: record.baseUrl, hasKey:Boolean(key),
         enabled: Boolean(key || (provider === "custom" && record.baseUrl && record.source !== "supplied")) };
     });
   }

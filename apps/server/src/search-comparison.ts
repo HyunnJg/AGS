@@ -55,7 +55,7 @@ export async function compareSearch(store: SessionStore, connections: Connection
 }
 
 export async function semanticScores(store: SessionStore, connections: Connections, session: string,
-  {provider, model, revision, baseUrl, query}: Omit<EmbeddingTarget, "enabled"> & { query: string },
+  {provider, model, revision, baseUrl, query}: Pick<EmbeddingTarget, "provider" | "model" | "revision" | "baseUrl"> & { query: string },
   sources: { id: string; text: string }[], signal: AbortSignal, verifyFiles: () => Promise<void>) {
   async function verify() {
     await verifyFiles();

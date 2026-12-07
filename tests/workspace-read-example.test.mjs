@@ -1602,6 +1602,67 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.deepEqual(pageErrors, []);
 });
 
+test("역할별 AI 설정에서 한 키로 대화·임베딩 모델을 따로 선택하고 기존 대화로 돌아온다", {timeout:60_000}, async t => {
+  const auth = [];
+  const fixture = createServer((req,res) => {
+    auth.push(req.headers.authorization);
+    assert.equal(req.url,"/openai/v1/models");
+    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[
+      {id:"chat-registered"},{id:"text-embedding-registered"}
+    ]}));
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => fixture.close());
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const button = name => page.getByRole("button",{name,exact:true});
+  const read = async path => (await page.request.get(base+path,{headers:{authorization:"Bearer "+token}})).json();
+  await button("첫 대화 시작").click();
+  await page.getByLabel("메시지",{exact:true}).fill("기존 초안");
+  await button("설정").click(); await button("OpenAI").click();
+  await page.getByLabel("API 키",{exact:true}).fill("fixture-shared");
+  await page.getByLabel("기본 모델 ID",{exact:true}).fill("chat-registered");
+  await button("연결 저장").click();
+  const chatList = page.getByRole("list",{name:"모델 목록"});
+  await chatList.getByRole("button",{name:"chat-registered",exact:true}).waitFor();
+  assert.equal(await chatList.getByText("text-embedding-registered").count(),0);
+  await button("임베딩 모델").click();
+  await page.getByText(/공급자 키 · 등록됨.*모델 선택 필요/).waitFor();
+  const selector = page.getByLabel("임베딩 공급자");
+  assert.equal(await selector.inputValue(),"openai");
+  assert.deepEqual((await selector.locator("option").evaluateAll(options => options.map(o => o.value))).sort(),
+    ["custom","gemini","openai","openrouter","voyage"]);
+  await selector.selectOption("custom");
+  await button("사용자 지정 API 연결 설정").click();
+  const localEditor = page.getByRole("dialog",{name:"사용자 지정 API 연결 설정",exact:true});
+  await localEditor.getByLabel("API 기본 주소").fill(`http://127.0.0.1:${fixture.address().port}/v1/`);
+  await localEditor.getByRole("button",{name:"연결 저장"}).click();
+  await page.getByLabel("임베딩 모델 ID").and(page.locator(":focus")).waitFor();
+  await page.getByText(/공급자 키 · 미등록.*모델 선택 필요/).waitFor();
+  await page.getByLabel("임베딩 모델 ID").fill("local-vector");
+  await button("임베딩 모델 저장").click();
+  await page.getByText(/공급자 키 · 미등록.*사용 가능 · local-vector/).waitFor();
+  await selector.selectOption("openai");
+  await button("임베딩 모델 목록 불러오기").click();
+  const candidates = page.getByLabel("계정에서 조회한 임베딩 모델");
+  await candidates.selectOption("text-embedding-registered");
+  assert.equal(await candidates.locator("option").count(),2);
+  await button("임베딩 모델 저장").click();
+  await page.getByText(/임베딩 모델 · 사용 가능 · text-embedding-registered/).waitFor();
+  assert.equal((await read("/api/settings/connections/openai")).defaultModel,"chat-registered");
+  assert.ok(auth.length >= 2 && auth.every(key => key === "Bearer fixture-shared"));
+  await button("OpenAI 최근 호출 보기").click();
+  await button("OpenAI 설정으로 돌아가기").click();
+  assert.equal(await page.getByLabel("임베딩 모델 ID").inputValue(),"text-embedding-registered");
+  await button("대화 모델").click();
+  await button("적용").click();
+  await page.reload();
+  assert.match(await button("등록 모델 선택").textContent(),/chat-registered/);
+  assert.equal(await page.getByLabel("메시지",{exact:true}).inputValue(),"기존 초안");
+  const targets = await read("/api/settings/embeddings");
+  assert.ok(targets.find(t => t.provider === "openai" && t.enabled && t.hasKey && t.model === "text-embedding-registered"));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("OpenAI·Gemini 연결에서 조회한 임베딩 모델을 선택해 저장하고 직접 입력도 유지한다", {timeout:60_000}, async t => {
   let empty = false;
   const fixture = createServer((req, res) => {
@@ -1730,7 +1791,10 @@ test("Voyage 기본 후보를 확인하고 승인한 질문과 발췌를 서로 
   await api("PUT", "/api/settings/call-logs", {enabled:true});
   await page.reload();
   await page.getByRole("button", {name:"설정", exact:true}).click();
-  await page.getByRole("button", {name:"Voyage AI · 임베딩 전용"}).click();
+  assert.equal(await page.getByRole("button", {name:/Voyage AI/}).count(),0);
+  await page.getByRole("button", {name:"임베딩 모델",exact:true}).click();
+  await page.getByLabel("임베딩 공급자").selectOption("voyage");
+  await page.getByRole("button", {name:"Voyage AI 연결 설정",exact:true}).click();
   await page.getByLabel("API 키", {exact:true}).fill("fixture-voyage");
   await page.getByRole("button", {name:"연결 저장"}).click();
   await page.getByText("연결 설정을 저장했습니다.").waitFor();

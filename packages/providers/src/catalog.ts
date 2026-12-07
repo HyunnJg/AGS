@@ -65,7 +65,7 @@ export function createCatalog(
           if (!isModelSelection({ provider, model: id }) || models.has(id) || (key && id.includes(key)))
             continue;
           // OpenAI's models endpoint exposes IDs without a list of supported operations.
-          if (purpose === "embedding" && provider === "openai" && !id.startsWith("text-embedding-")) continue;
+          if (provider === "openai" && (purpose === "embedding") !== id.startsWith("text-embedding-")) continue;
           const label = native ? item.displayName : provider === "anthropic" ? item.display_name : item.name;
           const name = typeof label === "string" && !(key && label.includes(key)) ? label.slice(0, 256) : id;
           // Gemini publishes separate input/output limits, not a combined context window.

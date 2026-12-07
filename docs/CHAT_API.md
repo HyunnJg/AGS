@@ -370,9 +370,9 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 ### 임베딩 모델과 발췌 검색 비교
 
-- `GET /api/providers/{openai|gemini}/embedding-models`는 연결된 공급자의 임베딩 후보를 채팅 모델 목록과 별도로 조회한다. 응답 형식과 5분 캐시, `?refresh=1`은 기존 모델 목록과 같다. OpenAI는 모델 목록에 기능 정보가 없어 ID가 `text-embedding-`으로 시작하는 항목을 표시한다. Gemini는 전체 페이지에서 `embedContent` 또는 `batchEmbedContents`를 지원하는 모델을 표시한다. 직접 입력도 가능하다.
+- `GET /api/providers/{openai|gemini}/embedding-models`는 연결된 공급자의 임베딩 후보를 채팅 모델 목록과 별도로 조회한다. 응답 형식과 5분 캐시, `?refresh=1`은 기존 모델 목록과 같다. OpenAI는 모델 목록에 기능 정보가 없어 ID가 `text-embedding-`으로 시작하는 항목을 임베딩 목록에 표시하고 대화 카탈로그에서 제외한다. Gemini는 전체 페이지에서 `embedContent` 또는 `batchEmbedContents`를 지원하는 모델을 표시한다. 직접 입력도 가능하다.
 
-- `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled}`를 반환한다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.
+- `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled,hasKey}`를 반환한다. `hasKey`는 해당 공급자 키의 등록 상태이고, `enabled`는 연결 사용 가능 여부다. 키 없는 로컬 서버는 `hasKey: false`, `enabled: true`일 수 있다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.
 - `POST /api/sessions/{id}/search-comparison`은 `{approved:true,provider,model,revision,baseUrl,query,ids}`를 받는다. query는 최대 120자의 한 줄이며 ids는 그 대화에 첨부한 서로 다른 발췌 1~8개다. 일시 중지된 지식 참조, 원본 파일 버전 변경, 모델 연결 변경 시 결과를 거부한다.
 - 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. OpenAI 호환 API와 Gemini에는 질문과 승인한 발췌를 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}],sources:{[발췌 ID]:{project,rootKey}}}`다. score는 코사인 유사도이며 정답 확률이 아니다. 결과에서 원문을 열 때 비교 당시 프로젝트 ID·폴더 식별자와 발췌의 경로·버전·줄 범위로 로컬 파일을 확인한다.
 - Voyage 후보는 AGS에 포함된 기본 목록이며 직접 입력도 지원한다. `https://api.voyageai.com/v1/embeddings`에 Bearer 키와 `output_dtype: "float"`, `truncation: false`를 사용한다. 질문은 `input_type: "query"`, 선택한 발췌는 `input_type: "document"`로 순서대로 호출한다. 질문 응답 뒤 연결과 원문을 재검사하며, 두 응답의 벡터 차원이 다르거나 어느 요청이 실패하면 비교 결과를 반환하지 않는다. 기록을 켰으면 실제 요청마다 호출과 보고된 사용량을 남긴다. [Voyage API](https://docs.voyageai.com/reference/embeddings-api)
