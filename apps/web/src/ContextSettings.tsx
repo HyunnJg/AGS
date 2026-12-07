@@ -1,6 +1,6 @@
 import { ContextPreviewDetails } from "./ContextPreviewDetails.tsx";
 import { SourceEditor } from "./PromptLayout.tsx";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import {
   defaultLimits,
   isLimits,
@@ -25,6 +25,7 @@ export function ContextSettings({
   session: Session;
   draft: string;
 }) {
+  const helpId = useId();
   const path = `/api/sessions/${session.id}/context`;
   const [limits, setLimits] = useState<ContextLimits>(defaultLimits);
   const [saved, setSaved] = useState<ContextLimits>();
@@ -76,7 +77,19 @@ export function ContextSettings({
         void run("save");
       }}
     >
-      <small>적용할 대화 · {session.title}</small>
+      <div className="context-limit-heading">
+        <small>적용할 대화 · {session.title}</small>
+        <button type="button" popoverTarget={helpId} aria-haspopup="dialog">예산 계산 방법</button>
+      </div>
+      <dialog id={helpId} popover="auto" className="context-budget-help" aria-labelledby={`${helpId}-title`}>
+        <header>
+          <strong id={`${helpId}-title`}>예산 계산 방법</strong>
+          <button type="button" popoverTarget={helpId} popoverTargetAction="hide" aria-label="예산 도움말 닫기">닫기</button>
+        </header>
+        <p>AGS는 각 메시지의 UTF-8 바이트 수에 8을 더해 입력 토큰 수를 추정합니다. 한글 한 글자는 보통 3바이트입니다.</p>
+        <p>지침과 현재 입력을 먼저 담고, 남은 예산 안에서 설정한 블록 순서대로 참고 자료와 최근 대화를 포함합니다.
+          모델의 컨텍스트 길이를 알면 지정한 최대 출력 토큰만큼 공간을 남깁니다.</p>
+      </dialog>
       <fieldset className="limit-fields" disabled={!saved || busy}>
         {(
           [
@@ -104,10 +117,6 @@ export function ContextSettings({
           </label>
         ))}
       </fieldset>
-      <small>
-        한글 한 글자는 보통 3바이트로 계산합니다. 입력은 UTF-8 바이트 수와 메시지 여유분으로 추정합니다.
-        지침과 현재 입력의 공간을 먼저 확보한 뒤, 설정한 블록 순서에 따라 참고 자료와 최근 대화를 포함합니다.
-      </small>
       <SourceEditor token={token} id={session.id} onSaved={() => setPreview(undefined)} />
       <footer>
         <button type="button" disabled={!valid || busy} onClick={() => void run("preview")}>
