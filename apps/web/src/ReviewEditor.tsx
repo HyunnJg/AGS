@@ -11,6 +11,7 @@ import {
 import { turnStatusLabel, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { FileReference, Project, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
+import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 
 const states = {
@@ -37,8 +38,9 @@ function ReviewResult({
   return (
     <section>
       <small>
-        {providerNames[review.provider]} {review.model} · {turnStatusLabel(review, states)}
+        {providerNames[review.provider]} {review.model}{review.finishReason !== "output_limit" && ` · ${turnStatusLabel(review, states)}`}
       </small>
+      {review.finishReason === "output_limit" && <PartialReplyStatus />}
       <details>
         <summary>보낸 요청</summary>
         <pre>{review.message}</pre>

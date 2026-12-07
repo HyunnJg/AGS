@@ -2242,12 +2242,25 @@ test(
     assert.equal(independent.provider, "gemini");
     assert.equal(independent.reply, "선택 문단 검토 중간까지");
     assert.equal(independent.finishReason, "output_limit");
-    await editor.locator("section > small").filter({ hasText: "gemini-fixture · 부분 답변 · 출력 한도 도달" }).waitFor();
+    const partialReason = /모델이 출력 한도에 도달했습니다/;
+    const partialExcerpt = editor.getByLabel("반영할 검토 내용");
+    await partialExcerpt.fill("검토에서 남길 문장");
+    const reviewBadge = editor.getByText("부분 답변", { exact: true });
+    await reviewBadge.waitFor();
+    assert.equal(await editor.getByText(partialReason).isVisible(), false);
+    await reviewBadge.press("Enter");
+    await editor.getByText(partialReason).waitFor();
+    await reviewBadge.press("Space");
+    assert.equal(await editor.getByText(partialReason).isVisible(), false);
+    assert.equal(await partialExcerpt.inputValue(), "검토에서 남길 문장");
     await editor.getByText("검토 이력 3건", {exact:true}).click();
     await editor.getByRole("button", {name:/선택한 문단 검토.*부분 답변 · 출력 한도 도달.*대화 열기/}).click();
     await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, independent.reviewer);
     await page.getByText("선택 문단 검토 중간까지", {exact:true}).waitFor();
-    await page.getByRole("article").getByText("부분 답변 · 출력 한도 도달", {exact:true}).waitFor();
+    const partialTurn = page.getByRole("article").filter({hasText: independent.reply});
+    await partialTurn.getByText("부분 답변", {exact:true}).click();
+    await partialTurn.getByText(partialReason).waitFor();
+    await partialTurn.getByText(independent.reply, {exact:true}).waitFor();
     const nativeLogs = await (await page.request.get(`${base}/api/call-logs/export`, {headers})).json();
     for (const kind of ["catalog", "chat", "review"])
       assert.ok(nativeLogs.some(row => row.provider === "gemini" && row.kind === kind && row.status === "completed"));
