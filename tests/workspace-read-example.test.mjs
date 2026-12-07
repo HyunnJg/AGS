@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -1736,19 +1736,23 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
 });
 
 test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로그에서 근거를 확인한다", { timeout: 60_000 }, async t => {
-  const { page, pageErrors, start, stop, base } = await openBrowserWorkspace(t);
+  const { page, pageErrors, start, stop, base, token } = await openBrowserWorkspace(t);
   await page.setViewportSize({ width: 900, height: 800 });
-  const example = await mkdtemp(join(tmpdir(), "ags-grounding-"));
-  t.after(() => rm(example, {recursive:true, force:true}));
-  await cp("examples/P2-workspace", example, {recursive:true});
+  const headers = { authorization: `Bearer ${token}` };
   const openProject = page.getByRole("button", { name: /^작업 패널 / });
   const project = page.getByRole("dialog", { name: "프로젝트 · 파일" });
   await openProject.click();
-  await project.getByLabel("프로젝트 이름").fill("전시 기록 확인");
-  await project.getByRole("button", { name: "프로젝트 만들기" }).click();
-  await project.getByLabel("작업 폴더 절대 경로").fill(example);
-  await project.getByRole("button", { name: "읽기 전용 연결" }).click();
+  const firstProject = project.getByRole("group", { name: "첫 프로젝트 시작" });
+  await firstProject.getByRole("heading", { name: "내 폴더 연결" }).waitFor();
+  await firstProject.getByRole("button", { name: "예제 프로젝트로 둘러보기" }).click();
   await project.getByRole("button", { name: "INDEX.md", exact: true }).waitFor();
+  const catalog = await (await page.request.get(base + "/api/projects", { headers })).json();
+  assert.equal(catalog.projects.length, 1);
+  const [{ root: example, name, writable }] = catalog.projects;
+  assert.equal(name, "전시 준비 예제");
+  assert.equal(writable, false);
+  assert.notEqual(await realpath(example), await realpath("examples/P2-workspace"));
+  assert.equal((await page.request.post(base + "/api/projects/example", {headers, data:{}})).status(), 409);
   await project.getByRole("button", { name: "섹션에서 새 대화" }).click();
   const grant = page.getByRole("checkbox", { name: "이번 요청에서 작업 폴더 읽기 허용" });
   await openFolderReadOptions(page);
@@ -1778,6 +1782,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.equal(await source.locator("pre").innerText(), "11월 9일 · 인쇄본을 자료실로 이관했다.");
   await closeSource.click();
   await writeFile(join(example, "notes/register.md"), "교체된 새 파일");
+  assert.match(await readFile("examples/P2-workspace/notes/register.md", "utf8"), /11월 9일/);
   await openSource.click();
   await source.getByText(/인용 후 원본이 변경됐습니다/).waitFor();
   assert.equal(await source.locator("pre").count(), 0);

@@ -1,3 +1,4 @@
+import { createExampleProject } from "./example-project.ts";
 import { stateText } from "./section-state.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
@@ -24,6 +25,13 @@ export async function workspaceApi(
   json: Json,
   allow: (methods: string) => void,
 ) {
+  if (path === "/api/projects/example") {
+    if (req.method !== "POST") return allow("POST");
+    const body = await readBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length)
+      throw new WorkspaceError(400, "invalid_workspace_request");
+    return json({ id: await createExampleProject(store, privateDir) }, 201);
+  }
   const presets = /^\/api\/projects\/([a-f0-9-]{36})\/chat-presets(?:\/([a-f0-9-]{36}))?$/.exec(path);
   if (presets?.[1]) {
     const project = presets[1];

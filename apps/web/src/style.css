@@ -759,6 +759,11 @@ header h2 {
 .workspace-size { display: none; }
 .manage-models { margin-top: var(--space-4); }
 .project-body { min-height: 0; overflow: auto; }
+.project-navigation:has(.first-project) { grid-column: 1 / -1; }
+.first-project { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--space-3); margin: 0; padding: 0; min-width: 0; border: 0; }
+.first-project section { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
+.first-project h3 { margin: 0; font-size: 1rem; }
+.first-project p { margin: var(--space-2) 0; color: var(--text-muted); }
 .project-content, .project-navigation { min-width: 0; }
 @media (min-width: 760px) {
   #project-workspace:modal .project-layout:not([hidden]) {
