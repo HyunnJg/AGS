@@ -106,6 +106,84 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   assert.deepEqual(pageErrors, []);
 });
 
+test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져오기·기본 복원한다", async t => {
+  const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  async function appearance() {
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    await page.getByRole("button", { name: "화면 환경" }).click();
+  }
+  await appearance();
+  const open = page.getByRole("button", { name: "테마 설정 열기" });
+  const editor = page.getByRole("dialog", { name: "테마", exact: true });
+  const upload = editor.getByLabel("테마 JSON 가져오기");
+  const preview = editor.locator(".palette-chat");
+  const canvas = el => getComputedStyle(el).backgroundColor;
+  const root = page.locator("html");
+  const original = await root.evaluate(canvas);
+  async function exportFile() {
+    const done = page.waitForEvent("download");
+    await editor.getByRole("button", { name: "미리본 테마 내보내기" }).click();
+    const file = await done;
+    assert.equal(file.suggestedFilename(), "AGS-theme.json");
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  }
+  const importFile = data => upload.setInputFiles({
+    name: "palette.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
+  });
+  await open.click();
+  await editor.getByRole("radio", { name: "하늘", exact: true }).check();
+  const builtin = await exportFile();
+  assert.equal(builtin.base, "sky");
+  assert.deepEqual(builtin.tokens["--canvas"], { light: "#f6fbff", dark: "#111c25" });
+  assert.equal(Object.keys(builtin.tokens).length, 17);
+  const theme = { version: 1, name: "바다 유리", base: "sky", tokens: {
+    "--canvas": { light: "#edfafa", dark: "#142b2b" }, "--radius-control": 18,
+  } };
+  await importFile(theme);
+  const custom = editor.getByRole("radio", { name: "바다 유리 (사용자)", exact: true });
+  await custom.waitFor();
+  assert.ok(await custom.isChecked());
+  assert.equal(await preview.evaluate(canvas), "rgb(237, 250, 250)");
+  assert.equal(await root.evaluate(canvas), original);
+  await importFile({ ...theme, tokens: { "--radius-control": "bad" } });
+  await editor.getByRole("alert").waitFor();
+  assert.equal(await preview.evaluate(canvas), "rgb(237, 250, 250)");
+  await page.keyboard.press("Escape");
+  await open.click();
+  assert.equal(await custom.count(), 0);
+
+  const other = await context.newPage();
+  await other.emulateMedia({ colorScheme: "dark" });
+  await other.goto(base);
+  await other.getByLabel("로컬 인증 토큰").waitFor();
+  await importFile(theme);
+  await custom.waitFor();
+  const file = await exportFile();
+  assert.deepEqual(file, theme);
+  await editor.getByRole("button", { name: "테마 적용" }).click();
+  await other.waitForFunction(() => getComputedStyle(document.documentElement).backgroundColor === "rgb(20, 43, 43)");
+  await page.reload();
+  await appearance();
+  assert.equal(await root.evaluate(canvas), "rgb(237, 250, 250)");
+  assert.equal(await open.evaluate(el => getComputedStyle(el).borderTopLeftRadius), "18px");
+  await open.click();
+  await editor.getByRole("button", { name: "기본 테마로 복원" }).click();
+  await editor.getByRole("button", { name: "테마 적용" }).click();
+  assert.equal(await root.evaluate(canvas), original);
+  await open.click();
+  assert.ok(await custom.isVisible());
+  await importFile(file);
+  await custom.and(page.locator(":checked")).waitFor();
+  assert.equal(await preview.evaluate(canvas), "rgb(237, 250, 250)");
+  await editor.getByLabel("화면 밝기").selectOption("dark");
+  assert.equal(await preview.evaluate(canvas), "rgb(20, 43, 43)");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.deepEqual(pageErrors, []);
+});
+
 test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 설정과 대화로 돌아온다", async t => {
   let requests = 0;
   const fixture = createServer((req, res) => {

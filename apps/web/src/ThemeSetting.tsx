@@ -1,66 +1,72 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { palettes, parseThemeJson, maxThemeBytes, type TokenTheme, type BuiltinPalette } from "../../../packages/contracts/src/theme.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { downloadBlob } from "./download.ts";
+import { exportBuiltinTheme } from "./theme-export.ts";
+import {
+  currentMode, currentPalette, modes, modeValue, savePreferences, subscribe, themeProperties,
+  type Mode, type PalettePreference, type Selection,
+} from "./theme-preferences.ts";
 
-const palettes = { white: "백", black: "흑", pink: "분홍", sky: "하늘", lime: "연두", plum: "자주" } as const;
-const modes = { system: "시스템 설정 따르기", light: "라이트", dark: "다크" } as const;
-type Palette = keyof typeof palettes;
-type Mode = keyof typeof modes;
-const modeKey = "ags-theme";
-const paletteKey = "ags-palette";
-
-function modeValue(value: string | null | undefined): Mode {
-  return value === "light" || value === "dark" ? value : "system";
-}
-
-function paletteValue(value: string | null | undefined): Palette {
-  return value && Object.hasOwn(palettes, value) ? value as Palette : "white";
-}
-
-function readPreferences() {
-  const root = document.documentElement;
-  try {
-    root.dataset.theme = modeValue(localStorage.getItem(modeKey));
-    root.dataset.palette = paletteValue(localStorage.getItem(paletteKey));
-  } catch {
-    root.dataset.theme ??= "system";
-    root.dataset.palette ??= "white";
-  }
-  window.dispatchEvent(new Event("ags-theme-change"));
-}
-
-export function initializeTheme() {
-  readPreferences();
-  window.addEventListener("storage", event => {
-    if ((event.key === modeKey || event.key === paletteKey || event.key === null) && event.storageArea === localStorage) {
-      readPreferences();
-    }
-  });
-}
-
-function subscribe(notify: () => void) {
-  window.addEventListener("ags-theme-change", notify);
-  return () => window.removeEventListener("ags-theme-change", notify);
-}
-
-function savePreferences(mode: Mode | undefined, palette: Palette | undefined) {
-  const root = document.documentElement;
-  if (mode) root.dataset.theme = mode;
-  if (palette) root.dataset.palette = palette;
-  try {
-    if (mode) localStorage.setItem(modeKey, mode);
-    if (palette) localStorage.setItem(paletteKey, palette);
-  } catch {
-    // Keep the current tab usable when the browser blocks storage.
-  }
-  window.dispatchEvent(new Event("ags-theme-change"));
-}
-
-function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: Palette; close: () => void }) {
+function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PalettePreference; close: () => void }) {
   const [modeDraft, setModeDraft] = useState<Mode>();
-  const [paletteDraft, setPaletteDraft] = useState<Palette>();
+  const [paletteDraft, setPaletteDraft] = useState<Selection>();
+  const [imported, setImported] = useState<TokenTheme>();
+  const [error, setError] = useState("");
+  const [reading, setReading] = useState(false);
+  const request = useRef(0);
+  const preview = useRef<HTMLDivElement>(null);
+  const custom = imported ?? palette.custom;
   const previewMode = modeDraft ?? mode;
-  const previewPalette = paletteDraft ?? palette;
-  const changed = previewMode !== mode || previewPalette !== palette;
+  // A storage reset in another tab can remove the custom slot while this editor is open.
+  const selected = paletteDraft === "custom" && !custom ? palette.selected : paletteDraft ?? palette.selected;
+  const previewCustom = selected === "custom" ? custom : null;
+  const base = selected === "custom" ? custom?.base ?? "white" : selected;
+  const name = previewCustom?.name ?? palettes[base];
+  const paletteChanged = selected !== palette.selected || (selected === "custom" && !!imported);
+  const changed = previewMode !== mode || paletteChanged;
+
+  function choose(id: Selection) {
+    request.current++;
+    setReading(false);
+    setError("");
+    setPaletteDraft(id);
+  }
+  async function importFile(file: File) {
+    const id = ++request.current;
+    setReading(true);
+    setError("");
+    try {
+      if (file.size > maxThemeBytes) throw new Error("16 KiB 이하의 테마 파일을 선택하세요.");
+      const bytes = await file.arrayBuffer();
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new Error("UTF-8로 저장한 테마 JSON을 선택하세요.");
+      }
+      const theme = parseThemeJson(text);
+      if (id === request.current) {
+        setImported(theme);
+        setPaletteDraft("custom");
+      }
+    } catch (e) {
+      if (id === request.current) setError(e instanceof Error ? e.message : "테마 파일을 읽지 못했습니다.");
+    } finally {
+      if (id === request.current) setReading(false);
+    }
+  }
+  function exportFile() {
+    if (!preview.current) return;
+    try {
+      const theme = previewCustom ?? exportBuiltinTheme(base, preview.current);
+      const json = new Blob([JSON.stringify(theme, null, 2) + "\n"], { type: "application/json" });
+      downloadBlob(json, "AGS-theme.json");
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "테마를 내보내지 못했습니다.");
+    }
+  }
 
   return <ChatDialog title="테마" close={close} className="palette-editor">
     <div className="palette-content">
@@ -71,25 +77,47 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: Palette;
           </select>
         </label>
         <fieldset className="palette-list">
-          <legend>내장 팔레트</legend>
+          <legend>팔레트</legend>
           {Object.entries(palettes).map(([key, name]) => (
             <label key={key} className="palette-option">
               <span className="palette-swatch" data-palette={key} data-theme={previewMode} aria-hidden="true">
                 <i /><i /><i /><i />
               </span>
               <span className="palette-name">
-                <input type="radio" name="builtin-palette" value={key} checked={previewPalette === key}
-                  onChange={e => setPaletteDraft(paletteValue(e.target.value))} />
+                <input type="radio" name="builtin-palette" value={key} checked={selected === key}
+                  onChange={() => choose(key as BuiltinPalette)} />
                 {name}
               </span>
             </label>
           ))}
+          {custom && <label className="palette-option">
+            <span className="palette-swatch" data-palette={custom.base} data-theme={previewMode}
+              style={themeProperties(custom) as CSSProperties} aria-hidden="true"><i /><i /><i /><i /></span>
+            <span className="palette-name"><input type="radio" name="builtin-palette" checked={selected === "custom"}
+              onChange={() => choose("custom")} />{custom.name} (사용자)</span>
+          </label>}
         </fieldset>
+        <section className="theme-files" aria-label="사용자 테마 JSON">
+          <label>테마 JSON 가져오기
+            <input type="file" accept=".json,application/json" onChange={e => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void importFile(file);
+            }} />
+          </label>
+          <div>
+            <button type="button" disabled={reading} onClick={exportFile}>미리본 테마 내보내기</button>
+            <button type="button" onClick={() => { choose("white"); setModeDraft("system"); }}>기본 테마로 복원</button>
+          </div>
+          {reading && <output>테마 파일을 읽는 중…</output>}
+          {error && <p role="alert">{error}</p>}
+        </section>
       </div>
       <section className="palette-preview" aria-label="채팅 미리보기">
         <h3>채팅 미리보기</h3>
-        <div className="palette-chat" data-palette={previewPalette} data-theme={previewMode}>
-          <div className="palette-chat-header">{palettes[previewPalette]} · {modes[previewMode]}</div>
+        <div className="palette-chat" ref={preview} data-palette={base} data-theme={previewMode}
+          style={themeProperties(previewCustom) as CSSProperties}>
+          <div className="palette-chat-header">{name} · {modes[previewMode]}</div>
           <p className="user-message">다음 작업을 정리해 줘.</p>
           <div className="palette-chat-reply"><strong>AGS</strong><p>회의록에서 결정 사항과 남은 일을 나눠 볼게요.</p></div>
           <div className="palette-composer" aria-hidden="true"><span>메시지 입력</span><b>↑</b></div>
@@ -97,8 +125,8 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: Palette;
       </section>
     </div>
     <footer className="palette-footer">
-      <button type="button" className="primary" disabled={!changed} onClick={() => {
-        savePreferences(previewMode !== mode ? previewMode : undefined, previewPalette !== palette ? previewPalette : undefined);
+      <button type="button" className="primary" disabled={!changed || reading} onClick={() => {
+        savePreferences(previewMode !== mode ? previewMode : undefined, paletteChanged ? { selected, custom: previewCustom ?? palette.custom } : undefined);
         close();
       }}>테마 적용</button>
     </footer>
@@ -106,8 +134,8 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: Palette;
 }
 
 export function ThemeSetting() {
-  const mode = useSyncExternalStore(subscribe, () => modeValue(document.documentElement.dataset.theme));
-  const palette = useSyncExternalStore(subscribe, () => paletteValue(document.documentElement.dataset.palette));
+  const mode = useSyncExternalStore(subscribe, currentMode);
+  const palette = useSyncExternalStore(subscribe, currentPalette);
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -119,7 +147,7 @@ export function ThemeSetting() {
   }, [open]);
   return <div className="theme-choice">
     <button type="button" ref={opener} aria-haspopup="dialog" onClick={() => setOpen(true)}>테마 설정 열기</button>
-    <span>{palettes[palette]} · {modes[mode]}</span>
+    <span>{palette.selected === "custom" ? palette.custom?.name : palettes[palette.selected]} · {modes[mode]}</span>
     {open && <PaletteEditor mode={mode} palette={palette} close={() => {
       returnFocus.current = true;
       setOpen(false);
