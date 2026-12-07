@@ -1,12 +1,12 @@
-import { isModelSelection } from "./providers.ts";
+import { isModelSelection, providerRoles, supportsRole } from "./providers.ts";
 
-export const embeddingProviders = ["openai", "gemini", "voyage", "openrouter", "custom"] as const;
+export const embeddingProviders = Object.keys(providerRoles).filter(id => supportsRole(id,"embedding"));
 // Curated text models from https://docs.voyageai.com/docs/embeddings
 export const voyageTextModels = ["voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-code-4", "voyage-finance-2", "voyage-law-2"];
 export type EmbeddingProvider = typeof embeddingProviders[number];
 
 export function isEmbeddingProvider(id: unknown): id is EmbeddingProvider {
-  return embeddingProviders.some(provider => provider === id);
+  return supportsRole(id,"embedding");
 }
 
 export function validEmbeddingModel(provider: EmbeddingProvider, model: string) {
@@ -20,6 +20,7 @@ export interface EmbeddingTarget {
   revision: number;
   baseUrl: string;
   enabled: boolean;
+  hasKey: boolean;
 }
 
 export interface SearchComparison {

@@ -8,6 +8,24 @@ export const providerNames = {
   custom: "사용자 지정 API",
 } as const;
 export type ProviderId = keyof typeof providerNames;
+export type ProviderRole = "chat" | "embedding";
+export const providerRoles = {
+  openai:     { chat:true,  embedding:true },
+  gemini:     { chat:true,  embedding:true },
+  voyage:     { chat:false, embedding:true },
+  openrouter: { chat:true,  embedding:true },
+  custom:     { chat:true,  embedding:true },
+  anthropic:  { chat:true,  embedding:false },
+  mock:       { chat:true,  embedding:false },
+} as const satisfies Record<ProviderId, Record<ProviderRole, boolean>>;
+
+type ProviderForRole<R extends ProviderRole> = {
+  [P in ProviderId]: typeof providerRoles[P][R] extends true ? P : never
+}[ProviderId];
+export function supportsRole<R extends ProviderRole>(id:unknown, role:R): id is ProviderForRole<R> {
+  return typeof id === "string" && Object.hasOwn(providerRoles,id) && providerRoles[id as ProviderId][role];
+}
+
 export const workspaceToolModes: Partial<Record<ProviderId, "local" | "share_root_list">> = {
   mock: "local",
   openai: "share_root_list",
@@ -73,7 +91,7 @@ export function isModelSelection(value: unknown): value is ModelSelection {
   if (value.provider === "gemini")
     return typeof value.model === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/.test(value.model);
   return (
-    value.provider !== "voyage" && isConnectionId(value.provider) && typeof value.model === "string" && /^[!-~]{1,256}$/.test(value.model)
+    supportsRole(value.provider,"chat") && typeof value.model === "string" && /^[!-~]{1,256}$/.test(value.model)
   );
 }
 

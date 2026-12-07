@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
+import type { EmbeddingProvider, EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
 import { voyageTextModels } from "../../../packages/contracts/src/embeddings.ts";
 import { providerNames, type CatalogModel, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
@@ -30,9 +30,11 @@ export function useTargets(token: string) {
   } };
 }
 
-export function EmbeddingSettings({ token, onOptions }: { token: string; onOptions: (options: ProviderOption[]) => void }) {
+export function EmbeddingSettings({token,onOptions,initialProvider = "openai",openHistory}: {
+  token:string; onOptions:(options:ProviderOption[])=>void; initialProvider?:EmbeddingProvider; openHistory?:(provider:EmbeddingProvider)=>void;
+}) {
   const { targets, setTargets, error, setError, ready, refresh } = useTargets(token);
-  const [selected, setSelected] = useState("openai");
+  const [selected, setSelected] = useState<string>(initialProvider);
   const target = targets.find(t => t.provider === selected);
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -86,11 +88,14 @@ export function EmbeddingSettings({ token, onOptions }: { token: string; onOptio
   }
   return <section className="embedding-setting">
     <h3>임베딩 전용 모델</h3>
-    <p>AI 제공자에 등록한 API 연결을 사용합니다. 저장한 모델로 첨부 자료와 구간 요약의 의미를 비교할 수 있습니다.</p>
+    <p>저장한 모델은 첨부 자료와 구간 요약의 의미 검색에 사용됩니다.</p>
     <label>임베딩 공급자<select value={selected} disabled={busy || !ready} onChange={e => {
       setSelected(e.target.value); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }}>{targets.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]}</option>)}</select></label>
     {target && <>
+      <small>공급자 키 · {target.hasKey ? "등록됨" : "미등록"}　/　임베딩 모델 · {target.enabled
+        ? target.model ? "사용 가능 · " + target.model : "모델 선택 필요" : "연결 필요"}</small>
+      {openHistory && <button type="button" aria-haspopup="dialog" onClick={() => openHistory(target.provider)}>{providerNames[target.provider]} 최근 호출 보기</button>}
       <button type="button" ref={connectionButton} aria-haspopup="dialog" disabled={busy || !ready}
         onClick={() => setConnectionOpen(true)}>{providerNames[target.provider]} 연결 설정</button>
       {connectionOpen && <ChatDialog title={`${providerNames[target.provider]} 연결 설정`} pending={savingConnection} close={() => closeConnection(false)}>

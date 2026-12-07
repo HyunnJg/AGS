@@ -15,7 +15,7 @@ import { ContextSettings } from "./ContextSettings.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  isModelSelection,
+  isModelSelection, supportsRole, type ProviderRole,
   providerNames,
   type CatalogModel,
   type ModelSelection,
@@ -257,12 +257,14 @@ export function SettingsCenter({
   const extension = enabledExtensions.find(item => item.id === selected);
   const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
   const layout = useRef<HTMLDivElement>(null);
+  const [role,setRole] = useState<ProviderRole>("chat");
   const [provider, setProvider] = useState(selection.provider);
   const [model, setModel] = useState(selection.model);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [catalogVersion, refreshCatalog] = useState(0);
   const enabled = options.some((o) => o.id === provider && o.enabled);
+  const modelSelected = isModelSelection({ provider, model: model.trim() });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset the shared scroll area when the visible category changes.
   useLayoutEffect(() => {
     if (layout.current) layout.current.scrollTop = 0;
@@ -342,10 +344,16 @@ export function SettingsCenter({
             )
           ) : section === "AI 제공자" ? (
             <div>
+              <fieldset disabled={saving} className="settings-tabs" aria-label="공급자 역할">
+                <button type="button" aria-pressed={role === "chat"} onClick={() => setRole("chat")}>대화 모델</button>
+                <button type="button" aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
+              </fieldset>
+              {role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
+                initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} /> : <>
               {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
                 <legend>공급자</legend>
-                {[...options, {id: "voyage" as const, defaultModel: ""}].map((o) => (
+                {options.filter(o => supportsRole(o.id,"chat")).map((o) => (
                   <button
                     key={o.id}
                     type="button"
@@ -356,7 +364,7 @@ export function SettingsCenter({
                       setModel(o.id === selection.provider ? selection.model : o.defaultModel);
                     }}
                   >
-                    {providerNames[o.id]}{o.id === "voyage" && " · 임베딩 전용"}
+                    {providerNames[o.id]}
                   </button>
                 ))}
               </fieldset>
@@ -389,13 +397,14 @@ export function SettingsCenter({
                   )}
                 </ProviderConnection>
               )}
-              {provider === "voyage" ? <p>설정 → 기억·지식 검색에서 비교에 사용할 임베딩 모델을 선택하세요.</p> : <form
+              <form
                 id="apply-chat-model"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void apply();
                 }}
               >
+                {provider !== "mock" && <small>대화 모델 · {enabled ? (modelSelected ? "사용 가능" : "모델 선택 필요") : "연결 필요"}</small>}
                 {provider === "mock" && <small>API 키 없이 응답을 확인하는 로컬 테스트 모델입니다.</small>}
                 {error && <p role="alert">{error}</p>}
                 {streaming && <small>이 대화의 응답이 끝나면 모델을 변경할 수 있습니다.</small>}
@@ -404,13 +413,13 @@ export function SettingsCenter({
                     type="submit"
                     className="primary"
                     disabled={
-                      saving || streaming || !enabled || !isModelSelection({ provider, model: model.trim() })
+                      saving || streaming || !enabled || !modelSelected
                     }
                   >
                     {sessionTitle ? "적용" : "이 모델로 대화 시작"}
                   </button>
                 </footer>
-              </form>}
+              </form></>}
             </div>
           ) : section === "기억·지식 검색" ? (
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>
