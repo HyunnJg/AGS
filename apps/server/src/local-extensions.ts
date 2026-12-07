@@ -184,11 +184,13 @@ export class LocalExtensions {
       const {values, revision} = this.preferences(manifest, digest);
       const enabled = this.approved(id, digest);
       const item: LocalExtension = {...manifest, title: manifest.name, digest, available, enabled, values, revision};
-      if (available && enabled && manifest.runtime === "Browser JavaScript" && manifest.slots.includes("display") &&
-          manifest.permissions.includes("reply-display:read")) {
+      if (available && enabled && manifest.runtime === "Browser JavaScript") {
         const ticket = this.frameTickets.get(id) ?? randomUUID();
         this.frameTickets.set(id, ticket);
-        if (id.startsWith("user-")) item.displayScript = `/display-script/${id}/${ticket}`;
+        if (manifest.slots.includes("panel") && manifest.permissions.includes("draft:insert")) {
+          item.panelFrame = `/panel-frame/${id}/${ticket}`;
+          item.panelScript = `/panel-script/${id}/${ticket}`;
+        } else if (id.startsWith("user-")) item.displayScript = `/display-script/${id}/${ticket}`;
         else item.displayFrame = `/display-frame/${id}/${ticket}`;
       }
       return item;
@@ -221,11 +223,13 @@ export class LocalExtensions {
     const {digest} = definition("handoff");
     if (!this.approved("handoff",digest)) throw new WorkspaceError(403,"extension_disabled");
   }
-  displaySource(key: string, ticket: string, userScript: boolean) {
+  browserSource(key: string, ticket: string, kind: "display-frame" | "display-script" | "panel-frame" | "panel-script") {
+    const panel = kind.startsWith("panel-");
+    const userScript = kind !== "display-frame";
     if (userScript !== key.startsWith("user-") || this.frameTickets.get(key) !== ticket) throw new WorkspaceError(403, "extension_disabled");
     const {manifest, digest, script} = this.definition(key);
-    if (manifest.runtime !== "Browser JavaScript" || !manifest.slots.includes("display") ||
-        !manifest.permissions.includes("reply-display:read")) throw new WorkspaceError(403, "extension_scope");
+    if (manifest.runtime !== "Browser JavaScript" || !manifest.slots.includes(panel ? "panel" : "display") ||
+        !manifest.permissions.includes(panel ? "draft:insert" : "reply-display:read")) throw new WorkspaceError(403, "extension_scope");
     if (!this.approved(key, digest)) throw new WorkspaceError(403, "extension_disabled");
     return verifiedSource(script, manifest.sourceDigest);
   }

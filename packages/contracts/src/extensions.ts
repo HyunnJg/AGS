@@ -14,8 +14,8 @@ export interface ExtensionManifest {
   inputLabel: string;
   version: string;
   runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS";
-  slots: ("ranker" | "message-action" | "display" | "handoff")[];
-  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit")[];
+  slots: ("ranker" | "message-action" | "display" | "handoff" | "panel")[];
+  permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert")[];
   args: ExtensionArg[];
   compatibleSettingsDigests?: string[];
   sourceDigest: string;
@@ -24,6 +24,8 @@ export interface ExtensionManifest {
 export interface LocalExtension extends ExtensionManifest {
   displayFrame?: string;
   displayScript?: string;
+  panelFrame?: string;
+  panelScript?: string;
   title: string;
   digest: string;
   available: boolean;

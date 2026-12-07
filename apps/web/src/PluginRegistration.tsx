@@ -45,8 +45,10 @@ export function PluginRegistration({token,update}: {token:string; update:(items:
     {preview && <fieldset disabled={busy}><legend>등록 전 권한 미리보기</legend>
       <h4>{preview.manifest.name} · {preview.manifest.version}</h4><p>{preview.manifest.description}</p>
       <p>{preview.fileName} · {preview.manifest.id}</p>
-      <p>기능 · 답변 표시</p><p>허용 범위 · 켜면 열린 대화에서 완료된 답변의 표시문을 자동으로 읽습니다.</p>
-      <p>파일은 이 PC에서 실행되며 표시문과 자신의 전역 설정값만 전달받습니다.</p>
+      {preview.manifest.slots.includes("panel") ? <>
+        <p>기능 · 전용 도구 화면</p><p>허용 범위 · 도구에 직접 입력한 내용으로 문구를 제안합니다. 확인하면 현재 대화 초안 끝에 추가합니다.</p>
+      </> : <><p>기능 · 답변 표시</p><p>허용 범위 · 켜면 열린 대화에서 완료된 답변의 표시문을 자동으로 읽습니다.</p>
+      <p>파일은 이 PC에서 실행되며 표시문과 자신의 전역 설정값만 전달받습니다.</p></>}
       <p>전역 설정 {preview.manifest.args.length}개</p>
       {preview.manifest.args.map(arg => <p key={arg.key}>{arg.label} · {arg.description} · 기본값 {String(arg.default)}</p>)}
       <details><summary>파일 내용과 SHA-256 확인</summary><code>{preview.digest}</code><pre>{preview.source}</pre></details>

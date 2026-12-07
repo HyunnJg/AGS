@@ -29,6 +29,33 @@ test("플러그인 선언은 지원하는 권한과 유효한 전역 설정만 �
   ]) assert.throws(() => inspectPlugin(source));
 });
 
+test("패널 슬롯은 독립된 승인을 받아야 하고 끄거나 삭제하면 티켓을 회수한다", t => {
+  const source = readFileSync(new URL("../examples/extensions/user-prompt-helper.js",import.meta.url),"utf8");
+  const {manifest,digest} = inspectPlugin(source);
+  const id = manifest.id;
+  for (const changed of [source.replace("draft:insert","reply-display:read"), source.replace('"panel"', '"panel","display"'),
+    source.replace('"draft:insert"','"draft:insert","input:read"')]) assert.throws(() => inspectPlugin(changed));
+  const directory = mkdtempSync(join(tmpdir(),"ags-panel-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const store = new LocalExtensions(directory);
+  const install = () => store.install({source,digest,reviewed:true}).find(item => item.id === id);
+  const toggle = (enabled:boolean) => store.configure(id,{enabled,digest,approved:enabled}).find(item => item.id === id);
+  assert.equal(install()?.panelFrame,undefined);
+  assert.throws(() => store.configure(id,{enabled:true,digest}));
+  const row = toggle(true);
+  assert.ok(row?.panelFrame && row.panelScript && !row.displayScript && !row.displayFrame);
+  const ticket = row.panelFrame.split("/").pop()!;
+  assert.equal(store.browserSource(id,ticket,"panel-script"),source.replaceAll("\r\n","\n"));
+  assert.throws(() => store.browserSource(id,ticket,"display-script"));
+  toggle(false);
+  assert.throws(() => store.browserSource(id,ticket,"panel-frame"));
+  const fresh = toggle(true)?.panelScript?.split("/").pop();
+  assert.ok(fresh && fresh !== ticket);
+  store.remove(id,{digest});
+  assert.throws(() => store.browserSource(id,fresh,"panel-script"));
+  assert.equal(install()?.enabled,false);
+});
+
 test("손상된 사용자 사본만 사용할 수 없고 삭제 후 다시 등록할 수 있다",t => {
   const directory = mkdtempSync(join(tmpdir(),"ags-user-plugin-"));
   t.after(() => rmSync(directory,{recursive:true,force:true}));

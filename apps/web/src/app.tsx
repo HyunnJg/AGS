@@ -935,6 +935,11 @@ function Workspace({ token }: { token: string }) {
           extensions={extensions}
           openProviderHistory={setRecords}
           openHandoff={()=>{setSettings(false); openTool("handoff");}}
+          insertPluginDraft={text => {
+            const existing = drafts[id]?.text;
+            saveDraft(id, existing ? existing + "\n\n" + text : text);
+            setSettings(false);
+          }}
           selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
           draft={drafts[id]?.text ?? ""}
