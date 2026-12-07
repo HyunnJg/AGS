@@ -3759,3 +3759,115 @@ test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", as
   await panel.getByText("연결 폴더 변경", {exact:true}).waitFor();
   assert.equal((await projects()).projects[0].root, await realpath(folder));
 });
+
+test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeout: 60_000 }, async t => {
+  const reply = "개막 전에 안내문을 확정하세요.";
+  const prompts = [];
+  const provider = createServer(async (req, res) => {
+    assert.equal(req.url, "/openai/v1/chat/completions");
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    prompts.push(JSON.parse(body).messages);
+    if (prompts.length === 1) {
+      const event = {choices:[{delta:{content:reply}, finish_reason:"stop"}]};
+      res.writeHead(200, {"content-type":"text/event-stream"}).end(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
+    } else {
+      res.writeHead(429, {"content-type":"application/json"}).end('{"error":"fixture quota reached"}');
+    }
+  });
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  t.after(() => new Promise(resolve => provider.close(resolve)));
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t, provider.address().port, "", true);
+  await page.setViewportSize({width:900, height:800});
+  const headers = {authorization:`Bearer ${token}`};
+  assert.ok((await page.request.put(`${base}/api/settings/collaboration`, {headers, data:{enabled:true}})).ok());
+  const button = (scope, name) => scope.getByRole("button", {name, exact:true});
+  const project = page.getByRole("dialog", {name:"프로젝트 · 파일", exact:true});
+  const openProject = page.getByRole("button", {name:/^작업 패널 /});
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await openProject.click();
+  await button(project, "예제 프로젝트로 둘러보기").click();
+  await button(project, "섹션에서 새 대화").click();
+  await project.waitFor({state:"hidden"});
+  await draft.waitFor();
+
+  // Count browser events only between the start and the visible result of each task.
+  async function measure(name, limits, perform) {
+    await page.evaluate(() => {
+      let clicks = 0;
+      const count = event => { if (event.isTrusted) clicks++; };
+      const screen = () => {
+        const modal = document.querySelector("dialog:modal");
+        return modal ? modal.getAttribute("aria-label") ?? modal.querySelector("h2")?.textContent ?? "대화상자" : "대화";
+      };
+      const screens = [screen()];
+      const record = () => {
+        const active = screen();
+        if (active !== screens.at(-1)) screens.push(active);
+      };
+      const observer = new MutationObserver(record);
+      observer.observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:["open"]});
+      document.addEventListener("click", count, true);
+      window.finishPathMeasurement = () => {
+        record();
+        observer.disconnect();
+        document.removeEventListener("click", count, true);
+        return {clicks, screens};
+      };
+    });
+    await perform();
+    const {clicks, screens} = await page.evaluate(() => window.finishPathMeasurement());
+    t.diagnostic(`${name}: 클릭 ${clicks}회, 화면 전환 ${screens.length - 1}회 (${screens.join(" → ")})`);
+    assert.ok(clicks > 0 && clicks <= limits.clicks, `${name}: ${clicks} clicks`);
+    assert.ok(screens.length - 1 <= limits.transitions, screens.join(" → "));
+  }
+
+  await measure("파일 줄을 첨부해 질문", {clicks:8, transitions:2}, async () => {
+    await openProject.click();
+    await button(project, "STATUS.md").click();
+    await button(project, "3줄 선택").click();
+    await button(project, "4줄 선택").click({modifiers:["Shift"]});
+    await button(project, "현재 대화에 첨부").click();
+    await project.getByText("3–4줄을 첨부했습니다.", {exact:true}).waitFor();
+    await button(project, "작업공간 닫기").click();
+    await draft.click();
+    await draft.fill("선택한 줄의 결정을 알려줘");
+    await button(page, "전송 ↑").click();
+    await page.getByRole("article").getByText(reply, {exact:true}).waitFor();
+    for (const line of ["목표는 토요일 개막 전에 관람 안내문을 확정하는 것이다.", "전시 소개에는 발굴 조사 연표를 넣기로 했다."]) {
+      assert.ok(prompts[0].some(message => message.content.includes(line)), line);
+    }
+  });
+
+  await draft.fill("기존 초안");
+  await measure("독립 검토 의견을 초안에 반영", {clicks:7, transitions:2}, async () => {
+    await openConversationTask(page, "독립 검토");
+    const review = page.getByRole("dialog", {name:"독립 검토", exact:true});
+    assert.equal(await review.getByRole("combobox").inputValue(), JSON.stringify(["mock", ""]));
+    await button(review, "마지막 답변 추가").click();
+    await button(review, "승인하고 검토 요청").click();
+    const excerpt = review.getByLabel("반영할 검토 내용");
+    await excerpt.waitFor();
+    assert.ok((await excerpt.inputValue()).includes(reply));
+    await excerpt.click();
+    await excerpt.fill("안내문을 확정하세요.");
+    await button(review, "입력창에 추가").click();
+    await button(review, "독립 검토 닫기").click();
+    assert.equal(await draft.inputValue(), "기존 초안\n\n안내문을 확정하세요.");
+    assert.equal(prompts.length, 1);
+  });
+
+  await draft.fill("실패 예제");
+  await button(page, "전송 ↑").click();
+  const failed = page.getByRole("article").filter({hasText:"실패 예제"});
+  await button(failed, "실패한 호출 보기").waitFor();
+  await measure("실패 원문 확인", {clicks:1, transitions:1}, async () => {
+    await button(failed, "실패한 호출 보기").click();
+    const log = page.getByRole("dialog", {name:"실패한 호출", exact:true});
+    await log.getByText("실패 · HTTP 429", {exact:true}).waitFor();
+    await log.locator("pre").filter({hasText:"fixture quota reached"}).waitFor();
+    assert.equal(prompts.length, 2);
+  });
+  assert.deepEqual(pageErrors, []);
+});
