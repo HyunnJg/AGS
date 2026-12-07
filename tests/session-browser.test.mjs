@@ -411,12 +411,14 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   await recent.click();
   await panel.getByText("최근 프로젝트 활동에 첨부 기록이 없습니다.").waitFor();
   for (const name of ["자료/", "기록/", "검토 문서.md"]) await button(name).click();
+  await panel.getByText(/범위 직접 입력$/).click();
   await start.fill("2");
   await end.fill("3");
   await button("현재 대화에 첨부").click();
   await panel.getByText("2–3줄을 첨부했습니다.").waitFor();
   await button("상위 폴더").click();
   await button("일정.md").click();
+  await panel.getByText(/범위 직접 입력$/).click();
   await start.fill("2");
   await button("현재 대화에 첨부").click();
   await panel.getByText("2–2줄을 첨부했습니다.").waitFor();
@@ -1325,6 +1327,7 @@ test(
     const refPath = `${base}/api/sessions/${sessionId}/references`;
     const refs = async () => await (await page.request.get(refPath, { headers })).json();
     assert.deepEqual(await refs(), []);
+    await panel.getByText(/범위 직접 입력$/).click();
     await panel.getByLabel("첨부 시작 줄").fill("2");
     await panel.getByLabel("첨부 끝 줄").fill("3");
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
@@ -1445,6 +1448,7 @@ test(
     assert.deepEqual(await refs(), []);
     assert.equal(await guide.getByLabel("첨부 시작 줄").inputValue(), "3");
     assert.equal(await guide.getByLabel("첨부 끝 줄").inputValue(), "4");
+    await guide.getByText(/범위 직접 입력$/).click();
     await guide.getByLabel("첨부 끝 줄").fill("5");
     await guidePanel.getByRole("button", {name:"첨부 자료", exact:true}).click();
     await page.getByRole("dialog", {name:"첨부 자료",exact:true}).getByRole("button", {name:"지식 안내도"}).click();
@@ -1603,7 +1607,7 @@ test(
     await panel.getByText("섹션 현재 상태", { exact: true }).click();
     await panel.getByRole("button", { name: "현재 파일을 상태로 지정" }).click();
     await panel.getByText("섹션 현재 상태 · STATUS.md", { exact: true }).waitFor();
-    await panel.getByLabel("첨부 끝 줄").fill("1");
+    await panel.getByRole("button", { name: "1줄 선택", exact: true }).click();
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
     const statusFile = join(example, "STATUS.md");
@@ -1612,7 +1616,7 @@ test(
       await writeFile(statusFile, text);
       await panel.getByRole("button", { name: "상위 폴더" }).click();
       await panel.getByRole("button", { name: "STATUS.md", exact: true }).click();
-      await panel.getByLabel("첨부 끝 줄").fill("1");
+      await panel.getByRole("button", { name: "1줄 선택", exact: true }).click();
       await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
       await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
     }
@@ -1795,8 +1799,7 @@ test(
     await page.getByRole("button", {name:"설정 닫기"}).click();
     await openWorkspace();
     await panel.getByRole("button", { name: "STATUS.md", exact: true }).click();
-    await panel.getByLabel("첨부 시작 줄").fill("1");
-    await panel.getByLabel("첨부 끝 줄").fill("1");
+    await panel.getByRole("button", { name: "1줄 선택", exact: true }).click();
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
     await attachStatusRevision("검토용 두 번째 판본");
