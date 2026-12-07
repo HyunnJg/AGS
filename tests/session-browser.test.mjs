@@ -17,57 +17,92 @@ async function manageCurrent(page) {
   await page.locator(".session-row:has([aria-current]) .manage-session").click();
 }
 
-test("화면 테마는 시스템을 따르거나 직접 선택할 수 있고 새로고침과 다른 탭에도 반영된다", async t => {
+test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취소·재접속·다른 탭에서도 선택을 유지한다", async t => {
   const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
+  const root = page.locator("html");
+  const canvas = el => getComputedStyle(el).backgroundColor;
   await page.emulateMedia({ colorScheme: "light" });
-  await page.getByRole("button", { name: "첫 대화 시작" }).click();
-  const canvas = tab => tab.locator("html").evaluate(el => getComputedStyle(el).backgroundColor);
-  const light = await canvas(page);
+  const light = await root.evaluate(canvas);
   await page.emulateMedia({ colorScheme: "dark" });
-  const dark = await canvas(page);
-  assert.notEqual(dark, light);
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  await page.getByRole("button", { name: "화면 환경" }).click();
-  const choice = page.getByLabel("화면 테마");
-  assert.equal(await choice.inputValue(), "system");
+  assert.notEqual(await root.evaluate(canvas), light);
+  // A returning #199 browser can have only the brightness key.
+  await page.evaluate(() => localStorage.setItem("ags-theme", "light"));
+  await page.reload();
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  async function appearance() {
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    await page.getByRole("button", { name: "화면 환경" }).click();
+  }
+  await appearance();
+  const opener = page.getByRole("button", { name: "테마 설정 열기" });
+  const editor = page.getByRole("dialog", { name: "테마", exact: true });
+  const mode = editor.getByLabel("화면 밝기");
+  const apply = editor.getByRole("button", { name: "테마 적용" });
+  const pick = name => editor.getByRole("radio", { name, exact: true }).check();
   const sample = page.getByLabel("테스트 문장");
-  await sample.fill("화면 전환 중 작성한 초안");
-  const surface = () => choice.evaluate(el => getComputedStyle(el).backgroundColor);
-  const darkField = await surface();
-  await choice.selectOption("light");
-  assert.equal(await canvas(page), light);
-  assert.notEqual(await surface(), darkField);
-  assert.equal(await sample.inputValue(), "화면 전환 중 작성한 초안");
+  await sample.fill("편집 중인 설정");
+  await opener.click();
+  assert.equal(await mode.inputValue(), "light");
+  assert.ok(await editor.getByRole("radio", { name: "백", exact: true }).isChecked());
+  assert.equal(await editor.getByRole("radio").count(), 6);
+  assert.ok(await apply.isDisabled());
+  const preview = editor.locator(".palette-chat");
+  await pick("분홍");
+  assert.notEqual(await preview.evaluate(canvas), await root.evaluate(canvas));
+  await mode.selectOption("dark");
+  await page.keyboard.press("Escape");
+  await opener.and(page.locator(":focus")).waitFor();
+  assert.equal(await root.getAttribute("data-theme"), "light");
+  assert.equal(await root.getAttribute("data-palette"), "white");
+  assert.equal(await sample.inputValue(), "편집 중인 설정");
+
   const other = await context.newPage();
   await other.emulateMedia({ colorScheme: "dark" });
   await other.goto(base);
   await other.getByLabel("로컬 인증 토큰").waitFor();
-  assert.equal(await canvas(other), light);
-  await choice.selectOption("dark");
-  await other.locator("html[data-theme=dark]").waitFor();
-  assert.equal(await canvas(other), dark);
-  await page.emulateMedia({ colorScheme: "light" });
+  await opener.click();
+  await pick("하늘");
+  const skyLight = await preview.evaluate(canvas);
+  await apply.click();
+  await other.locator("html[data-palette=sky][data-theme=light]").waitFor();
+  assert.equal(await root.evaluate(canvas), skyLight);
   await page.reload();
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  await page.getByRole("button", { name: "화면 환경" }).click();
-  assert.equal(await choice.inputValue(), "dark");
-  assert.equal(await canvas(page), dark);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await choice.focus();
-  await page.keyboard.press("Home");
-  assert.equal(await choice.inputValue(), "system");
-  assert.equal(await canvas(page), light);
-  await other.locator("html[data-theme=system]").waitFor();
-  assert.equal(await canvas(other), dark);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await appearance();
+  await opener.click();
+  assert.ok(await editor.getByRole("radio", { name: "하늘" }).isChecked());
+  await mode.selectOption("system");
+  await apply.click();
+  await other.locator("html[data-theme=system][data-palette=sky]").waitFor();
+  const skyDark = await root.evaluate(canvas);
+  assert.notEqual(skyDark, skyLight);
+  await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await root.evaluate(canvas), skyLight);
+  assert.equal(await other.locator("html").evaluate(canvas), skyDark);
+
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await opener.click();
+    for (const brightness of ["light", "dark"]) {
+      await mode.selectOption(brightness);
+      const colors = new Set();
+      for (const name of ["백", "흑", "분홍", "하늘", "연두", "자주"]) {
+        await pick(name);
+        colors.add(await preview.locator(".palette-composer b").evaluate(canvas));
+        assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth));
+      }
+      assert.equal(colors.size, 6);
+    }
+    await mode.focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await editor.locator(".palette-option:has(:focus-visible)").evaluate(el => getComputedStyle(el).outlineStyle !== "none"));
+    await editor.getByRole("button", { name: "테마 닫기" }).click();
+  }
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "등록 모델 선택" }).click();
   const dialog = page.getByRole("dialog", { name: "대화 모델 선택" });
-  await dialog.waitFor();
-  const dialogColor = () => dialog.evaluate(el => getComputedStyle(el).backgroundColor);
-  const lightDialog = await dialogColor();
+  const lightDialog = await dialog.evaluate(canvas);
   await page.emulateMedia({ colorScheme: "dark" });
-  assert.notEqual(await dialogColor(), lightDialog);
+  assert.notEqual(await dialog.evaluate(canvas), lightDialog);
   assert.deepEqual(pageErrors, []);
 });
 
