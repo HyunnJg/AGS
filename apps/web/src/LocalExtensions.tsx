@@ -84,10 +84,10 @@ function ExtensionPreferences({item, token, update}: {
   </details>;
 }
 
-const permissionNames = {"draft:insert":"사용자가 확인한 문구를 대화 초안에 추가", "selected-replies:read":"선택한 답변 읽기", "handoff:edit":"대화별 노트 저장과 선택 항목의 초안 전달",
+const permissionNames = {"plugin-storage:readwrite":"이 작업실의 기록 읽기·저장·삭제", "draft:insert":"사용자가 확인한 문구를 대화 초안에 추가", "selected-replies:read":"선택한 답변 읽기", "handoff:edit":"대화별 노트 저장과 선택 항목의 초안 전달",
   "input:read": "입력한 문구 읽기", "selected-excerpts:read": "선택한 발췌 ID·본문 읽기",
   "selected-summaries:read": "선택한 구간 요약 본문 읽기", "reply-display:read": "열린 대화에서 완료된 답변의 표시문 자동 읽기"};
-const slotNames = {panel:"전용 도구 화면", ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시", handoff:"작업 인수인계"};
+const slotNames = {workspace:"왼쪽 메뉴 작업실", panel:"전용 도구 화면", ranker: "검색 순위", "message-action": "메시지 작업", display: "답변 표시", handoff:"작업 인수인계"};
 
 export function ExtensionManager({ token, catalog }: {
   token: string; catalog: ReturnType<typeof useLocalExtensions>;
@@ -114,9 +114,9 @@ export function ExtensionManager({ token, catalog }: {
   }
   return <div className="developer-api">
     <PluginRegistration token={token} update={catalog.setItems} />
-    <p>사용할 확장을 켜면 설정 메뉴 아래에 추가됩니다. 확장마다 실행 방식과 허용할 자료를 확인하세요.</p>
+    <p>작업실 패키지를 켜면 왼쪽 대화 목록에, 다른 확장은 설정 메뉴에 추가됩니다. 확장마다 실행 방식과 허용할 자료를 확인하세요.</p>
     {catalog.items.map(item => <section key={item.id}>
-      <h4>{item.title} · {item.id.startsWith("user-") ? "사용자 JS" : item.runtime}</h4>
+      <h4>{item.title} · {item.fields ? "작업실 패키지" : item.id.startsWith("user-") ? "사용자 JS" : item.runtime}</h4>
       <p>{item.description}</p>
       <details><summary>배포본 확인 정보</summary><p>{item.id.startsWith("user-") ? "사용자 파일" : "AGS 동봉본"} v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")} · {item.id}</p>
         <p>승인 대상 SHA-256</p><code>{item.digest}</code></details>
@@ -128,7 +128,7 @@ export function ExtensionManager({ token, catalog }: {
         {item.title} {item.enabled ? "끄기" : "권한 확인하고 켜기"}
       </button>
       {item.id.startsWith("user-") && (removing === item.digest ? <div>
-        <p>작업실에 등록한 사본과 전역 설정을 삭제합니다. 선택했던 원본 파일은 보관됩니다.</p>
+        <p>{(item.fields || !item.available) ? "등록 사본과 이 플러그인에 저장한 설정·기록을 모두 삭제합니다." : "작업실에 등록한 사본과 전역 설정을 삭제합니다."} 선택했던 원본 파일은 보관됩니다.</p>
         <button type="button" disabled={busy} onClick={() => void remove(item)}>등록 사본 삭제 확인</button>
         <button type="button" disabled={busy} onClick={() => setRemoving("")}>삭제 취소</button>
       </div> : <button type="button" disabled={busy} onClick={() => setRemoving(item.digest)}>{item.title} 삭제</button>)}

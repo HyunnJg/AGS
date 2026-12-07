@@ -1151,6 +1151,19 @@ header h2 {
   .palette-swatch { height: 2.5rem; }
 }
 
+.installed-workspaces { display: grid; gap: var(--space-1); max-height: 26dvh; overflow: auto; min-width: 0; }
+@media (max-width: 680px) {
+  .installed-workspaces { grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; }
+  .installed-workspaces button { max-width: 70vw; }
+}
+.installed-workspaces button, .workspace-record-layout li button { text-align: start; overflow-wrap: anywhere; }
+.chat-dialog.installed-workspace { width: min(960px, calc(100vw - 24px)); max-height: 92dvh; }
+.workspace-record-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-6); }
+.workspace-record-layout section, .workspace-record-layout form { min-width: 0; overflow-wrap: anywhere; }
+.workspace-record-layout form, .workspace-record-layout label { display: grid; align-content: start; gap: var(--space-2); }
+.workspace-record-layout ul { list-style: none; padding: 0; }
+.workspace-record-layout dd { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--space-1) 0 var(--space-3); }
+@media (max-width: 640px) { .workspace-record-layout { grid-template-columns: minmax(0, 1fr); } }
 .plugin-panel iframe { width: 100%; height: 10rem; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .plugin-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-panel button + button { margin-inline-start: var(--space-2); }

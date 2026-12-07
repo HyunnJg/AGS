@@ -14,7 +14,7 @@ export function PluginRegistration({token,update}: {token:string; update:(items:
     setNotice(""); setPreview(undefined);
     if (!file) return;
     try {
-      if (!/\.js$/i.test(file.name) || file.size > 32_768) throw new Error("32 KiB 이하의 .js 파일을 선택하세요.");
+      if (!/(?:\.js|\.ags\.json)$/i.test(file.name) || file.size > 32_768) throw new Error("32 KiB 이하의 .js 또는 .ags.json 파일을 선택하세요.");
       const source = new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
       const response = await api(token,"/api/settings/plugins/preview","POST",{source});
       const data = await response.json();
@@ -39,13 +39,14 @@ export function PluginRegistration({token,update}: {token:string; update:(items:
     } catch (e) { setNotice(e instanceof Error ? e.message : "등록하지 못했습니다."); }
     finally { setBusy(false); }
   }
-  return <section><h4>사용자 JS 플러그인 등록</h4>
-    <label>플러그인 파일 (.js)<input ref={input} type="file" accept=".js" disabled={busy}
+  return <section><h4>사용자 플러그인 등록</h4>
+    <label>플러그인 파일 (.js, .ags.json)<input ref={input} type="file" accept=".js,.json" disabled={busy}
       onChange={e => void inspect(e.target.files?.[0])} /></label>
     {preview && <fieldset disabled={busy}><legend>등록 전 권한 미리보기</legend>
       <h4>{preview.manifest.name} · {preview.manifest.version}</h4><p>{preview.manifest.description}</p>
       <p>{preview.fileName} · {preview.manifest.id}</p>
-      {preview.manifest.slots.includes("panel") ? <>
+      {preview.manifest.fields ? <><p>기능 · 왼쪽 메뉴 작업실</p><p>허용 범위 · 이 작업실의 기록 읽기·저장·삭제</p>
+        <p>기록 항목 · {preview.manifest.fields.map(field => field.label).join(", ")}</p></> : preview.manifest.slots.includes("panel") ? <>
         <p>기능 · 전용 도구 화면</p><p>허용 범위 · 도구에 직접 입력한 내용으로 문구를 제안합니다. 확인하면 현재 대화 초안 끝에 추가합니다.</p>
       </> : <><p>기능 · 답변 표시</p><p>허용 범위 · 켜면 열린 대화에서 완료된 답변의 표시문을 자동으로 읽습니다.</p>
       <p>파일은 이 PC에서 실행되며 표시문과 자신의 전역 설정값만 전달받습니다.</p></>}

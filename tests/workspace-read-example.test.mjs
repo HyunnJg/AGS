@@ -623,6 +623,41 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   assert.deepEqual(pageErrors,[]);
 });
 
+test("외부 작업실 패키지를 설치해 기록을 저장하고 재시작 후 다시 연다", {timeout:60_000}, async t => {
+  const {page,base,start,stop,pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button",{name,exact:true});
+  const manage = async () => { await button("설정").click(); await button("확장 관리").click(); };
+  const source = JSON.parse(await readFile(resolve("examples/extensions/research-notes.ags.json"),"utf8"));
+  source.id = "user-external-sample";
+  source.name = "프로젝트 수첩";
+  source.fields[1] = {key:"decision",label:"결정한 내용"};
+  await manage();
+  await page.getByLabel(/^플러그인 파일/).setInputFiles({name:"external.ags.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(source))});
+  await page.getByText("기능 · 왼쪽 메뉴 작업실").waitFor();
+  await button("확인하고 꺼진 상태로 등록").click();
+  await button("프로젝트 수첩 권한 확인하고 켜기").click();
+  await button("설정 닫기").click();
+  await button("프로젝트 수첩").click();
+  let panel = page.getByRole("dialog",{name:"프로젝트 수첩",exact:true});
+  await panel.getByLabel("주제",{exact:true}).fill("검토 결과");
+  await panel.getByLabel("결정한 내용").fill("재시작 후 확인할 메모");
+  await button("기록 저장").click();
+  await panel.getByRole("region",{name:"기록 상세"}).getByText("재시작 후 확인할 메모").waitFor();
+  await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await button("프로젝트 수첩").click();
+  panel = page.getByRole("dialog",{name:"프로젝트 수첩",exact:true});
+  await panel.getByRole("button",{name:"검토 결과"}).click();
+  await panel.getByText("재시작 후 확인할 메모").waitFor();
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("기록 삭제").click(); await button("기록 삭제 확인").click();
+  await panel.getByText("저장한 기록이 없습니다.").waitFor();
+  await button("프로젝트 수첩 닫기").click();
+  await manage(); await button("프로젝트 수첩 끄기").click(); await button("설정 닫기").click();
+  assert.equal(await button("프로젝트 수첩").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("사용자 JS의 권한 미리보기와 등록·설정·실행·삭제", {timeout:60_000}, async t => {
   const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};
@@ -634,7 +669,7 @@ test("사용자 JS의 권한 미리보기와 등록·설정·실행·삭제", {t
   return args.prefix`);
   const button = name => page.getByRole("button",{name,exact:true});
   const settings = async () => { await button("설정").click(); await button("확장 관리").click(); };
-  const upload = async data => page.getByLabel("플러그인 파일 (.js)").setInputFiles({
+  const upload = async data => page.getByLabel(/^플러그인 파일/).setInputFiles({
     name:"prefix.js",mimeType:"text/javascript",buffer:Buffer.from(data),
   });
   const find = async () => (await catalog()).find(row => row.id === "user-prefix");
@@ -710,7 +745,7 @@ test("격리된 프롬프트 도구의 제안만 확인 후 초안에 추가한�
     if (input === "시간 초과") { while (true) {} }
     if ([typeof document, typeof sessionStorage, typeof fetch].some(value => value !== "undefined")) throw Error();
     return input.trim()`);
-  await page.getByLabel("플러그인 파일 (.js)").setInputFiles({name:"helper.js",mimeType:"text/javascript",buffer:Buffer.from(source)});
+  await page.getByLabel(/^플러그인 파일/).setInputFiles({name:"helper.js",mimeType:"text/javascript",buffer:Buffer.from(source)});
   await page.getByText("기능 · 전용 도구 화면").waitFor();
   await button("확인하고 꺼진 상태로 등록").click();
   await button("프롬프트 도우미 권한 확인하고 켜기").click();

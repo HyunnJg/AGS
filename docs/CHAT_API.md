@@ -38,6 +38,20 @@
 
 모든 쓰기는 버전을 비교한다. 다른 창의 저장은 409, 비활성 확장 접근은 403이다. 요약의 등록 폴더·섹션·기억 참조와 파일 버전을 다시 확인한다. 노트는 작업실 DB와 백업에 들어가며 원래 대화를 삭제하면 함께 지워진다.
 
+### 작업실 패키지
+
+[조사 노트 예제](../examples/extensions/research-notes.ags.json)처럼 UTF-8 `.ags.json` 한 파일(최대 32 KiB)에 `format: 1`, `id`, `name`, `version`, `description`, `slots: ["workspace"]`, `permissions: ["plugin-storage:readwrite"]`, `fields`를 선언한다. ID는 기존 사용자 JS와 같은 `user-` 네임스페이스를 쓴다. `fields`는 1~8개의 `{key,label}`로, key는 소문자로 시작하는 32자 이내의 영숫자이며 중복을 허용하지 않는다. 첫 항목은 목록 제목(필수, 120자), 나머지는 줄바꿈 가능한 본문(각 4,000자)이다. AGS가 메뉴와 폼을 렌더링한다. 패키지에는 실행 코드가 필요 없다.
+
+미리보기·등록·켜기·끄기·삭제는 아래 사용자 JS 관리 API를 공유한다. 활성 카탈로그 항목의 `workspaceRecords`는 해당 패키지 전용 기록 URL이다. 호스트 UI는 로컬 인증 헤더와 이 URL로 접근하며 서버는 요청마다 설치 파일 지문, 승인, 슬롯과 티켓을 확인한다. 끄기·삭제·재시작으로 이전 URL이 만료된다.
+
+| 요청 | 본문 | 응답 |
+| --- | --- | --- |
+| GET workspaceRecords | 없음 | 최근 저장순 기록 배열 |
+| PUT workspaceRecords | `{id: UUID, values: {필드키: 문자열, ...}}` | 저장 후 목록. 같은 ID·내용을 재시도해도 한 번만 저장한다. 다른 내용이면 409. |
+| DELETE workspaceRecords | `{id: UUID}` | 해당 기록을 지운 목록 |
+
+작업실당 100건·직렬화된 JSON 1 MiB까지 보관한다. 비활성화·서버 재시작 후에도 같은 설치의 기록은 보존되고, 제거하면 해당 작업실의 로컬 기록도 지워진다. 작업실 백업 명령의 내보내기 대상에는 포함되지 않는다.
+
 ### 사용자 JS 등록
 
 아래 관리 요청은 작업실 로컬 토큰을 사용한다. 등록 대상은 UTF-8 단일 JS 파일(최대 32 KiB)이다. 첫 주석 `/* @ags-plugin { ... } */`에 `user-`로 시작하는 ID, 이름, 설명, 버전, 슬롯, 권한과 `args`를 선언한다. 한 파일은 슬롯과 권한을 하나씩 선언한다. 지원 조합은 `display` + `reply-display:read`, `panel` + `draft:insert`다. 전역 설정은 동봉 확장과 같은 네 가지 자료형을 사용한다. [단일 파일 예제](../examples/extensions/user-prefix.js)
