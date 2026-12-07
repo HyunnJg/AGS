@@ -53,7 +53,7 @@ const workspaceMessages: Record<string, string> = {
   review_busy: "이 대화에서 요청한 검토가 진행 중입니다.",
   review_id_conflict: "요청 내용이 변경됐습니다. 새 검토를 요청하세요.",
   review_cancelled: "검토가 중단됐거나 제한 시간을 넘었습니다.",
-  review_disabled: "설정 → 토글형 모듈에서 독립 검토 요청 허용을 켜세요.",
+  review_disabled: "독립 검토 요청이 꺼져 있습니다. 검토 패널에서 허용한 뒤 다시 요청하세요.",
   review_target_unavailable: "선택한 검토 모델의 연결 설정을 확인하세요.",
   review_empty: "검토 모델이 빈 응답을 반환했습니다.",
   review_too_long: "검토 결과가 길이 제한을 넘었습니다.",
