@@ -1433,7 +1433,8 @@ test(
     await cp("examples/P2-workspace", example, { recursive: true });
     const paragraphs = Array.from({length: 120}, (_, i) => `전시 안내 ${i + 1}`);
     await writeFile(join(example, "notes", "intro.md"), paragraphs.join("\n"));
-    await page.getByText("연결 폴더 변경", { exact: true }).click();
+    await panel.getByText("프로젝트 관리", { exact: true }).click();
+    await panel.getByText("연결 폴더 변경", { exact: true }).click();
     await page.getByLabel("작업 폴더 절대 경로").fill(example);
     await page.getByLabel("승인형 저장 허용").check();
     await page.getByRole("button", { name: "승인형 저장으로 연결" }).click();
@@ -1947,7 +1948,8 @@ test(
       data: { path: null, previous: null },
     });
     assert.equal(stale.status(), 409);
-    await page.getByText("연결 폴더 변경", { exact: true }).click();
+    await panel.getByText("프로젝트 관리", { exact: true }).click();
+    await panel.getByText("연결 폴더 변경", { exact: true }).click();
     await page.getByRole("button", { name: "연결 해제", exact: true }).click();
     await page.getByRole("button", { name: "INDEX.md" }).waitFor({ state: "hidden" });
     const disconnected = await page.request.post(`${projectPath}/file`, {
@@ -3773,7 +3775,16 @@ test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", as
   await page.waitForFunction(value => document.querySelector(".project-content input[required]")?.value === value, folder);
   assert.equal((await projects()).projects[0].root, null);
   await panel.getByRole("button", {name: "읽기 전용 연결"}).click();
-  await panel.getByText("연결 폴더 변경", {exact:true}).waitFor();
+  const changeFolder = panel.getByText("연결 폴더 변경", {exact:true});
+  await changeFolder.waitFor({state:"attached"});
+  assert.equal(await changeFolder.isVisible(), false);
+  const management = panel.getByText("프로젝트 관리", {exact:true});
+  await management.click();
+  await changeFolder.click();
+  await field.fill("확정 전 입력");
+  await management.click();
+  await management.click();
+  assert.equal(await field.inputValue(), "확정 전 입력");
   assert.equal((await projects()).projects[0].root, await realpath(folder));
 });
 
