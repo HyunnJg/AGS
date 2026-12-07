@@ -4,6 +4,7 @@ import type { ModelSelection } from "./providers.ts";
 
 export const callKinds = {
   chat: "채팅",
+  workflow: "순차 처리 모델 호출",
   workspace: "작업실 모델 호출",
   review: "독립 검토",
   checkpoint: "구간 요약",

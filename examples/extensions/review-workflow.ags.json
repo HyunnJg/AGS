@@ -10,7 +10,7 @@
     "timeoutSeconds": 60,
     "steps": [
       {"id": "clean", "kind": "trim-text", "input": "input"},
-      {"id": "review", "kind": "model-call", "input": "clean"}
+      {"id": "review", "kind": "model-call", "input": "clean", "instruction": "문구에서 확인할 점을 짚어 주세요."}
     ]
   }
 }

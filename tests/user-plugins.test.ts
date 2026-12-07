@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { WorkflowRuns } from "../apps/server/src/workflow-runs.ts";
 import { LocalExtensions } from "../apps/server/src/local-extensions.ts";
 import { inspectPlugin, previewPlugin } from "../apps/server/src/user-plugins.ts";
 
@@ -131,7 +132,7 @@ test("순차 처리 미리보기는 유한한 직렬 단계와 그에 필요한 
   assert.ok("workflow" in result.manifest);
   assert.deepEqual(result.manifest.workflow, meta.workflow);
   assert.equal(previewPlugin("\uFEFF" + result.source.replaceAll("\n", "\r\n")).digest, result.digest);
-  assert.throws(() => inspectPlugin(source), /workflow_preview_only/);
+  assert.deepEqual(inspectPlugin(source).manifest.workflow, meta.workflow);
   assert.ok(inspect({timeoutSeconds: 1, steps: [steps[0]]}, ["input:read"]));
   const four = [...steps, {id:"three", kind:"trim-text", input:"review"}, {id:"four", kind:"trim-text", input:"three"}];
   assert.ok(inspect({timeoutSeconds: 120, steps: four}));
@@ -139,8 +140,40 @@ test("순차 처리 미리보기는 유한한 직렬 단계와 그에 필요한 
   for (const invalidSteps of [[], [...four, {id:"five", kind:"trim-text", input:"four"}],
     [{...steps[0], id:"input"}], [steps[1]], [steps[0], {...steps[1], id:"clean"}],
     [steps[0], {...steps[1], input:"input"}], [{...steps[0], kind:"unknown"}],
+    [{...steps[0], instruction:"숨은 지시"}], [steps[0], {...steps[1], instruction:"길".repeat(321)}],
     [{...steps[0], script:"extra"}]]) assert.throws(() => inspect({timeoutSeconds: 60, steps: invalidSteps}));
   for (const permissions of [[], ["input:read"], ["models:invoke", "models:invoke"],
     [...meta.permissions, "draft:insert"]]) assert.throws(() => inspect(meta.workflow, permissions));
   assert.throws(() => inspect({steps:[steps[0]], timeoutSeconds:1}, meta.permissions));
+});
+
+test("순차 실행은 전체 시간 제한과 권한 회수를 따르고 다른 연결로 전송하지 않는다", async t => {
+  t.mock.timers.enable({apis:["Date","setTimeout"]});
+  const runs = new WorkflowRuns(1000);
+  const plan = {steps:[{id:"one",kind:"model-call" as const,input:"input"}], timeoutSeconds:60};
+  const model = {target:{provider:"mock" as const,model:""}, revision:1, destination:""};
+  let released = 0;
+  const grant = new AbortController();
+  const lease = {signal:grant.signal, release:() => { released++; }};
+  const start = () => runs.start("ticket",plan,"입력",model,lease);
+  const unexpected = async () => { throw new Error("unexpected model request"); };
+  const changed = start();
+  assert.throws(() => runs.invoke("ticket",changed.id,"one",{...model,revision:2},unexpected), /workspace_model_changed/);
+  const timed = start();
+  t.mock.timers.tick(1000);
+  assert.equal(timed.status,"timeout");
+  assert.throws(() => runs.invoke("ticket",timed.id,"one",model,unexpected));
+  const revoked = start();
+  let seen:AbortSignal | undefined;
+  const late = Promise.withResolvers<{ok:true; answer:string; limited:boolean}>();
+  runs.invoke("ticket",revoked.id,"one",model,async (_input,_target,signal) => { seen = signal; return late.promise; });
+  grant.abort();
+  assert.ok(seen?.aborted);
+  late.resolve({ok:true,answer:"늦은 결과",limited:false});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(revoked.status,"cancelled");
+  assert.equal(revoked.index,0);
+  assert.equal(released,3);
+  t.mock.timers.tick(120_000);
+  assert.equal(runs.current("ticket"),null);
 });

@@ -64,8 +64,10 @@ function argument(raw: unknown): ExtensionArg {
 
 export function inspectPlugin(raw: unknown) {
   const {manifest, digest, source} = previewPlugin(raw);
-  if ("workflow" in manifest) throw new WorkspaceError(409, "workflow_preview_only");
-  return {manifest, digest, source};
+  const installed: ExtensionManifest = "workflow" in manifest
+    ? {...manifest, runtime:"AGS", args:[], inputLabel:"실행 입력", sourceDigest:digest}
+    : manifest;
+  return {manifest: installed, digest, source};
 }
 
 export function previewPlugin(raw: unknown) {
@@ -109,7 +111,7 @@ function inspectWorkflow(meta: Record<string, unknown>, source: string) {
   let previous = "input";
   const steps = rawSteps.map(raw => {
     const step = record(raw);
-    fields(step, ["id", "kind", "input"]);
+    fields(step, step.kind === "model-call" ? ["id", "kind", "input", "instruction"] : ["id", "kind", "input"]);
     const stepId = label(step.id, 32);
     if (!/^[a-z][a-z0-9-]*$/.test(stepId) || ids.has(stepId) || step.input !== previous) throw invalid();
     if (step.kind !== "trim-text" && step.kind !== "model-call") throw invalid();
@@ -117,7 +119,7 @@ function inspectWorkflow(meta: Record<string, unknown>, source: string) {
     const input = previous;
     ids.add(stepId);
     previous = stepId;
-    return {id: stepId, kind, input};
+    return {id: stepId, kind, input, ...(step.instruction !== undefined && {instruction: label(step.instruction, 320)})};
   });
   const permissions: WorkflowPreview["permissions"] = ["input:read"];
   if (steps.some(step => step.kind === "model-call")) permissions.push("models:invoke");

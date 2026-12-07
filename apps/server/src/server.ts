@@ -18,7 +18,8 @@ import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
 import { servePanelFrame } from "./panel-frame.ts";
 import { serveDisplayFrame } from "./display-frame.ts";
-import { previewPlugin } from "./user-plugins.ts";
+import { WorkflowRuns } from "./workflow-runs.ts";
+import { inspectPlugin } from "./user-plugins.ts";
 import { updateHandoff } from "./handoff.ts";
 import { ruleError, type DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { isBlockOrder, isResponseLanguage, maxSourceLength } from "../../../packages/contracts/src/context.ts";
@@ -99,9 +100,15 @@ export function createChatServer(
     };
   let pickerOpen = false;
   const extensions = new LocalExtensions(stateDirectory);
+  const workflows = new WorkflowRuns(totalTimeoutMs);
   const workspaceApprovals = new WorkspaceApprovals();
   const authorization = Buffer.from(`Bearer ${token}`);
   const active = new Map<string, AbortController>();
+
+  function modelConnection({provider}:ModelSelection) {
+    const view = isConnectionId(provider) ? connections?.view(provider) : undefined;
+    return {revision:view?.revision ?? 0,destination:provider === "custom" && view?.baseUrl ? new URL(view.baseUrl).origin : ""};
+  }
 
   function readScope(db: SessionStore, session: Session) {
     return workspaceScope(db, session, isFolderProvider(session.provider) ? connections?.view(session.provider).revision : undefined);
@@ -208,10 +215,33 @@ export function createChatServer(
       if (req.method !== "POST") return allow("POST");
       const body = await readBody(req,200_000);
       if (path.endsWith("/preview")) {
-        const {manifest,digest} = previewPlugin(body && typeof body === "object" && "source" in body ? body.source : undefined);
+        const {manifest,digest} = inspectPlugin(body && typeof body === "object" && "source" in body ? body.source : undefined);
         return json({manifest,digest});
       }
       return json(extensions.install(body),201);
+    }
+    const workflowRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/workflow\/([a-f0-9-]{36})(?:\/(start|invoke|stop))?$/.exec(path);
+    if (store && workflowRoute?.[1] && workflowRoute[2]) {
+      const [,id,ticket,action] = workflowRoute;
+      if (req.method !== (action ? "POST" : "GET")) return allow(action ? "POST" : "GET");
+      const body = action ? await readBody(req) : undefined;
+      const plan = extensions.requireWorkflow(id,ticket);
+      const choices = plan.steps.some(step => step.kind === "model-call") ? registeredModels(providers.options,store.favorites()) : [];
+      if (!action) return json({models:choices, run:workflows.current(ticket)});
+      if (!body || typeof body !== "object") throw new WorkspaceError(400, "extension_consent");
+      if (action === "stop") return json(workflows.stop(ticket,"run" in body && body.run));
+      if (!("approved" in body) || body.approved !== true) throw new WorkspaceError(400, "extension_consent");
+      const selected = action === "start" ? ("target" in body && body.target) : workflows.current(ticket)?.target;
+      const target = isModelSelection(selected) ? choices.find(m => m.provider === selected.provider && m.model === selected.model) : undefined;
+      const model = target ? {target, ...modelConnection(target)} : null;
+      if (action === "start") {
+        if (!("input" in body) || typeof body.input !== "string" || !body.input.trim() || body.input.length > 4000)
+          throw new WorkspaceError(400,"workspace_call_input");
+        if (plan.steps.some(step => step.kind === "model-call") && !model) throw new WorkspaceError(409,"workspace_model_changed");
+        return json(workflows.start(ticket,plan,body.input,model,extensions.reserveWorkflow(id)));
+      }
+      return json(workflows.invoke(ticket, "run" in body && body.run, "step" in body && body.step, model,
+        (input,target,signal) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow")));
     }
     const modelRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/models\/([a-f0-9-]{36})(?:\/(preview|invoke))?$/.exec(path);
     if (store && modelRoute?.[1] && modelRoute[2]) {
@@ -221,14 +251,10 @@ export function createChatServer(
       const {modelCall} = extensions.requireWorkspace(id,ticket,"models:invoke");
       const choices = registeredModels(providers.options,store.favorites());
       if (!action) return json(choices);
-      const connection = ({provider}:ModelSelection) => {
-        const view = isConnectionId(provider) ? connections?.view(provider) : undefined;
-        return {revision:view?.revision ?? 0,destination:provider === "custom" && view?.baseUrl ? new URL(view.baseUrl).origin : ""};
-      };
-      if (action === "preview") return json(workspaceApprovals.preview(ticket,body,choices,connection));
+      if (action === "preview") return json(workspaceApprovals.preview(ticket,body,choices,modelConnection));
       const paired = body && typeof body === "object" && "approvals" in body;
       if (paired && modelCall?.targetCount !== 2) throw new WorkspaceError(403,"workspace_permissions");
-      const revision = (m:ModelSelection) => connection(m).revision;
+      const revision = (m:ModelSelection) => modelConnection(m).revision;
       const previews = paired ? workspaceApprovals.takePair(ticket,body,choices,revision) : [workspaceApprovals.take(ticket,body,choices,revision)];
       const controller = new AbortController();
       const cancel = () => controller.abort();

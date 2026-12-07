@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from "react";
+import type { WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
+import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { api } from "./api.ts";
+import { WorkflowDetails } from "./PluginRegistration.tsx";
+
+const labels = {awaiting:"전송 승인 대기", running:"모델 응답 대기", completed:"완료", cancelled:"중단됨", timeout:"시간 초과", failed:"실패"};
+const modelName = (m:ModelSelection) => [providerNames[m.provider], m.model].filter(Boolean).join(" · ");
+
+export function WorkflowPanel({token,path,workflow}:{token:string; path:string; workflow:WorkflowPreview["workflow"]}) {
+  const [input,setInput] = useState("");
+  const [choice,setChoice] = useState("");
+  const [models,setModels] = useState<ModelSelection[]>([]);
+  const [run,setRun] = useState<WorkflowRun | null>(null);
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [readError,setReadError] = useState("");
+  const [ready,setReady] = useState(false);
+  const generation = useRef(0);
+  const pending = run?.status === "awaiting" || run?.status === "running";
+  const needsModel = workflow.steps.some(step => step.kind === "model-call");
+
+  useEffect(() => {
+    if (busy) return;
+    const controller = new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const version = generation.current;
+      let delay = pending ? 600 : 0;
+      try {
+        const response = await api(token,path,"GET",undefined,controller.signal);
+        const data = await response.json();
+        if (!controller.signal.aborted && version === generation.current) {
+          setModels(data.models); setRun(data.run); setReady(true); setReadError("");
+        }
+      } catch (e) {
+        if (!controller.signal.aborted && version === generation.current) {
+          delay = 3000; setReady(false); setReadError(e instanceof Error ? e.message : "실행 상태를 확인하지 못했습니다.");
+        }
+      } finally {
+        if (!controller.signal.aborted && delay) timer = setTimeout(refresh, delay);
+      }
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  },[token,path,pending,busy]);
+
+  async function action(name:string, body:object) {
+    generation.current++;
+    setBusy(true); setError("");
+    try {
+      const response = await api(token,path + "/" + name,"POST",body);
+      setRun(await response.json());
+    } catch (e) { setError(e instanceof Error ? e.message : "실행 요청을 완료하지 못했습니다."); }
+    finally { generation.current++; setBusy(false); }
+  }
+
+  const target = models.find(m => JSON.stringify(m) === choice);
+  const step = run && workflow.steps[run.index];
+  return <section>
+    <WorkflowDetails workflow={workflow}/>
+    <label>실행 입력<textarea value={input} maxLength={4000} disabled={pending || busy} onChange={e => setInput(e.target.value)}/></label>
+    {needsModel && <label>실행 모델<select value={choice} disabled={pending || busy} onChange={e => setChoice(e.target.value)}>
+      <option value="">등록 모델 선택</option>
+      {models.map(m => <option key={JSON.stringify(m)} value={JSON.stringify(m)}>{modelName(m)}</option>)}
+    </select></label>}
+    {!pending && <button type="button" disabled={!ready || busy || !input.trim() || (needsModel && !target)}
+      onClick={() => void action("start",{approved:true, input, target})}>계획 확인하고 시작</button>}
+    {run && <section aria-label="실행 상태"><output>{labels[run.status]} · {Math.min(run.index+1,workflow.steps.length)} / {workflow.steps.length}단계</output>
+      {run.target && <p>전송 대상 · {modelName(run.target)} {run.destination}</p>}
+      {run.status === "awaiting" && step && <><h4>이번에 보낼 문구</h4><pre>{run.text}</pre>
+        <button type="button" disabled={busy || !ready} onClick={() => void action("invoke",{approved:true,run:run.id,step:step.id})}>이 문구로 한 번 호출</button></>}
+      {pending && <button type="button" disabled={busy} onClick={() => void action("stop",{run:run.id})}>실행 중단</button>}
+      {run.status === "completed" && <><h4>처리 결과</h4><pre>{run.text}</pre></>}
+      {run.error && <p role="alert">{run.error}</p>}
+    </section>}
+    {error && <p role="alert">{error}</p>}
+    {readError && <p role="alert">{readError}</p>}
+  </section>;
+}
