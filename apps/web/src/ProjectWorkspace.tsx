@@ -1,13 +1,13 @@
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
-import { DocumentText, documentLocation, readDocumentPosition, type DocumentLocation } from "./DocumentText.tsx";
+import { documentLocation, readDocumentPosition, type DocumentLocation } from "./DocumentText.tsx";
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
 import type { RestorePreset } from "./TemplateChatStart.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
-import { AttachLines } from "./FileReferences.tsx";
+import { DocumentExcerpt } from "./FileReferences.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -325,33 +325,31 @@ function FileBrowser({
               : "빈 파일"}
           </small>
           {view.excerpt && result.file.clipped && <p>검색 일치 부분 · {view.excerpt}</p>}
-          <DocumentText key={JSON.stringify([session, result.location?.document, result.file.version, result.file.start])}
-            file={result.file} location={result.location} position={result.position} rememberStart={!view.resume || !!result.resetPosition} />
-          {((knowledge && /\.md$/i.test(view.path)) ||
-            view.path.split("/").at(-1)?.toLowerCase() === "index.md") && (
-            <IndexLinks
-              path={view.path}
-              text={result.file.text}
-              open={(p, line, end) => {
-                if (knowledge) setTrail((previous) => [...previous.slice(-31), { ...view, position: pageStart }]);
-                enter(p, false, line, end);
-              }}
-            />
-          )}
-          {current && result.file.total > 0 && (
-            <AttachLines
-              key={`${current.id}:${view.path}:${result.file.start}:${result.file.version}:${view.end ?? ""}`}
-              token={token}
-              project={project}
-              path={view.path}
-              page={result.file}
-              rangeEnd={view.end}
-              onAttached={onAttached}
-              kind={knowledge ? "knowledge" : "file"}
-              session={current}
-              reopen={() => enter(view.path, false, 1)}
-            />
-          )}
+          <DocumentExcerpt
+            key={JSON.stringify([session, project.id, project.root, section.id, view.path, result.file.version, result.file.start, view.end])}
+            reading={{ location: result.location, position: result.position, rememberStart: !view.resume || !!result.resetPosition }}
+            token={token}
+            project={project}
+            path={view.path}
+            page={result.file}
+            rangeEnd={view.end}
+            onAttached={onAttached}
+            kind={knowledge ? "knowledge" : "file"}
+            session={current}
+            reopen={() => enter(view.path, false, 1)}
+          >
+            {((knowledge && /\.md$/i.test(view.path)) ||
+              view.path.split("/").at(-1)?.toLowerCase() === "index.md") && (
+              <IndexLinks
+                path={view.path}
+                text={result.file.text}
+                open={(p, line, end) => {
+                  if (knowledge) setTrail((previous) => [...previous.slice(-31), { ...view, position: pageStart }]);
+                  enter(p, false, line, end);
+                }}
+              />
+            )}
+          </DocumentExcerpt>
           {knowledge && !current && <small>대화를 열면 선택한 줄을 지식 발췌로 추가할 수 있습니다.</small>}
           {result.file.clipped && <small>긴 줄은 앞 2,048자까지 표시합니다.</small>}
           {result.file.total > 0 && (

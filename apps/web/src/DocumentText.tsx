@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import type { FilePage } from "../../../packages/contracts/src/workspace.ts";
 
 type Position = { document: string; version: string; start: number; top: number; left: number };
@@ -37,8 +37,11 @@ export function forgetDocumentPositions(session: string) {
   }
 }
 
-export function DocumentText({ file, location, position, rememberStart }: {
-  file: FilePage; location: DocumentLocation | undefined; position: Position | undefined; rememberStart: boolean;
+export type DocumentReading = { location: DocumentLocation | undefined; position: Position | undefined; rememberStart: boolean };
+type LineSelection = { start: number; end: number; disabled: boolean; choose: (line: number, extend: boolean) => void };
+
+export function DocumentText({ file, location, position, rememberStart, selection }: DocumentReading & {
+  file: FilePage; selection?: LineSelection;
 }) {
   const ref = useRef<HTMLPreElement>(null);
   // The parent mounts a fresh preview for each navigation. Refetches of the same page keep its live scroll.
@@ -77,5 +80,25 @@ export function DocumentText({ file, location, position, rememberStart }: {
       save();
     };
   }, [file.start, file.version]);
-  return <pre ref={ref}>{file.text}</pre>;
+  if (!selection) return <pre ref={ref}>{file.text}</pre>;
+  const tabLine = selection.start >= file.start && selection.start <= file.end ? selection.start : file.start;
+  return <pre ref={ref}>{file.text.split("\n").map((text, index) => {
+    const line = file.start + index;
+    const selected = line >= selection.start && line <= selection.end;
+    return <Fragment key={line}>{index > 0 && "\n"}<span className="document-line" data-selected={selected}>
+      <button type="button" data-line={line} aria-label={`${line}줄 선택`} aria-pressed={selected}
+        tabIndex={line === tabLine ? 0 : -1} disabled={selection.disabled}
+        onClick={event => selection.choose(line, event.shiftKey)}
+        onKeyDown={event => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const next = line + (event.key === "ArrowDown" ? 1 : -1);
+          const button = ref.current?.querySelector<HTMLButtonElement>(`button[data-line="${next}"]`);
+          if (button) {
+            button.focus();
+            selection.choose(next, event.shiftKey);
+          }
+        }} />{text}
+    </span></Fragment>;
+  })}</pre>;
 }

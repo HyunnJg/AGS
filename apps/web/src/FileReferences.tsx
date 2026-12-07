@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   maxReferenceChars,
   type FilePage,
@@ -12,10 +12,13 @@ import { EmbeddingComparison } from "./EmbeddingSearch.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { usePanelReadingPosition } from "./usePanelReadingPosition.ts";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
+import { DocumentText, type DocumentReading } from "./DocumentText.tsx";
 
 const changed = "ags-file-references";
 
-export function AttachLines({
+export function DocumentExcerpt({
+  reading,
+  children,
   token,
   session,
   project,
@@ -27,7 +30,9 @@ export function AttachLines({
   onAttached,
 }: {
   token: string;
-  session: Session;
+  session: Session | undefined;
+  reading: DocumentReading;
+  children: ReactNode;
   project: Project;
   path: string;
   page: FilePage;
@@ -42,6 +47,7 @@ export function AttachLines({
     [notice, setNotice] = useState(""),
     [error, setError] = useState(""),
     [stale, setStale] = useState(false);
+  const anchor = useRef<number | undefined>(undefined);
   const start = Number(first),
     end = Number(last);
   const valid =
@@ -58,6 +64,7 @@ export function AttachLines({
     : "";
   async function attach(e: FormEvent) {
     e.preventDefault();
+    if (!session) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -87,7 +94,19 @@ export function AttachLines({
       setBusy(false);
     }
   }
-  return (
+  if (!session || !page.total) return <><DocumentText file={page} {...reading} />{children}</>;
+  function choose(line: number, extend: boolean) {
+    const manualStart = Number.isInteger(start) && start >= page.start && start <= page.end ? start : line;
+    const origin = extend ? anchor.current ?? manualStart : line;
+    anchor.current = origin;
+    setFirst(String(Math.min(origin, line)));
+    setLast(String(Math.max(origin, line)));
+    setNotice("");
+  }
+  return <>
+    <small>줄 번호를 눌러 선택하고 Shift를 누른 채 다른 줄을 선택해 범위를 늘리세요.</small>
+    <DocumentText file={page} {...reading} selection={{ start: valid ? start : 0, end: valid ? end : 0, disabled: busy, choose }} />
+    {children}
     <div className="attach-lines">
       {rangeEnd !== undefined && rangeEnd > page.end && (
         <small>
@@ -106,6 +125,7 @@ export function AttachLines({
             max={page.end}
             value={first}
             onChange={(e) => {
+              anchor.current = undefined;
               setFirst(e.target.value);
               setNotice("");
             }}
@@ -121,6 +141,7 @@ export function AttachLines({
             max={page.end}
             value={last}
             onChange={(e) => {
+              anchor.current = undefined;
               setLast(e.target.value);
               setNotice("");
             }}
@@ -148,7 +169,7 @@ export function AttachLines({
         </button>
       )}
     </div>
-  );
+  </>;
 }
 
 function ReferenceVersion({ token, route, checkOnOpen }: {
