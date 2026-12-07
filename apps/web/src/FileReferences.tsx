@@ -106,16 +106,15 @@ export function DocumentExcerpt({
   }
   return <>
     <small>줄 번호를 눌러 선택하고 Shift를 누른 채 다른 줄을 선택해 범위를 늘리세요.</small>
-    <DocumentText file={page} {...reading} selection={{ start: valid ? start : 0, end: valid ? end : 0, disabled: busy, choose }} />
-    {children}
-    <div className="attach-lines">
-      {rangeEnd !== undefined && rangeEnd > page.end && (
-        <small>
-          요청한 범위는 {rangeEnd}줄까지입니다. 현재 보이는 {page.end}줄까지 선택했습니다.
-        </small>
-      )}
-      {page.clipped && <small>2,048자를 넘는 줄은 첨부 범위에서 빼 주세요.</small>}
-      <form onSubmit={attach}>
+    {rangeEnd !== undefined && rangeEnd > page.end && (
+      <small>
+        요청한 범위는 {rangeEnd}줄까지입니다. 현재 보이는 {page.end}줄까지 선택했습니다.
+      </small>
+    )}
+    {page.clipped && <small>2,048자를 넘는 줄은 첨부 범위에서 빼 주세요.</small>}
+    <div className="excerpt-preview">
+      <DocumentText file={page} {...reading} selection={{ start: valid ? start : 0, end: valid ? end : 0, disabled: busy, choose }} />
+      <form className="excerpt-toolbar" onSubmit={attach}>
         <details className="excerpt-range">
           <summary>{valid ? (start === end ? `${start}줄` : `${start}–${end}줄`) : "범위 확인 필요"} · 범위 직접 입력</summary>
           <div>
@@ -160,6 +159,8 @@ export function DocumentExcerpt({
           {kind === "knowledge" ? "지식 발췌 추가" : "현재 대화에 첨부"}
         </button>
       </form>
+    </div>
+    <div className="attach-lines">
       <small>
         ‘{session.title}’에{" "}
         {kind === "knowledge"
@@ -175,6 +176,7 @@ export function DocumentExcerpt({
         </button>
       )}
     </div>
+    {children}
   </>;
 }
 
