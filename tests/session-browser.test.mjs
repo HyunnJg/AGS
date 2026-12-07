@@ -1234,13 +1234,18 @@ test(
     await start(new URL(base).port);
     await page.reload();
     await openWorkspace();
-    await page.getByRole("dialog").getByRole("button", { name: "연표 확인" }).waitFor();
+    const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+    const sectionList = panel.getByRole("button", { name: /^섹션 대화 \d+개$/ });
+    const sectionChats = panel.getByRole("dialog", { name: "사료 검토 섹션 대화" });
+    await sectionList.click();
+    await sectionChats.getByRole("button", { name: "연표 확인" }).waitFor();
     assert.equal(await page.getByLabel("섹션 선택").locator("option:checked").innerText(), "사료 검토");
     await page.getByRole("button", { name: "INDEX.md" }).waitFor();
     assert.equal(
-      await page.getByRole("dialog").getByRole("button", { name: "첫 작업", exact: true }).count(),
+      await sectionChats.getByRole("button", { name: "첫 작업", exact: true }).count(),
       0,
     );
+    await page.keyboard.press("Escape");
     const selectedSectionId = await page.getByLabel("섹션 선택").inputValue();
     const projectId = await page.getByLabel("프로젝트 선택").inputValue();
     const projectPath = `${base}/api/projects/${projectId}`;
@@ -1251,7 +1256,6 @@ test(
     await page.waitForFunction(() =>
       document.querySelector("#project-workspace")?.matches("[open]:not(:modal)"),
     );
-    const panel = page.getByRole("dialog", { name: "프로젝트 · 파일" });
     async function assertSelectorsFit() {
       const box = await panel.boundingBox();
       for (const label of ["프로젝트 선택", "섹션 선택"]) {
@@ -2392,8 +2396,15 @@ test(
     await openWorkspace();
     await panel.getByLabel("프로젝트 선택").selectOption(projectId);
     await panel.getByLabel("섹션 선택").selectOption(selectedSectionId);
-    await panel.getByRole("button", {name:"현재 대화를 ‘사료 검토’ 섹션에 연결"}).click();
-    await panel.getByRole("button", {name:literal, exact:true}).waitFor();
+    const relink = sectionChats.getByRole("button", {name:"현재 대화를 ‘사료 검토’ 섹션에 연결"});
+    assert.equal(await relink.isVisible(), false);
+    await sectionList.click();
+    await relink.click();
+    await sectionChats.waitFor({state:"hidden"});
+    await sectionList.click();
+    await sectionChats.getByRole("button", {name:literal, exact:true}).and(page.locator('[aria-current="true"]')).waitFor();
+    await page.keyboard.press("Escape");
+    await sectionList.and(page.locator(":focus")).waitFor();
     const linked = await (await page.request.get(`${base}/api/sessions/${later.id}`, {headers})).json();
     assert.equal(linked.session.sectionId, selectedSectionId);
     assert.deepEqual(linked.turns, beforeLink.turns);
@@ -2435,16 +2446,20 @@ test(
     assert.equal(await composer.inputValue(), "보관한 초안");
     await openWorkspace();
     await panel.getByLabel("섹션 선택").selectOption(selectedSectionId);
-    const detach = panel.getByRole("button", {name:"현재 대화의 섹션 연결 해제"});
+    await sectionList.click();
+    const detach = sectionChats.getByRole("button", {name:"현재 대화의 섹션 연결 해제"});
     const oldChange = { sectionId: null, previousSectionId: selectedSectionId, sectionRevision: linked.session.sectionRevision };
     await detach.click();
-    const relink = panel.getByRole("button", {name:"현재 대화를 ‘사료 검토’ 섹션에 연결"});
+    await sectionList.click();
     await relink.waitFor();
     await relink.click();
+    await sectionList.click();
     await detach.waitFor();
     assert.equal((await page.request.put(sectionUrl, {headers, data:oldChange})).status(), 409);
     await detach.click();
+    await sectionList.click();
     await relink.waitFor();
+    await page.keyboard.press("Escape");
     await panel.getByRole("button", {name:"작업공간 닫기"}).click();
     await stop();
     await start(new URL(base).port);
