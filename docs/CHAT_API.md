@@ -101,6 +101,7 @@
 |---|---|
 | `GET {workflowPath}` | 등록된 모델 목록과 현재 실행 상태 `{models,run}`. 실행 내역이 없으면 `run:null`. |
 | `GET /api/tasks/approvals` | 지금 전송 승인을 기다리는 순차 처리 단계 목록. 각 항목은 `{title,workflowPath,runId,stepId,index,stepCount}`이며 `index`는 0부터 센다. 현재 실행 메모리에서 조회하며 전송 문구는 포함하지 않는다. 단계 열기는 기존 `GET {workflowPath}`, 실제 승인은 아래 `invoke`를 사용한다. |
+| `GET /api/tasks` | 작업실의 `{approvals,reviews}`. `approvals`는 위와 같은 목록이다. `reviews`는 도착 후 확인 대기 중인 독립 검토이며 요청 ID `id`, 요청 대화 ID `requester`, 대화 이름 `sessionTitle`, 요청 첫 줄의 최대 48자 `title`을 반환한다. |
 | `POST {workflowPath}/start` | `{approved:true,input,target?}`. 최대 4,000자 입력으로 시작한다. 모델 단계가 있으면 등록된 대상이 필요하다. 로컬 단계를 처리한 뒤 다음 모델 호출 직전 멈춰 실제 전송 문구와 대상을 반환한다. |
 | `POST {workflowPath}/invoke` | `{approved:true,run,step}`. 현재 실행 ID와 승인 대기 중인 단계 ID가 일치할 때 한 번만 전송한다. 입력·모델은 서버가 보관한 승인 대상에서 읽는다. 연결이 바뀌거나 중복 승인하면 409다. |
 | `POST {workflowPath}/resume` | `{approved:true,run,step}`. 실패 후 2분 안에 실패한 실행·단계 ID를 지정한다. 기존 모델과 연결 버전·목적지를 다시 확인하고 서버에 남은 실제 전송 문구를 한 번 호출한다. 새 시도는 새 실행 ID와 전체 시간 한도를 받는다. 후속 모델 단계는 각각 승인을 기다린다. 오래된 ID, 다른 단계, 만료·중단된 실행은 409다. |
@@ -366,6 +367,8 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 ### 독립 모델 검토
 
 `GET/PUT /api/settings/collaboration`은 독립 검토 요청 허용 여부(`enabled`, 기본 false)를 조회·변경한다. 끄면 새 검토 호출을 막는다. `POST /api/sessions/{id}/review`는 클라이언트가 생성한 UUID `id`, `target: {provider, model}`, `message`(1–8,000자), `approved: true`를 받는다. 승인된 본문과 고정 검토 지침으로 별도 세션에서 한 번 호출하며 외부 모델의 최대 출력은 4,096토큰이다. 추론 모델에서는 사고 토큰도 이 예산을 사용한다. 모델의 컨텍스트 창을 확인할 때 같은 출력 예산을 예약하며 호출 로그의 `request.maxTokens`에 실제 요청 한도를 기록한다. Gemini의 `MAX_TOKENS`, OpenAI 호환의 `length`, Claude의 `max_tokens`로 정상 종료됐지만 표시할 답변이 없으면 HTTP 502와 `provider_output_budget`을 반환한다. 같은 ID로 같은 요청을 재전송하면 기존 상태를 반환한다. 본문이 있는 출력 한도 종료는 검토와 이력에 `status: "completed"`, `finishReason: "output_limit"`으로 저장한다. 해당 검토 대화의 턴에도 같은 값이 포함된다. 일반 종료와 종료 사유가 기록되지 않은 과거 턴은 `finishReason`이 null이다. 동일 원본 대화에서 서로 다른 검토를 동시에 요청하면 409다. HTTP 연결 중단 또는 서버의 전체 시간 제한은 진행 중인 호출을 중지한다.
+
+`PUT /api/sessions/{id}/review/{reviewId}/acknowledge`는 해당 요청 대화에 속한 완료 결과를 확인 처리하고 `{acknowledged:true}`를 반환한다. 반복해도 같은 상태다. 없는 요청, 다른 대화의 요청, 미완료 결과는 404다. 검토 조회의 `acknowledged`는 확인 여부이며 DB v22까지의 기존 결과는 확인된 상태로 이관한다.
 
 `GET /api/sessions/{id}/review`는 최근 검토 또는 null을 반환한다. 결과에는 요청 ID, 독립 세션 ID(`reviewer`), 선택한 모델, 보낸 본문, 응답, 상태가 포함된다. `GET /api/sessions/{id}/review/{reviewId}`는 해당 대화가 요청한 검토 한 건을 같은 형식으로 반환한다. 요청 ID가 없거나 다른 대화에 속하면 404다. 조회에는 모델 호출이 발생하지 않는다. 재시작 시 실행 중이던 검토는 interrupted로 복구한다. 결과의 작업 폴더 저장은 일반 파일 생성과 같은 제안·승인 경로를 사용한다.
 

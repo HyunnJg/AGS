@@ -86,16 +86,23 @@ test("독립 검토는 승인한 내용만 한 번 보내며 실패·취소·재
   assert.equal(db.review(source.id, cancelled.id)?.status, "cancelled");
   const interrupted = randomUUID();
   db.startReview(source.id, interrupted, body.target as { provider: "custom"; model: string }, body.message);
+  assert.deepEqual(db.arrivedReviews().map(row => row.id), [partial.id, review.id]);
+  assert.throws(() => db.acknowledgeReview(source.id, interrupted), /unknown_review/);
+  db.acknowledgeReview(source.id, partial.id);
+  db.acknowledgeReview(source.id, partial.id);
+  assert.deepEqual(db.arrivedReviews().map(row => row.id), [review.id]);
   db.close();
   // A v4 database already contained standalone reviews, without a selection key.
   const old = new DatabaseSync(path);
+  old.exec("DROP INDEX unacknowledged_reviews; ALTER TABLE reviews DROP COLUMN acknowledged");
   old.exec("ALTER TABLE checkpoints DROP COLUMN savedAt; ALTER TABLE turns DROP COLUMN finishReason; DROP TRIGGER clear_checkpoints; ALTER TABLE checkpoints DROP COLUMN sectionId; ALTER TABLE sessions DROP COLUMN sectionRevision; DROP TABLE custom_presets; ALTER TABLE shared_prompt DROP COLUMN responseLanguage; ALTER TABLE reviews DROP COLUMN selectionKey; PRAGMA user_version=4");
   old.close();
   db = new SessionStore(path);
   assert.ok(db.reviewHistory(source.id).some(item => item.id === body.id));
   assert.equal(db.collaborationEnabled(), true);
   assert.equal(db.review(source.id)?.status, "interrupted");
-  assert.deepEqual(await run(body), review);
+  assert.deepEqual(await run(body), {...review, acknowledged:true});
+  assert.deepEqual(db.arrivedReviews(), []);
   assert.deepEqual(db.turns(source.id), original);
 });
 

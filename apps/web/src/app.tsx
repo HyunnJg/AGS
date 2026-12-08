@@ -117,7 +117,7 @@ function Login({ enter }: { enter: (token: string) => void }) {
   );
 }
 
-const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean; destination?: ProjectDestination | undefined } = {
+const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean; destination?: ProjectDestination | undefined; reviewId?: string | undefined } = {
   projectPage: null, tool: null, side: true,
 };
 
@@ -143,6 +143,7 @@ function Conversation({
   searchHit,
   visible,
   panelTool,
+  reviewId,
   side,
   toggleSide,
   openTool,
@@ -160,6 +161,7 @@ function Conversation({
   activity: (id: string, running: boolean) => void;
   visible: boolean;
   panelTool: ConversationTool | null;
+  reviewId?: string | undefined;
   side: boolean;
   toggleSide: () => void;
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
@@ -611,7 +613,7 @@ function Conversation({
       {referencesOpen && <AttachedReferences token={token} session={session.id} references={references} />}
       {session.sectionId && <CheckpointEditor key={session.sectionRevision} open={checkpointOpen} token={token} session={session}
         references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
-      <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} token={token} session={session} choices={reviewChoices}
+      <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} reviewId={reviewId} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
         insert={(value, atCursor) => {
           const input = composerInput.current;
@@ -720,7 +722,7 @@ function Workspace({ token }: { token: string }) {
   function openTool(tool: ConversationTool, opener?: HTMLButtonElement) {
     if (opener || !activePage) panelOpener.current = opener ?? null;
     rememberPanelPage(id, tool);
-    setPanel(previous => ({ ...previous, tool }));
+    setPanel(previous => ({ ...previous, tool, reviewId: undefined }));
   }
   function showProject(page: ProjectPage, destination?: ProjectDestination) {
     rememberPanelPage(id, page);
@@ -736,6 +738,13 @@ function Workspace({ token }: { token: string }) {
   const [settings, setSettings] = useState(false);
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
+  const restoreWorkListFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!workListOpen && restoreWorkListFocus.current) {
+      restoreWorkListFocus.current = false;
+      workListButton.current?.focus({preventScroll:true});
+    }
+  }, [workListOpen]);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
   const [workspacePath,setWorkspacePath] = useState("");
@@ -1005,8 +1014,24 @@ function Workspace({ token }: { token: string }) {
         </div>
       </aside>
       {workListOpen && <WorkList token={token} close={() => {
+        restoreWorkListFocus.current = true;
         setWorkListOpen(false);
-        requestAnimationFrame(() => workListButton.current?.focus({preventScroll:true}));
+      }} openReview={async (item, signal) => {
+        let owner = sessions.find(s => s.id === item.requester);
+        if (!owner) {
+          const rows: Session[] = await (await api(token, "/api/sessions", "GET", undefined, signal)).json();
+          if (signal.aborted) return;
+          const found = rows.find(s => s.id === item.requester);
+          if (!found) throw new Error("검토를 요청한 대화를 찾을 수 없습니다.");
+          owner = found;
+          setSessions(previous => previous.some(s => s.id === found.id) ? previous : [found, ...previous]);
+        }
+        select(owner.id);
+        setShowArchived(Boolean(owner.archived));
+        panelOpener.current = workListButton.current;
+        rememberPanelPage(owner.id, "review");
+        setPanel({projectPage:null, tool:"review", side:panel.side, reviewId:item.id});
+        setWorkListOpen(false);
       }}/>}
       {mediaKind && <MediaStudio key={mediaKind} kind={mediaKind} token={token} session={currentSession?.id ?? ""} onOptions={setOptions} close={() => setMediaKind(undefined)} />}
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
@@ -1081,6 +1106,7 @@ function Workspace({ token }: { token: string }) {
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
             panelTool={current.id === id ? panel.tool : null}
+            reviewId={current.id === id ? panel.reviewId : undefined}
             side={panel.side}
             toggleSide={toggleSide}
             openTool={openTool}
