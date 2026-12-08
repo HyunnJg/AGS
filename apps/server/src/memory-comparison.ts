@@ -1,8 +1,7 @@
 import { memoryRecency, type MemoryCandidate, type MemoryCandidates, type MemoryComparison } from "../../../packages/contracts/src/embeddings.ts";
-import { checkpointFooter, summaryHeading } from "./checkpoints.ts";
 import type { Connections } from "./connections.ts";
 import { comparisonRequest, semanticScores } from "./search-comparison.ts";
-import { verifiedCheckpoint } from "./section-state.ts";
+import { checkpointSummary } from "./section-state.ts";
 import type { SessionStore } from "./sessions.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
@@ -25,10 +24,9 @@ export async function memoryCandidates(store: SessionStore, session: string, sel
   for (const row of rows) {
     const id = `${row.first}:${row.version}`;
     if (selection && !selection.ids.includes(id)) continue;
-    const file = await verifiedCheckpoint(root, row);
-    const footer = checkpointFooter(row.session, row.first, row.last);
-    if (!file?.startsWith(summaryHeading) || !file.endsWith(footer)) continue;
-    candidates.push({ id, version: row.version, summary: file.slice(summaryHeading.length, -footer.length), savedAt: row.savedAt });
+    const summary = await checkpointSummary(root, row);
+    if (summary === null) continue;
+    candidates.push({ id, version: row.version, summary, savedAt: row.savedAt });
   }
   if (memoryScope(store, session).scope !== scope || (selection && candidates.length !== selection.ids.length))
     throw new WorkspaceError(409, "memory_candidates_changed");

@@ -336,6 +336,7 @@ function FileBrowser({
             page={result.file}
             rangeEnd={view.end}
             onAttached={onAttached}
+            completionSection={!knowledge && !onAttached ? section.id : undefined}
             kind={knowledge ? "knowledge" : "file"}
             session={current}
             reopen={() => enter(view.path, false, 1)}

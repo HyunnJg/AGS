@@ -3,6 +3,7 @@ import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts"
 import { readSnapshot, readLines, WorkspaceError, type RegisteredRoot } from "./workspace-files.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { CheckpointSource } from "../../../packages/contracts/src/checkpoints.ts";
+import { checkpointFooter, summaryHeading } from "./checkpoints.ts";
 
 export async function stateText(root: RegisteredRoot, path: string, version: string) {
   const page = await readLines(root, path, 1, version);
@@ -35,6 +36,15 @@ export async function verifiedCheckpoint(root: RegisteredRoot, ref: { path: stri
   } catch (error) {
     if (!(error instanceof WorkspaceError) && !(error instanceof Error && "code" in error)) throw error;
   }
+}
+
+export async function checkpointSummary(root: RegisteredRoot, row: {
+  session: string; first: string; last: string; path: string; version: string;
+}) {
+  const file = await verifiedCheckpoint(root, row);
+  const footer = checkpointFooter(row.session, row.first, row.last);
+  return file?.startsWith(summaryHeading) && file.endsWith(footer)
+    ? file.slice(summaryHeading.length, -footer.length) : null;
 }
 
 export async function checkpointSource(store: SessionStore, sessionId: string, version: string): Promise<CheckpointSource> {

@@ -187,6 +187,7 @@ async function restoreInto(file: string, stage: string) {
         if (value === 5) remaining.set("shared_prompt", ["id", "prompt"]);
         if (value === 7) remaining.set("custom_presets", ["id", "name", "instructions"]);
         if (value < 10) remaining.delete("archived_sessions");
+        if (value < 22) remaining.delete("section_completions");
         if (value < 20) remaining.delete("video_jobs");
         if (value < 19) remaining.delete("image_jobs");
         if (value < 18) remaining.delete("handoff_notes");
