@@ -670,13 +670,13 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, tool);
     setPanel(previous => ({ ...previous, tool }));
   }
-  function showProject(page: ProjectPage, side = panel.side, destination?: ProjectDestination) {
+  function showProject(page: ProjectPage, destination?: ProjectDestination) {
     rememberPanelPage(id, page);
-    setPanel({ projectPage: page, tool: null, side, destination });
+    setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
   function openSectionFiles(opener: HTMLButtonElement) {
     panelOpener.current = opener;
-    showProject("files", Boolean(activePage) && panel.side, currentSession?.projectId && currentSession.sectionId
+    showProject("files", currentSession?.projectId && currentSession.sectionId
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
@@ -747,7 +747,7 @@ function Workspace({ token }: { token: string }) {
     if (activePage) { closePanel(); return; }
     panelOpener.current = panelLauncher.current;
     if (isProjectPage(resumePage)) {
-      setPanel({ projectPage: resumePage, tool: null, side: resumePage === "knowledge" });
+      setPanel({ ...closedPanel, projectPage: resumePage });
     } else {
       setPanel({ ...closedPanel, tool: resumePage });
     }
@@ -902,7 +902,7 @@ function Workspace({ token }: { token: string }) {
         <SessionList sessions={visibleSessions} catalog={sidebarCatalog} current={currentSession} searching={terms.length > 0}
           manageProject={(projectId, action, opener) => {
             panelOpener.current = opener;
-            showProject("files", Boolean(activePage) && panel.side, { projectId, action });
+            showProject("files", { projectId, action });
           }}
           sectionAction={(project, section, label) => <SectionChatMenu token={token} project={project}
             label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
