@@ -894,9 +894,14 @@ function Workspace({ token }: { token: string }) {
         >
           작업 패널 <small>{panelNames[activePage ?? resumePage]}</small>
         </button>
-        <div className="list-heading"><h2 className="nav-label">대화 목록</h2><button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>
-          ＋ 새 대화
-        </button></div>
+        <div className="list-heading">
+          <h2 className="nav-label">대화 목록</h2>
+          <button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>＋ 새 대화</button>
+          <button type="button" className="new" disabled={!ready} aria-controls="project-workspace" onClick={e => {
+            panelOpener.current = e.currentTarget;
+            showProject("files", { action: "create" });
+          }}>＋ 새 프로젝트</button>
+        </div>
         {ready && <ConversationSearch token={token} query={sessionQuery} setQuery={setSessionQuery}
           scope={searchScope} setScope={setSearchScope} openHit={async (hit, close, signal) => {
           // Another tab may have created the conversation since this sidebar loaded.

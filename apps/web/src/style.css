@@ -1002,7 +1002,7 @@ header h2 {
 .reply-code { background: var(--surface-subtle); padding: var(--space-2) var(--space-3); margin-block: var(--space-2); border-radius: 6px; }
 .reply-code pre { white-space: pre; margin: var(--space-1-5) 0; }
 
-.list-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1-5); margin: var(--space-3) 0 var(--space-2); }
+.list-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1-5); margin: var(--space-3) 0 var(--space-2); }
 .list-heading .nav-label, .list-heading .new { margin: 0; }
 .list-heading .new { padding: var(--space-1) var(--space-2); font-size: .85rem; }
 .session-row { display: flex; align-items: center; min-width: 0; border-radius: 8px; }
@@ -1106,6 +1106,10 @@ header h2 {
   .layout nav:has(.rename-conversation) { max-height: 7rem; }
   .session-row:has(.rename-conversation) { width: 100%; }
 
+}
+
+@media (max-width: 420px) {
+  .list-heading { flex-direction: column; align-items: stretch; }
 }
 
 .grounding-sources { margin-block: var(--space-3); border-left: 3px solid var(--accent-border); padding-left: var(--space-3); font-size: .88rem; }
