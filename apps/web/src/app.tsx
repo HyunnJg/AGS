@@ -417,6 +417,13 @@ function Conversation({
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
   const [excerptOpener, setExcerptOpener] = useState<HTMLButtonElement | null>(null);
+  const focusAfterExcerpt = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (excerptOpener) return;
+    const target = focusAfterExcerpt.current;
+    focusAfterExcerpt.current = null;
+    if (visible && target?.isConnected) target.focus({preventScroll:true});
+  }, [excerptOpener, visible]);
   const [failedCall, setFailedCall] = useState<{id: string; opener: HTMLButtonElement}>();
   function closeFailedCall() {
     setFailedCall(undefined);
@@ -517,8 +524,8 @@ function Conversation({
         </div>
       </div>
       {visible && excerptOpener && <ProjectExcerptPicker token={token} session={session} close={attached => {
+        focusAfterExcerpt.current = attached ? composerInput.current : excerptOpener;
         setExcerptOpener(null);
-        requestAnimationFrame(() => (attached ? composerInput.current : excerptOpener)?.focus({preventScroll:true}));
       }} />}
       {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
         <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
