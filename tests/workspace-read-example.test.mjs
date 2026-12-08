@@ -1645,8 +1645,13 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
     assert.equal(await pages.getByRole("button",{name:"확장 관리",exact:true}).getAttribute("aria-pressed"),"true");
     await pages.getByRole("button",{name:"개발자 API",exact:true}).click();
   };
-  await settings();
-  const add = page.getByRole("button",{name:"프로젝트 파일 발췌 첨부"});
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("공유 후 이어 쓸 초안");
+  await page.getByRole("button", {name:"이 대화", exact:true}).click();
+  const options = page.getByRole("dialog", {name:"이 대화", exact:true});
+  const share = options.getByRole("button", {name:"외부 앱 공유", exact:true});
+  await share.click();
+  const add = options.getByRole("button",{name:"프로젝트 파일 발췌 첨부"});
   const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
   async function attachFromPicker(line) {
     await add.click();
@@ -1661,6 +1666,9 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   assert.equal(await first.isChecked(),false);
   await page.getByLabel("외부 앱 이름").fill("검색 실험");
   await first.check();
+  await options.getByRole("button", {name:"내보내기", exact:true}).click();
+  await share.click();
+  assert.ok(await first.isChecked());
   await add.click();
   await page.keyboard.press("Escape");
   await picker.waitFor({state:"hidden"});
@@ -1675,8 +1683,31 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   assert.deepEqual(await api("GET","/api/settings/developer-keys"),[]);
   await page.getByRole("checkbox",{name:/기록.md · 3–3줄/}).check();
   assert.equal(await page.locator(".developer-api pre").first().textContent(),"승인한 줄");
-  await page.getByRole("button",{name:"선택한 발췌 읽기 승인 및 키 발급"}).click();
+  const release = Promise.withResolvers();
+  await page.route("**/api/settings/developer-keys", async route => {
+    await release.promise;
+    await route.continue();
+  }, {times:1});
+  try {
+    await Promise.all([
+      page.waitForRequest(r => r.url().endsWith("/developer-keys") && r.method() === "POST"),
+      options.getByRole("button",{name:"선택한 발췌 읽기 승인 및 키 발급"}).click(),
+    ]);
+    await page.keyboard.press("Escape");
+    assert.ok(await options.isVisible());
+    assert.ok(await options.getByRole("button",{name:"이 대화 닫기"}).isDisabled());
+  } finally {
+    release.resolve();
+  }
   const secret = await page.getByLabel("새 개발자 키").inputValue();
+  await options.getByRole("button", {name:"이 대화 닫기"}).click();
+  assert.equal(await draft.inputValue(), "공유 후 이어 쓸 초안");
+  await settings();
+  assert.equal(await page.getByLabel("새 개발자 키").count(),0);
+  assert.equal(await page.getByRole("button",{name:"프로젝트 파일 발췌 첨부"}).count(),0);
+  await page.getByText("읽기 범위 · 발췌 2개",{exact:true}).click();
+  await page.getByRole("listitem").filter({hasText:"기록.md · 3–3줄"}).waitFor();
+  await page.getByRole("button",{name:"설정 닫기"}).click();
   const external = {authorization:`Bearer ${secret}`};
   const endpoint = "/api/developer/v1/excerpts";
   const read = async () => {

@@ -407,7 +407,7 @@ export function SettingsCenter({
           ) : extension ? (
             <ExtensionPage key={extension.id + session?.id} token={token} session={session?.id} item={extension} />
           ) : section === "개발자 API" ? (
-            <DeveloperApiSettings key={session?.id} token={token} session={session} />
+            <DeveloperApiSettings token={token} />
           ) : section === "독립 검토" ? (
             <CollaborationSetting token={token} />
           ) : (

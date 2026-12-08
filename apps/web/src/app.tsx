@@ -444,7 +444,7 @@ function Conversation({
         </div>
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화</button>
       </header>
-      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} close={() => {
+      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references} close={() => {
         setTool(null);
         requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
       }} />}
