@@ -1122,6 +1122,25 @@ header h2 {
 .grounding-sources .chat-dialog { overflow-wrap: anywhere; }
 .grounding-sources pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.reply { font-size: 1.067rem; line-height: 1.6; }
+.reply-review-button { margin: var(--space-1) var(--space-1-5); }
+.reply-number { white-space: nowrap; }
+.review-editor section[aria-label="검토할 답변"] { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .messages .reply { font-size: 1.2rem; }
+  .messages article button, .review-editor button, .review-editor select,
+  .review-editor summary, .workspace-panel .dialog-top button,
+  .workspace-panel header button, .composer [aria-label="대화 작업"] {
+    min-height: 44px;
+  }
+  .messages .raw-reply, .reply-review-button { font-size: .933rem; }
+  .grounding-sources .chat-dialog pre, .review-editor textarea, .review-editor select {
+    font-size: 1.067rem;
+    line-height: 1.6;
+  }
+  .review-editor summary { align-content: center; }
+}
+
 .embedding-setting { margin-block: var(--space-8); max-width: 42rem; }
 .embedding-setting, .embedding-compare fieldset { display: grid; gap: var(--space-3); }
 .embedding-setting h3, .embedding-setting p { margin: 0; }

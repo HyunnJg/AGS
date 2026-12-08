@@ -66,7 +66,7 @@ export function SourceDialog({ token, source, location, close }: {
 export function GroundingSources({ token, reads, source }: {
   token: string; reads: WorkspaceRead[]; source: Turn["workspaceSource"];
 }) {
-  const [selected, setSelected] = useState<Location>();
+  const [selected, setSelected] = useState<{ location: Location; opener: HTMLButtonElement }>();
   const locations = sourceLocations(reads);
   if (!locations.length) {
     if (reads.some(r => r.tool === "search_workspace" && !r.failed && r.matched === false))
@@ -77,11 +77,15 @@ export function GroundingSources({ token, reads, source }: {
     <strong>작업 폴더 근거</strong>
     <ul>{locations.map(location => <li key={JSON.stringify([location.path, location.version, location.start, location.end])}>
       <span>{location.searched ? "검색 위치" : "읽은 원문"}</span>{" "}
-      {source ? <button type="button" aria-haspopup="dialog" onClick={() => setSelected(location)}>
+      {source ? <button type="button" aria-haspopup="dialog" onClick={event => setSelected({location, opener:event.currentTarget})}>
         {locationLabel(location)} 원문 열기
       </button> : locationLabel(location)}
     </li>)}</ul>
     {!source && <small>이전 조회 기록에는 원본 폴더 식별 정보가 없습니다. 프로젝트에서 다시 검색하세요.</small>}
-    {source && selected && <SourceDialog token={token} source={source} location={selected} close={() => setSelected(undefined)} />}
+    {source && selected && <SourceDialog token={token} source={source} location={selected.location} close={() => {
+      const { opener } = selected;
+      setSelected(undefined);
+      requestAnimationFrame(() => { if (opener.isConnected) opener.focus({preventScroll:true}); });
+    }} />}
   </section>;
 }
