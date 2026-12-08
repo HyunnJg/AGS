@@ -1,7 +1,6 @@
 import { mediaTypes } from "../../../packages/contracts/src/media.ts";
 import { SpeechOptions } from "./Speech.tsx";
 import { ThemeSetting } from "./ThemeSetting.tsx";
-import { ConversationExport } from "./ConversationExport.tsx";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
 import { PluginPanel } from "./PluginPanel.tsx";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
@@ -14,7 +13,6 @@ import { CollaborationSetting, SectionMemorySetting } from "./SectionMemory.tsx"
 import { DisplayRules } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
 import { SharedPrompt } from "./PromptLayout.tsx";
-import { ContextSettings } from "./ContextSettings.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -236,7 +234,6 @@ export function SettingsCenter({
   save,
   session,
   onRulesSaved,
-  draft,
   streaming,
 }: {
   token: string;
@@ -251,11 +248,10 @@ export function SettingsCenter({
   save: (value: ModelSelection) => Promise<void>;
   session?: Session;
   onRulesSaved: (rules: DisplayRule[]) => void;
-  draft: string;
   streaming: boolean;
 }) {
   const sessionTitle = session?.title;
-  const [tab, setTab] = useState("컨텍스트 제어");
+  const [tab, setTab] = useState("공용 지침");
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSection] = useState("AI 제공자");
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available && !item.slots.includes("workspace"));
@@ -337,7 +333,7 @@ export function SettingsCenter({
           )}
           {section === "대화 설정" && (
             <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
-              {["컨텍스트 제어", "공용 지침", "분야 프리셋", "응답 언어", "답변 표시 규칙"].map((item) => (
+              {["공용 지침", "분야 프리셋", "응답 언어", "답변 표시 규칙"].map((item) => (
                 <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
                   {item}
                 </button>
@@ -348,16 +344,10 @@ export function SettingsCenter({
             <PresetLibrary token={token} />
           ) : section === "대화 설정" && tab === "답변 표시 규칙" ? (
             <DisplayRules token={token} onSaved={onRulesSaved} />
-          ) : section === "대화 설정" && tab === "공용 지침" ? (
-            <SharedPrompt token={token} session={session} />
           ) : section === "대화 설정" && tab === "응답 언어" ? (
             <LanguageSetting token={token} />
           ) : section === "대화 설정" ? (
-            session ? (
-              <ContextSettings key={session.id} session={session} token={token} draft={draft} />
-            ) : (
-              <small>대화를 시작하면 이 대화의 컨텍스트를 설정할 수 있습니다.</small>
-            )
+            <SharedPrompt token={token} session={session} />
           ) : section === "AI 제공자" ? (
             <div>
               <fieldset disabled={saving} className="settings-tabs" aria-label="공급자 역할">
@@ -463,10 +453,7 @@ export function SettingsCenter({
           ) : section === "독립 검토" ? (
             <CollaborationSetting token={token} />
           ) : (
-            <>
-              <Runtime token={token} />
-              {session && <ConversationExport key={session.id} token={token} session={session} />}
-            </>
+            <Runtime token={token} />
           )}
         </section>
       </div>
