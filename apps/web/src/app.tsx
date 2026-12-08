@@ -16,6 +16,7 @@ import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadC
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ComposerPreset } from "./ComposerPreset.tsx";
 import { SendComposition } from "./SendComposition.tsx";
+import { ConversationOptions } from "./ConversationOptions.tsx";
 import { ConversationTasks } from "./ConversationTasks.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor } from "./ReviewEditor.tsx";
@@ -399,7 +400,8 @@ function Conversation({
       setError(problem(e));
     }
   }
-  const [tool, setTool] = useState<"model" | "preset" | null>(null);
+  const optionsOpener = useRef<HTMLButtonElement>(null);
+  const [tool, setTool] = useState<"model" | "preset" | "options" | null>(null);
   const presetEditButton = useRef<HTMLButtonElement>(null);
   function closePresetEditor() {
     setTool(null);
@@ -435,7 +437,12 @@ function Conversation({
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
+        <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화</button>
       </header>
+      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} close={() => {
+        setTool(null);
+        requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
+      }} />}
       {visible && tool === "preset" && <ChatPresetEditor token={token} preset={session.preset} close={closePresetEditor}
         disabled={!ready || busy || remoteStreaming || savingPreset} apply={async saved => {
           onPresetSaved(saved);
@@ -1013,7 +1020,6 @@ function Workspace({ token }: { token: string }) {
           }}
           selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
-          draft={drafts[id]?.text ?? ""}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           options={options}
           close={() => setSettings(false)}

@@ -1055,6 +1055,8 @@ header h2 {
 .handoff-entry p, .handoff-overview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .handoff-entry .match-case { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-2); }
 .handoff-overview button { margin: var(--space-half); }
+.chat-dialog.conversation-options { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
+.conversation-options .settings-detail { padding: 0; }
 .chat-dialog.handoff-dialog { width: min(1120px, calc(100vw - 24px)); max-height: 92dvh; }
 .handoff-editor { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-4); align-items: start; }
 .handoff-editor section { min-width: 0; padding: var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
