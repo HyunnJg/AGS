@@ -993,13 +993,13 @@ function Workspace({ token }: { token: string }) {
           )} />
         {error && <p role="alert">{error}</p>}
         <section className="installed-workspaces" aria-label="작업실 목록">
+          <button ref={workListButton} type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setWorkListOpen(true)}>작업 목록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("image")}>이미지 작업실</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("video")}>영상 작업실</button>
           {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
             onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
         </section>
         <div className="sidebar-tools">
-          <button ref={workListButton} type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setWorkListOpen(true)}>작업 목록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
