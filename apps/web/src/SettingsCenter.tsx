@@ -27,6 +27,8 @@ import {
 } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 
+const featurePages = ["확장 관리", "독립 검토", "개발자 API"];
+
 function ModelList({
   token,
   provider,
@@ -259,6 +261,8 @@ export function SettingsCenter({
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available && !item.slots.includes("workspace"));
   const extension = enabledExtensions.find(item => item.id === selected);
   const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
+  const featureSelected = featurePages.includes(section);
+  const category = featureSelected ? "기능·확장" : section;
   const layout = useRef<HTMLDivElement>(null);
   const [role,setRole] = useState<ProviderRole>("chat");
   const [provider, setProvider] = useState(selection.provider);
@@ -307,13 +311,13 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["AI 제공자", "테마", "대화 설정", "기억·지식 검색", "토글형 모듈", "개발자 API", "고급 기능", "확장 관리", ...enabledExtensions.map(item => item.id)].map(
+          {["AI 제공자", "테마", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능", ...enabledExtensions.map(item => item.id)].map(
             (item) => item === "테마" ? <ThemeSetting key={item} /> : (
               <button
                 type="button"
                 key={item}
-                aria-pressed={section === item}
-                onClick={() => setSection(item)}
+                aria-pressed={category === item}
+                onClick={() => setSection(item === "기능·확장" ? "확장 관리" : item)}
               >
                 {item.startsWith("user-") && "사용자 · "}{enabledExtensions.find(plugin => plugin.id === item)?.title ?? item}
               </button>
@@ -321,7 +325,16 @@ export function SettingsCenter({
           )}
         </fieldset>
         <section className="settings-detail">
-          <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? section}</h3>
+          <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? category}</h3>
+          {featureSelected && (
+            <fieldset className="settings-tabs" aria-label="기능·확장 항목">
+              {featurePages.map(item => (
+                <button key={item} type="button" aria-pressed={section === item} onClick={() => setSection(item)}>
+                  {item}
+                </button>
+              ))}
+            </fieldset>
+          )}
           {section === "대화 설정" && (
             <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
               {["컨텍스트 제어", "공용 지침", "분야 프리셋", "응답 언어", "답변 표시 규칙"].map((item) => (
@@ -447,7 +460,7 @@ export function SettingsCenter({
             <ExtensionPage key={extension.id + session?.id} token={token} session={session?.id} item={extension} />
           ) : section === "개발자 API" ? (
             <DeveloperApiSettings key={session?.id} token={token} session={session} />
-          ) : section === "토글형 모듈" ? (
+          ) : section === "독립 검토" ? (
             <CollaborationSetting token={token} />
           ) : (
             <>

@@ -1773,7 +1773,8 @@ test(
     assert.match((await generated.json()).summary,/현장 검수/);
     assert.ok((await page.request.patch(freshPath, { headers, data: { provider: "custom", model: "ui/test-model" } })).ok());
     await page.getByRole("button", {name:"설정", exact:true}).click();
-    await page.getByRole("button", {name:"토글형 모듈"}).click();
+    await page.getByRole("button", {name:"기능·확장", exact:true}).click();
+    await page.getByRole("group", {name:"기능·확장 항목"}).getByRole("button", {name:"독립 검토", exact:true}).click();
     const collab = page.getByLabel("독립 검토 요청 허용");
     const allowReview = page.waitForResponse(r=>r.url().endsWith("/settings/collaboration") && r.request().method()==="PUT");
     await collab.click();
