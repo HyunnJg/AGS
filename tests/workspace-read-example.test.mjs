@@ -281,6 +281,41 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("대화 목록에서 첫 프로젝트와 다음 프로젝트를 만들고 초안을 이어 쓴다", async t => {
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+  await page.getByRole("button", { name:"첫 대화 시작" }).click();
+  const draft = page.getByRole("textbox", { name:"메시지", exact:true });
+  await draft.fill("프로젝트를 만든 뒤 이어 쓸 초안");
+  const launch = page.getByRole("button", { name:"＋ 새 프로젝트", exact:true });
+  const panel = page.getByRole("dialog", { name:"프로젝트 · 파일", exact:true });
+  const name = panel.getByLabel("프로젝트 이름");
+  const headers = { authorization:`Bearer ${token}` };
+  const session = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  for (const [width, title] of [[390, "첫 조사"], [1440, "후속 조사"]]) {
+    await page.setViewportSize({ width, height:850 });
+    await launch.press("Enter");
+    await panel.and(page.locator(width === 390 ? ":modal" : ":not(:modal)")).waitFor();
+    await name.and(page.locator(":focus")).waitFor();
+    if (width === 390) {
+      await panel.getByRole("button", { name:"예제 프로젝트로 둘러보기" }).waitFor();
+      await page.keyboard.press("Escape");
+      await launch.and(page.locator(":focus")).waitFor();
+      assert.equal((await (await page.request.get(base + "/api/projects", { headers })).json()).projects.length, 0);
+      await launch.press("Enter");
+      await name.and(page.locator(":focus")).waitFor();
+    }
+    await name.fill(title);
+    await panel.getByRole("button", { name:"프로젝트 만들기", exact:true }).click();
+    await panel.getByLabel("프로젝트 선택").locator("option:checked").filter({ hasText:title }).waitFor({ state:"attached" });
+    await panel.getByRole("button", { name:"작업공간 닫기" }).click();
+    await launch.and(page.locator(":focus")).waitFor();
+    await page.getByRole("button", { name:title + " / 일반 대화 만들기", exact:true }).waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), session);
+    assert.equal(await draft.inputValue(), "프로젝트를 만든 뒤 이어 쓸 초안");
+  }
+  assert.deepEqual(pageErrors, []);
+});
+
 test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관리하고 이전 대화로 돌아간다", {timeout:60_000}, async t => {
   const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
   const headers = { authorization: `Bearer ${token}` };

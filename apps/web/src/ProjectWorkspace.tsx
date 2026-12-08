@@ -559,7 +559,7 @@ function ProjectCreation({ first, token, refresh }: {
   }
   const nameForm = <NameForm label="프로젝트" save={name => create("/api/projects", { name })} />;
   if (first) return (
-    <fieldset className="first-project" disabled={creating} aria-label="첫 프로젝트 시작">
+    <fieldset className="first-project" data-project-action="create" disabled={creating} aria-label="첫 프로젝트 시작">
       <section>
         <h3>내 폴더 연결</h3>
         <p>프로젝트 이름을 정한 뒤 작업 폴더와 연결 권한을 선택하세요.</p>
@@ -576,7 +576,7 @@ function ProjectCreation({ first, token, refresh }: {
     </fieldset>
   );
   return (
-    <details>
+    <details data-project-action="create">
       <summary>새 프로젝트</summary>
       {nameForm}
     </details>
@@ -619,7 +619,9 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
 }
 
 export type ProjectPage = "files" | "activity" | "knowledge";
-export type ProjectDestination = { projectId: string; sectionId?: string; action?: ProjectAction };
+export type ProjectDestination =
+  | { projectId: string; sectionId?: string; action?: ProjectAction }
+  | { action: "create"; projectId?: never; sectionId?: never };
 
 export function ProjectWorkspace({
   onCatalog,
@@ -699,7 +701,7 @@ export function ProjectWorkspace({
     };
   }, [token, current?.projectId, current?.sectionId, onCatalog]);
   useEffect(() => {
-    if (!destination) return;
+    if (!destination?.projectId) return;
     setProject(destination.projectId);
     if (destination.sectionId) setSection(destination.sectionId);
   }, [destination]);
@@ -711,17 +713,17 @@ export function ProjectWorkspace({
   const layout = useRef<HTMLDivElement>(null);
   const focused = useRef<ProjectDestination>(undefined);
   useLayoutEffect(() => {
-    if (!open || tab !== "files" || !destination?.action || project?.id !== destination.projectId ||
-        focused.current === destination) return;
-    const details = layout.current?.querySelector<HTMLDetailsElement>(`details[data-project-action="${destination.action}"]`);
-    if (!details) return;
-    const management = details.closest<HTMLDetailsElement>(".project-management");
+    if (!open || tab !== "files" || !catalog || !destination?.action || focused.current === destination) return;
+    if (destination.action !== "create" && project?.id !== destination.projectId) return;
+    const form = layout.current?.querySelector<HTMLElement>(`[data-project-action="${destination.action}"]`);
+    if (!form) return;
+    const management = form.closest<HTMLDetailsElement>(".project-management");
     if (management) management.open = true;
-    details.open = true;
+    if (form instanceof HTMLDetailsElement) form.open = true;
     const control = destination.action === "presets" ? "summary" : "input:not(:disabled)";
-    (details.querySelector<HTMLElement>(control) ?? details.querySelector("summary"))?.focus();
+    (form.querySelector<HTMLElement>(control) ?? form.querySelector("summary"))?.focus();
     focused.current = destination;
-  }, [open, tab, project?.id, destination]);
+  }, [open, tab, catalog, project?.id, destination]);
   function choose(id: string) {
     setProject(id);
     setSection("");
