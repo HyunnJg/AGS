@@ -26,14 +26,17 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
         nestedDialogs.disconnect();
         return;
       }
-      if (el.querySelector("dialog:modal")) {
-        nestedDialogs.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+      if (el.querySelector("dialog:modal") || document.querySelector(".source-reader:modal")) {
+        // The source reader lives in a body portal, outside the panel's DOM subtree.
+        nestedDialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
         return;
       }
       nestedDialogs.disconnect();
+      const focused = document.activeElement;
       if (el.open) el.close();
       if (modal) el.showModal();
       else el.show();
+      if (focused instanceof HTMLElement && el.contains(focused)) focused.focus({ preventScroll: true });
     };
     layout();
     media.addEventListener("change", layout);
