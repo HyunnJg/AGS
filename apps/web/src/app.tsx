@@ -19,7 +19,8 @@ import { SendComposition } from "./SendComposition.tsx";
 import { ConversationOptions } from "./ConversationOptions.tsx";
 import { ConversationTasks } from "./ConversationTasks.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
-import { ReviewEditor } from "./ReviewEditor.tsx";
+import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
+import { ReplyReviewButton } from "./ReplyReviewButton.tsx";
 import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
@@ -230,6 +231,16 @@ function Conversation({
   const end = useRef<HTMLDivElement>(null);
   const visitedHit = useRef<TurnSearchHit | undefined>(undefined);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const reviewInsertion = useRef<{ draft: string; end: number } | null>(null);
+  useLayoutEffect(() => {
+    const insertion = reviewInsertion.current;
+    if (!insertion) return;
+    reviewInsertion.current = null;
+    if (visible && text === insertion.draft && composerInput.current) {
+      composerInput.current.focus();
+      composerInput.current.setSelectionRange(insertion.end, insertion.end);
+    }
+  }, [text, visible]);
   const sending = useRef(false);
   const draftVersion = useRef(0);
   function editDraft(value: string) {
@@ -406,6 +417,13 @@ function Conversation({
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
   const [excerptOpener, setExcerptOpener] = useState<HTMLButtonElement | null>(null);
+  const focusAfterExcerpt = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (excerptOpener) return;
+    const target = focusAfterExcerpt.current;
+    focusAfterExcerpt.current = null;
+    if (visible && target?.isConnected) target.focus({preventScroll:true});
+  }, [excerptOpener, visible]);
   const [failedCall, setFailedCall] = useState<{id: string; opener: HTMLButtonElement}>();
   function closeFailedCall() {
     setFailedCall(undefined);
@@ -420,7 +438,7 @@ function Conversation({
   const panelId = `conversation-panel-${session.id}`;
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
-  const reviewDraft = useRef<{prepare:(text:string)=>boolean}>(null);
+  const reviewDraft = useRef<ReviewDraftHandle>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
   const modelPicker = <ChatModelPicker options={options} saved={choices} current={session}
     disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
@@ -476,6 +494,11 @@ function Conversation({
                 {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
               </> : <ReplyText text={t.reply} rules={displayRules} extensions={t.status === "completed" ? displayExtensions : []}
                 finished={t.status !== "streaming" && visible} />}
+              {visible && t.status === "completed" && t.reply.trim() && <ReplyReviewButton open={(excerpt, opener) => {
+                try {
+                  if (reviewDraft.current?.prepare(excerpt, t.id)) openTool("review", opener);
+                } catch (e) { setError(problem(e)); }
+              }} />}
               {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
               {t.status === "completed" && t.reply.trim() && <button type="button" aria-haspopup="dialog"
@@ -501,8 +524,8 @@ function Conversation({
         </div>
       </div>
       {visible && excerptOpener && <ProjectExcerptPicker token={token} session={session} close={attached => {
+        focusAfterExcerpt.current = attached ? composerInput.current : excerptOpener;
         setExcerptOpener(null);
-        requestAnimationFrame(() => (attached ? composerInput.current : excerptOpener)?.focus({preventScroll:true}));
       }} />}
       {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
         <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
@@ -588,7 +611,16 @@ function Conversation({
         references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
       <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
-        insert={value => {
+        insert={(value, atCursor) => {
+          const input = composerInput.current;
+          if (atCursor && input) {
+            const offset = input.selectionEnd;
+            const next = text.slice(0, offset) + value + text.slice(offset);
+            reviewInsertion.current = { draft: next, end: offset + value.length };
+            editDraft(next);
+            if (document.getElementById(panelId)?.matches(":modal")) dismissPanel(input);
+            return;
+          }
           editDraft(text ? `${text}\n\n${value}` : value);
           if (document.getElementById(panelId)?.matches(":modal")) dismissPanel(composerInput.current);
         }} />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { FilePage, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { api, SearchResultChanged } from "./api.ts";
@@ -67,6 +67,13 @@ export function GroundingSources({ token, reads, source }: {
   token: string; reads: WorkspaceRead[]; source: Turn["workspaceSource"];
 }) {
   const [selected, setSelected] = useState<Location>();
+  const sourceOpener = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (selected) return;
+    const opener = sourceOpener.current;
+    sourceOpener.current = null;
+    if (opener?.isConnected) opener.focus({preventScroll:true});
+  }, [selected]);
   const locations = sourceLocations(reads);
   if (!locations.length) {
     if (reads.some(r => r.tool === "search_workspace" && !r.failed && r.matched === false))
@@ -77,7 +84,10 @@ export function GroundingSources({ token, reads, source }: {
     <strong>작업 폴더 근거</strong>
     <ul>{locations.map(location => <li key={JSON.stringify([location.path, location.version, location.start, location.end])}>
       <span>{location.searched ? "검색 위치" : "읽은 원문"}</span>{" "}
-      {source ? <button type="button" aria-haspopup="dialog" onClick={() => setSelected(location)}>
+      {source ? <button type="button" aria-haspopup="dialog" onClick={event => {
+        sourceOpener.current = event.currentTarget;
+        setSelected(location);
+      }}>
         {locationLabel(location)} 원문 열기
       </button> : locationLabel(location)}
     </li>)}</ul>

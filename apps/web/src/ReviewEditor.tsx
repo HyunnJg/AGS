@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { referenceVersionLabel } from "./reference-location.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import {
@@ -13,6 +13,11 @@ import type { FileReference, Project, WorkspaceCatalog } from "../../../packages
 import { api } from "./api.ts";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
 import { FileWrite } from "./FileWrite.tsx";
+import { GroundingSources } from "./GroundingSources.tsx";
+
+export interface ReviewDraftHandle {
+  prepare: (text: string, turnId?: string) => boolean;
+}
 
 const states = {
   streaming: "검토 중",
@@ -197,13 +202,20 @@ export function ReviewEditor({
   choices: ModelSelection[];
   references: FileReference[];
   turns: Turn[];
-  insert: (value: string) => void;
+  insert: (value: string, atCursor: boolean) => void;
   open: boolean;
-  handoffRef: Ref<{prepare:(text:string)=>boolean}>;
+  handoffRef: Ref<ReviewDraftHandle>;
   onCreated: (id: string, open?: boolean) => void;
 }) {
   const route = `/api/sessions/${session.id}/review`;
   const [excerptOpen, setExcerptOpen] = useState(false);
+  const [sourceId, setSourceId] = useState<string>();
+  const sourceTurnIndex = turns.findIndex(turn => turn.id === sourceId);
+  const sourceTurn = turns[sourceTurnIndex];
+  const sourceReply = sourceTurn?.reply;
+  const sentences = useMemo(() => sourceReply
+    ? Array.from(new Intl.Segmenter("ko", { granularity: "sentence" }).segment(sourceReply), part => part.segment.trim()).filter(Boolean)
+    : [], [sourceReply]);
   const lastReply = turns.findLast(turn => turn.status === "completed")?.reply ?? "";
   const [enabled, setEnabled] = useState<boolean>();
   const [enabling, setEnabling] = useState(false);
@@ -341,19 +353,56 @@ export function ReviewEditor({
     }
   }
   const pending = busy || review?.status === "streaming";
-  useImperativeHandle(handoffRef,()=>({prepare(text:string) {
+  useImperativeHandle(handoffRef,()=>({prepare(text:string, turnId?:string) {
+    if (turnId && turnId === sourceId && !text) return true;
     if (pending) throw new Error("진행 중인 독립 검토가 끝나면 전달할 수 있습니다.");
-    if ((message.trim() || selectedIds.length) && !window.confirm("현재 검토 초안과 선택한 첨부를 인수인계 항목으로 교체할까요?")) return false;
-    setMessage(text); setSelectedIds([]); setError(""); attempt.current = null;
+    if ((message.trim() || selectedIds.length) && !window.confirm(turnId
+      ? "현재 검토 초안과 선택한 첨부를 이 답변의 발췌로 교체할까요?"
+      : "현재 검토 초안과 선택한 첨부를 인수인계 항목으로 교체할까요?")) return false;
+    const oversized = !!turnId && text.length > reviewInputLimit;
+    setSourceId(turnId);
+    setExcerptOpen(oversized);
+    setMessage(oversized ? "" : text);
+    setSelectedIds([]);
+    setError(oversized ? "검토할 부분을 8,000자 이내로 다시 선택하세요." : "");
+    attempt.current = null;
     return true;
   }}));
+  const insertResult = (value: string) => insert(value, !!sourceTurn);
   return (
     <div className="review-editor" hidden={!open}>
+      {sourceTurn && <section aria-label="검토할 답변">
+        <strong>{session.title} · <span className="reply-number">{sourceTurnIndex + 1}번째 답변</span></strong>
+        {sourceTurn.message !== session.title && <p>{sourceTurn.message}</p>}
+        {sourceTurn.workspaceReads?.length
+          ? <GroundingSources key={sourceTurn.id} token={token} reads={sourceTurn.workspaceReads} source={sourceTurn.workspaceSource} />
+          : <small>이 답변에 기록된 작업 폴더 근거가 없습니다.</small>}
+      </section>}
       {enabled === false && <div>
         <p>독립 검토 요청이 꺼져 있습니다. 허용하면 이 작업실의 모든 대화에서 검토를 요청할 수 있습니다.</p>
         <button type="button" disabled={enabling} onClick={() => void enableReviews()}>독립 검토 요청 허용</button>
       </div>}
       <fieldset disabled={!enabled || pending}>
+        {sourceTurn && <label>
+          검토 초안에 추가할 문장
+          <select value="" onChange={event => {
+            const sentence = sentences[Number(event.target.value)];
+            if (!sentence) return;
+            const next = message ? `${message}\n\n${sentence}` : sentence;
+            if (reviewMessage(next, selected).length > reviewInputLimit) {
+              setExcerptOpen(true);
+              setError("첨부 자료를 포함해 8,000자 이내가 되도록 초안이나 발췌 범위를 줄이세요.");
+              return;
+            }
+            setMessage(next);
+            setError("");
+          }}>
+            <option value="" disabled>답변에서 문장 고르기</option>
+            {sentences.map((sentence, index) => <option key={`${sourceTurn.id}-${index}`} value={index}>
+              {index + 1}. {sentence.length > 90 ? `${sentence.slice(0, 90)}…` : sentence}
+            </option>)}
+          </select>
+        </label>}
         <label>
           검토 모델
           <select ref={modelPicker} value={available ? selection : ""} onChange={(e) => setSelection(e.target.value)}>
@@ -378,16 +427,17 @@ export function ReviewEditor({
             onChange={(e) => setMessage(e.target.value)}
           />
         </label>
-        <button
+        {!sourceTurn && <button
           type="button"
           disabled={!lastReply || message.length + lastReply.length + (message ? 2 : 0) > reviewInputLimit}
           onClick={() => setMessage((v) => (v ? `${v}\n\n${lastReply}` : lastReply))}
         >
           마지막 답변 추가
-        </button>
-        <details onToggle={e => setExcerptOpen(e.currentTarget.open)}>
+        </button>}
+        <details open={excerptOpen} onToggle={e => setExcerptOpen(e.currentTarget.open)}>
           <summary>대화 답변에서 발췌</summary>
-          {excerptOpen && <ReplyExcerpt turns={turns} draft={message} references={selected} insert={setMessage} />}
+          {excerptOpen && <ReplyExcerpt key={sourceId ?? "all"} turns={sourceTurn ? [sourceTurn] : turns}
+            draft={message} references={selected} insert={setMessage} />}
         </details>
         {references.length > 0 && (
           <fieldset>
@@ -470,7 +520,7 @@ export function ReviewEditor({
                   {turnStatusLabel(item, states)} · 대화 열기
                 </button>
                 {item.status === "completed" && item.id !== review?.id && (
-                  <PastReview token={token} path={`${route}/${item.id}`} project={project} insert={insert} />
+                  <PastReview token={token} path={`${route}/${item.id}`} project={project} insert={insertResult} />
                 )}
               </li>
             ))}
@@ -483,7 +533,7 @@ export function ReviewEditor({
           token={token}
           review={review}
           project={project}
-          insert={insert}
+          insert={insertResult}
         />
       )}
     </div>

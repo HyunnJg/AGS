@@ -10,6 +10,92 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
+for (const width of [390, 1280]) {
+  test(`답변 문장 검토에서 근거를 확인하고 초안의 커서로 돌아온다 (${width}px)`, { timeout: 60_000 }, async t => {
+    const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+    const headers = { authorization: `Bearer ${token}` };
+    assert.ok((await page.request.put(base + "/api/settings/collaboration", { headers, data: { enabled: true } })).ok());
+    await page.setViewportSize({ width, height: 800 });
+    await page.getByRole("button", { name: /^작업 패널 / }).click();
+    const project = page.getByRole("dialog", { name: "프로젝트 · 파일" });
+    await project.getByRole("button", { name: "예제 프로젝트로 둘러보기" }).click();
+    await project.getByRole("button", { name: "섹션에서 새 대화" }).click();
+    await openFolderReadOptions(page);
+    await page.getByRole("checkbox", { name: "이번 요청에서 작업 폴더 읽기 허용" }).click();
+    await page.getByText(/문구 검색은 “검색어”/).waitFor();
+    const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+    await draft.fill("“인쇄본”을 언제 어디로 옮겼는지 찾아줘");
+    await draft.press("Enter");
+    const turn = page.getByRole("article").first();
+    const trigger = turn.getByRole("button", { name: "문장 검토" });
+    await trigger.waitFor();
+    const sentence = "11월 9일 · 인쇄본을 자료실로 이관했다.";
+    const sent = [];
+    page.on("request", r => {
+      if (r.method() === "POST" && new URL(r.url()).pathname.endsWith("/review")) sent.push(r.postDataJSON());
+    });
+    await draft.fill("시작 끝");
+    await draft.evaluate(el => el.setSelectionRange(3, 3));
+    const reply = turn.locator(".reply");
+    if (width === 390) {
+      const buttonHeight = await trigger.evaluate(el => el.getBoundingClientRect().height);
+      const font = await reply.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      assert.ok(buttonHeight >= 44 && font >= 18);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } else {
+      await reply.evaluate((el, text) => {
+        const node = el.firstChild;
+        const start = node.textContent.indexOf(text);
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + text.length);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      }, sentence);
+    }
+    await trigger.click();
+    const review = page.getByRole("dialog", { name: "독립 검토", exact: true });
+    const objective = review.getByLabel("검토 모델에 보낼 내용");
+    if (width === 390) {
+      assert.equal(await objective.inputValue(), "");
+      const picker = review.getByRole("combobox", { name: /검토 초안에 추가할 문장/ });
+      const option = picker.getByRole("option").filter({ hasText: sentence });
+      await picker.selectOption(await option.getAttribute("value"));
+    }
+    assert.equal((await objective.inputValue()).trim(), sentence);
+    const openSource = review.getByRole("button", { name: "notes/register.md · 5줄 원문 열기" });
+    if (width === 390) {
+      assert.ok(await openSource.evaluate(el => el.getBoundingClientRect().height >= 44));
+      assert.ok(await review.locator(".review-editor").evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await openSource.click();
+    const source = page.getByRole("dialog", { name: "근거 원문" });
+    await source.getByText(sentence, { exact: true }).waitFor();
+    if (width === 390) assert.ok(await source.locator("pre").evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16));
+    await source.getByRole("button", { name: "근거 원문 닫기" }).click();
+    await openSource.and(page.locator(":focus")).waitFor();
+    if (width === 390) {
+      await review.getByRole("button", { name: "독립 검토 닫기" }).click();
+      await trigger.and(page.locator(":focus")).waitFor();
+      await trigger.press("Enter");
+    }
+    assert.equal(await objective.inputValue(), sentence);
+    assert.equal(await review.getByRole("combobox", { name: /검토 모델/ }).inputValue(), JSON.stringify(["mock", ""]));
+    assert.equal(sent.length, 0);
+    await review.getByRole("button", { name: "승인하고 검토 요청" }).click();
+    const result = review.getByLabel("반영할 검토 내용");
+    await result.waitFor();
+    assert.ok((await result.inputValue()).includes(sentence));
+    assert.deepEqual(sent.map(r => [r.message, r.referenceIds, r.approved]), [[sentence, [], true]]);
+    await result.fill("확인함");
+    await review.getByRole("button", { name: "입력창에 추가" }).click();
+    await draft.and(page.locator(":focus")).waitFor();
+    await page.keyboard.type("!");
+    assert.equal(await draft.inputValue(), "시작 확인함!끝");
+    assert.deepEqual(pageErrors, []);
+  });
+}
+
 test("검토 패널에서 작업실 권한을 켠 뒤 별도로 승인한 요청만 보낸다", { timeout: 60_000 }, async t => {
   const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
   const headers = { Authorization: `Bearer ${token}` };
