@@ -72,7 +72,9 @@ export async function resumeSource(store: SessionStore, id: string, body: unknow
   const item = "end" in body && store.completions(scope.checkpoint.path)
     .find(row => row.path === path && row.version === version && row.start === start && row.end === body.end);
   if (!isState && !item) throw new WorkspaceError(409, "resume_changed");
-  const page = await readLines(scope.root, path, item ? item.start : 1, version, item ? item.end - item.start + 1 : 80);
+  const context = "context" in body ? body.context : false;
+  if (typeof context !== "boolean" || (context && !item)) throw new WorkspaceError(400, "invalid_range");
+  const page = await readLines(scope.root, path, item ? item.start : 1, version, item ? item.end - item.start + 1 : 80, context);
   if (!stillCurrent(store, id, scope) || (isState && store.activeState(scope.section)?.key !== state?.key))
     throw new WorkspaceError(409, "resume_changed");
   return page;

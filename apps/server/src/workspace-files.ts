@@ -168,6 +168,7 @@ export async function readLines(
   start: number,
   version?: string,
   count = 80,
+  withContext = false,
 ): Promise<FilePage> {
   const text = await readText(root, path);
   const currentVersion = versionOf(text);
@@ -175,11 +176,13 @@ export async function readLines(
   const lines = text.split(/\r\n|\n|\r/);
   if (lines.at(-1) === "") lines.pop();
   if (start > Math.max(1, lines.length)) throw new WorkspaceError(400, "invalid_range");
-  const page = lines.slice(start - 1, start - 1 + count);
+  const margin = withContext ? 3 : 0;
+  const first = Math.max(1, start - margin);
+  const page = lines.slice(first - 1, start - 1 + count + margin);
   const clipped = page.some((line) => line.length > 2048);
   return {
-    start,
-    end: start - 1 + page.length,
+    start: first,
+    end: first - 1 + page.length,
     total: lines.length,
     version: currentVersion,
     clipped,

@@ -1071,6 +1071,71 @@ header h2 {
 .manage-session:hover, .session-link:hover { background: var(--surface-hover); }
 .chat-dialog { color: inherit; width: min(520px, calc(100vw - 32px)); max-height: 78dvh; overflow: auto; border: 1px solid var(--border-control); border-radius: 16px; padding: var(--space-5); background: var(--surface); box-shadow: var(--shadow-dialog); }
 .chat-dialog::backdrop { background: var(--backdrop); }
+.chat-dialog.source-reader {
+  width: min(960px, calc(100vw - 48px));
+  max-height: 90dvh;
+  padding: 0;
+  overflow: hidden;
+}
+.source-reader[open] { display: flex; flex-direction: column; }
+.source-reader .dialog-top {
+  flex: none;
+  padding: var(--space-3) var(--chat-gutter);
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+.source-reader .dialog-top h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 1.25rem;
+}
+.source-reader button { min-height: 44px; flex-shrink: 0; }
+.reader-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.reader-body {
+  box-sizing: content-box;
+  max-width: 46rem;
+  min-height: min(34dvh, 22rem);
+  margin: auto;
+  padding: var(--space-6) var(--chat-gutter) var(--space-8);
+}
+.reader-body pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: max(16px, 1.1rem);
+  line-height: 1.75;
+}
+.reader-body h3, .reader-body h4 { margin: 0 0 var(--space-2); font-size: 1rem; }
+.reader-turn + .reader-turn { border-top: 1px solid var(--border); margin-top: var(--space-6); padding-top: var(--space-6); }
+.reader-question { padding: var(--space-4); border-radius: var(--radius-control); background: var(--surface-subtle); }
+.reader-answer { margin-top: var(--space-4); }
+.reader-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  color: var(--text-muted);
+}
+.reader-passages { display: grid; gap: var(--space-5); }
+.reader-tools small { overflow-wrap: anywhere; }
+.reader-passages h3 { color: var(--text-muted); }
+.reader-evidence {
+  padding: var(--space-4);
+  background: var(--accent-tint);
+  border-inline-start: 3px solid var(--accent-border);
+  border-radius: var(--radius-control);
+}
+.reader-evidence h3 { color: var(--accent-text); }
+@media (max-width: 640px) {
+  .chat-dialog.source-reader {
+    width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh;
+    margin: 0; border: 0; border-radius: 0;
+  }
+}
 .handoff-overview { padding: var(--space-4); min-width: 0; min-height: 0; overflow: auto; }
 .handoff-overview fieldset { min-width: 0; margin: var(--space-3) 0; padding: 0; border: 0; }
 .handoff-entry { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
@@ -1141,8 +1206,6 @@ header h2 {
 .grounding-sources li { margin-block: var(--space-1); overflow-wrap: anywhere; }
 .grounding-sources li span { color: var(--text-muted); }
 .grounding-sources button { padding: var(--space-1) var(--space-2); text-align: left; overflow-wrap: anywhere; }
-.grounding-sources .chat-dialog { overflow-wrap: anywhere; }
-.grounding-sources pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .reply { font-size: 1.067rem; line-height: 1.6; }
 .reply-review-button { margin: var(--space-1) var(--space-1-5); }
@@ -1156,7 +1219,7 @@ header h2 {
     min-height: 44px;
   }
   .messages .raw-reply, .reply-review-button { font-size: .933rem; }
-  .grounding-sources .chat-dialog pre, .review-editor textarea, .review-editor select {
+  .review-editor textarea, .review-editor select {
     font-size: 1.067rem;
     line-height: 1.6;
   }

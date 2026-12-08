@@ -28,6 +28,11 @@ test("등록 폴더의 목록·UTF-8 줄 범위와 파일 형식을 확인한다
   assert.equal((await readLines(root, "자료/INDEX.md", 1)).end, 80);
   const last = await readLines(root, "자료/INDEX.md", 89);
   assert.match(last.version, /^[a-f0-9]{64}$/);
+  for (const [start, count, first, end] of [[1, 1, 1, 4], [5, 80, 2, 87], [90, 1, 87, 90]] as const) {
+    const context = await readLines(root, "자료/INDEX.md", start, last.version, count, true);
+    assert.deepEqual([context.start, context.end, context.total], [first, end, 90]);
+    assert.equal(context.text.split("\n").length, end - first + 1);
+  }
   assert.deepEqual(last, {
     version: last.version,
     start: 89,

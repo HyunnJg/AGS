@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CheckpointSource } from "../../../packages/contracts/src/checkpoints.ts";
 import { api } from "./api.ts";
-import { ChatDialog } from "./ChatDialog.tsx";
+import { SourceReader } from "./SourceReader.tsx";
 
 export function CheckpointSourceDialog({ token, sessionId, version, close }: {
   token: string; sessionId: string; version: string; close: () => void;
@@ -16,13 +16,13 @@ export function CheckpointSourceDialog({ token, sessionId, version, close }: {
       .catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [token, sessionId, version]);
-  return <ChatDialog title="요약의 원본 대화" close={close}>
+  return <SourceReader title="요약의 원본 대화" close={close}>
     {error && <p role="alert">{error}</p>}
     {!source && !error && <output>원본 대화를 읽는 중…</output>}
-    {source?.turns.map((turn, i) => <section key={turn.id}>
-      <h3>출처 [{i + 1}]</h3>
-      <strong>질문</strong><pre>{turn.message}</pre>
-      <strong>답변</strong><pre>{turn.reply}</pre>
+    {source?.turns.map((turn, i) => <section key={turn.id} className="reader-turn">
+      <h3>대화 {i + 1}</h3>
+      <div className="reader-question"><h4>질문</h4><pre>{turn.message}</pre></div>
+      <div className="reader-answer"><h4>답변</h4><pre>{turn.reply}</pre></div>
     </section>)}
-  </ChatDialog>;
+  </SourceReader>;
 }

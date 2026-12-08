@@ -234,7 +234,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/{id}/approve` | `{root,path,id,approved:true}`로 미리 본 변경을 저장한다. 원본이 달라지면 409다. 수정안은 최대 15분 동안 메모리에 보관하며 서버 재시작·폴더 재연결 후에는 다시 비교한다. |
 | `GET /api/projects/{id}/activity` | 프로젝트의 조회·생성·수정 활동 최대 100건을 최신순으로 반환한다. time은 Unix 밀리초다. 완료한 요청에는 action·상대 path·해당 시 start/end 줄, 실패한 요청에는 action·오류 코드가 남는다. 승인된 수정은 backup 필드에 직전 원본의 백업 파일명을 남긴다. 검색어·발췌·본문은 저장하지 않는다. |
 | `POST /api/projects/{id}/search` | `{path,query,root?,caseSensitive?}`로 하위 UTF-8 파일에서 1~120자의 한 줄 문구를 찾는다. hits에는 상대 경로·줄 번호·일치 주변 발췌·텍스트 버전이 포함된다. 기존 호출과의 호환을 위해 API는 caseSensitive 생략 시 true이며, 화면은 기본 false를 보낸다. files는 검색한 파일 수, skipped는 읽지 못해 건너뛴 항목 수다. |
-| `POST /api/projects/{id}/file` | `{path,start?,count?,rootKey?}`로 1부터 시작하는 UTF-8 줄 범위를 읽는다. count는 1~80(기본 80)이며, rootKey가 현재 물리적 폴더와 다르면 `409 folder_changed`다. 검색 결과의 version을 함께 보내면 텍스트가 변경된 경우 409를 반환한다. 최대 1 MiB, 80줄이고 한 줄이 2,048자를 넘으면 clipped가 true다. |
+| `POST /api/projects/{id}/file` | `{path,start?,count?,rootKey?,version?,context?}`로 1부터 시작하는 UTF-8 줄 범위를 읽는다. count는 기준 범위 1~80줄(기본 80)이다. version과 `context:true`를 함께 보내면 기준 범위 앞뒤로 최대 3줄씩 더 읽고 응답의 start와 end에 실제 범위를 반환한다. rootKey가 현재 물리적 폴더와 다르거나 version이 바뀌면 409다. 파일은 최대 1 MiB이며 한 줄이 2,048자를 넘으면 clipped가 true다. |
 | `POST /api/sessions` | 기존 형식에 sectionId를 추가할 수 있다. sectionId만 전달하면 일반 새 대화와 같은 공급자 기본값을 쓴다. |
 | `GET/POST /api/projects/{id}/chat-presets` | 프로젝트의 작업 템플릿 목록을 조회하거나 `{name,provider,model,preset}`으로 등록한다. 이름은 프로젝트 안에서 고유하다. |
 | `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 작업 템플릿을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
@@ -326,7 +326,7 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 `POST /api/sessions/{id}/resume`은 `{checkpoint,root,rootKey,revision,text,path,version,start,end}`를 받는다. checkpoint는 확인한 마지막 요약 버전, revision은 대화의 sectionRevision이다. 사용자가 작성한 완료 내용(최대 240자)과 선택한 파일의 검증된 줄 범위·버전·발췌(최대 240자)를 저장한다. 같은 입력의 재시도는 한 건으로 유지한다. 새 요약을 승인하거나 작업 범위가 바뀐 뒤 이전 화면으로 저장하면 409다. 완료 기록은 로컬 재개 화면에서만 사용한다.
 
-`POST /api/sessions/{id}/resume/source`는 `{checkpoint,rootKey,path,version,start,end?}`로 그 목록에 있는 원문 범위를 읽는다. 상태 파일은 start 1, end 생략으로 전체를 읽는다. 응답 형식은 프로젝트 file과 같다. 현재 섹션과 기준 요약, 폴더와 파일 버전을 확인하고, 변경된 파일은 409로 알린다.
+`POST /api/sessions/{id}/resume/source`는 `{checkpoint,rootKey,path,version,start,end?,context?}`로 그 목록에 있는 원문 범위를 읽는다. 완료 기록에 문맥을 요청할 때도 저장된 start와 end를 그대로 보내고 `context:true`를 추가한다. 서버가 해당 기록을 확인한 뒤 같은 파일 버전의 앞뒤 최대 3줄씩을 포함한다. 상태 파일은 start 1, end 생략으로 전체를 읽는다. 응답 형식은 프로젝트 file과 같다. 현재 섹션과 기준 요약, 폴더와 파일 버전을 확인하고, 변경된 파일은 409로 알린다.
 
 #### 승인 요약과 출처
 
