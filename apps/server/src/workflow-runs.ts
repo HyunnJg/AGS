@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { WorkflowPreview, WorkflowRun, WorkspaceCallResult } from "../../../packages/contracts/src/extensions.ts";
+import type { PendingWorkflowApproval, WorkflowPreview, WorkflowRun, WorkspaceCallResult } from "../../../packages/contracts/src/extensions.ts";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import type { WorkflowHistory, WorkflowScope } from "./workflow-history.ts";
 import { WorkspaceError } from "./workspace-files.ts";
@@ -22,6 +22,18 @@ export class WorkflowRuns {
 
   current(ticket:string) {
     return this.entries.get(ticket)?.state ?? null;
+  }
+
+  pendingApprovals(): PendingWorkflowApproval[] {
+    const rows: PendingWorkflowApproval[] = [];
+    for (const [ticket, {scope, plan, state, expires}] of this.entries) {
+      const step = plan.steps[state.index];
+      if (scope && state.status === "awaiting" && step?.kind === "model-call" && Date.now() < expires) {
+        rows.push({title: scope.title, workflowPath: `/api/settings/plugins/${scope.plugin}/workflow/${ticket}`,
+          runId: state.id, stepId: step.id, index: state.index, stepCount: plan.steps.length});
+      }
+    }
+    return rows;
   }
 
   start(ticket:string, plan:Plan, input:string, model:WorkflowTarget | null, lease:Lease, scope?:WorkflowScope) {

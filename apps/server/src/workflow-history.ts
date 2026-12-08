@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { WorkflowHistoryItem, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
-export interface WorkflowScope {plugin:string; digest:string}
+export interface WorkflowScope {plugin:string; digest:string; title:string}
 
 export class WorkflowHistory {
   private db:DatabaseSync;

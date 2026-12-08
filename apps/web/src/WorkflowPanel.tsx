@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
+import type { PendingWorkflowApproval, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { WorkflowHistoryPanel, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
@@ -7,7 +7,11 @@ import { WorkflowDetails } from "./PluginRegistration.tsx";
 
 const modelName = (m:ModelSelection) => [providerNames[m.provider], m.model].filter(Boolean).join(" · ");
 
-export function WorkflowPanel({token,path,workflow}:{token:string; path:string; workflow:WorkflowPreview["workflow"]}) {
+type WorkflowView =
+  | { workflow: WorkflowPreview["workflow"]; approval?: never; onApproved?: never }
+  | { workflow?: never; approval: PendingWorkflowApproval; onApproved: () => void };
+
+export function WorkflowPanel({token,path,workflow,approval,onApproved}: {token:string; path:string} & WorkflowView) {
   const [input,setInput] = useState("");
   const [choice,setChoice] = useState("");
   const [models,setModels] = useState<ModelSelection[]>([]);
@@ -19,7 +23,7 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
   const generation = useRef(0);
   const pending = run?.status === "awaiting" || run?.status === "running";
   const failed = run?.status === "failed";
-  const needsModel = workflow.steps.some(step => step.kind === "model-call");
+  const needsModel = workflow?.steps.some(step => step.kind === "model-call");
 
   useEffect(() => {
     if (busy) return;
@@ -52,34 +56,44 @@ export function WorkflowPanel({token,path,workflow}:{token:string; path:string; 
     try {
       const response = await api(token,path + "/" + name,"POST",body);
       setRun(await response.json());
+      if (approval && name === "invoke") onApproved();
     } catch (e) { setError(e instanceof Error ? e.message : "실행 요청을 완료하지 못했습니다."); }
     finally { generation.current++; setBusy(false); }
   }
 
   const target = models.find(m => JSON.stringify(m) === choice);
-  const step = run && workflow.steps[run.index];
+  if (approval) {
+    if (readError) return <p role="alert">{readError}</p>;
+    if (!ready) return <output>승인 단계를 확인하는 중…</output>;
+    if (run?.status !== "awaiting" || run.id !== approval.runId || run.index !== approval.index)
+      return <output>이 단계는 더 이상 승인 대기 중이 아닙니다.</output>;
+  }
+  const stepId = approval?.stepId ?? (run && workflow?.steps[run.index]?.id);
+  const stepCount = approval ? approval.stepCount : workflow.steps.length;
   return <section>
-    <WorkflowDetails workflow={workflow}/>
-    <label>실행 입력<textarea value={input} maxLength={4000} disabled={pending || busy} onChange={e => setInput(e.target.value)}/></label>
-    {needsModel && <label>실행 모델<select value={choice} disabled={pending || busy} onChange={e => setChoice(e.target.value)}>
-      <option value="">등록 모델 선택</option>
-      {models.map(m => <option key={JSON.stringify(m)} value={JSON.stringify(m)}>{modelName(m)}</option>)}
-    </select></label>}
-    {!pending && <button type="button" disabled={!ready || busy || !input.trim() || (needsModel && !target)}
-      onClick={() => void action("start",{approved:true, input, target})}>{failed ? "처음부터 새로 시작" : "계획 확인하고 시작"}</button>}
-    {run && <section aria-label="실행 상태"><output>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,workflow.steps.length)} / {workflow.steps.length}단계</output>
+    {workflow && <>
+      <WorkflowDetails workflow={workflow}/>
+      <label>실행 입력<textarea value={input} maxLength={4000} disabled={pending || busy} onChange={e => setInput(e.target.value)}/></label>
+      {needsModel && <label>실행 모델<select value={choice} disabled={pending || busy} onChange={e => setChoice(e.target.value)}>
+        <option value="">등록 모델 선택</option>
+        {models.map(m => <option key={JSON.stringify(m)} value={JSON.stringify(m)}>{modelName(m)}</option>)}
+      </select></label>}
+      {!pending && <button type="button" disabled={!ready || busy || !input.trim() || (needsModel && !target)}
+        onClick={() => void action("start",{approved:true, input, target})}>{failed ? "처음부터 새로 시작" : "계획 확인하고 시작"}</button>}
+    </>}
+    {run && <section aria-label="실행 상태"><output>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,stepCount)} / {stepCount}단계</output>
       {run.target && <p>전송 대상 · {modelName(run.target)} {run.destination}</p>}
-      {(run.status === "awaiting" || failed) && step && <><h4>{failed ? "다시 보낼 문구" : "이번에 보낼 문구"}</h4><pre>{run.text}</pre>
+      {(run.status === "awaiting" || failed) && stepId && <><h4>{failed ? "다시 보낼 문구" : "이번에 보낼 문구"}</h4><pre>{run.text}</pre>
         {failed && <p>실패 후 2분 안에 이 단계부터 재개할 수 있습니다. 다시 호출하면 비용이 발생할 수 있습니다.</p>}
-        <button type="button" disabled={busy || !ready} onClick={() => void action(failed ? "resume" : "invoke",{approved:true,run:run.id,step:step.id})}>
+        <button type="button" disabled={busy || !ready} onClick={() => void action(failed ? "resume" : "invoke",{approved:true,run:run.id,step:stepId})}>
           {failed ? "이 문구로 실패 단계 다시 호출" : "이 문구로 한 번 호출"}
         </button></>}
-      {(pending || failed) && <button type="button" disabled={busy} onClick={() => void action("stop",{run:run.id})}>{failed ? "재개 취소" : "실행 중단"}</button>}
+      {workflow && (pending || failed) && <button type="button" disabled={busy} onClick={() => void action("stop",{run:run.id})}>{failed ? "재개 취소" : "실행 중단"}</button>}
       {run.status === "completed" && <><h4>처리 결과</h4><pre>{run.text}</pre></>}
       {run.error && <p role="alert">{run.error}</p>}
     </section>}
-    <WorkflowHistoryPanel token={token} path={path} workflow={workflow} current={run} busy={busy}
-      restore={id => action("restore",{approved:true,run:id})}/>
+    {workflow && <WorkflowHistoryPanel token={token} path={path} workflow={workflow} current={run} busy={busy}
+      restore={id => action("restore",{approved:true,run:id})}/>}
     {error && <p role="alert">{error}</p>}
     {readError && <p role="alert">{readError}</p>}
   </section>;

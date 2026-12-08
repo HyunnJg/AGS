@@ -238,7 +238,7 @@ test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기
   const history = db.workflowHistory;
   const source = readFileSync(new URL("../examples/extensions/review-workflow.ags.json",import.meta.url),"utf8");
   const {digest,manifest} = inspectPlugin(source);
-  const plugin = manifest.id, scope = {plugin,digest};
+  const plugin = manifest.id, scope = {plugin,digest,title:manifest.name};
   const extensions = new LocalExtensions(directory,"",history);
   const install = () => extensions.install({source,digest,reviewed:true});
   install();

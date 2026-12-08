@@ -210,6 +210,8 @@ export function createChatServer(
       res.setHeader("Allow", methods);
       throw new RequestError(405, "method_not_allowed");
     }
+    if (store && path === "/api/tasks/approvals")
+      return req.method === "GET" ? json(workflows.pendingApprovals()) : allow("GET");
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");
     if (store && (path === "/api/settings/plugins/preview" || path === "/api/settings/plugins")) {
