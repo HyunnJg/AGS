@@ -481,10 +481,20 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   });
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:850});
+    await draft.focus();
+    await draft.evaluate(el => el.setSelectionRange(3, 3));
+    await page.keyboard.press("F8");
+    await panel("프로젝트 · 파일").and(page.locator(width === 390 ? ":modal" : ":not(:modal)")).waitFor();
+    await page.keyboard.press("F8");
+    await draft.and(page.locator(":focus")).waitFor();
+    assert.equal(await draft.evaluate(el => el.selectionStart), 3);
     const before = await messages.boundingBox();
     await tasks.focus();
     await tasks.press("Enter");
     await choices.getByRole("button",{name:"독립 검토"}).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("F8");
+    assert.ok(await choices.isVisible());
+    assert.equal(await launcher("프로젝트 파일").getAttribute("aria-expanded"), "false");
     assert.equal(await choices.getByRole("button",{name:"구간 요약"}).count(),0);
     const bounds = await choices.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
@@ -506,7 +516,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   await panel("프로젝트 · 파일").getByRole("button",{name:"지식 안내도"}).click();
   await panel("지식 안내도").getByRole("button",{name:"지식 안내도 닫기"}).click();
   await choose("첫 자료 검토");
-  await launcher("독립 검토").click();
+  await draft.press("F8");
   await panel("독립 검토").waitFor();
   await launcher("독립 검토").click();
   assert.equal(await launcher("독립 검토").getAttribute("aria-expanded"),"false");
@@ -519,6 +529,10 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   await panel("지식 안내도").and(page.locator(":modal")).waitFor();
   await page.keyboard.press("Escape");
   await launcher("지식 안내도").and(page.locator(":focus")).waitFor();
+  await page.getByRole("button", {name:"설정", exact:true}).click();
+  await page.keyboard.press("F8");
+  await page.getByRole("button", {name:"설정 닫기"}).click();
+  assert.equal(await launcher("지식 안내도").getAttribute("aria-expanded"), "false");
   // A previously available optional page cannot be reopened after its prerequisite disappears.
   for (const saved of ["checkpoint","handoff","unknown"]) {
     await page.evaluate(({id,saved}) => sessionStorage.setItem("ags-panel:"+id,saved),{id:first,saved});
