@@ -384,8 +384,10 @@ test("새 대화에서 승인 요약 뒤 완료한 일과 근거 줄을 보고 �
   const sectionId = (await get("/api/projects")).sections.find(s => s.projectId === project).id;
   const file = "검수.md", evidence = "2차 검수에서 색 견본을 승인했다.";
   await writeFile(join(folder, file), ["검수 기록", evidence, "다음 전시 일정"].join("\n"));
-  assert.ok((await page.request.put(base + `/api/projects/${project}/root`, { headers,
-    data: { path: folder, previous: null, writable: true } })).ok());
+  const registration = await page.request.put(base + `/api/projects/${project}/root`, { headers,
+    data: { path: `${folder}/.`, previous: null, writable: true } });
+  assert.ok(registration.ok());
+  const { root } = await registration.json();
   const { id } = await (await post("/api/sessions", { sectionId })).json();
   const session = `/api/sessions/${id}`;
   const approveSummary = async message => {
@@ -408,12 +410,12 @@ test("새 대화에서 승인 요약 뒤 완료한 일과 근거 줄을 보고 �
   await panel.getByText("완료한 일과 근거를 섹션에 기록했습니다.").waitFor();
   const record = await get(session + "/resume");
   assert.equal(record.completed.length, 1);
-  const locator = { checkpoint: record.checkpoint.version, root: folder, rootKey: record.source.rootKey, ...record.completed[0] };
+  const locator = { checkpoint: record.checkpoint.version, root, rootKey: record.source.rootKey, ...record.completed[0] };
   assert.equal((await post(session + "/resume", { ...locator, root: "다른 작업 폴더", revision: 0 })).status(), 409);
   assert.ok((await post(session + "/resume", { ...locator, revision: 0 })).ok());
   assert.equal((await get(session + "/resume")).completed.length, 1);
   const version = record.completed[0].version;
-  assert.ok((await post(`/api/projects/${project}/state-source`, { section: sectionId, root: folder, previous: null, path: file, version })).ok());
+  assert.ok((await post(`/api/projects/${project}/state-source`, { section: sectionId, root, previous: null, path: file, version })).ok());
   await stop();
   await start(new URL(base).port);
   await page.reload();
