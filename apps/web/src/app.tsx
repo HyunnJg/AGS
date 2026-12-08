@@ -29,7 +29,7 @@ import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
@@ -659,7 +659,7 @@ function Workspace({ token }: { token: string }) {
   const activePage = panel.tool ?? panel.projectPage;
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
-  const panelOpener = useRef<HTMLButtonElement | null>(null);
+  const panelOpener = useRef<HTMLElement | null>(null);
   function dismissPanel(target: HTMLElement | null = panelOpener.current) {
     closePanel();
     requestAnimationFrame(() => (target?.getClientRects().length ? target : panelLauncher.current)?.focus({preventScroll:true}));
@@ -743,15 +743,31 @@ function Workspace({ token }: { token: string }) {
   }, [panel.tool, currentSession?.sectionId]);
   const resumePage = !currentSession || (remembered === "handoff" && !handoffEnabled)
     || (remembered === "checkpoint" && !currentSession.sectionId) ? "files" : remembered;
-  function togglePanel() {
-    if (activePage) { closePanel(); return; }
-    panelOpener.current = panelLauncher.current;
+  function togglePanel(origin: HTMLElement | null) {
+    if (activePage) {
+      dismissPanel(origin?.closest(".workspace-panel") ? panelOpener.current : origin);
+      return;
+    }
+    panelOpener.current = origin;
     if (isProjectPage(resumePage)) {
       setPanel({ ...closedPanel, projectPage: resumePage });
     } else {
       setPanel({ ...closedPanel, tool: resumePage });
     }
   }
+  const onPanelShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "F8" || !ready || event.defaultPrevented || event.repeat || event.isComposing
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (document.querySelector(":modal:not(.workspace-panel), :popover-open")) return;
+    event.preventDefault();
+    const focus = document.activeElement;
+    togglePanel(focus instanceof HTMLElement && focus !== document.body ? focus : null);
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => onPanelShortcut(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const [remoteId, setRemoteId] = useState("");
   const onRemoteActivity = useCallback(
     (key: string, active: boolean) =>
@@ -872,7 +888,9 @@ function Workspace({ token }: { token: string }) {
           aria-expanded={Boolean(activePage)}
           aria-controls={isProjectPage(activePage ?? resumePage) ? "project-workspace" : `conversation-panel-${id}`}
           disabled={!ready}
-          onClick={togglePanel}
+          aria-keyshortcuts="F8"
+          title="작업 패널 열기·닫기 (F8)"
+          onClick={e => togglePanel(e.currentTarget)}
         >
           작업 패널 <small>{panelNames[activePage ?? resumePage]}</small>
         </button>
