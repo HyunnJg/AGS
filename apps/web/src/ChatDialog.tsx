@@ -2,12 +2,14 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 export function ChatDialog({
   title,
+  heading = title,
   close,
   children,
   pending = false,
   className = "",
 }: {
   title: string;
+  heading?: string;
   close: () => void;
   children: ReactNode;
   pending?: boolean;
@@ -31,7 +33,7 @@ export function ChatDialog({
       }}
     >
       <div className="dialog-top">
-        <h2>{title}</h2>
+        <h2>{heading}</h2>
         <button type="button" disabled={pending} aria-label={`${title} 닫기`} onClick={close}>
           닫기
         </button>

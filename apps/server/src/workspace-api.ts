@@ -199,9 +199,12 @@ export async function workspaceApi(
       throw new WorkspaceError(400, "invalid_range");
     if (action === "file" && "rootKey" in body && body.rootKey !== sourceRootKey(root))
       throw new WorkspaceError(409, "folder_changed");
+    const context = "context" in body ? body.context : false;
+    if (typeof context !== "boolean" || (context && (action !== "file" || !version)))
+      throw new WorkspaceError(400, "invalid_range");
     const result = listing
       ? await listEntries(root, body.path, n)
-      : await readLines(root, body.path, n, version, count);
+      : await readLines(root, body.path, n, version, count, context);
     checkActive();
     if ("start" in result)
       store.recordFileActivity(
