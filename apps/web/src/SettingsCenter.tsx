@@ -119,7 +119,6 @@ function ModelList({
       <label>
         모델 검색
         <input
-          form="apply-chat-model"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -174,7 +173,7 @@ function ModelList({
       )}
       <label>
         모델 ID
-        <input form="apply-chat-model" required maxLength={256} value={model} onChange={(e) => choose(e.target.value)} />
+        <input maxLength={256} value={model} onChange={(e) => choose(e.target.value)} />
       </label>
       {!rows.some(row => row.id === model.trim()) && isModelSelection({ provider, model: model.trim() }) && (
         <button type="button" aria-disabled={pinning} aria-pressed={pins.has(model.trim())} onClick={() => void toggle(model.trim())}>
@@ -227,11 +226,9 @@ export function SettingsCenter({
   openProviderHistory,
   token,
   extensions,
-  selection,
   options,
   onOptions,
   close,
-  save,
   session,
   onRulesSaved,
   streaming,
@@ -241,16 +238,13 @@ export function SettingsCenter({
   openHandoff:()=>void;
   insertPluginDraft:(text:string)=>void;
   openProviderHistory: (provider: ProviderId) => void;
-  selection: ModelSelection;
   options: ProviderOption[];
   onOptions: (options: ProviderOption[]) => void;
   close: () => void;
-  save: (value: ModelSelection) => Promise<void>;
   session?: Session;
   onRulesSaved: (rules: DisplayRule[]) => void;
   streaming: boolean;
 }) {
-  const sessionTitle = session?.title;
   const [tab, setTab] = useState("공용 지침");
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSection] = useState("AI 제공자");
@@ -261,13 +255,11 @@ export function SettingsCenter({
   const category = featureSelected ? "기능·확장" : section;
   const layout = useRef<HTMLDivElement>(null);
   const [role,setRole] = useState<ProviderRole>("chat");
-  const [provider, setProvider] = useState(selection.provider);
-  const [model, setModel] = useState(selection.model);
+  const [provider, setProvider] = useState<ProviderId>(session?.provider ?? "mock");
+  const [model, setModel] = useState(() => options.find(option => option.id === provider)?.defaultModel ?? "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
   const [catalogVersion, refreshCatalog] = useState(0);
   const enabled = options.some((o) => o.id === provider && o.enabled);
-  const modelSelected = isModelSelection({ provider, model: model.trim() });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset the shared scroll area when the visible category changes.
   useLayoutEffect(() => {
     if (layout.current) layout.current.scrollTop = 0;
@@ -277,17 +269,6 @@ export function SettingsCenter({
     el?.showModal();
     return () => el?.close();
   }, []);
-  async function apply() {
-    setSaving(true);
-    setError("");
-    try {
-      await save({ provider, model: model.trim() });
-      close();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "모델을 적용하지 못했습니다.");
-      setSaving(false);
-    }
-  }
   return (
     <dialog
       ref={dialog}
@@ -361,7 +342,6 @@ export function SettingsCenter({
                 <ProviderConnection key={role} provider={mediaTypes[role].provider} token={token} enabled={options.some(o => supportsRole(o.id,role) && o.enabled)}
                   locked={saving} onBusy={setSaving} onSave={onOptions} /></section> : role === "speech" ? <SpeechOptions token={token} onOptions={onOptions} /> : role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
                 initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} /> : <>
-              {sessionTitle && <small>적용할 대화 · {sessionTitle}</small>}
               <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
                 <legend>공급자</legend>
                 {options.filter(o => supportsRole(o.id,"chat")).map((o) => (
@@ -371,8 +351,7 @@ export function SettingsCenter({
                     aria-pressed={provider === o.id}
                     onClick={() => {
                       setProvider(o.id);
-                      setError("");
-                      setModel(o.id === selection.provider ? selection.model : o.defaultModel);
+                      setModel(o.defaultModel);
                     }}
                   >
                     {providerNames[o.id]}
@@ -408,29 +387,8 @@ export function SettingsCenter({
                   )}
                 </ProviderConnection>
               )}
-              <form
-                id="apply-chat-model"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void apply();
-                }}
-              >
-                {provider !== "mock" && <small>대화 모델 · {enabled ? (modelSelected ? "사용 가능" : "모델 선택 필요") : "연결 필요"}</small>}
-                {provider === "mock" && <small>API 키 없이 응답을 확인하는 로컬 테스트 모델입니다.</small>}
-                {error && <p role="alert">{error}</p>}
-                {streaming && <small>이 대화의 응답이 끝나면 모델을 변경할 수 있습니다.</small>}
-                <footer>
-                  <button
-                    type="submit"
-                    className="primary"
-                    disabled={
-                      saving || streaming || !enabled || !modelSelected
-                    }
-                  >
-                    {sessionTitle ? "적용" : "이 모델로 대화 시작"}
-                  </button>
-                </footer>
-              </form></>}
+              {provider === "mock" && <small>API 키 없이 응답을 확인하는 로컬 테스트 모델입니다.</small>}
+              </>}
             </div>
           ) : section === "기억·지식 검색" ? (
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>

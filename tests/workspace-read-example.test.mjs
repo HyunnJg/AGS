@@ -2299,7 +2299,10 @@ test("역할별 AI 설정에서 한 키로 대화·임베딩 모델을 따로 �
   await button("OpenAI 설정으로 돌아가기").click();
   assert.equal(await page.getByLabel("임베딩 모델 ID").inputValue(),"text-embedding-registered");
   await button("대화 모델").click();
-  await button("적용").click();
+  await button("설정 닫기").click();
+  await button("등록 모델 선택").click();
+  await page.locator('[data-provider="openai"][data-model="chat-registered"]').click();
+  await page.getByRole("dialog", {name:"대화 모델 선택"}).waitFor({state:"hidden"});
   await page.reload();
   assert.match(await button("등록 모델 선택").textContent(),/chat-registered/);
   assert.equal(await page.getByLabel("메시지",{exact:true}).inputValue(),"기존 초안");

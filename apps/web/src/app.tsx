@@ -183,14 +183,12 @@ function Conversation({
       models.add(option.defaultModel);
     }
     for (const pin of favorites) if (pin.provider === option.id) models.add(pin.model);
-    if (!option.enabled && session.provider === option.id) models.add(session.model);
+    if (session.provider === option.id) models.add(session.model);
     for (const model of models) choices.push({ provider: option.id, model });
   }
   const toolMode = workspaceToolModes[session.provider];
   const providerEnabled = options.some(option => option.id === session.provider && option.enabled);
   const reviewChoices = choices.filter(choice => options.some(o => o.id === choice.provider && o.enabled));
-  if (providerEnabled && !reviewChoices.some(c => c.provider === session.provider && c.model === session.model))
-    reviewChoices.push({provider: session.provider, model: session.model});
   const references = useFileReferences(token, session.id);
   const path = `/api/sessions/${session.id}`;
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -424,6 +422,13 @@ function Conversation({
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<{prepare:(text:string)=>boolean}>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
+  const modelPicker = <ChatModelPicker options={options} saved={choices} current={session}
+    disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
+    choose={async value => {
+      const changed = await changeSettings(value);
+      if (changed && tool === "model") setTool(null);
+      return changed;
+    }} />;
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
   return (
     <>
@@ -439,7 +444,7 @@ function Conversation({
         </div>
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화</button>
       </header>
-      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} close={() => {
+      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} close={() => {
         setTool(null);
         requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
       }} />}
@@ -448,8 +453,7 @@ function Conversation({
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
-      {visible && tool === "model" && <ChatModelPicker manage={() => { setTool(null); openModelSettings(); }} options={options} saved={choices} current={session}
-        disabled={!ready || busy || remoteStreaming || savingPreset} choose={changeSettings} close={() => setTool(null)} />}
+      {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>{modelPicker}</ChatDialog>}
       <div className="messages">
         <div className="column">
           {ready && !turns.length && (
@@ -869,18 +873,6 @@ function Workspace({ token }: { token: string }) {
       setLocked(false);
     }
   }
-  async function applyModel(selection: ModelSelection) {
-    if (currentSession) {
-      const changed: Session = await (
-        await api(token, `/api/sessions/${currentSession.id}`, "PATCH", selection)
-      ).json();
-      setSessions((prev) => prev.map((s) => (s.id === changed.id ? { ...s, provider: changed.provider, model: changed.model } : s)));
-    } else {
-      const created: Session = await (await api(token, "/api/sessions", "POST", selection)).json();
-      setSessions((prev) => [created, ...prev]);
-      select(created.id);
-    }
-  }
   return (
     <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"}>
       <aside>
@@ -1018,14 +1010,12 @@ function Workspace({ token }: { token: string }) {
             appendPluginDraft(text);
             setSettings(false);
           }}
-          selection={currentSession ?? { provider: "mock", model: "" }}
           session={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           options={options}
           close={() => setSettings(false)}
           onOptions={setOptions}
           onRulesSaved={setDisplayRules}
-          save={applyModel}
         />
       )}
       {records && <RecordsCenter token={token} session={currentSession} provider={records === "all" ? undefined : records}
