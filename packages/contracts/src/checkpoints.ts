@@ -15,3 +15,19 @@ export const maxCheckpointTurns = 8;
 export interface CheckpointSource {
   turns: { id: string; message: string; reply: string }[];
 }
+
+export interface CompletionRecord {
+  text: string;
+  path: string;
+  version: string;
+  start: number;
+  end: number;
+  excerpt: string;
+}
+
+export interface SectionResume {
+  checkpoint: { version: string; summary: string | null };
+  source: { project: string; rootKey: string };
+  state: { path: string; version: string } | null;
+  completed: CompletionRecord[];
+}

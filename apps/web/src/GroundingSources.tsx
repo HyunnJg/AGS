@@ -26,21 +26,25 @@ function locationLabel({ path, start, end }: Pick<Location, "path" | "start" | "
   return `${path} · ${start === end ? start : `${start}–${end}`}줄`;
 }
 
-export function SourceDialog({ token, source, location, close }: {
+export function SourceDialog({ token, source, location, close, resume }: {
   token: string;
   source: NonNullable<Turn["workspaceSource"]>;
-  location: Omit<Location, "searched">;
+  location: Omit<Location, "searched" | "end"> & { end?: number };
   close: () => void;
+  resume?: { session: string; checkpoint: string };
 }) {
   const [page, setPage] = useState<FilePage>();
   const [error, setError] = useState("");
   const { path, version, start, end } = location;
+  const session = resume?.session, checkpoint = resume?.checkpoint;
   useEffect(() => {
     const controller = new AbortController();
     async function open() {
       try {
-        const response = await api(token, `/api/projects/${source.project}/file`, "POST", {
-          path, version, start, count: end - start + 1, rootKey: source.rootKey,
+        const route = session ? `/api/sessions/${session}/resume/source` : `/api/projects/${source.project}/file`;
+        const response = await api(token, route, "POST", {
+          path, version, start, rootKey: source.rootKey,
+          ...(session ? { checkpoint, end } : { count: end === undefined ? 80 : end - start + 1 }),
         }, controller.signal);
         const data: FilePage = await response.json();
         if (!controller.signal.aborted) setPage(data);
@@ -52,10 +56,10 @@ export function SourceDialog({ token, source, location, close }: {
     }
     void open();
     return () => controller.abort();
-  }, [token, source.project, source.rootKey, path, version, start, end]);
+  }, [token, source.project, source.rootKey, path, version, start, end, session, checkpoint]);
   return <ChatDialog title="근거 원문" close={close}>
-    <strong>{locationLabel(location)}</strong>
-    <p>검색 당시 버전 {version.slice(0, 8)}</p>
+    <strong>{end === undefined ? path : locationLabel({ path, start, end })}</strong>
+    <p>기록한 버전 {version.slice(0, 8)}</p>
     {error ? <p role="alert">{error}</p> : page ? <>
       <pre>{page.text}</pre>
       {page.clipped && <small>긴 줄은 앞부분만 표시합니다.</small>}

@@ -27,12 +27,13 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DeveloperKeys } from "./developer-keys.ts";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
+import type { CompletionRecord } from "../../../packages/contracts/src/checkpoints.ts";
 import { maxTurnSearchResults, type ProjectChatPreset, type TurnSearchHit, type TurnSearchResponse } from "../../../packages/contracts/src/sessions.ts";
 import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomPresetSummary, type CustomPreset, type CustomPresetId, type Preset, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
-export const sessionSchemaVersion = 21;
+export const sessionSchemaVersion = 22;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -273,6 +274,12 @@ export class SessionStore {
               (SELECT rowid FROM workflow_history WHERE plugin=NEW.plugin ORDER BY rowid DESC LIMIT 1 OFFSET 100);
           END;
           PRAGMA user_version=21`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 21) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS section_completions(
+          checkpoint TEXT NOT NULL REFERENCES checkpoints(path) ON DELETE CASCADE,
+          text TEXT NOT NULL,path TEXT NOT NULL,version TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,excerpt TEXT NOT NULL,
+          UNIQUE(checkpoint,text,path,version,start,end)); PRAGMA user_version=22`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -601,6 +608,20 @@ export class SessionStore {
       WHERE sectionId=? AND saved=1 ORDER BY rowid DESC LIMIT ?`).all(section, maxReferences) as unknown as
       { session: string; first: string; last: string; path: string; version: string; savedAt: number | null }[];
   }
+  latestApprovedCheckpoint(section: string) {
+    return this.db.prepare(`SELECT session,first,last,path,version FROM checkpoints
+      WHERE sectionId=? AND saved=1 ORDER BY savedAt DESC,rowid DESC LIMIT 1`).get(section) as
+      { session: string; first: string; last: string; path: string; version: string } | undefined;
+  }
+  completions(checkpoint: string) {
+    return this.db.prepare(`SELECT text,path,version,start,end,excerpt FROM section_completions
+      WHERE checkpoint=? ORDER BY rowid DESC`).all(checkpoint) as unknown as CompletionRecord[];
+  }
+  recordCompletion(checkpoint: string, record: CompletionRecord) {
+    this.db.prepare(`INSERT INTO section_completions(checkpoint,text,path,version,start,end,excerpt)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
+      .run(checkpoint,record.text,record.path,record.version,record.start,record.end,record.excerpt);
+  }
   savedCheckpoint(section: string, version: string) {
     return this.db.prepare(`SELECT session,first,last,path,version FROM checkpoints
       WHERE sectionId=? AND version=? AND saved=1`).get(section, version) as
@@ -762,17 +783,18 @@ export class SessionStore {
       (SELECT group_concat(id) FROM developer_keys WHERE session=?) AS developerKeys,
       (SELECT group_concat(path) FROM checkpoints WHERE session=?) AS summaries,
       (SELECT count(*) FROM checkpoints WHERE session=? AND saved=1) AS savedSummaries,
-      (SELECT group_concat(id) FROM reviews WHERE requester=?) AS reviews`).get(id, id, id, id, id, id);
+      (SELECT count(*) FROM section_completions c JOIN checkpoints k ON k.path=c.checkpoint WHERE k.session=?) AS completions,
+      (SELECT group_concat(id) FROM reviews WHERE requester=?) AS reviews`).get(id, id, id, id, id, id, id);
     return {
-      title: session.title, turns: Number(details?.turns), savedSummaries: Number(details?.savedSummaries),
+      title: session.title, turns: Number(details?.turns), savedSummaries: Number(details?.savedSummaries), completions: Number(details?.completions),
       snapshot: JSON.stringify([session, details, this.sources(id).revision, this.limits(id),this.handoffNote(id).revision]),
     };
   }
   prepareDeletion(id: string) {
-    const { title, turns, savedSummaries, snapshot } = this.deletionState(id);
+    const { title, turns, savedSummaries, completions, snapshot } = this.deletionState(id);
     const token = randomUUID();
     this.deleteConfirmations.set(id, { token, snapshot });
-    return { title, turns, savedSummaries, confirmation: token };
+    return { title, turns, savedSummaries, completions, confirmation: token };
   }
   deleteSession(id: string, token: string) {
     this.db.exec("BEGIN IMMEDIATE");

@@ -13,6 +13,7 @@ import { CopyText } from "./CopyText.tsx";
 import { usePanelReadingPosition } from "./usePanelReadingPosition.ts";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 import { DocumentText, type DocumentReading } from "./DocumentText.tsx";
+import { RecordCompletion } from "./SectionResume.tsx";
 
 const changed = "ags-file-references";
 
@@ -28,6 +29,7 @@ export function DocumentExcerpt({
   reopen,
   kind = "file",
   onAttached,
+  completionSection,
 }: {
   token: string;
   session: Session | undefined;
@@ -40,6 +42,7 @@ export function DocumentExcerpt({
   reopen: () => void;
   kind?: FileReference["kind"];
   onAttached?: (() => void) | undefined;
+  completionSection?: string | undefined;
 }) {
   const [first, setFirst] = useState(String(page.start)),
     [last, setLast] = useState(String(Math.min(rangeEnd ?? page.end, page.end)));
@@ -48,6 +51,7 @@ export function DocumentExcerpt({
     [error, setError] = useState(""),
     [stale, setStale] = useState(false);
   const anchor = useRef<number | undefined>(undefined);
+  const [recording, setRecording] = useState(false);
   const start = Number(first),
     end = Number(last);
   const valid =
@@ -159,6 +163,12 @@ export function DocumentExcerpt({
           {kind === "knowledge" ? "지식 발췌 추가" : "현재 대화에 첨부"}
         </button>
       </form>
+      {completionSection && session.sectionId === completionSection && <button type="button" aria-haspopup="dialog"
+        disabled={busy || stale || !selected.trim() || selected.length > maxReferenceChars}
+        onClick={() => setRecording(true)}>이 근거로 완료한 일 기록</button>}
+      {recording && <RecordCompletion token={token} session={session} root={project.root}
+        location={{ path, version: page.version, start, end }} excerpt={selected}
+        close={() => setRecording(false)} saved={() => { setRecording(false); setNotice("완료한 일과 근거를 섹션에 기록했습니다."); }} />}
     </div>
     <div className="attach-lines">
       <small>

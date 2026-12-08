@@ -23,6 +23,7 @@ import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
 import { ReplyReviewButton } from "./ReplyReviewButton.tsx";
 import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
+import { ResumeWelcome } from "./SectionResume.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
 import { type ProjectDestination, type ProjectPage, ProjectExcerptPicker, ProjectWorkspace } from "./ProjectWorkspace.tsx";
@@ -448,6 +449,7 @@ function Conversation({
       return changed;
     }} />;
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
+  const welcome = <div className="welcome"><Mark /><h1>무엇부터 시작할까요?</h1></div>;
   return (
     <>
     <section className="conversation" hidden={!visible}>
@@ -474,12 +476,11 @@ function Conversation({
       {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>{modelPicker}</ChatDialog>}
       <div className="messages">
         <div className="column">
-          {ready && !turns.length && (
-            <div className="welcome">
-              <Mark />
-              <h1>무엇부터 시작할까요?</h1>
-            </div>
-          )}
+          {ready && !turns.length && (visible && session.sectionId
+            ? <ResumeWelcome key={`${session.id}:${session.sectionRevision}`} token={token} session={session.id}>
+                {welcome}
+              </ResumeWelcome>
+            : welcome)}
           {turns.map((t) => (
             <article key={t.id} id={`turn-${t.id}`} tabIndex={-1}>
               <div className="user-message">{t.message}</div>

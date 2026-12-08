@@ -97,6 +97,8 @@ const workspaceMessages: Record<string, string> = {
   file_too_large: "1 MiB를 넘는 파일은 미리볼 수 없습니다.",
   not_text: "UTF-8 텍스트 파일만 미리볼 수 있습니다.",
   folder_changed: "연결 폴더가 바뀌었습니다. 작업공간을 다시 열어 주세요.",
+  resume_changed: "섹션 기억이나 마지막 승인 요약이 바뀌었습니다. 다시 열어 확인하세요.",
+  invalid_completion: "완료한 일과 근거로 선택한 줄을 확인하세요.",
   file_changed: "읽는 동안 파일이 변경됐습니다. 다시 열어 주세요.",
   invalid_range: "표시할 줄 범위를 확인하세요.",
 };
@@ -200,7 +202,7 @@ export async function api(
       if (body.error === "settings_changed") throw new SettingsConflict();
       throw new Error(workspaceMessages[body.error] ?? "검색 비교 설정 또는 요청을 확인하세요.");
     }
-    if (path.includes("/handoff") || path.startsWith("/api/projects") || path.startsWith("/api/settings/developer-keys") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
+    if (path.includes("/handoff") || path.startsWith("/api/projects") || path.startsWith("/api/settings/developer-keys") || path.includes("/resume") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
       (path === "/api/sessions" && value && typeof value === "object" && "projectPresetId" in value)) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);
@@ -263,7 +265,7 @@ export async function api(
     throw new Error(`요청을 완료하지 못했습니다 (HTTP ${res.status}).`);
   }
   if (method === "PUT" || method === "PATCH" || method === "DELETE" ||
-      (method === "POST" && /\/(attach|checkpoint|state-source|approve|presets)$/.test(path))) {
+      (method === "POST" && /\/(attach|checkpoint|state-source|approve|presets|resume)$/.test(path))) {
     window.dispatchEvent(new Event("ags-context-changed"));
   }
   return res;

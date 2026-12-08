@@ -171,7 +171,7 @@
 | POST /api/sessions/search | `{query}`로 저장된 질문·답변을 검색한다. `{results,truncated}`를 반환한다. |
 | GET /api/sessions/{id} | 세션 설정과 시간순 턴 기록 |
 | PATCH /api/sessions/{id} | JSON의 preset 값 변경. 다음 턴부터 적용 |
-| POST /api/sessions/{id}/delete-preview | 일반 대화와 보관된 대화 모두 제목, 턴 수, 섹션 기억에서 빠질 저장 요약 수, 삭제 확인값(`confirmation`)을 반환한다. 응답·검토·요약 중이면 409. |
+| POST /api/sessions/{id}/delete-preview | 일반 대화와 보관된 대화 모두 제목, 턴 수, 섹션 기억에서 빠질 저장 요약 수와 연결된 완료 기록 수(`completions`), 삭제 확인값(`confirmation`)을 반환한다. 응답·검토·요약 중이면 409. |
 | DELETE /api/sessions/{id} | `{confirmation}`으로 미리 확인한 대화를 영구 삭제한다. 확인값이 유효하지 않거나 미리보기 이후 제목·턴 수·보관 상태 등이 달라졌으면 409. 응답·검토·요약 중에도 409. 이미 삭제한 대상은 404. |
 | PUT /api/sessions/{id}/section | 미소속에서 연결할 때는 `{sectionId, sectionRevision}`을 보내며 최초 연결은 버전을 생략할 수 있다. 연결된 대화를 이동하거나 해제할 때는 현재 `previousSectionId`와 `sectionRevision`, 새 `sectionId`(해제 시 null)를 함께 보낸다. 한 번의 갱신으로 소속을 바꾸고 버전을 1 올린 세션을 반환한다. 없는 대상·기존과 동일한 대상은 400, 소속·버전 충돌이나 응답 중에는 409, 구간 요약 처리 중 이동·해제는 409 `checkpoint_busy` |
 | PUT /api/sessions/{id}/archive | `{archived: boolean}`으로 보관·복원. 이미 요청한 상태이거나 응답 중이면 409 |
@@ -319,6 +319,16 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 `GET /api/settings/section-memory`는 `{enabled}`를 반환하며 PUT으로 같은 형식을 저장한다. 기본값은 true다. 매 전송 시 지정한 파일의 버전을 검사한다. 버전 일치 시 미리보기와 공급자 요청에서 대화 메모 뒤에 독립된 user 메시지로 배치한다. 예산이 부족하면 상태 문서를 통째로 제외한다. 파일 변경·삭제 등으로 원본을 검증할 수 없는 경우 미리보기의 stateStale이 true이고 실제 전송 응답에는 `x-ags-section-state: stale`가 포함된다.
 
 ### 구간 요약
+
+#### 새 대화의 작업 재개
+
+`GET /api/sessions/{id}/resume`은 현재 섹션의 마지막 승인 요약 `checkpoint: {version,summary}`, 연결 폴더 식별자 `source: {project,rootKey}`, 지정된 상태 원문 `state: {path,version} | null`, 해당 승인 뒤 기록한 `completed` 목록을 반환한다. 섹션·연결 폴더·승인 요약이 없거나 섹션 기억 참조가 꺼져 있으면 응답은 `null`이다. 마지막 요약 파일이 변경됐으면 `summary`가 null이고 그보다 오래된 기록으로 대체하지 않는다.
+
+`POST /api/sessions/{id}/resume`은 `{checkpoint,root,rootKey,revision,text,path,version,start,end}`를 받는다. checkpoint는 확인한 마지막 요약 버전, revision은 대화의 sectionRevision이다. 사용자가 작성한 완료 내용(최대 240자)과 선택한 파일의 검증된 줄 범위·버전·발췌(최대 240자)를 저장한다. 같은 입력의 재시도는 한 건으로 유지한다. 새 요약을 승인하거나 작업 범위가 바뀐 뒤 이전 화면으로 저장하면 409다. 완료 기록은 로컬 재개 화면에서만 사용한다.
+
+`POST /api/sessions/{id}/resume/source`는 `{checkpoint,rootKey,path,version,start,end?}`로 그 목록에 있는 원문 범위를 읽는다. 상태 파일은 start 1, end 생략으로 전체를 읽는다. 응답 형식은 프로젝트 file과 같다. 현재 섹션과 기준 요약, 폴더와 파일 버전을 확인하고, 변경된 파일은 409로 알린다.
+
+#### 승인 요약과 출처
 
 각 출처의 `question`과 `reply`는 각각 최대 3,000 유니코드 코드 포인트다. 한도를 넘으면 앞뒤를 절반씩 담고 두 구간 사이에 줄바꿈으로 구분한 `[중간 생략]`을 넣는다. 표시는 한도에 포함한다. 외부 모델에 전달하는 질문·답변과 초안의 출처 발췌는 동일하다.
 

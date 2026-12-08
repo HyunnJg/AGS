@@ -5,6 +5,7 @@ import { runReview } from "./reviews.ts";
 import { type Connections, ConnectionError } from "./connections.ts";
 import { CheckpointService } from "./checkpoints.ts";
 import { loadSectionState, loadCheckpoints, checkpointSource } from "./section-state.ts";
+import { recordCompletion, sectionResume, resumeSource } from "./section-resume.ts";
 import { folderCallBudget, folderOutputFits, providerFolderTurn } from "./folder-turn.ts";
 import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts";
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
@@ -758,6 +759,14 @@ export function createChatServer(
       if (req.method !== "DELETE") return allow("DELETE");
       store.removeReference(sessionId, references[2]);
       return json(store.references(sessionId));
+    }
+    const resumeRoute = /^\/api\/sessions\/([a-f0-9-]{36})\/resume(\/source)?$/.exec(path);
+    if (resumeRoute?.[1] && store) {
+      if (resumeRoute[2]) return req.method === "POST"
+        ? json(await resumeSource(store, resumeRoute[1], await readBody(req))) : allow("POST");
+      if (req.method === "GET") return json(await sectionResume(store, resumeRoute[1]));
+      if (req.method === "POST") return json(await recordCompletion(store, resumeRoute[1], await readBody(req)));
+      return allow("GET, POST");
     }
     const checkpointLink = /^\/api\/sessions\/([a-f0-9-]{36})\/checkpoint-source\/([a-f0-9]{64})$/.exec(path);
     if (checkpointLink && store) {

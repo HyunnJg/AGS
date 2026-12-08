@@ -279,7 +279,11 @@ test("보관 대화 삭제는 확인한 상태만 원자적으로 지우고 별�
   const approved = db.prepareDeletion(id);
   assert.equal(approved.turns, 2);
   assert.equal(approved.savedSummaries, 1);
-  db.deleteSession(id, approved.confirmation);
+  db.recordCompletion("summary.md", { text: "검토 완료", path: "file.md", version: "v1", start: 1, end: 1, excerpt: "근거" });
+  assert.throws(() => db.deleteSession(id, approved.confirmation), /delete_changed/);
+  const updated = db.prepareDeletion(id);
+  assert.equal(updated.completions, 1);
+  db.deleteSession(id, updated.confirmation);
   assert.throws(() => db.deleteSession(id, approved.confirmation), /unknown_session/);
   assert.deepEqual(db.reviewHistory(source.id), []);
   assert.equal(db.turns(separate)[0]?.reply, "별도 검토 결과");

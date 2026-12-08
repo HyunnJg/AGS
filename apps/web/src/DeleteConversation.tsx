@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { api } from "./api.ts";
 
-type Preview = { title: string; turns: number; savedSummaries: number; confirmation: string };
+type Preview = { title: string; turns: number; savedSummaries: number; completions: number; confirmation: string };
 
 export function DeleteConversation({ token, id, disabled, closeMenu, onDeleted, onRestored }: {
   token: string; id: string; disabled: boolean; closeMenu: () => void; onDeleted: (id: string) => void; onRestored: () => void;
@@ -48,6 +48,7 @@ export function DeleteConversation({ token, id, disabled, closeMenu, onDeleted, 
     {open && createPortal(<ChatDialog title="대화 삭제 확인" pending={busy} close={cancel}>
       {preview && <p>‘{preview.title}’의 {preview.turns}개 턴과 초안, 첨부 참조, 호출 로그, 인수인계 노트를 영구 삭제합니다.{" "}
         {preview.savedSummaries > 0 && `저장한 구간 요약 ${preview.savedSummaries}건은 섹션 기억에서 빠집니다. `}
+        {preview.completions > 0 && `이 요약에 연결된 완료 기록 ${preview.completions}건도 삭제됩니다. `}
         작업 폴더의 파일과 별도 검토 대화는 유지됩니다.</p>}
       {busy && !preview && <output>삭제할 대화를 확인하는 중…</output>}
       {error && <p role="alert">{error}</p>}
