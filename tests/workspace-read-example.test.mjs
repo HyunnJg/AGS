@@ -616,6 +616,29 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
     await tasks.and(page.locator(":focus")).waitFor();
     await choices.waitFor({state:"hidden"});
   }
+  // Move to the next control as soon as the wide panel closes, before the next paint.
+  await draft.focus();
+  await page.keyboard.press("F8");
+  const widePanel = panel("프로젝트 · 파일");
+  await widePanel.waitFor();
+  const panelElement = await widePanel.elementHandle();
+  await tasks.evaluate((button, dialog) => {
+    const observer = new MutationObserver(() => {
+      if (dialog.open) return;
+      observer.disconnect();
+      button.focus();
+    });
+    observer.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  }, panelElement);
+  await page.keyboard.press("F8");
+  await widePanel.waitFor({state:"hidden"});
+  assert.ok(await tasks.evaluate(async button => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return document.activeElement === button;
+  }), "패널이 닫힌 직후 이동한 대화 작업 버튼에 포커스 유지");
+  await page.keyboard.press("Enter");
+  await choices.waitFor();
+  await page.keyboard.press("Escape");
   await openConversationTask(page,"독립 검토");
   await panel("독립 검토").getByRole("button",{name:"프로젝트 파일"}).click();
   await panel("프로젝트 · 파일").getByRole("button",{name:"작업공간 닫기"}).click();

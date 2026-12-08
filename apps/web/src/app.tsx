@@ -30,7 +30,7 @@ import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
@@ -671,9 +671,16 @@ function Workspace({ token }: { token: string }) {
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
   const panelOpener = useRef<HTMLElement | null>(null);
+  const focusAfterDismiss = useRef<HTMLElement | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    const target = focusAfterDismiss.current;
+    focusAfterDismiss.current = undefined;
+    if (activePage || target === undefined) return;
+    (target?.getClientRects().length ? target : panelLauncher.current)?.focus({preventScroll:true});
+  }, [activePage]);
   function dismissPanel(target: HTMLElement | null = panelOpener.current) {
+    focusAfterDismiss.current = target;
     closePanel();
-    requestAnimationFrame(() => (target?.getClientRects().length ? target : panelLauncher.current)?.focus({preventScroll:true}));
   }
   const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
   function openTool(tool: ConversationTool, opener?: HTMLButtonElement) {
