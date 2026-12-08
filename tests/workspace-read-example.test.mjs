@@ -327,7 +327,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   const linked = page.waitForResponse(r => r.url() === `${base}/api/projects/${target.id}/root` && r.request().method() === "PUT");
   await panel.getByRole("button", { name: "읽기 전용 연결" }).click();
   assert.ok((await linked).ok());
-  await panel.getByText("연결 폴더 변경", { exact: true }).waitFor();
+  await panel.getByText("연결 폴더 변경", { exact: true }).waitFor({state:"attached"});
   await page.keyboard.press("Escape");
   await trigger.and(page.locator(":focus")).waitFor();
 
@@ -346,6 +346,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   await panel.getByLabel("작업 템플릿 이름").fill("자료 검토");
   await panel.getByRole("button", { name: "현재 모델·분야 저장" }).click();
   await panel.getByRole("button", { name: "자료 검토 템플릿 삭제" }).waitFor();
+  await panel.getByText("프로젝트 관리", {exact:true}).click();
   await manage("폴더 연결");
   await path.and(page.locator(":focus")).waitFor();
   assert.equal(await path.inputValue(), await realpath(folder));
@@ -1865,6 +1866,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await openProject.click();
   await activity.waitFor();
   await project.getByRole("button",{name:"파일",exact:true}).click();
+  await project.getByText("프로젝트 관리", {exact:true}).click();
   await project.getByText("연결 폴더 변경", {exact:true}).click();
   await project.getByLabel("작업 폴더 절대 경로").fill(resolve("examples/P2-workspace"));
   const relink = page.waitForResponse(r => r.url().endsWith("/root") && r.request().method() === "PUT");

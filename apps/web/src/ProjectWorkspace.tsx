@@ -444,22 +444,11 @@ function IndexLinks({
     )
   );
 }
-function ProjectFolder({
-  onAttached,
-  pickerEnabled,
-  section,
-  current,
-  token,
-  project,
-  refresh,
-}: {
-  onAttached?: (() => void) | undefined;
-  pickerEnabled: boolean;
-  section: Section | undefined;
+function FolderConnection({ token, project, pickerEnabled, refresh }: {
   token: string;
   project: Project;
+  pickerEnabled: boolean;
   refresh: (id: string) => Promise<void>;
-  current: Session | undefined;
 }) {
   const [path, setPath] = useState(project.root ?? "");
   const [writable, setWritable] = useState(Boolean(project.writable));
@@ -499,44 +488,39 @@ function ProjectFolder({
     }
   }
   return (
-    <>
-      {(!onAttached || !project.root) && <details data-project-action="folder" open={!project.root}>
-        <summary>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</summary>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const trimmed = path.trim();
-            const cleaned =
-              trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
-                ? trimmed.slice(1, -1)
-                : trimmed;
-            void link(cleaned);
-          }}
-        >
-          <label>
-            작업 폴더 절대 경로
-            <input required disabled={busy} value={path} onChange={(e) => setPath(e.target.value)} />
-          </label>
-          {pickerEnabled && <button type="button" disabled={busy} onClick={() => void browse()}>폴더 찾아보기…</button>}
-          <label className="match-case">
-            <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} />
-            승인형 저장 허용
-          </label>
-          <button type="submit" disabled={busy || !path.trim()}>
-            {writable ? "승인형 저장으로 연결" : "읽기 전용 연결"}
+    <details data-project-action="folder" open={!project.root}>
+      <summary>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = path.trim();
+          const cleaned =
+            trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
+              ? trimmed.slice(1, -1)
+              : trimmed;
+          void link(cleaned);
+        }}
+      >
+        <label>
+          작업 폴더 절대 경로
+          <input required disabled={busy} value={path} onChange={(e) => setPath(e.target.value)} />
+        </label>
+        {pickerEnabled && <button type="button" disabled={busy} onClick={() => void browse()}>폴더 찾아보기…</button>}
+        <label className="match-case">
+          <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} />
+          승인형 저장 허용
+        </label>
+        <button type="submit" disabled={busy || !path.trim()}>
+          {writable ? "승인형 저장으로 연결" : "읽기 전용 연결"}
+        </button>
+        {project.root && (
+          <button disabled={busy} type="button" onClick={() => void link(null)}>
+            연결 해제
           </button>
-          {project.root && (
-            <button disabled={busy} type="button" onClick={() => void link(null)}>
-              연결 해제
-            </button>
-          )}
-        </form>
-        {error && <p role="alert">{error}</p>}
-      </details>}
-      {project.root && section && (
-        <FileBrowser token={token} project={project} current={current} section={section} refresh={refresh} onAttached={onAttached} />
-      )}
-    </>
+        )}
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </details>
   );
 }
 
@@ -626,8 +610,10 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
         {catalog.projects.length > 0 && <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={setSelected} />}
         <ProjectCreation first={!catalog.projects.length} token={token} refresh={refresh} />
       </>}
-      {catalog && project && <ProjectFolder key={`${project.id}:${project.root}`} token={token} project={project}
-        current={session} section={section} refresh={refresh} pickerEnabled={Boolean(catalog.folderPicker)} onAttached={() => close(true)} />}
+      {catalog && project && (project.root
+        ? section && <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project} current={session}
+            section={section} refresh={refresh} onAttached={() => close(true)} />
+        : <FolderConnection key={project.id} token={token} project={project} refresh={refresh} pickerEnabled={Boolean(catalog.folderPicker)} />)}
     </div>
   </ChatDialog>;
 }
@@ -778,6 +764,8 @@ export function ProjectWorkspace({
       setBusy(false);
     }
   }
+  const folderConnection = project && <FolderConnection key={project.root} project={project} token={token}
+    pickerEnabled={Boolean(catalog?.folderPicker)} refresh={refresh} />;
   return (
     <WorkspacePanel id="project-workspace" title={knowledge ? "지식 안내도" : "프로젝트 · 파일"} open={open} side={side}
       pages={{"프로젝트 파일":knowledge ? () => showProject("files") : null,
@@ -820,6 +808,7 @@ export function ProjectWorkspace({
               <summary>프로젝트 관리</summary>
               <ProjectCreation first={false} token={token} refresh={refresh} />
               {project && <div key={project.id}>
+                {project.root && folderConnection}
                 <details data-project-action="section">
                   <summary>새 섹션</summary>
                   <NameForm
@@ -850,15 +839,9 @@ export function ProjectWorkspace({
               </button>
             </fieldset>
             <div hidden={tab !== "files"}>
-              <ProjectFolder
-                pickerEnabled={Boolean(catalog?.folderPicker)}
-                section={section}
-                current={current}
-                key={project.root ?? ""}
-                token={token}
-                project={project}
-                refresh={refresh}
-              />
+              {project.root
+                ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} />
+                : folderConnection}
             </div>
             {tab === "activity" && <WorkspaceActivity token={token} project={project.id} />}
           </section>
