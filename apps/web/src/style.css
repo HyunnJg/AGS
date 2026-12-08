@@ -1108,6 +1108,10 @@ header h2 {
 
 }
 
+@media (max-width: 420px) {
+  .list-heading { flex-direction: column; align-items: stretch; }
+}
+
 .grounding-sources { margin-block: var(--space-3); border-left: 3px solid var(--accent-border); padding-left: var(--space-3); font-size: .88rem; }
 .grounding-sources ul { list-style: none; margin: var(--space-1-5) 0 0; padding: 0; }
 .grounding-sources li { margin-block: var(--space-1); overflow-wrap: anywhere; }
