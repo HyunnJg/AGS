@@ -686,7 +686,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await launcher.click();
   assert.equal(await btn("인수인계 노트").count(),0);
   await page.keyboard.press("Escape");
-  await btn("설정").click(); await btn("확장 관리").click();
+  await btn("설정").click(); await btn("기능·확장").click();
   await btn("작업 인수인계 노트 권한 확인하고 켜기").click();
   await btn("작업 인수인계 노트 끄기").waitFor(); await btn("설정 닫기").click();
   await launcher.click();
@@ -803,7 +803,7 @@ test("순차 처리 파일을 열면 실행 순서와 비용 범위를 확인하
   const button = name => page.getByRole("button", {name, exact:true});
   await button("첫 대화 시작").click();
   await button("설정").click();
-  await button("확장 관리").click();
+  await button("기능·확장").click();
   const file = resolve("examples/extensions/review-workflow.ags.json");
   await page.getByLabel(/^플러그인 파일/).setInputFiles(file);
   await page.getByText("실행 계획 · 2단계 · 최대 60초").waitFor();
@@ -857,7 +857,7 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   await button("첫 대화 시작").click();
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.fill("보존할 초안");
-  await button("설정").click(); await button("확장 관리").click();
+  await button("설정").click(); await button("기능·확장").click();
   const pkg = JSON.parse(await readFile(resolve("examples/extensions/review-workflow.ags.json"), "utf8"));
   pkg.workflow.steps.push({id:"final",kind:"model-call",input:"review",instruction:"다시 확인"});
   await page.getByLabel(/^플러그인 파일/).setInputFiles({name:"review.ags.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(pkg))});
@@ -1028,7 +1028,7 @@ test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 �
   await button("첫 대화 시작").click();
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.fill("기존 초안");
-  await button("설정").click(); await button("확장 관리").click();
+  await button("설정").click(); await button("기능·확장").click();
   await page.getByLabel(/^플러그인 파일/).setInputFiles(resolve("examples/extensions/model-comparison.ags.json"));
   await page.getByText(/모델 권한 ·.*각각 한 번/).waitFor();
   await button("확인하고 꺼진 상태로 등록").click(); await button("모델 비교 작업실 권한 확인하고 켜기").click();
@@ -1100,7 +1100,7 @@ test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연�
   assert.ok((await api("PUT",settings,view)).ok());
   assert.ok((await api("PUT","/api/settings/call-logs",{enabled:true})).ok());
   const button = name => page.getByRole("button",{name,exact:true});
-  await button("설정").click(); await button("확장 관리").click();
+  await button("설정").click(); await button("기능·확장").click();
   await page.getByLabel(/^플러그인 파일/).setInputFiles(resolve("examples/extensions/question-check.ags.json"));
   await page.getByText(/^모델 권한 ·/).waitFor();
   await page.getByText(/^초안 권한 ·/).waitFor();
@@ -1245,7 +1245,7 @@ test("초안 권한이 없는 기존 작업실과 확인 중 닫은 작업실은
 test("외부 작업실 패키지를 설치해 기록을 저장하고 재시작 후 다시 연다", {timeout:60_000}, async t => {
   const {page,base,start,stop,pageErrors} = await openBrowserWorkspace(t);
   const button = name => page.getByRole("button",{name,exact:true});
-  const manage = async () => { await button("설정").click(); await button("확장 관리").click(); };
+  const manage = async () => { await button("설정").click(); await button("기능·확장").click(); };
   const source = JSON.parse(await readFile(resolve("examples/extensions/research-notes.ags.json"),"utf8"));
   source.id = "user-external-sample";
   source.name = "프로젝트 수첩";
@@ -1287,7 +1287,7 @@ test("사용자 JS의 권한 미리보기와 등록·설정·실행·삭제", {t
   const source = original.replace("return args.prefix",`if ([typeof fetch,typeof document,typeof sessionStorage,typeof process,typeof Worker,typeof WebSocket].some(v => v !== "undefined")) throw Error();
   return args.prefix`);
   const button = name => page.getByRole("button",{name,exact:true});
-  const settings = async () => { await button("설정").click(); await button("확장 관리").click(); };
+  const settings = async () => { await button("설정").click(); await button("기능·확장").click(); };
   const upload = async data => page.getByLabel(/^플러그인 파일/).setInputFiles({
     name:"prefix.js",mimeType:"text/javascript",buffer:Buffer.from(data),
   });
@@ -1358,7 +1358,7 @@ test("격리된 프롬프트 도구의 제안만 확인 후 초안에 추가한�
   await button("첫 대화 시작").click();
   await draft.fill("작성 중인 메모");
   await button("설정").click();
-  await button("확장 관리").click();
+  await button("기능·확장").click();
   const example = await readFile(resolve("examples/extensions/user-prompt-helper.js"),"utf8");
   const source = example.replace("return input.trim()",`if (input === "오류") throw Error();
     if (input === "시간 초과") { while (true) {} }
@@ -1432,7 +1432,7 @@ test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표�
   await reply.getByText(/할 일: 초안 작성/).waitFor();
   assert.equal(await reply.locator("li").count(),0);
   const button = name => page.getByRole("button",{name,exact:true});
-  const settings = async () => { await button("설정").click(); await button("확장 관리").click(); };
+  const settings = async () => { await button("설정").click(); await button("기능·확장").click(); };
   await settings();
   await button("답변 체크리스트 권한 확인하고 켜기").click();
   await button("답변 체크리스트 끄기").waitFor();
@@ -1490,7 +1490,7 @@ test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표�
   const otherButton = name => other.getByRole("button",{name,exact:true});
   await otherButton("작업실 열기").click();
   await otherButton("설정").click();
-  await otherButton("확장 관리").click();
+  await otherButton("기능·확장").click();
   await otherButton("답변 체크리스트 끄기").click();
   await otherButton("답변 체크리스트 권한 확인하고 켜기").waitFor();
   await reply.getByText(/할 일: 초안 작성/).waitFor();
@@ -1525,7 +1525,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await page.reload();
   const button = name => page.getByRole("button",{name,exact:true});
   await button("설정").click();
-  await button("확장 관리").click();
+  await button("기능·확장").click();
   assert.equal(await button("인용 검증기").count(),0);
   const preferences = async title => {
     const section = page.locator(".developer-api section").filter({has:page.getByRole("heading",{name:new RegExp(title)})});
@@ -1545,7 +1545,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await stop(); await start(new URL(base).port);
   await page.reload();
   await button("설정").click();
-  await button("확장 관리").click();
+  await button("기능·확장").click();
   assert.equal(await (await preferences("인용 검증기")).getByLabel("표시할 일치 위치").inputValue(),"last");
   await button("인용 검증기 권한 확인하고 켜기").click();
   await button("낱말 순위 권한 확인하고 켜기").click();
@@ -1602,7 +1602,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await action.getByRole("button",{name:"답변에서 인용 검증기 닫기"}).click();
   await reply.getByText(original,{exact:true}).waitFor();
   await button("설정").click();
-  await button("확장 관리").click();
+  await button("기능·확장").click();
   await button("인용 검증기 끄기").click();
   await button("인용 검증기 권한 확인하고 켜기").waitFor();
   assert.equal(await button("인용 검증기").count(),0);
@@ -1640,7 +1640,10 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   await page.reload();
   const settings = async () => {
     await page.getByRole("button",{name:"설정",exact:true}).click();
-    await page.getByRole("button",{name:"개발자 API",exact:true}).click();
+    await page.getByRole("button",{name:"기능·확장",exact:true}).click();
+    const pages = page.getByRole("group",{name:"기능·확장 항목"});
+    assert.equal(await pages.getByRole("button",{name:"확장 관리",exact:true}).getAttribute("aria-pressed"),"true");
+    await pages.getByRole("button",{name:"개발자 API",exact:true}).click();
   };
   await settings();
   const add = page.getByRole("button",{name:"프로젝트 파일 발췌 첨부"});

@@ -6,7 +6,7 @@
 
 ## 외부 앱용 개발자 API
 
-**설정 → 개발자 API**에서 현재 서버의 요청 주소와 앱 전용 키를 확인한다. 같은 PC의 앱은 `GET /api/developer/v1/excerpts`에 `Authorization: Bearer <개발자 키>`를 보내면 된다. 응답은 다음과 같은 JSON이다.
+**설정 → 기능·확장 → 개발자 API**에서 현재 서버의 요청 주소와 앱 전용 키를 확인한다. 같은 PC의 앱은 `GET /api/developer/v1/excerpts`에 `Authorization: Bearer <개발자 키>`를 보내면 된다. 응답은 다음과 같은 JSON이다.
 
 ```json
 {"excerpts":[{"id":"example-excerpt-id","text":"개막은 일요일로 확정했다."}]}
