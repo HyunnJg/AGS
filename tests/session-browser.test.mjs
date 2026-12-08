@@ -997,7 +997,8 @@ test(
     await page.getByRole("button", { name: /Second model/ }).click();
     await page.getByRole("button", { name: "ui/test-model 사용 목록" }).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
-    await page.getByRole("button", { name: "적용", exact: true }).click();
+    await page.getByRole("button", { name: "설정 닫기" }).click();
+    await chooseChatModel(page, "custom", "ui/test-model");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     assert.match(await page.getByLabel("등록 모델 선택").textContent(), /ui\/test-model/);
     const quick = page.getByLabel("등록 모델 선택");
@@ -1018,11 +1019,14 @@ test(
     await page.getByText("독립 세션 응답", { exact: true }).waitFor();
 
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    assert.ok(await page.getByRole("button", { name: "적용", exact: true }).isDisabled());
+    assert.equal(await page.getByRole("button", { name: "적용", exact: true }).count(), 0);
     await page.getByRole("button", { name: "고급 기능" }).click();
     await page.getByText(dir, { exact: true }).waitFor();
     await page.keyboard.press("Escape");
-    await openExport();
+    await optionsButton.click();
+    await page.getByRole("button", {name:"대화 모델",exact:true}).click();
+    assert.ok(await page.locator('[data-provider="mock"][data-model=""]').isDisabled());
+    await page.getByRole("button", {name:"내보내기",exact:true}).click();
     const liveTranscript = await readMarkdownDownload();
     assert.match(liveTranscript.content, /오래 걸리는 요청[\s\S]*사용자 지정 API · ui\/test-model · 응답 중/);
     await page.keyboard.press("Escape");
@@ -2270,7 +2274,8 @@ test(
     await page.getByRole("button", {name:/Gemini Fixture.*gemini-fixture/i}).click();
     await page.getByRole("button", {name:"gemini-fixture 사용 목록"}).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
-    await page.getByRole("button", {name:"적용",exact:true}).click();
+    await page.getByRole("button", { name: "설정 닫기" }).click();
+    await chooseChatModel(page, "gemini", "gemini-fixture");
     await page.locator("dialog:modal").waitFor({state:"hidden"});
     assert.match(await quick.textContent(), /gemini-fixture/);
     await page.getByLabel("메시지", {exact:true}).fill("Gemini 채팅 확인");
@@ -2349,7 +2354,8 @@ test(
     await page.getByRole("button", {name:/Claude Fixture.*claude-fixture/i}).click();
     await page.getByRole("button", {name:"claude-fixture 사용 목록"}).click();
     await page.locator('.pin[aria-pressed="true"]').waitFor();
-    await page.getByRole("button", {name:"적용",exact:true}).click();
+    await page.getByRole("button", { name: "설정 닫기" }).click();
+    await chooseChatModel(page, "anthropic", "claude-fixture");
     await page.getByRole("dialog").waitFor({state:"hidden"});
     const claudeChatSession = await page.evaluate(() => sessionStorage.getItem("ags-session"));
     await page.getByLabel("메시지", {exact:true}).fill("Claude 채팅 확인");
@@ -3715,6 +3721,7 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
   const quick = page.getByRole("button", {name:"등록 모델 선택"});
   await quick.click();
   const picker = page.getByRole("dialog", {name:"대화 모델 선택"});
+  const originalProvider = await picker.locator('[data-model][aria-pressed="true"]').getAttribute("data-provider");
   assert.equal(await picker.locator('[data-model="default-fixture"]').count(), 2);
   assert.equal(catalogs, 0);
   await picker.getByRole("button", {name:"사용할 모델 관리"}).click();
@@ -3746,10 +3753,20 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
   await quick.click();
   await picker.locator('[data-provider="gemini"][data-model="gemini-extra"]').waitFor();
   assert.equal(await picker.locator('[data-model="unused"], [data-model="openai-extra"]').count(), 0);
+  assert.equal(await picker.locator('[data-model="default-fixture"][aria-pressed="true"]').getAttribute("data-provider"), originalProvider);
   await picker.getByLabel("등록 모델 검색").fill("gemini-extra");
   assert.equal(await picker.getByRole("heading", {level:3}).count(), 1);
-  await picker.locator('[data-model="gemini-extra"]').click();
-  await picker.waitFor({state:"hidden"});
+  await picker.getByRole("button", {name:"대화 모델 선택 닫기"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("다음 질문 초안");
+  await page.getByRole("button", {name:"이 대화", exact:true}).click();
+  const options = page.getByRole("dialog", {name:"이 대화", exact:true});
+  await options.getByRole("button", {name:"대화 모델", exact:true}).click();
+  const row = options.locator('[data-provider="gemini"][data-model="gemini-extra"]');
+  await row.click();
+  await row.and(page.locator('[aria-pressed="true"]')).waitFor();
+  await options.getByRole("button", {name:"이 대화 닫기"}).click();
+  assert.equal(await draft.inputValue(), "다음 질문 초안");
   await page.reload();
   await quick.waitFor();
   assert.match(await quick.textContent(), /gemini-extra/);
