@@ -1308,7 +1308,6 @@ test(
     const headers = { authorization: `Bearer ${token}` };
     // Resize the open mobile dialog and edit a chat draft with the desktop panel still open.
     await page.setViewportSize({ width: 1010, height: 800 });
-    await page.getByRole("button", { name: "대화와 나란히 보기" }).click();
     await page.waitForFunction(() =>
       document.querySelector("#project-workspace")?.matches("[open]:not(:modal)"),
     );

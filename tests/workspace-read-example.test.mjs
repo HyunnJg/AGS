@@ -149,8 +149,7 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await at(81,300);
   await click("다음 줄");
   await at(161,0);
-  const dock = panel.getByRole("button",{name:"대화와 나란히 보기"});
-  if (await dock.isVisible()) await dock.click();
+  await panel.and(page.locator(":not(:modal)")).waitFor();
   await choose("둘째 독서");
   await at(1,0);
   await click("작업공간 닫기");
@@ -333,7 +332,8 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "대화 프로젝트 / 일반 파일 열기" }).click();
-  await panel.getByRole("button", { name: "대화와 나란히 보기" }).click();
+  await panel.and(page.locator(":not(:modal)")).waitFor();
+  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
   await manage("섹션 추가");
   const sectionName = panel.getByLabel("섹션 이름");
   await sectionName.and(page.locator(":focus")).waitFor();
@@ -409,14 +409,13 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
     await page.setViewportSize({ width, height: 850 });
     await shortcut.focus();
     await shortcut.press("Enter");
-    await panel.and(page.locator(":modal")).waitFor();
+    await panel.and(page.locator(width === 1440 ? ":not(:modal)" : ":modal")).waitFor();
     await fileTab.and(page.locator(":focus")).waitFor();
     await panel.getByRole("button", { name: "전시.md", exact: true }).click();
     await panel.getByText("소속 프로젝트의 원문", { exact: true }).first().waitFor();
     assert.equal(await projectSelect.inputValue(), owner.id);
     assert.equal(await sectionSelect.inputValue(), section.id);
     if (width === 1440) {
-      await panel.getByRole("button", { name: "대화와 나란히 보기" }).click();
       await projectSelect.selectOption(other.id);
       await sectionSelect.selectOption(otherSection.id);
       await panel.getByRole("button", { name: "활동 기록", exact: true }).click();
@@ -565,7 +564,6 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await btn("작업 인수인계 노트 끄기").waitFor(); await btn("설정 닫기").click();
   await launcher.click();
   await btn("인수인계 노트").click();
-  await btn("대화와 나란히 보기").click();
   const panel = page.getByRole("dialog",{name:"작업 인수인계 노트",exact:true});
   assert.equal(await panel.evaluate(el => el.matches(":modal")),false);
   await panel.getByRole("button",{name:"노트 편집"}).click();
