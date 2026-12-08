@@ -475,6 +475,21 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
     assert.equal(await draft.inputValue(), "파일 확인 후 이어 쓸 질문");
     await page.getByRole("button", { name: "작업 패널 프로젝트 파일", exact: true }).waitFor();
   }
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await shortcut.click();
+  await projectSelect.selectOption(other.id);
+  await sectionSelect.selectOption(otherSection.id);
+  const nav = page.getByRole("navigation", { name: "대화 목록" });
+  await nav.getByRole("button", { name: "이전 기록", exact: true }).click();
+  await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, earlier.id);
+  await panel.getByRole("button", { name: "전시.md", exact: true }).waitFor();
+  assert.equal(await projectSelect.inputValue(), owner.id);
+  assert.equal(await sectionSelect.inputValue(), section.id);
+  await nav.getByRole("button", { name: session.title, exact: true }).click();
+  assert.equal(await draft.inputValue(), "파일 확인 후 이어 쓸 질문");
+  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+
+  await page.setViewportSize({ width: 390, height: 850 });
   await shortcut.click();
   await panel.getByRole("button", { name: "섹션 대화 2개" }).click();
   await panel.getByRole("dialog", { name: "자료 섹션 대화" }).getByRole("button", { name: "이전 기록" }).click();

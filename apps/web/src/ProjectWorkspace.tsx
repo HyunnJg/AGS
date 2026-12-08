@@ -680,6 +680,7 @@ export function ProjectWorkspace({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const route = "/api/projects";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Switching chats restores its section even when both chats belong to the same section.
   useEffect(() => {
     if (current?.projectId && current.sectionId) {
       setProject(current.projectId);
@@ -699,7 +700,7 @@ export function ProjectWorkspace({
     return () => {
       alive = false;
     };
-  }, [token, current?.projectId, current?.sectionId, onCatalog]);
+  }, [token, current?.id, current?.projectId, current?.sectionId, onCatalog]);
   useEffect(() => {
     if (!destination?.projectId) return;
     setProject(destination.projectId);
