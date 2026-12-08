@@ -61,6 +61,69 @@ test("검토 패널에서 작업실 권한을 켠 뒤 별도로 승인한 요청
   assert.deepEqual(pageErrors, []);
 });
 
+test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인해 저장한다", async t => {
+  const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(), "ags-panel-review-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const source = "공유하지 않을 메모\n개막 안내는 금요일까지 확정한다.";
+  await writeFile(join(folder, "일정.md"), source);
+  const headers = { authorization: `Bearer ${token}` };
+  assert.ok((await page.request.put(base + "/api/settings/collaboration", { headers, data: { enabled: true } })).ok());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const panel = page.locator(".workspace-panel[open]");
+  const button = name => panel.getByRole("button", { name, exact: true });
+  const launch = page.getByRole("button", { name: /^작업 패널 / });
+  await launch.click();
+  await panel.getByLabel("프로젝트 이름").fill("개막 검토");
+  await button("프로젝트 만들기").click();
+  await panel.getByLabel("작업 폴더 절대 경로").fill(folder);
+  await panel.getByLabel("승인형 저장 허용").check();
+  await button("승인형 저장으로 연결").click();
+  await button("일정.md").waitFor();
+  await button("섹션에서 새 대화").click();
+
+  const draft = page.getByRole("textbox", { name: "메시지", exact: true });
+  await draft.fill("검토를 마친 뒤 이어 쓸 초안");
+  async function checkDock(title) {
+    await panel.and(page.getByRole("dialog", { name: title, exact: true })).waitFor();
+    assert.equal(await panel.count(), 1);
+    assert.equal(await page.locator("dialog:modal").count(), 0);
+    const chat = await draft.boundingBox();
+    const dock = await panel.boundingBox();
+    assert.ok(chat && dock && chat.x + chat.width <= dock.x + 1);
+  }
+  await checkDock("프로젝트 · 파일");
+  await button("일정.md").click();
+  await button("2줄 선택").click();
+  await button("현재 대화에 첨부").click();
+  await panel.getByText("2–2줄을 첨부했습니다.", { exact: true }).waitFor();
+  await button("첨부 자료").click();
+  await checkDock("첨부 자료");
+  await panel.locator("pre").filter({ hasText: /^개막 안내는 금요일까지 확정한다\.$/ }).waitFor();
+  await button("독립 검토").click();
+  await checkDock("독립 검토");
+  await panel.getByLabel("검토 모델에 보낼 내용").fill("안내 확정 시점을 확인해 주세요.");
+  await panel.getByRole("checkbox", { name: /일정\.md · 2–2줄/ }).check();
+  await button("승인하고 검토 요청").click();
+  const reply = await panel.getByLabel("반영할 검토 내용").inputValue();
+  await button("검토 결과 파일로 저장").click();
+  await panel.getByLabel("새 파일 이름").fill("검토.md");
+  const content = await panel.getByLabel("수정안", { exact: true }).inputValue();
+  assert.ok(reply.length > 0 && content.includes(reply));
+  assert.match(content, /개막 안내는 금요일까지 확정한다/);
+  assert.doesNotMatch(content, /공유하지 않을 메모/);
+  await button("변경 비교").click();
+  await button("승인하고 저장").waitFor();
+  await assert.rejects(readFile(join(folder, "검토.md")), { code: "ENOENT" });
+  await button("승인하고 저장").click();
+  await panel.getByText("작업 폴더에 저장했습니다 · 검토.md", { exact: true }).waitFor();
+  assert.equal(await readFile(join(folder, "검토.md"), "utf8"), content);
+  assert.equal(await readFile(join(folder, "일정.md"), "utf8"), source);
+  await checkDock("독립 검토");
+  assert.equal(await draft.inputValue(), "검토를 마친 뒤 이어 쓸 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 페이지와 스크롤을 복원한다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(),"ags-document-"));
