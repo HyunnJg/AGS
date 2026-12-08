@@ -72,12 +72,16 @@ for (const width of [390, 1280]) {
     const source = page.getByRole("dialog", { name: "근거 원문" });
     await source.getByText(sentence, { exact: true }).waitFor();
     if (width === 390) assert.ok(await source.locator("pre").evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16));
+    const resizedWidth = width === 390 ? 1280 : 390;
+    await page.setViewportSize({ width: resizedWidth, height: 800 });
     await source.getByRole("button", { name: "앞뒤 문맥 펼치기" }).click();
     await source.getByRole("heading", { name: "앞 문맥 · 2–4줄" }).waitFor();
     assert.equal(await source.locator(".reader-evidence pre").innerText(), sentence);
     assert.equal(await source.getByRole("heading", { name: /뒤 문맥/ }).count(), 0);
     assert.equal(sent.length, 0);
-    await source.getByRole("button", { name: "근거 원문 닫기" }).click();
+    if (resizedWidth < 1000) await page.keyboard.press("Escape");
+    else await source.getByRole("button", { name: "근거 원문 닫기" }).click();
+    await review.and(page.locator(resizedWidth < 1000 ? ":modal" : ":not(:modal)")).waitFor();
     await openSource.and(page.locator(":focus")).waitFor();
     if (width === 390) {
       await review.getByRole("button", { name: "독립 검토 닫기" }).click();
