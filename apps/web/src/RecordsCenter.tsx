@@ -1,7 +1,42 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { CallHistory } from "./CallHistory.tsx";
+import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { api } from "./api.ts";
+import { ProjectSelect } from "./ProjectSelect.tsx";
+import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
+
+type HistoryPage = "provider" | "logs" | "usage";
+
+function ProjectActivityRecords({ token, initialProject }: { token: string; initialProject?: string | null }) {
+  const [catalog, setCatalog] = useState<WorkspaceCatalog>();
+  const [selected, setSelected] = useState(initialProject);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A retry requests a fresh project list.
+  useEffect(() => {
+    const request = new AbortController();
+    api(token, "/api/projects", "GET", undefined, request.signal)
+      .then(response => response.json())
+      .then(data => { if (!request.signal.aborted) setCatalog(data); })
+      .catch(e => {
+        if (!request.signal.aborted) setError(e instanceof Error ? e.message : "프로젝트 목록을 읽지 못했습니다.");
+      });
+    return () => request.abort();
+  }, [token, attempt]);
+  if (error) return <><p role="alert">{error}</p><button type="button" onClick={() => {
+    setError("");
+    setAttempt(n => n + 1);
+  }}>프로젝트 목록 다시 불러오기</button></>;
+  if (!catalog) return <output>프로젝트 목록을 불러오는 중…</output>;
+  const project = catalog.projects.find(p => p.id === selected) ?? catalog.projects[0];
+  if (!project) return <p>등록된 프로젝트가 없습니다.</p>;
+  return <>
+    <ProjectSelect projects={catalog.projects} projectId={project.id} choose={setSelected} />
+    <WorkspaceActivity key={project.id} token={token} project={project.id} />
+  </>;
+}
 
 export function RecordsCenter({
   token,
@@ -14,7 +49,13 @@ export function RecordsCenter({
   provider?: ProviderId;
   close: () => void;
 }) {
-  const [page, setPage] = useState<"provider" | "logs" | "usage">(provider ? "provider" : "logs");
+  const [historyPage, setHistoryPage] = useState<HistoryPage>(provider ? "provider" : "logs");
+  const [activity, setActivity] = useState(false);
+  const page = activity ? "activity" : historyPage;
+  function showHistory(next: HistoryPage) {
+    setHistoryPage(next);
+    setActivity(false);
+  }
   const dialog = useRef<HTMLDialogElement>(null);
   const layout = useRef<HTMLDivElement>(null);
   const providerTitle = provider && `${providerNames[provider]} 최근 호출`;
@@ -47,26 +88,32 @@ export function RecordsCenter({
       <div className="settings-layout" ref={layout}>
         <fieldset className="settings-rail" aria-label="기록 분류">
           {provider && (
-            <button type="button" aria-pressed={page === "provider"} onClick={() => setPage("provider")}>
+            <button type="button" aria-pressed={page === "provider"} onClick={() => showHistory("provider")}>
               {providerTitle}
             </button>
           )}
-          <button type="button" aria-pressed={page === "logs"} onClick={() => setPage("logs")}>
+          <button type="button" aria-pressed={page === "logs"} onClick={() => showHistory("logs")}>
             호출 로그
           </button>
-          <button type="button" aria-pressed={page === "usage"} onClick={() => setPage("usage")}>
+          <button type="button" aria-pressed={page === "usage"} onClick={() => showHistory("usage")}>
             API 사용량
+          </button>
+          <button type="button" aria-pressed={activity} onClick={() => setActivity(true)}>
+            프로젝트 활동
           </button>
         </fieldset>
         <section className="settings-detail">
-          <h3>{page === "provider" ? providerTitle : page === "logs" ? "호출 로그" : "API 사용량"}</h3>
-          <CallHistory
-            key={page === "provider" ? provider : "all"}
-            token={token}
-            currentSession={session}
-            view={page === "usage" ? "usage" : "logs"}
-            providerScope={page === "provider" ? provider : undefined}
-          />
+          <h3>{{ provider: providerTitle, logs: "호출 로그", usage: "API 사용량", activity: "프로젝트 활동" }[page]}</h3>
+          <div hidden={activity}>
+            <CallHistory
+              key={historyPage === "provider" ? provider : "all"}
+              token={token}
+              currentSession={session}
+              view={historyPage === "usage" ? "usage" : "logs"}
+              providerScope={historyPage === "provider" ? provider : undefined}
+            />
+          </div>
+          {activity && <ProjectActivityRecords token={token} initialProject={session?.projectId} />}
         </section>
       </div>
     </dialog>

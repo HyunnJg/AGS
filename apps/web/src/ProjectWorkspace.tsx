@@ -1,3 +1,4 @@
+import { ProjectSelect } from "./ProjectSelect.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { documentLocation, readDocumentPosition, type DocumentLocation } from "./DocumentText.tsx";
@@ -521,22 +522,6 @@ function FolderConnection({ token, project, pickerEnabled, refresh }: {
       </form>
       {error && <p role="alert">{error}</p>}
     </details>
-  );
-}
-
-function ProjectSelect({ projects, projectId, choose }: {
-  projects: Project[];
-  projectId: string;
-  choose: (id: string) => void;
-}) {
-  return (
-    <label>
-      프로젝트 선택
-      <select value={projectId} onChange={(e) => choose(e.target.value)}>
-        {!projectId && <option value="" disabled>프로젝트 선택</option>}
-        {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
-    </label>
   );
 }
 
