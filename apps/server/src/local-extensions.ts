@@ -289,7 +289,7 @@ export class LocalExtensions {
     const {manifest, digest} = this.definition(id);
     if (!manifest.workflow || this.frameTickets.get(id) !== ticket || !this.approved(id, digest))
       throw new WorkspaceError(403, "extension_disabled");
-    return {plan:manifest.workflow,scope:{plugin:id,digest}};
+    return {plan:manifest.workflow,scope:{plugin:id,digest,title:manifest.name}};
   }
 
   reserveWorkflow(id: string) {

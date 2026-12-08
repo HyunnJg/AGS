@@ -69,6 +69,15 @@ export interface WorkflowHistoryItem {
 }
 export interface WorkflowHistoryDetail { run:WorkflowRun; canRestore:boolean }
 
+export interface PendingWorkflowApproval {
+  title: string;
+  workflowPath: string;
+  runId: string;
+  stepId: string;
+  index: number;
+  stepCount: number;
+}
+
 export interface LocalExtension extends ExtensionManifest {
   displayFrame?: string;
   displayScript?: string;

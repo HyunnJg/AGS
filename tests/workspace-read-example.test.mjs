@@ -945,6 +945,73 @@ test("순차 처리 파일을 열면 실행 순서와 비용 범위를 확인하
   assert.deepEqual(pageErrors, []);
 });
 
+test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안을 보존한다", {timeout:60_000}, async t => {
+  const {page, token, base, pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization: `Bearer ${token}`};
+  const api = (method, path, data) => page.request.fetch(base + path, {method, headers, data});
+  const pkg = JSON.parse(await readFile(resolve("examples/extensions/review-workflow.ags.json"), "utf8"));
+  pkg.workflow.steps.push({id:"final",kind:"model-call",input:"review",instruction:"최종 확인"});
+  const source = JSON.stringify(pkg);
+  const {digest} = await (await api("POST", "/api/settings/plugins/preview", {source})).json();
+  assert.ok((await api("POST", "/api/settings/plugins", {source,digest,reviewed:true})).ok());
+  const catalog = await (await api("PUT", "/api/settings/extensions/" + pkg.id, {enabled:true,approved:true,digest})).json();
+  const path = catalog.find(item => item.id === pkg.id).workflowPath;
+  const button = name => page.getByRole("button", {name, exact:true});
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await button("첫 대화 시작").click();
+  await draft.fill("처음 대화의 초안");
+  const first = await (await api("POST", path + "/start", {approved:true, input:"첫 단계 원문",target:{provider:"mock",model:""}})).json();
+  await button("＋ 새 대화").click();
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(el => el.getClientRects().length && el.value === ""));
+  await draft.fill("다른 대화에서 쓰던 초안");
+  await page.setViewportSize({width:390, height:844});
+  const list = page.getByRole("dialog", {name:"작업 목록"});
+  const row = step => list.getByRole("button", {name: new RegExp("문구 검토 순서.*" + step)});
+  const sent = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/invoke")) sent.push(request.postDataJSON());
+  });
+  const items = async () => (await api("GET", "/api/tasks/approvals")).json();
+  assert.deepEqual(await items(), [{title:pkg.name,workflowPath:path,runId:first.id,stepId:"review",index:1,stepCount:3}]);
+  await button("작업 목록").click();
+  await row("review").click();
+  const actual = list.getByRole("region", {name:"실행 상태"});
+  await actual.getByText(/전송 대상.*Mock/i).waitFor();
+  assert.match(await actual.locator("pre").innerText(), /첫 단계 원문/);
+  assert.deepEqual(sent, []);
+  // Another tab approves this exact step while its original detail is still open.
+  assert.ok((await api("POST", path + "/invoke", {approved:true,run:first.id,step:"review"})).ok());
+  await list.getByText("이 단계는 더 이상 승인 대기 중이 아닙니다.").waitFor();
+  assert.equal(await list.getByRole("button", {name:"이 문구로 한 번 호출"}).count(), 0);
+  await button("작업 목록으로").click();
+  await row("final").waitFor();
+  await page.reload();
+  await button("작업 목록").click();
+  await row("final").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.ok(await row("final").evaluate(el => el.getBoundingClientRect().height >= 44));
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await row("final").click();
+  await actual.getByText(/전송 승인 대기 · 3 \/ 3단계/).waitFor();
+  assert.match(await actual.locator("pre").innerText(), /^최종 확인/);
+  await actual.getByRole("button", {name:"이 문구로 한 번 호출"}).click();
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  assert.deepEqual(sent, [{approved:true,run:first.id,step:"final"}]);
+  assert.deepEqual(await items(), []);
+  await button("작업 목록 닫기").click();
+  await button("작업 목록").and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "다른 대화에서 쓰던 초안");
+  await page.reload();
+  await button("작업 목록").click();
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(), "다른 대화에서 쓰던 초안");
+  const chats = page.getByRole("navigation", {name:"대화 목록"});
+  await chats.locator(".session-link:not([aria-current])").first().click();
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(el => el.getClientRects().length && el.value === "처음 대화의 초안"));
+  assert.deepEqual(pageErrors, []);
+});
+
 test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단하면 후속 전송과 초안 변경이 없다", {timeout:60_000}, async t => {
   const calls = [];
   let mode = "answer";
@@ -1082,6 +1149,7 @@ test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이�
   await button("첫 대화 시작").click();
   async function reboot(signal) {
     await stop(signal); await start(Number(new URL(base).port)); await page.reload();
+    assert.deepEqual(await (await api("GET","/api/tasks/approvals")).json(), []);
     assert.equal((await api("GET",path)).status(),403);
     path = await getPath();
     await button("설정").click(); await button("사용자 · 문구 검토 순서").click(); await button("실행 이력 열기").click();

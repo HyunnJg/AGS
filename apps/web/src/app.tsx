@@ -49,6 +49,7 @@ import {
   type ModelSelection,
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter } from "./RecordsCenter.tsx";
+import { WorkList } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
 import type { MediaKind } from "../../../packages/contracts/src/media.ts";
@@ -733,6 +734,8 @@ function Workspace({ token }: { token: string }) {
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [settings, setSettings] = useState(false);
+  const [workListOpen, setWorkListOpen] = useState(false);
+  const workListButton = useRef<HTMLButtonElement>(null);
   const [records, setRecords] = useState<"all" | ProviderId | null>(null);
   const extensions = useLocalExtensions(token, settings);
   const [workspacePath,setWorkspacePath] = useState("");
@@ -990,6 +993,7 @@ function Workspace({ token }: { token: string }) {
           )} />
         {error && <p role="alert">{error}</p>}
         <section className="installed-workspaces" aria-label="작업실 목록">
+          <button ref={workListButton} type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setWorkListOpen(true)}>작업 목록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("image")}>이미지 작업실</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("video")}>영상 작업실</button>
           {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
@@ -1000,6 +1004,10 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
       </aside>
+      {workListOpen && <WorkList token={token} close={() => {
+        setWorkListOpen(false);
+        requestAnimationFrame(() => workListButton.current?.focus({preventScroll:true}));
+      }}/>}
       {mediaKind && <MediaStudio key={mediaKind} kind={mediaKind} token={token} session={currentSession?.id ?? ""} onOptions={setOptions} close={() => setMediaKind(undefined)} />}
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
         canInsertDraft={workspace.canInsertDraft}

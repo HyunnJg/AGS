@@ -1071,6 +1071,12 @@ header h2 {
 .manage-session:hover, .session-link:hover { background: var(--surface-hover); }
 .chat-dialog { color: inherit; width: min(520px, calc(100vw - 32px)); max-height: 78dvh; overflow: auto; border: 1px solid var(--border-control); border-radius: 16px; padding: var(--space-5); background: var(--surface); box-shadow: var(--shadow-dialog); }
 .chat-dialog::backdrop { background: var(--backdrop); }
+.chat-dialog.work-list { width: min(760px, calc(100vw - 24px)); max-height: 90dvh; overflow-wrap: anywhere; }
+.work-list pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-list button { min-height: 44px; }
+.approval-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
+.approval-list button { width: 100%; display: grid; gap: var(--space-1); text-align: start; }
+.approval-list span { color: var(--text-muted); }
 .chat-dialog.source-reader {
   width: min(960px, calc(100vw - 48px));
   max-height: 90dvh;
