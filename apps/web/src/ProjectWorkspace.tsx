@@ -10,7 +10,6 @@ import { SectionConversations } from "./SectionConversations.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
-import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { ProjectAction } from "./ProjectActions.tsx";
@@ -604,13 +603,14 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
   </ChatDialog>;
 }
 
-export type ProjectPage = "files" | "activity" | "knowledge";
+export type ProjectPage = "files" | "knowledge";
 export type ProjectDestination =
   | { projectId: string; sectionId?: string; action?: ProjectAction }
   | { action: "create"; projectId?: never; sectionId?: never };
 
 export function ProjectWorkspace({
   onCatalog,
+  openActivity,
   referenceCount,
   destination,
   open,
@@ -635,6 +635,7 @@ export function ProjectWorkspace({
 }: {
   destination: ProjectDestination | undefined;
   onCatalog: (catalog: WorkspaceCatalog) => void;
+  openActivity: (project: string) => void;
   referenceCount: number | undefined;
   token: string;
   open: boolean;
@@ -822,20 +823,12 @@ export function ProjectWorkspace({
         </div>
         {project && (
           <section className="project-content" key={project.id}>
-            <fieldset className="workspace-views" aria-label="작업공간 보기">
-              <button type="button" aria-pressed={tab === "files"} onClick={() => showProject("files")}>
-                파일
-              </button>
-              <button type="button" aria-pressed={tab === "activity"} onClick={() => showProject("activity")}>
-                활동 기록
-              </button>
-            </fieldset>
-            <div hidden={tab !== "files"}>
-              {project.root
-                ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} />
-                : folderConnection}
-            </div>
-            {tab === "activity" && <WorkspaceActivity token={token} project={project.id} />}
+            <button className="project-activity-link" type="button" aria-haspopup="dialog" onClick={() => openActivity(project.id)}>
+              프로젝트 활동 보기
+            </button>
+            {project.root
+              ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} />
+              : folderConnection}
           </section>
         )}
       </div>}

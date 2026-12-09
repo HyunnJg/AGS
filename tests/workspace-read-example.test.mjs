@@ -730,7 +730,22 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
     if (width === 1440) {
       await projectSelect.selectOption(other.id);
       await sectionSelect.selectOption(otherSection.id);
-      await panel.getByRole("button", { name: "활동 기록", exact: true }).click();
+      const records = page.getByRole("dialog", {name:"기록", exact:true});
+      const opener = panel.getByRole("button", {name:"프로젝트 활동 보기"});
+      const logRequests = [];
+      const trackLogs = req => { if (new URL(req.url()).pathname.startsWith("/api/call-logs")) logRequests.push(req.url()); };
+      page.on("request", trackLogs);
+      await opener.click();
+      assert.equal(await records.getByLabel("프로젝트 선택").inputValue(), other.id);
+      await page.setViewportSize({width:390, height:850});
+      await records.getByRole("button", {name:"파일로 돌아가기"}).click();
+      await panel.and(page.locator(":modal")).waitFor();
+      await opener.and(page.locator(":focus")).waitFor();
+      assert.equal(await projectSelect.inputValue(), other.id);
+      assert.deepEqual(logRequests, []);
+      page.off("request", trackLogs);
+      await page.setViewportSize({width, height:850});
+      await panel.and(page.locator(":not(:modal)")).waitFor();
       await shortcut.click();
       await fileTab.and(page.locator(":focus")).waitFor();
       assert.equal(await panel.evaluate(el => el.matches(":modal")), false);
@@ -2390,12 +2405,13 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.equal(await source.locator("pre").count(), 0);
   await closeSource.click();
   await openProject.click();
-  await project.getByRole("button", { name: "활동 기록", exact: true }).click();
-  const activity = project.getByRole("region", { name: "프로젝트 활동 기록" });
+  await project.getByRole("button", { name: "프로젝트 활동 보기", exact: true }).click();
+  const activity = records.getByRole("region", { name: "프로젝트 활동 기록" });
   for (const action of ["대화 도구 · 본문 검색", "대화 도구 · 파일 읽기"]) {
     const row = activity.getByRole("listitem").filter({ hasText: action });
     await row.getByText("notes/register.md · 5–5줄", { exact: true }).waitFor();
   }
+  await records.getByRole("button", { name: "파일로 돌아가기" }).click();
   await project.getByRole("button", { name: "작업공간 닫기" }).click();
   const otherResponse = await page.request.post(base + "/api/projects", { headers, data: { name: "새 프로젝트" } });
   assert.ok(otherResponse.ok());
@@ -2430,8 +2446,6 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await noHit.getByText("검색한 범위에서 일치하는 근거를 찾지 못했습니다.", {exact:true}).waitFor();
   assert.equal(await noHit.getByRole("button", {name:/원문 열기/}).count(), 0);
   await openProject.click();
-  await activity.waitFor();
-  await project.getByRole("button",{name:"파일",exact:true}).click();
   await project.getByText("프로젝트 관리", {exact:true}).click();
   await project.getByText("연결 폴더 변경", {exact:true}).click();
   await project.getByLabel("작업 폴더 절대 경로").fill(resolve("examples/P2-workspace"));

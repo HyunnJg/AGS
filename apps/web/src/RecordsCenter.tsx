@@ -8,6 +8,7 @@ import { ProjectSelect } from "./ProjectSelect.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 
 type HistoryPage = "provider" | "logs" | "usage";
+export type RecordsTarget = "all" | ProviderId | { project: string };
 
 function ProjectActivityRecords({ token, initialProject }: { token: string; initialProject?: string | null }) {
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
@@ -41,17 +42,19 @@ function ProjectActivityRecords({ token, initialProject }: { token: string; init
 export function RecordsCenter({
   token,
   session,
-  provider,
+  target,
   close,
 }: {
   token: string;
   session?: Session;
-  provider?: ProviderId;
+  target: RecordsTarget;
   close: () => void;
 }) {
-  const [historyPage, setHistoryPage] = useState<HistoryPage>(provider ? "provider" : "logs");
-  const [activity, setActivity] = useState(false);
-  const page = activity ? "activity" : historyPage;
+  const project = typeof target === "object" ? target.project : undefined;
+  const provider = typeof target === "string" && target !== "all" ? target : undefined;
+  const [historyPage, setHistoryPage] = useState<HistoryPage | null>(project ? null : provider ? "provider" : "logs");
+  const [activity, setActivity] = useState(Boolean(project));
+  const page = activity ? "activity" : historyPage ?? "logs";
   function showHistory(next: HistoryPage) {
     setHistoryPage(next);
     setActivity(false);
@@ -72,7 +75,7 @@ export function RecordsCenter({
   return (
     <dialog
       ref={dialog}
-      className="settings-center"
+      className="settings-center records-center"
       aria-labelledby="records-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -81,8 +84,8 @@ export function RecordsCenter({
     >
       <header>
         <h2 id="records-title">기록</h2>
-        <button type="button" aria-label={provider ? undefined : "기록 닫기"} onClick={close}>
-          {provider ? `${providerNames[provider]} 설정으로 돌아가기` : "대화로 돌아가기"}
+        <button type="button" aria-label={provider || project ? undefined : "기록 닫기"} onClick={close}>
+          {project ? "파일로 돌아가기" : provider ? `${providerNames[provider]} 설정으로 돌아가기` : "대화로 돌아가기"}
         </button>
       </header>
       <div className="settings-layout" ref={layout}>
@@ -104,7 +107,7 @@ export function RecordsCenter({
         </fieldset>
         <section className="settings-detail">
           <h3>{{ provider: providerTitle, logs: "호출 로그", usage: "API 사용량", activity: "프로젝트 활동" }[page]}</h3>
-          <div hidden={activity}>
+          {historyPage && <div hidden={activity}>
             <CallHistory
               key={historyPage === "provider" ? provider : "all"}
               token={token}
@@ -112,8 +115,8 @@ export function RecordsCenter({
               view={historyPage === "usage" ? "usage" : "logs"}
               providerScope={historyPage === "provider" ? provider : undefined}
             />
-          </div>
-          {activity && <ProjectActivityRecords token={token} initialProject={session?.projectId} />}
+          </div>}
+          {activity && <ProjectActivityRecords token={token} initialProject={project ?? session?.projectId} />}
         </section>
       </div>
     </dialog>

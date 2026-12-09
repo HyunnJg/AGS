@@ -804,8 +804,7 @@ header h2 {
 .workspace-search { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
 .workspace-search li span { display: block; color: var(--text-muted); white-space: pre-wrap; }
 
-.workspace-views { margin:0; border:0; display:flex; gap:var(--space-1-5); padding:var(--space-2) 0; }
-.project-content > .workspace-views { margin-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.project-activity-link { margin-bottom: var(--space-2); }
 .document-line { display: inline-block; min-width: 100%; }
 .document-line[data-selected="true"] { background: var(--accent-tint); }
 .document-line button {
@@ -816,7 +815,6 @@ header h2 {
 .document-line button::before { content: attr(data-line); }
 .document-line button[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-text); font-weight: 700; }
 .document-line button:focus-visible { outline-offset: -2px; }
-.workspace-views [aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
 .activity-list ol { padding:0; list-style:none; }
 .activity-list li { padding:var(--space-2) 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere; }
 .activity-list li time, .activity-list li span, .activity-list li small { display:block; font-size:.85rem; }
