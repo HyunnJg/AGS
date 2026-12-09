@@ -2,7 +2,7 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 const panelPages = [
   ["프로젝트 파일", "파일"], ["지식 안내도", "지식"], ["첨부 자료", "자료"],
-  ["독립 검토", "검토"], ["구간 요약", "요약"], ["인수인계 노트", "노트"],
+  ["독립 검토", "독립 검토"], ["구간 요약", "요약"], ["인수인계 노트", "노트"],
 ] as const;
 
 function SheetHandle({expanded, toggle}: {expanded: boolean; toggle: () => void}) {

@@ -8,7 +8,7 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openSectionTask, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지하며 목록만 스크롤한다", async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
@@ -162,9 +162,9 @@ for (const width of [390, 1280]) {
     await draft.fill("“인쇄본”을 언제 어디로 옮겼는지 찾아줘");
     await draft.press("Enter");
     const turn = page.getByRole("article").first();
-    const trigger = turn.getByRole("button", { name: "문장 검토" });
+    const trigger = turn.getByRole("button", { name: "문장 독립 검토", exact:true });
     await trigger.waitFor();
-    const row = await Promise.all(["답변 복사","문장 검토","답변 읽어주기"].map(name =>
+    const row = await Promise.all(["답변 복사","문장 독립 검토","답변 읽어주기"].map(name =>
       turn.getByRole("button", {name,exact:true}).evaluate(el => {
         const {height,top} = el.getBoundingClientRect();
         return {height,top,font:getComputedStyle(el).fontSize};
@@ -230,6 +230,14 @@ for (const width of [390, 1280]) {
       await trigger.and(page.locator(":focus")).waitFor();
       await trigger.press("Enter");
     }
+    await review.getByRole("button", {name:panelCloseName}).click();
+    await openSectionTask(page, "독립 검토");
+    assert.equal(await objective.inputValue(), sentence);
+    await review.getByRole("button", {name:"프로젝트 파일", exact:true}).click();
+    const reviewTab = project.getByRole("button", {name:"독립 검토", exact:true});
+    assert.equal(await reviewTab.innerText(), "독립 검토");
+    await reviewTab.click();
+    assert.equal(await review.getByRole("button", {name:"독립 검토", exact:true}).getAttribute("aria-current"), "page");
     assert.equal(await objective.inputValue(), sentence);
     assert.equal(await review.getByRole("combobox", { name: /검토 모델/ }).inputValue(), JSON.stringify(["mock", ""]));
     assert.equal(sent.length, 0);

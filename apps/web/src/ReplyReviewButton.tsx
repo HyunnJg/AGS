@@ -17,5 +17,5 @@ export function ReplyReviewButton({ open }: { open: (excerpt: string, opener: HT
       const excerpt = (event.detail > 0 && pointerSelection.current) || selectedReply(event.currentTarget);
       pointerSelection.current = "";
       open(excerpt, event.currentTarget);
-    }}>문장 검토</button>;
+    }}>문장 독립 검토</button>;
 }
