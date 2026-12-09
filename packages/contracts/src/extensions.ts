@@ -78,6 +78,11 @@ export interface PendingWorkflowApproval {
   stepCount: number;
 }
 
+export interface WorkflowRecoveryTask extends PendingWorkflowApproval {
+  status: "failed" | "paused" | "interrupted";
+  updated: number;
+}
+
 export interface LocalExtension extends ExtensionManifest {
   displayFrame?: string;
   displayScript?: string;

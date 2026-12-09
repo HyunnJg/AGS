@@ -101,7 +101,7 @@
 |---|---|
 | `GET {workflowPath}` | 등록된 모델 목록과 현재 실행 상태 `{models,run}`. 실행 내역이 없으면 `run:null`. |
 | `GET /api/tasks/approvals` | 지금 전송 승인을 기다리는 순차 처리 단계 목록. 각 항목은 `{title,workflowPath,runId,stepId,index,stepCount}`이며 `index`는 0부터 센다. 현재 실행 메모리에서 조회하며 전송 문구는 포함하지 않는다. 단계 열기는 기존 `GET {workflowPath}`, 실제 승인은 아래 `invoke`를 사용한다. |
-| `GET /api/tasks` | 작업실의 `{approvals,reviews}`. `approvals`는 위와 같은 목록이다. `reviews`는 도착 후 확인 대기 중인 독립 검토이며 요청 ID `id`, 요청 대화 ID `requester`, 대화 이름 `sessionTitle`, 요청 첫 줄의 최대 48자 `title`을 반환한다. |
+| `GET /api/tasks` | 작업실의 `{approvals,reviews,recoveries}`. `approvals`는 위와 같은 목록이다. `reviews`는 도착 후 확인 대기 중인 독립 검토이며 요청 ID `id`, 요청 대화 ID `requester`, 대화 이름 `sessionTitle`, 요청 첫 줄의 최대 48자 `title`을 반환한다. `recoveries`는 현재 승인된 순차 처리의 복원 가능한 이력을 최근 갱신순으로 반환한다. 항목은 승인 목록과 같은 필드에 `status` (`failed | paused | interrupted`)와 `updated` (Unix 밀리초)를 더한다. 단계 문구와 목적지는 `GET {workflowPath}/history/{runId}`로 열고, `POST {workflowPath}/restore`로 새 승인 대기 실행을 만든다. 실제 전송에는 새 실행 ID로 별도 `invoke` 승인이 필요하다. |
 | `POST {workflowPath}/start` | `{approved:true,input,target?}`. 최대 4,000자 입력으로 시작한다. 모델 단계가 있으면 등록된 대상이 필요하다. 로컬 단계를 처리한 뒤 다음 모델 호출 직전 멈춰 실제 전송 문구와 대상을 반환한다. |
 | `POST {workflowPath}/invoke` | `{approved:true,run,step}`. 현재 실행 ID와 승인 대기 중인 단계 ID가 일치할 때 한 번만 전송한다. 입력·모델은 서버가 보관한 승인 대상에서 읽는다. 연결이 바뀌거나 중복 승인하면 409다. |
 | `POST {workflowPath}/resume` | `{approved:true,run,step}`. 실패 후 2분 안에 실패한 실행·단계 ID를 지정한다. 기존 모델과 연결 버전·목적지를 다시 확인하고 서버에 남은 실제 전송 문구를 한 번 호출한다. 새 시도는 새 실행 ID와 전체 시간 한도를 받는다. 후속 모델 단계는 각각 승인을 기다린다. 오래된 ID, 다른 단계, 만료·중단된 실행은 409다. |

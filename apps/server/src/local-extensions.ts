@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
-import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkflowRecoveryTask, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 import type { WorkflowHistory } from "./workflow-history.ts";
@@ -235,8 +235,25 @@ export class LocalExtensions {
     atomicWrite(current.path, JSON.stringify({digest, values}));
     return this.list();
   }
-  list(): LocalExtension[] {
-    return [...trusted.keys(), ...pluginIds(this.directory)].map(id => {
+  recoveryTasks(): WorkflowRecoveryTask[] {
+    const rows = this.history?.recoverable() ?? [];
+    if (!rows.length) return [];
+    const plugins = this.list(new Set(rows.map(row => row.plugin)));
+    const byId = new Map(plugins.map(item => [item.id,item]));
+    const tasks: WorkflowRecoveryTask[] = [];
+    for (const row of rows) {
+      const item = byId.get(row.plugin);
+      const step = item?.workflow?.steps[row.index];
+      if (item?.digest === row.digest && item.workflowPath && item.workflow && step?.kind === "model-call") {
+        tasks.push({title:item.title,workflowPath:item.workflowPath,runId:row.runId,stepId:step.id,
+          index:row.index,stepCount:item.workflow.steps.length,status:row.status,updated:row.updated});
+      }
+    }
+    return tasks;
+  }
+  list(only?: ReadonlySet<string>): LocalExtension[] {
+    const ids = [...trusted.keys(), ...pluginIds(this.directory)];
+    return (only ? ids.filter(id => only.has(id)) : ids).map(id => {
       const {manifest, digest, script} = this.definition(id);
       let available = manifest.runtime !== "Python" || (isAbsolute(this.python) && existsSync(this.python));
       if (!manifest.sourceDigest) available = false;

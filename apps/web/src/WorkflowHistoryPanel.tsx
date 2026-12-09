@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { WorkflowHistoryDetail, WorkflowHistoryItem, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
@@ -7,6 +7,21 @@ export const workflowStatusLabels:Record<WorkflowRun["status"],string> = {
   awaiting:"전송 승인 대기", running:"모델 응답 대기", completed:"완료", cancelled:"중단됨",
   timeout:"시간 초과", failed:"실패", paused:"승인 전 서버 종료", interrupted:"전송 결과 미확인",
 };
+
+export function SavedWorkflowStep({detail,stepCount,children,disabled,restore}:{
+  detail:WorkflowHistoryDetail; stepCount:number; children?:ReactNode; disabled:boolean; restore:()=>void;
+}) {
+  const {run} = detail;
+  return <section aria-label="실행 상세">
+    <h4>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,stepCount)} / {stepCount}단계</h4>
+    {children}
+    {run.target && <p>전송 대상 · {providerNames[run.target.provider]} {run.target.model} {run.destination}</p>}
+    {run.error && <p>{run.error}</p>}
+    {run.status === "interrupted" && <p>서버가 응답을 기록하기 전에 종료됐습니다. 공급자에서 이전 요청을 처리했을 수 있습니다.</p>}
+    <h5>{run.status === "completed" ? "저장된 결과" : "단계 문구"}</h5><pre>{run.text}</pre>
+    {detail.canRestore && <button type="button" disabled={disabled} onClick={restore}>이 단계의 승인 화면 복원</button>}
+  </section>;
+}
 
 export function WorkflowHistoryPanel({token,path,workflow,current,busy,restore}:{
   token:string; path:string; workflow:WorkflowPreview["workflow"]; current:WorkflowRun | null; busy:boolean;
@@ -43,7 +58,6 @@ export function WorkflowHistoryPanel({token,path,workflow,current,busy,restore}:
     void load();
     return () => controller.abort();
   },[open,historyPath,token,selected,view]);
-  const run = detail?.run;
   const row = rows.find(item => item.id === selected);
   const previous = row?.parent && rows.find(item => item.id === row.parent);
   return <section aria-label="실행 이력">
@@ -55,16 +69,11 @@ export function WorkflowHistoryPanel({token,path,workflow,current,busy,restore}:
           {new Date(row.started).toLocaleString()} · {workflowStatusLabels[row.status]} · {row.excerpt}
         </option>)}
       </select></label> : !loading && !error && <p>저장된 실행이 없습니다.</p>}
-      {run && run.id === selected && <section aria-label="실행 상세">
-        <h4>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,workflow.steps.length)} / {workflow.steps.length}단계</h4>
+      {detail && detail.run.id === selected && <SavedWorkflowStep detail={detail} stepCount={workflow.steps.length}
+        disabled={active || busy || loading} restore={() => void restore(detail.run.id)}>
         {row && <p>시작 {new Date(row.started).toLocaleString()} · 마지막 기록 {new Date(row.updated).toLocaleString()}</p>}
         {previous && <button type="button" onClick={() => setSelected(previous.id)}>이전 시도 보기</button>}
-        {run.target && <p>전송 대상 · {providerNames[run.target.provider]} {run.target.model} {run.destination}</p>}
-        {run.error && <p>{run.error}</p>}
-        {run.status === "interrupted" && <p>서버가 응답을 기록하기 전에 종료됐습니다. 공급자에서 이전 요청을 처리했을 수 있습니다.</p>}
-        <h5>{run.status === "completed" ? "저장된 결과" : "단계 문구"}</h5><pre>{run.text}</pre>
-        {detail.canRestore && <button type="button" disabled={active || busy || loading} onClick={() => void restore(run.id)}>이 단계의 승인 화면 복원</button>}
-      </section>}
+      </SavedWorkflowStep>}
       {error && <p role="alert">{error}</p>}
     </>}
   </section>;

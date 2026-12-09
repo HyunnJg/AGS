@@ -1,8 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { WorkflowHistoryItem, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
+import type { WorkflowHistoryItem, WorkflowRecoveryTask, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 export interface WorkflowScope {plugin:string; digest:string; title:string}
+
+type RecoveryRow = Pick<WorkflowRecoveryTask, "runId" | "index" | "status" | "updated"> & {plugin:string; digest:string};
+const restorable = `h.blocked=0 AND h.status IN ('failed','interrupted','paused') AND
+  h.id NOT IN (SELECT parent FROM workflow_history WHERE parent IS NOT NULL)`;
 
 export class WorkflowHistory {
   private db:DatabaseSync;
@@ -21,11 +25,14 @@ export class WorkflowHistory {
       WHERE plugin=? AND digest=? ORDER BY rowid DESC`).all(scope.plugin,scope.digest) as unknown as WorkflowHistoryItem[];
   }
 
+  recoverable() {
+    return this.db.prepare(`SELECT plugin,digest,id AS runId,stepIndex AS "index",status,updated
+      FROM workflow_history h WHERE ${restorable} ORDER BY updated DESC,rowid DESC`).all() as unknown as RecoveryRow[];
+  }
+
   read(scope:WorkflowScope, id:unknown) {
     if (typeof id !== "string") throw new WorkspaceError(400,"workflow_changed");
-    const row = this.db.prepare(`SELECT snapshot,status,revision,
-      (blocked=0 AND status IN ('failed','interrupted','paused') AND
-        NOT EXISTS(SELECT 1 FROM workflow_history child WHERE child.parent=h.id)) AS restorable
+    const row = this.db.prepare(`SELECT snapshot,status,revision,(${restorable}) AS restorable
       FROM workflow_history h WHERE plugin=? AND digest=? AND id=?`).get(scope.plugin,scope.digest,id);
     if (!row) throw new WorkspaceError(404,"workflow_changed");
     const run:WorkflowRun = {...JSON.parse(String(row.snapshot)),status:row.status};

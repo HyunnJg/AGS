@@ -213,7 +213,8 @@ export function createChatServer(
     if (store && path === "/api/tasks/approvals")
       return req.method === "GET" ? json(workflows.pendingApprovals()) : allow("GET");
     if (store && path === "/api/tasks")
-      return req.method === "GET" ? json({approvals:workflows.pendingApprovals(), reviews:store.arrivedReviews()}) : allow("GET");
+      return req.method === "GET" ? json({approvals:workflows.pendingApprovals(), reviews:store.arrivedReviews(),
+        recoveries:extensions.recoveryTasks()}) : allow("GET");
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");
     if (store && (path === "/api/settings/plugins/preview" || path === "/api/settings/plugins")) {
