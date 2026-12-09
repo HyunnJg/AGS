@@ -4,6 +4,37 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { exportPrEvidence } from "../examples/export-pr-evidence.ts";
+import { comparePull } from "../examples/pr-comparison.ts";
+
+test("병합 근거는 댓글의 대상, head에 등록된 CI와 병합 SHA를 별도로 보존한다", () => {
+  const head = "1234567".padEnd(40, "a"), merge = "f".repeat(40), previous = "b".repeat(40);
+  const url = "https://github.com/owner/repo/pull/7#issuecomment-9";
+  let reviewed = head, body = "LGTM · 1234567", state = "MERGED", ci = "success";
+  let move = false, snapshots = 0;
+  function read(args: string[]) {
+    if (args[0] === "pr") return JSON.stringify({state, headRefOid: move && ++snapshots > 1 ? previous : head,
+      mergeCommit: state === "MERGED" ? {oid:merge} : null});
+    if (args[1]?.includes("issues/comments/9")) return JSON.stringify({html_url:url, body});
+    if (args.includes("--paginate")) {
+      assert.ok(args[1]?.includes(head));
+      return ci ? JSON.stringify({head_sha:head, name:"verify", status:"completed", conclusion:ci,
+        html_url:"https://github.com/owner/repo/actions/runs/10/job/12"}) : "";
+    }
+    return reviewed;
+  }
+  function report() { return comparePull("owner/repo","7",url,reviewed.slice(0,7),read); }
+  assert.match(report(), /리뷰 대상과 일치/);
+  assert.match(report(), /1건 중 성공 1건/);
+  assert.ok(report().includes(merge));
+  reviewed = previous; body = "재검토 · bbbbbbb"; state = "OPEN"; ci = "failure";
+  assert.match(report(), /불일치 · 재검토 필요/);
+  assert.match(report(), /성공 0건/);
+  assert.match(report(), /병합 기록 없음/);
+  ci = "";
+  assert.match(report(), /CI 등록 대상 · 미확인/);
+  body = "LGTM"; assert.throws(report, /커밋 표기/);
+  body = "재검토 · bbbbbbb"; move = true; assert.throws(report, /조회 중 PR/);
+});
 
 test("PR 근거 파일에 댓글과 제출된 리뷰를 구분하고 선택한 이슈의 줄을 보존한다", async t => {
   const directory = await mkdtemp(join(tmpdir(), "ags-pr-evidence-"));

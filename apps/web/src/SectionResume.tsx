@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { SectionResume } from "../../../packages/contracts/src/checkpoints.ts";
+import type { SectionResume, SectionStateWelcome } from "../../../packages/contracts/src/checkpoints.ts";
+import { renderReplyMarkdown } from "./MarkdownReply.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
@@ -7,7 +8,7 @@ import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
 import { SourceDialog } from "./GroundingSources.tsx";
 
 function useResume(token: string, session: string, watch: boolean) {
-  const [record, setRecord] = useState<SectionResume | null>();
+  const [record, setRecord] = useState<SectionResume | SectionStateWelcome | null>();
   const [error, setError] = useState("");
   useEffect(() => {
     let controller: AbortController;
@@ -15,7 +16,7 @@ function useResume(token: string, session: string, watch: boolean) {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      api(token, `/api/sessions/${session}/resume`, "GET", undefined, signal)
+      api(token, `/api/sessions/${session}/resume${watch ? "?include=state" : ""}`, "GET", undefined, signal)
         .then(response => response.json())
         .then(data => { if (!signal.aborted) { setRecord(data); setError(""); } })
         .catch(e => { if (!signal.aborted) { setRecord(null); setError(e.message); } });
@@ -47,6 +48,14 @@ export function ResumeWelcome({ token, session, children }: { token: string; ses
     }
   }, [dialog]);
   if (!record) return <>{children}{error && <p role="alert">{error}</p>}</>;
+  if ("stateFile" in record) {
+    const { path, text } = record.stateFile;
+    return <section className="resume-welcome" aria-label="섹션 현재 상태">
+      <h1>섹션 현재 상태</h1><small>{path}</small>
+      {text === null ? <p>지정한 버전의 파일을 확인할 수 없습니다. 섹션 파일에서 원본을 다시 확인하세요.</p>
+        : <div className="markdown-reply">{(/\.md$/i.test(path) ? renderReplyMarkdown(text) : null) ?? <p className="resume-text">{text}</p>}</div>}
+    </section>;
+  }
   const { checkpoint, completed, state } = record;
   function open(button: HTMLButtonElement, location?: Location) {
     opener.current = button;
@@ -88,7 +97,7 @@ export function RecordCompletion({ token, session, root, location, excerpt, clos
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save() {
-    if (!record || busy) return;
+    if (!record || !("checkpoint" in record) || busy) return;
     setBusy(true);
     try {
       await api(token, `/api/sessions/${session.id}/resume`, "POST", {
@@ -102,7 +111,7 @@ export function RecordCompletion({ token, session, root, location, excerpt, clos
   }
   return <ChatDialog title="완료한 일 기록" close={close} pending={busy}>
     {loadError ? <p role="alert">{loadError}</p> : record === undefined ? <output>구간 요약 확인 중…</output>
-      : !record?.checkpoint.summary ? <p>섹션 기억 참조를 켜고 확인 가능한 구간 요약을 먼저 승인하세요.</p>
+      : !record || !("checkpoint" in record) || !record.checkpoint.summary ? <p>섹션 기억 참조를 켜고 확인 가능한 구간 요약을 먼저 승인하세요.</p>
       : <form onSubmit={e => { e.preventDefault(); void save(); }}>
         <label>완료한 일<input required maxLength={240} value={text} onChange={e => setText(e.target.value)} /></label>
         <strong>{location.path} · {location.start}–{location.end}줄</strong>
