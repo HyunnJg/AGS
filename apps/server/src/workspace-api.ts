@@ -182,6 +182,7 @@ export async function workspaceApi(
         body.query,
         checkActive,
         !("caseSensitive" in body) || body.caseSensitive === true,
+        { headingContext: true },
       );
       checkActive();
       store.recordFileActivity(id, "search", body.path, null);

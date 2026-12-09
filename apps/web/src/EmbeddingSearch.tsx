@@ -144,9 +144,16 @@ export function EmbeddingComparison({ token, session, refs, close }: {
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [result, setResult] = useState<SearchComparison>();
-  const [sourceId, setSourceId] = useState("");
-  const openedRef = refs.find(ref => ref.id === sourceId);
-  const openedSource = result?.sources[sourceId];
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (result) {
+      resultHeading.current?.focus({preventScroll:true});
+      resultHeading.current?.scrollIntoView({block:"start"});
+    }
+  }, [result]);
+  const [passage, setPassage] = useState<{ id: string; start: number; end: number }>();
+  const openedRef = passage && refs.find(ref => ref.id === passage.id);
+  const openedSource = passage && result?.sources[passage.id];
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -171,10 +178,25 @@ export function EmbeddingComparison({ token, session, refs, close }: {
     const ref = refs.find(item => item.id === id);
     return ref ? `${ref.project} / ${ref.path} · ${ref.start}–${ref.end}줄 · ${ref.version.slice(0, 8)}` : "제거된 발췌";
   }
-  function openSource(id: string) {
-    return <button type="button" aria-haspopup="dialog" aria-label={`${label(id)} 원문 열기`}
-      disabled={!refs.some(ref => ref.id === id && !ref.paused)}
-      onClick={() => setSourceId(id)}>원문 열기</button>;
+  function resultRow(id: string, score?: number) {
+    const ref = refs.find(item => item.id === id);
+    if (!ref) return <li key={id}>제거된 발췌</li>;
+    const lines = ref.text.split("\n");
+    const match = lines.findIndex(line => line.toLowerCase().includes(query.trim().toLowerCase()));
+    // Similarity ranks the entire excerpt; show its beginning when there is no literal match.
+    const offset = Math.max(0, match);
+    const preview = lines.slice(offset, offset + 3);
+    const start = ref.start + offset, end = start + preview.length - 1;
+    return <li key={id}>
+      {label(id)}{score !== undefined && ` · 코사인 유사도 ${score.toFixed(3)}`}
+      <blockquote>{preview.join("\n")}</blockquote>
+      <button type="button" aria-haspopup="dialog" disabled={ref.paused}
+        aria-label={`${ref.path} · ${start}–${end}줄 원문 열기`} onClick={() => setPassage({id, start, end})}>
+        {start === end ? start : `${start}–${end}`}줄 원문 열기
+      </button>
+      {(start !== ref.start || end !== ref.end) && <button type="button" aria-haspopup="dialog" disabled={ref.paused}
+        onClick={() => setPassage({id, start:ref.start, end:ref.end})}>발췌 전체 열기</button>}
+    </li>;
   }
   return <><ChatDialog title="문구·의미 검색 비교" close={close}>
     <div className="embedding-compare">
@@ -197,16 +219,16 @@ export function EmbeddingComparison({ token, session, refs, close }: {
       {busy && <output>두 검색 결과를 비교하는 중…</output>}
       {error && <p role="alert">{error}</p>}
       {result && <div className="comparison-results" aria-live="polite">
-        <section><h3>문구 일치</h3>
-        {result.literal.length ? <ul>{result.literal.map(id => <li key={id}>{label(id)} {openSource(id)}</li>)}</ul> : <p>질문과 일치하는 문구가 없습니다.</p>}
+        <section><h3 ref={resultHeading} tabIndex={-1}>문구 일치</h3>
+        {result.literal.length ? <ul>{result.literal.map(id => resultRow(id))}</ul> : <p>질문과 일치하는 문구가 없습니다.</p>}
         </section><section><h3>의미 유사도순</h3>
         <small>선택한 모든 발췌를 질문과 가까운 순서로 표시합니다.</small>
-        <ol>{result.semantic.map(hit => <li key={hit.id}>{label(hit.id)} · 코사인 유사도 {hit.score.toFixed(3)} {openSource(hit.id)}</li>)}</ol>
+        <ol>{result.semantic.map(hit => resultRow(hit.id, hit.score))}</ol>
         </section>
       </div>}
     </div>
   </ChatDialog>
-    {openedRef && !openedRef.paused && openedSource && <SourceDialog token={token} source={openedSource}
-      location={openedRef} close={() => setSourceId("")} />}
+    {openedRef && !openedRef.paused && openedSource && passage && <SourceDialog token={token} source={openedSource}
+      location={{...openedRef, start:passage.start, end:passage.end}} close={() => setPassage(undefined)} />}
   </>;
 }
