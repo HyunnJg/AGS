@@ -43,7 +43,7 @@ test("모바일 대화 목록이 헤더에서 열리고 초안과 검색을 보�
   await page.setViewportSize({width:767, height:812});
   await openSidebar(page);
   await page.setViewportSize({width:768, height:812});
-  const nav = page.getByRole("navigation", {name:"대화 목록"});
+  const nav = page.locator(".sidebar-dock").getByRole("navigation", {name:"대화 목록"});
   await nav.waitFor();
   assert.equal(await launcher.count(), 0);
   assert.equal(await page.locator(".sidebar-drawer:modal").count(), 0);
