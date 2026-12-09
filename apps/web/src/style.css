@@ -864,8 +864,6 @@ header h2 {
   .layout:has(.workspace-panel:modal) .conversation {
     grid-template-rows: auto minmax(0, 1fr) var(--sheet-rest-height);
   }
-  .layout:has(.workspace-panel:modal) .sidebar-drawer:modal { visibility: hidden; }
-  .layout:has(.workspace-panel:modal) .sidebar-drawer::backdrop { background: transparent; }
   .workspace-panel:modal {
     inset: auto 0 0; --sheet-height: var(--sheet-rest-height);
     height: clamp(var(--sheet-rest-height), var(--sheet-drag-height, var(--sheet-height)), 100dvh);
@@ -878,8 +876,7 @@ header h2 {
     font-size: .85rem; touch-action: none; user-select: none; cursor: ns-resize;
   }
   .sheet-handle::before { content: ""; width: 2.5rem; height: 4px; border-radius: 2px; background: currentColor; }
-  .workspace-panel .panel-pages { flex-wrap: nowrap; overflow-x: auto; }
-  .workspace-panel .panel-pages button { flex: none; min-height: 44px; }
+  .workspace-panel .panel-pages button { min-height: 44px; min-width: 44px; }
   .sidebar-dock { display: none; }
   .sidebar-drawer {
     inset: 0 auto 0 0; margin: 0; padding: 0; border: 0;
@@ -887,6 +884,8 @@ header h2 {
     color: inherit; background: var(--surface-sidebar);
   }
   .sidebar-drawer::backdrop { background: var(--backdrop); }
+  .layout:has(.workspace-panel:modal) .sidebar-drawer:modal { visibility: hidden; }
+  .layout:has(.workspace-panel:modal) .sidebar-drawer::backdrop { background: transparent; }
   .sidebar-drawer aside { height: 100%; overflow: auto; }
   .sidebar-toggle, .sidebar-close { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; }
   .sidebar-close { margin-inline-start: auto; }
@@ -955,8 +954,9 @@ header h2 {
   width: min(100%, 70rem);
   margin-inline: auto;
 }
-.panel-pages { display: flex; flex-wrap: wrap; flex: none; min-width: 0; margin: 0; gap: var(--space-1-5); padding: var(--space-1-5) var(--space-4); border: 0; border-bottom: 1px solid var(--border); }
-.panel-pages button { border: 0; background: transparent; font-size: .88rem; }
+.panel-pages { display: flex; flex: none; min-width: 0; overflow-x: auto; margin: 0; gap: var(--space-1); padding: var(--space-1-5) var(--space-2); border: 0; border-bottom: 1px solid var(--border); }
+.panel-pages button { flex: none; white-space: nowrap; padding-inline: var(--space-2); border: 0; background: transparent; font-size: .88rem; }
+.reference-count { margin-inline-start: var(--space-1); padding-inline: var(--space-1); border-radius: 1em; background: var(--surface-subtle); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .panel-pages button[aria-current="page"] { background: var(--accent-tint); color: var(--accent-text); font-weight: 600; }
 .review-editor { min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 1rem clamp(14px, 2vw, 28px); }
 .review-editor > * + * { margin-top: var(--space-4); }

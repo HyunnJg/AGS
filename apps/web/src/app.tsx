@@ -123,6 +123,7 @@ const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | n
 };
 
 function Conversation({
+  onReferenceCount,
   handoffEnabled, newHandoffChat,
   token,
   replyActions,
@@ -155,6 +156,7 @@ function Conversation({
   openSectionFiles,
 }: {
   token: string;
+  onReferenceCount: (summary: {session: string; count: number | undefined}) => void;
   replyActions: LocalExtension[];
   handoffEnabled:boolean;
   newHandoffChat:(text:string)=>Promise<void>;
@@ -200,6 +202,10 @@ function Conversation({
   const providerEnabled = options.some(option => option.id === session.provider && option.enabled);
   const reviewChoices = choices.filter(choice => options.some(o => o.id === choice.provider && o.enabled));
   const references = useFileReferences(token, session.id);
+  const referenceCount = references.loaded && !references.error ? references.refs.length : undefined;
+  useEffect(() => {
+    if (visible) onReferenceCount({session: session.id, count: referenceCount});
+  }, [visible, session.id, referenceCount, onReferenceCount]);
   const path = `/api/sessions/${session.id}`;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [readGrant, setReadGrant] = useState<ReadGrant>();
@@ -608,6 +614,7 @@ function Conversation({
       </div>
     </section>
     <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side={side} toggleSide={toggleSide}
+      referenceCount={referenceCount}
       close={() => dismissPanel()} closeLabel={`${panelTitle} 닫기`}
       pages={{"프로젝트 파일":() => showProject("files"), "지식 안내도":() => showProject("knowledge"),
         "첨부 자료":referencesOpen ? null : () => openTool("references"),
@@ -619,7 +626,8 @@ function Conversation({
           if (!reviewDraft.current?.prepare(value)) return false;
           openTool("review"); return true;
         }} />}
-      {referencesOpen && <AttachedReferences token={token} session={session.id} references={references} />}
+      {referencesOpen && <AttachedReferences token={token} session={session.id} references={references}
+        openFiles={() => showProject("files")} />}
       {session.sectionId && <CheckpointEditor key={session.sectionRevision} open={checkpointOpen} token={token} session={session}
         references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
       <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} reviewId={reviewId} token={token} session={session} choices={reviewChoices}
@@ -668,6 +676,7 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 }
 
 function Workspace({ token }: { token: string }) {
+  const [referenceSummary, setReferenceSummary] = useState<{session: string; count: number | undefined}>();
   const sidebar = useRef<HTMLDialogElement>(null);
   const sidebarLauncher = useRef<HTMLButtonElement>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -1067,6 +1076,7 @@ function Workspace({ token }: { token: string }) {
         }} />}
       {panel.projectPage && (
         <ProjectWorkspace
+          referenceCount={referenceSummary?.session === id ? referenceSummary.count : undefined}
           onCatalog={setSidebarCatalog}
           destination={panel.destination}
           open={!panel.tool}
@@ -1117,6 +1127,7 @@ function Workspace({ token }: { token: string }) {
       {mounted.length ? (
         mounted.map((current) => (
           <Conversation
+            onReferenceCount={setReferenceSummary}
             key={current.id}
             replyActions={replyActions}
             handoffEnabled={handoffEnabled} newHandoffChat={newChat}
