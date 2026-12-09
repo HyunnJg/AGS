@@ -32,7 +32,7 @@ import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
@@ -142,6 +142,7 @@ function Conversation({
   draftUnsaved,
   searchHit,
   visible,
+  panelButton,
   panelTool,
   reviewId,
   side,
@@ -160,6 +161,7 @@ function Conversation({
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
   visible: boolean;
+  panelButton: ReactNode;
   panelTool: ConversationTool | null;
   reviewId?: string | undefined;
   side: boolean;
@@ -465,6 +467,7 @@ function Conversation({
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
+        {panelButton}
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화</button>
       </header>
       {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references} close={() => {
@@ -925,6 +928,14 @@ function Workspace({ token }: { token: string }) {
       setLocked(false);
     }
   }
+  const panelPage = activePage ?? resumePage;
+  const panelButton = <button type="button" className="panel-toggle" ref={panelLauncher}
+    aria-label={`작업 패널 ${panelNames[panelPage]}`} aria-expanded={Boolean(activePage)}
+    aria-controls={isProjectPage(panelPage) ? "project-workspace" : `conversation-panel-${id}`}
+    aria-keyshortcuts="F8" title={`작업 패널 ${activePage ? "닫기" : "열기"} (F8) · ${panelNames[panelPage]}`}
+    disabled={!ready} onClick={e => togglePanel(e.currentTarget)}>
+    <span className="panel-glyph" aria-hidden="true"/>
+  </button>;
   return (
     <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"}>
       <aside>
@@ -932,19 +943,6 @@ function Workspace({ token }: { token: string }) {
           <Mark />
           <span>AI General Staff</span>
         </div>
-        <button
-          type="button"
-          className="project-launcher"
-          ref={panelLauncher}
-          aria-expanded={Boolean(activePage)}
-          aria-controls={isProjectPage(activePage ?? resumePage) ? "project-workspace" : `conversation-panel-${id}`}
-          disabled={!ready}
-          aria-keyshortcuts="F8"
-          title="작업 패널 열기·닫기 (F8)"
-          onClick={e => togglePanel(e.currentTarget)}
-        >
-          작업 패널 <small>{panelNames[activePage ?? resumePage]}</small>
-        </button>
         <div className="list-heading">
           <h2 className="nav-label">대화 목록</h2>
           <button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>＋ 새 대화</button>
@@ -1108,6 +1106,7 @@ function Workspace({ token }: { token: string }) {
             activity={activity}
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
+            panelButton={current.id === id ? panelButton : null}
             panelTool={current.id === id ? panel.tool : null}
             reviewId={current.id === id ? panel.reviewId : undefined}
             side={panel.side}
@@ -1148,7 +1147,7 @@ function Workspace({ token }: { token: string }) {
       ) : (
         <section className="empty">
           <Mark />
-          <h1>작업실</h1>
+          <header><h1>작업실</h1>{panelButton}</header>
           <button type="button" className="primary" disabled={!ready || locked} onClick={() => void create()}>
             첫 대화 시작
           </button>

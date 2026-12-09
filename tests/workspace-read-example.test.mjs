@@ -720,6 +720,11 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
     assert.ok((await page.request.post(base+`/api/sessions/${id}/chat`,{headers,data:{message}})).ok());
     return id;
   };
+  const emptyToggle = page.locator(".empty header").getByRole("button",{name:"작업 패널 프로젝트 파일"});
+  await emptyToggle.click();
+  await page.getByRole("dialog",{name:"프로젝트 · 파일"}).waitFor();
+  await page.keyboard.press("F8");
+  await emptyToggle.and(page.locator(":focus")).waitFor();
   const first = await create("첫 자료 검토");
   await create("둘째 지식 탐색");
   await page.reload();
@@ -737,12 +742,17 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   page.on("request", request => {
     if (request.method() === "POST" && /\/(chat|review|checkpoint)$/.test(request.url())) submissions.push(request.url());
   });
-  for (const width of [390,1440]) {
+  for (const width of [375,1440]) {
     await page.setViewportSize({width,height:850});
+    const headerToggle = page.locator(".conversation:visible > header").getByRole("button",{name:"작업 패널 프로젝트 파일"});
+    const boundsToggle = await headerToggle.boundingBox();
+    assert.ok(boundsToggle && boundsToggle.width >= 44 && boundsToggle.height >= 44 && boundsToggle.x + boundsToggle.width <= width);
+    assert.match(await headerToggle.getAttribute("title"),/F8/);
+    assert.equal(await page.locator("aside [aria-keyshortcuts='F8']").count(),0);
     await draft.focus();
     await draft.evaluate(el => el.setSelectionRange(3, 3));
     await page.keyboard.press("F8");
-    await panel("프로젝트 · 파일").and(page.locator(width === 390 ? ":modal" : ":not(:modal)")).waitFor();
+    await panel("프로젝트 · 파일").and(page.locator(width === 375 ? ":modal" : ":not(:modal)")).waitFor();
     await page.keyboard.press("F8");
     await draft.and(page.locator(":focus")).waitFor();
     assert.equal(await draft.evaluate(el => el.selectionStart), 3);
