@@ -739,7 +739,7 @@ export function ProjectWorkspace({
         "지식 안내도":knowledge ? null : () => showProject("knowledge"),
         "첨부 자료":current ? openReferences : undefined, "독립 검토":current ? openReview : undefined,
         "구간 요약":current?.sectionId ? openCheckpoint : undefined, "인수인계 노트":current ? openHandoff : undefined}}
-      close={close} closeLabel={knowledge ? "지식 안내도 닫기" : "작업공간 닫기"} toggleSide={toggleSide}>
+      close={close} toggleSide={toggleSide}>
       {(visitedFiles || !knowledge) && <div ref={layout} className="project-body project-layout" hidden={knowledge}>
         {error && <p role="alert">{error}</p>}
         {missingDestination && <p role="alert">선택한 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 확인하세요.</p>}

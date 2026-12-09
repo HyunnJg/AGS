@@ -952,6 +952,11 @@ header h2 {
 .handoff-locations button { text-align: left; overflow-wrap: anywhere; }
 .workspace-panel[open] { display: flex; flex-direction: column; }
 .workspace-panel > header { flex-wrap: wrap; gap: var(--space-2); }
+.panel-return-label { display: none; }
+@media (width < 1000px) {
+  .workspace-panel:modal .panel-close-label { display: none; }
+  .workspace-panel:modal .panel-return-label { display: inline; }
+}
 .workspace-panel:modal > :is(.knowledge-body, .attached-references, .review-editor, .checkpoint-editor, .handoff-overview) {
   width: min(100%, 70rem);
   margin-inline: auto;

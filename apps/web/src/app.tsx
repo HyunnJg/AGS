@@ -651,7 +651,7 @@ function Conversation({
     </section>
     <WorkspacePanel id={panelId} title={panelTitle} open={panelTool !== null} side={side} toggleSide={toggleSide}
       referenceCount={referenceCount}
-      close={() => dismissPanel()} closeLabel={`${panelTitle} 닫기`}
+      close={() => dismissPanel()}
       pages={{"프로젝트 파일":() => showProject("files"), "지식 안내도":() => showProject("knowledge"),
         "첨부 자료":referencesOpen ? null : () => openTool("references"),
         "독립 검토":reviewOpen ? null : () => openTool("review"),
