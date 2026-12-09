@@ -2156,8 +2156,10 @@ test(
     await editor.getByRole("button", {name:/안내문 표현.*대화 열기/}).click();
     await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, reviewed.reviewer);
     assert.equal(await page.locator(".conversation:visible .user-message").first().textContent(), approvedText);
+    await openSidebar(page);
     await page.getByRole("button", { name: "첫 작업", exact: true }).click();
     await page.getByText(original, { exact: true }).waitFor();
+    await openSidebar(page);
     await page.getByRole("button", { name: "기록", exact: true }).click();
     const list = await (await page.request.get(`${base}/api/call-logs`, { headers })).json();
     for (const kind of ["chat", "review", "checkpoint", "catalog"])
@@ -2356,6 +2358,7 @@ test(
     await page.getByRole("button", { name: "선택 모델을 기본값으로 저장" }).click();
     await page.getByText("공급자 기본 모델 · ui/openai-text", {exact: true}).waitFor();
     await page.getByRole("button", { name: "설정 닫기" }).click();
+    await closeSidebar(page);
     assert.equal(await quick.textContent(), previousSelection);
     await quick.click();
     await page.locator('[data-model="ui/openai-text"]').waitFor();
