@@ -476,13 +476,6 @@ function Conversation({
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
   const actionItem = replyActions.find(item => item.id === action?.extension);
-  const modelPicker = <ChatModelPicker options={options} saved={choices} current={session}
-    disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
-    choose={async value => {
-      const changed = await changeSettings(value);
-      if (changed && tool === "model") setTool(null);
-      return changed;
-    }} />;
   function turnActions(t: Turn) {
     if (t.status !== "completed" || !t.reply.trim()) return null;
     return <>
@@ -515,7 +508,7 @@ function Conversation({
         {headerActions}
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
-      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references}
+      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} references={references}
         tasks={<ConversationTasks hasSection={!!session.sectionId} choose={task => {
           flushSync(() => setTool(null));
           if (optionsOpener.current) runTask(task, optionsOpener.current);
@@ -528,7 +521,15 @@ function Conversation({
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
-      {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>{modelPicker}</ChatDialog>}
+      {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>
+        <ChatModelPicker options={options} saved={choices} current={session}
+          disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
+          choose={async value => {
+            const changed = await changeSettings(value);
+            if (changed) setTool(current => current === "model" ? null : current);
+            return changed;
+          }} />
+      </ChatDialog>}
       <div className="messages">
         <div className="column">
           {ready && !turns.length && (visible && session.sectionId
