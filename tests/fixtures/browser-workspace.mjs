@@ -8,6 +8,17 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 
+export async function openSidebar(page) {
+  await page.locator(".sidebar-drawer:modal").waitFor({state:"hidden"});
+  await page.getByRole("button", {name:"대화 목록 열기"}).click();
+  await page.locator(".sidebar-drawer:modal").waitFor();
+}
+
+export async function closeSidebar(page) {
+  await page.getByRole("button", {name:"대화 목록 닫기"}).click();
+  await page.locator(".sidebar-drawer:modal").waitFor({state:"hidden"});
+}
+
 export async function openConversationTask(page, task) {
   await page.getByRole("button", { name: "대화 작업", exact: true }).click();
   await page.getByRole("dialog", { name: "대화 작업" }).getByRole("button", { name: task, exact: true }).click();

@@ -8,7 +8,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { openBrowserWorkspace, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 for (const width of [390, 1280]) {
   test(`답변 문장 검토에서 근거를 확인하고 초안의 커서로 돌아온다 (${width}px)`, { timeout: 60_000 }, async t => {
@@ -254,6 +254,7 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
   assert.equal(await draft.inputValue(), "검토를 마친 뒤 이어 쓸 초안");
   await page.reload();
   await page.setViewportSize({width:390,height:844});
+  await openSidebar(page);
   await tasks.click();
   await list.getByRole("button",{name:/두 번째 요청/}).waitFor();
   assert.equal(await list.getByRole("button").count(),1);
@@ -262,6 +263,7 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
   await panel.getByLabel("반영할 검토 내용").fill("선택한 문구");
   await button("입력창에 추가").click();
   assert.equal(await draft.inputValue(),"검토를 마친 뒤 이어 쓸 초안\n\n선택한 문구");
+  await openSidebar(page);
   await page.locator(".session-row").filter({has:page.locator(`#manage-session-${other}`)}).locator(".session-link").click();
   await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, other);
   assert.equal(await draft.inputValue(),"다른 대화에 남겨 둔 초안");
@@ -501,6 +503,7 @@ test("대화 목록에서 첫 프로젝트와 다음 프로젝트를 만들고 �
   const session = await page.evaluate(() => sessionStorage.getItem("ags-session"));
   for (const [width, title] of [[390, "첫 조사"], [1440, "후속 조사"]]) {
     await page.setViewportSize({ width, height:850 });
+    if (width === 390) await openSidebar(page);
     await launch.press("Enter");
     await panel.and(page.locator(width === 390 ? ":modal" : ":not(:modal)")).waitFor();
     await name.and(page.locator(":focus")).waitFor();
@@ -519,6 +522,7 @@ test("대화 목록에서 첫 프로젝트와 다음 프로젝트를 만들고 �
     await launch.and(page.locator(":focus")).waitFor();
     await page.getByRole("button", { name:title + " / 일반 대화 만들기", exact:true }).waitFor();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), session);
+    if (width === 390) await closeSidebar(page);
     assert.equal(await draft.inputValue(), "프로젝트를 만든 뒤 이어 쓸 초안");
   }
   assert.deepEqual(pageErrors, []);
@@ -552,6 +556,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
     await menu.getByRole("button", { name: action, exact: true }).click();
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await openSidebar(page);
   await trigger.focus();
   await trigger.press("Enter");
   await menu.getByRole("button", { name: "폴더 연결" }).and(page.locator(":focus")).waitFor();
@@ -703,7 +708,9 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
   await panel.getByRole("dialog", { name: "자료 섹션 대화" }).getByRole("button", { name: "이전 기록" }).click();
   await panel.waitFor({ state: "hidden" });
   await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, earlier.id);
+  await openSidebar(page);
   await page.getByRole("button", { name: "＋ 새 대화" }).click();
+  await openSidebar(page);
   await page.getByRole("navigation", { name: "대화 목록" }).locator('[aria-current="page"]').waitFor();
   await shortcut.waitFor({ state: "hidden" });
   assert.equal(await page.locator(".conversation:visible header .section-shortcut").count(), 0);
@@ -820,17 +827,21 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   await panel("지식 안내도").and(page.locator(":modal")).waitFor();
   await page.keyboard.press("Escape");
   await launcher("지식 안내도").and(page.locator(":focus")).waitFor();
+  await openSidebar(page);
   await page.getByRole("button", {name:"설정", exact:true}).click();
   await page.keyboard.press("F8");
   await page.getByRole("button", {name:"설정 닫기"}).click();
+  await closeSidebar(page);
   assert.equal(await launcher("지식 안내도").getAttribute("aria-expanded"), "false");
   // A previously available optional page cannot be reopened after its prerequisite disappears.
   for (const saved of ["checkpoint","handoff","unknown"]) {
     await page.evaluate(({id,saved}) => sessionStorage.setItem("ags-panel:"+id,saved),{id:first,saved});
+    await openSidebar(page);
     await choose("첫 자료 검토");
     await launcher("프로젝트 파일").click();
     await panel("프로젝트 · 파일").waitFor();
     await page.keyboard.press("Escape");
+    await openSidebar(page);
     await choose("둘째 지식 탐색");
   }
   assert.deepEqual(pageErrors,[]);
@@ -970,6 +981,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await api("PUT","/api/settings/extensions/handoff",{enabled:false});
   assert.equal((await request("POST",route+"/transfer",{revision:edited.revision,ids:[edited.items[0].id]})).status(),403);
   await page.reload();
+  await openSidebar(page);
   await page.getByRole("navigation",{name:"대화 목록"}).getByRole("button",{name:"합성 원문 기록",exact:true}).click();
   await page.getByRole("button",{name:"작업 패널 프로젝트 파일",exact:true}).click();
   assert.equal(await btn("인수인계 노트").count(),0);
@@ -1034,6 +1046,7 @@ test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안
   const items = async () => (await api("GET", "/api/tasks/approvals")).json();
   assert.deepEqual(await items(), [{title:pkg.name,workflowPath:path,runId:first.id,stepId:"review",index:1,stepCount:3}]);
   const badge = button("작업 목록").locator(".task-count");
+  await openSidebar(page);
   await badge.filter({hasText:/^1$/}).waitFor();
   await button("작업 목록").click();
   await row("review").click();
@@ -1048,6 +1061,7 @@ test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안
   await button("작업 목록으로").click();
   await row("final").waitFor();
   await page.reload();
+  await openSidebar(page);
   await button("작업 목록").click();
   await row("final").waitFor();
   assert.equal(await list.getByRole("listitem").count(), 1);
@@ -1064,13 +1078,17 @@ test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안
   await button("작업 목록").and(page.locator(":focus")).waitFor();
   await badge.waitFor({state:"detached"});
   assert.ok(await button("작업 목록").isEnabled());
+  await closeSidebar(page);
   assert.equal(await draft.inputValue(), "다른 대화에서 쓰던 초안");
   await page.reload();
+  await openSidebar(page);
   await button("작업 목록").click();
   await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
   await page.keyboard.press("Escape");
+  await closeSidebar(page);
   assert.equal(await draft.inputValue(), "다른 대화에서 쓰던 초안");
   const chats = page.getByRole("navigation", {name:"대화 목록"});
+  await openSidebar(page);
   await chats.locator(".session-link:not([aria-current])").first().click();
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some(el => el.getClientRects().length && el.value === "처음 대화의 초안"));
   assert.deepEqual(pageErrors, []);
@@ -1178,6 +1196,7 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   assert.equal(item.status,"failed");
   assert.equal(item.stepId,"final");
   await page.setViewportSize({width:390,height:844});
+  await openSidebar(page);
   await button("작업 목록").getByText("1",{exact:true}).waitFor();
   await button("작업 목록").click();
   const list = page.getByRole("dialog",{name:"작업 목록"});
@@ -1200,6 +1219,7 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   await t.waitFor(async () => assert.equal((await (await api("GET",path)).json()).run?.status,"completed"));
   assert.deepEqual(calls,[...beforeRecovery,finalText]);
   await button("작업 목록 닫기").click();
+  await closeSidebar(page);
   assert.equal(await draft.inputValue(),"보존할 초안");
   assert.deepEqual(pageErrors,[]);
 });
@@ -1565,6 +1585,7 @@ test("외부 작업실 패키지를 설치해 기록을 저장하고 재시작 �
   await button("기록 삭제").click(); await button("기록 삭제 확인").click();
   await panel.getByText("저장한 기록이 없습니다.").waitFor();
   await button("프로젝트 수첩 닫기").click();
+  await openSidebar(page);
   await manage(); await button("프로젝트 수첩 끄기").click(); await button("설정 닫기").click();
   assert.equal(await button("프로젝트 수첩").count(),0);
   assert.deepEqual(pageErrors,[]);

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openBrowserWorkspace, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -16,6 +16,46 @@ async function chooseChatModel(page, provider, model) {
 async function manageCurrent(page) {
   await page.locator(".session-row:has([aria-current]) .manage-session").click();
 }
+
+test("모바일 대화 목록이 헤더에서 열리고 초안과 검색을 보존한다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  const drawer = page.getByRole("dialog", {name:"대화 목록", exact:true});
+  const launcher = page.getByRole("button", {name:"대화 목록 열기"});
+  await page.setViewportSize({width:375, height:812});
+  await openSidebar(page);
+  await drawer.getByRole("button", {name:"＋ 새 대화"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("목록을 확인한 뒤 이어 쓸 초안");
+  const header = page.locator(".conversation:visible > header");
+  assert.equal((await header.boundingBox()).y, 0);
+  assert.equal(await page.getByRole("navigation", {name:"대화 목록"}).count(), 0);
+  await launcher.press("Enter");
+  await drawer.getByRole("searchbox").fill("새 대화");
+  await drawer.getByRole("button", {name:"대화 목록 닫기"}).focus();
+  await page.keyboard.press("Escape");
+  await launcher.and(page.locator(":focus")).waitFor();
+  await openSidebar(page);
+  assert.equal(await drawer.getByRole("searchbox").inputValue(), "새 대화");
+  await page.mouse.click(371, 200);
+  await drawer.waitFor({state:"hidden"});
+  assert.equal(await draft.inputValue(), "목록을 확인한 뒤 이어 쓸 초안");
+
+  await page.setViewportSize({width:767, height:812});
+  await openSidebar(page);
+  await page.setViewportSize({width:768, height:812});
+  const nav = page.getByRole("navigation", {name:"대화 목록"});
+  await nav.waitFor();
+  assert.equal(await launcher.count(), 0);
+  assert.equal(await page.locator(".sidebar-drawer:modal").count(), 0);
+  assert.equal(await page.getByRole("searchbox").inputValue(), "새 대화");
+  await page.setViewportSize({width:375, height:812});
+  await nav.waitFor({state:"hidden"});
+  await openSidebar(page);
+  await drawer.locator(".session-link[aria-current]").click();
+  await drawer.waitFor({state:"hidden"});
+  assert.equal(await draft.inputValue(), "목록을 확인한 뒤 이어 쓸 초안");
+  assert.deepEqual(pageErrors, []);
+});
 
 test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취소·재접속·다른 탭에서도 선택을 유지한다", async t => {
   const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
@@ -424,6 +464,7 @@ test("새 대화에서 승인 요약 뒤 완료한 일과 근거 줄을 보고 �
   await start(new URL(base).port);
   await page.reload();
   await page.setViewportSize({ width: 390, height: 844 });
+  await openSidebar(page);
   await page.getByRole("button", { name: "전시 / 일반 대화 만들기" }).click();
   await page.getByRole("button", { name: "빈 대화", exact: true }).click();
   const welcome = page.getByRole("region", { name: "이전 작업 이어가기" });
@@ -1272,6 +1313,7 @@ test(
     await page.getByText("독립 세션 응답", { exact: true }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await openSidebar(page);
     await manageCurrent(page);
     await editTitle.click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -1299,6 +1341,7 @@ test(
     await page.getByRole("button", { name: "규칙 저장" }).click();
     await savedRules;
     await page.keyboard.press("Escape");
+    await closeSidebar(page);
     const original = "[mock · coding] 수신한 메시지: 첫 작업";
     const displayed = "[mock · coding] 새 메시지: 첫 작업";
     await page.getByText(displayed, { exact: true }).waitFor();
@@ -1354,6 +1397,7 @@ test(
       .first()
       .waitFor();
     await page.getByText(original, { exact: true }).waitFor();
+    await openSidebar(page);
     await page.getByRole("button", { name: "설정", exact: true }).click();
     await page.getByRole("button", { name: "대화 설정", exact: true }).click();
     await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
@@ -1364,6 +1408,7 @@ test(
     await page.getByRole("button", { name: "규칙 저장" }).click();
     await disabledRule;
     await page.keyboard.press("Escape");
+    await closeSidebar(page);
     await page.getByText(original, { exact: true }).waitFor();
     const folder = await mkdtemp(join(tmpdir(), "ags-project-ui-"));
     t.after(() => rm(folder, { recursive: true, force: true }));
@@ -1419,6 +1464,7 @@ test(
     await page.getByLabel("메시지").fill("연표 확인");
     await page.getByRole("button", { name: "전송 ↑", exact: true }).click();
     await page.getByText("[mock] 수신한 메시지: 연표 확인", { exact: true }).waitFor();
+    await openSidebar(page);
     await sessionSearch.fill("역사   사료 MOCK");
     await sessionNav.getByRole("button", { name: /연표 확인.*사료 검토.*mock/ }).waitFor();
     assert.equal(await sessionNav.locator(".session-link").count(), 1);
@@ -2754,6 +2800,7 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
     if (path === "/api/sessions" && req.method() === "POST") creates.push(req.postDataJSON());
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  await openSidebar(page);
   const trigger = page.getByRole("button", { name: "기록 / 일반 대화 만들기", exact: true });
   const choices = page.getByRole("dialog", { name: "기록 / 일반 대화 만들기", exact: true });
   await trigger.focus();
@@ -2772,6 +2819,7 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
   await page.getByRole("button", { name: "기록 / 일반 파일 열기" }).waitFor();
   assert.equal(await draft.inputValue(), "");
   const blank = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  await openSidebar(page);
   await trigger.click();
   await choices.getByRole("button", { name: /보고서 작성/ }).click();
   await page.waitForFunction(previous => sessionStorage.getItem("ags-session") !== previous, blank);
@@ -2781,14 +2829,18 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
     [section, "writing", "mock", 0]);
   assert.deepEqual(creates, [{ sectionId: section }, { sectionId: section, projectPresetId: saved.id }]);
   assert.ok(loads.length >= 2 && loads.every(value => value === path));
+  await openSidebar(page);
   await page.locator(".session-row").filter({ has: page.locator(`#manage-session-${original}`) }).locator(".session-link").click();
   assert.equal(await draft.inputValue(), "이전 대화의 초안");
   assert.ok((await page.request.put(`${base}/api/sessions/${id}/archive`, { headers, data: { archived: true } })).ok());
   await page.reload();
+  await openSidebar(page);
   await page.getByRole("button", { name: "보관함 보기" }).click();
   await trigger.click();
   await choices.getByRole("button", { name: "빈 대화" }).click();
+  await openSidebar(page);
   await page.getByRole("button", { name: "보관함 보기" }).waitFor();
+  await closeSidebar(page);
   await page.getByRole("button", { name: "기록 / 일반 파일 열기" }).waitFor();
   assert.deepEqual(pageErrors, []);
 });
@@ -2844,6 +2896,7 @@ test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에�
   await search.fill("");
   await firstGroup.getByRole("button", { name: "지난 자료", exact: true }).waitFor();
   await page.setViewportSize({ width: 375, height: 740 });
+  await openSidebar(page);
   await page.getByRole("button", { name: "일반 대화 보기" }).click();
   const unassigned = nav.getByRole("button", { name: "미소속 대화", exact: true });
   await unassigned.click();
@@ -2851,8 +2904,10 @@ test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에�
   await unassigned.click();
   await nav.getByRole("button", { name: /받은 자료/ }).click();
   assert.equal(await draft.inputValue(), "이어서 쓸 메모");
+  await openSidebar(page);
   assert.ok(await nav.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= window.innerWidth));
   await page.getByRole("button", { name: "새 대화" }).click();
+  await openSidebar(page);
   await nav.getByRole("button", { name: "새 대화", exact: true }).waitFor();
   assert.equal(await search.inputValue(), "");
   assert.equal(await nav.locator(".session-link").count(), 4);
@@ -3810,6 +3865,7 @@ test("목록 메뉴는 누른 행에 붙고 다른 대화의 이름을 바꿔도
     await touch.goto(base);
     await touch.getByLabel("로컬 인증 토큰").fill(token);
     await touch.getByRole("button", {name:"작업실 열기"}).click();
+    await touch.getByRole("button", {name:"대화 목록 열기"}).tap();
     const button = touch.locator(".session-row").filter({has:touch.getByRole("button", {name:"이전 작업", exact:true})}).getByRole("button", {name:"대화 관리"});
     await button.tap();
     const popup = touch.getByRole("menu", {name:"대화 관리"});
