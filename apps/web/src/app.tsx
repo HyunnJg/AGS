@@ -618,9 +618,11 @@ function Conversation({
           {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
             <div className="composer-tools">
-              <button type="button" className="quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
+              <button type="button" className="composer-chip quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
                 disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
-                <span>모델</span> {session.model || providerNames[session.provider]} ▾
+                <span className="chip-label">모델</span>
+                <span className="chip-value">{session.model || providerNames[session.provider]}</span>
+                <span aria-hidden="true">▾</span>
               </button>
               <ComposerPreset value={session.preset} customPresets={customPresets} editButton={presetEditButton}
                 disabled={!ready || busy || remoteStreaming || savingPreset}
