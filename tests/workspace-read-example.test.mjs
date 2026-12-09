@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -2386,7 +2386,7 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
   page.on("request",trackDirectory);
   await attachments.getByRole("button",{name:"지식 안내도"}).click();
   await guidePanel.getByRole("region",{name:"지식 문서"}).getByText("INDEX.md",{exact:true}).waitFor();
-  await guidePanel.getByText("연결한 작업 폴더의 INDEX.md가 지식 안내도의 시작 문서입니다.").waitFor();
+  await guidePanel.getByRole("button",{name:/^이동과 복귀 ·/}).waitFor();
   assert.deepEqual(directoryReads,[]);
   page.off("request",trackDirectory);
   assert.equal(await guidePanel.getByLabel("프로젝트 선택").count(),0);
@@ -2996,6 +2996,64 @@ test("Voyage 기본 후보를 확인하고 승인한 질문과 발췌를 서로 
   }
   assert.deepEqual(calls.map(c => c.input_type), ["query","document","query","document","query","document","query"]);
   assert.deepEqual(pageErrors, []);
+});
+
+test("개념 안내도에서 달빛 여관 귀환의 승인 근거를 열고 변경·누락된 원본을 재확인한다", async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(),"ags-inn-guide-"));
+  t.after(() => rm(folder,{recursive:true,force:true}));
+  await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
+  const api = async (method,path,data) => {
+    const response = await page.request.fetch(base+path,{method,data,headers:{authorization:`Bearer ${token}`}});
+    assert.ok(response.ok(),path+" "+response.status());
+    return response.json();
+  };
+  const project = await api("POST","/api/projects",{name:"게임 기획"});
+  const section = (await api("GET","/api/projects")).sections.find(s => s.projectId === project.id);
+  await api("PUT",`/api/projects/${project.id}/root`,{previous:null,path:folder});
+  await api("POST","/api/sessions",{sectionId:section.id});
+  const decision = "02-출시-결정.md";
+  const {hits} = await api("POST",`/api/projects/${project.id}/search`,{path:"",query:"달빛 여관 귀환"});
+  const approval = hits.find(hit => hit.path === decision && hit.line === 79);
+  assert.equal(approval.following.line,80);
+  const file = join(folder,decision), original = await readFile(file,"utf8");
+  await page.reload();
+  await page.getByRole("button",{name:/^작업 패널 /}).click();
+  await page.getByRole("button",{name:"지식 안내도",exact:true}).click();
+  const guide = page.getByRole("dialog",{name:"지식 안내도",exact:true});
+  const click = name => guide.getByRole("button",{name}).click();
+  await click(/^이동과 복귀 ·/);
+  await click(/^달빛 여관 귀환 ·/);
+  const approve = () => click(/^승인 결정 원문 ·/);
+  const back = () => click("이전 문서");
+  await approve();
+  await guide.getByText("79–80줄 · 범위 직접 입력",{exact:true}).waitFor();
+  await guide.getByText(new RegExp("기록한 버전 "+approval.version.slice(0,8))).waitFor();
+  const chosen = guide.locator(".document-line[data-selected=true]");
+  assert.deepEqual(await chosen.allTextContents(),["## 달빛 여관 귀환",approval.following.excerpt]);
+  assert.match(approval.following.excerpt,/하루 한 번, 무료/);
+  await back();
+  await click(/^대체된 초안 원문 ·/);
+  await guide.getByText("85–86줄 · 범위 직접 입력",{exact:true}).waitFor();
+  assert.match((await chosen.allTextContents()).join("\n"),/하루 세 번.*은화 20닢/);
+  await back();
+  await writeFile(file,"추가된 머리말\n"+original);
+  await approve();
+  await guide.getByRole("alert").filter({hasText:"기록한 버전과 현재 원본이 다릅니다"}).waitFor();
+  assert.equal(await guide.locator(".document-line").count(),0);
+  await click("최신 파일 1줄부터 열기");
+  await guide.getByRole("button",{name:"1줄 선택",exact:true}).waitFor();
+  assert.match(await guide.locator("pre").first().innerText(),/^추가된 머리말/);
+  await back();
+  await rm(file);
+  await approve();
+  await guide.getByRole("alert").filter({hasText:"경로를 찾을 수 없습니다"}).waitFor();
+  assert.equal(await guide.locator(".document-line").count(),0);
+  await writeFile(file,original);
+  await click("다시 읽기");
+  await guide.getByText("79–80줄 · 범위 직접 입력",{exact:true}).waitFor();
+  assert.match((await chosen.allTextContents()).join("\n"),/승인 결정:.*하루 한 번, 무료/);
+  assert.deepEqual(pageErrors,[]);
 });
 
 test("달빛 여관 귀환의 초안과 승인 결정을 양쪽 검색 결과에서 대조하고 원문을 연다", {timeout:60_000}, async t => {
