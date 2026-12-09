@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   maxRules,
   maxText,
@@ -19,11 +19,13 @@ export function ReplyText({
   rules,
   finished,
   extensions,
+  children,
 }: {
   text: string;
   rules: DisplayRule[];
   finished: boolean;
   extensions: LocalExtension[];
+  children: ReactNode;
 }) {
   const [original, showOriginal] = useState(false);
   const rulesResult = useDisplayText(text, rules, finished);
@@ -36,17 +38,20 @@ export function ReplyText({
     <>
       <div className={formatted && !original ? "reply markdown-reply" : "reply"}>{original ? text : formatted ?? visibleText}</div>
       {result.error && <small>{result.error} 원문을 표시합니다.</small>}
-      {(text !== result.text || formatted) && (
-        <button
-          className="raw-reply"
-          type="button"
-          aria-pressed={original}
-          onClick={() => showOriginal(!original)}
-        >
-          {original ? (formatted ? "서식 보기" : "치환 결과 보기") : "원문 보기"}
-        </button>
-      )}
-      {finished && visibleText && <CopyText label="답변 복사" key={original ? "original" : "display"} text={visibleText} />}
+      <div className="reply-actions">
+        {(text !== result.text || formatted) && (
+          <button
+            className="raw-reply"
+            type="button"
+            aria-pressed={original}
+            onClick={() => showOriginal(!original)}
+          >
+            {original ? (formatted ? "서식 보기" : "치환 결과 보기") : "원문 보기"}
+          </button>
+        )}
+        {finished && visibleText && <CopyText label="답변 복사" key={original ? "original" : "display"} text={visibleText} />}
+        {children}
+      </div>
     </>
   );
 }

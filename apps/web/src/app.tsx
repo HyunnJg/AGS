@@ -483,6 +483,20 @@ function Conversation({
       if (changed && tool === "model") setTool(null);
       return changed;
     }} />;
+  function turnActions(t: Turn) {
+    if (t.status !== "completed" || !t.reply.trim()) return null;
+    return <>
+      {visible && <ReplyReviewButton open={(excerpt, opener) => {
+        try {
+          if (reviewDraft.current?.prepare(excerpt, t.id)) openTool("review", opener);
+        } catch (e) { setError(problem(e)); }
+      }} />}
+      <button type="button" aria-haspopup="dialog" onClick={() => setSpeechTurn(t.id)}>답변 읽어주기</button>
+      {replyActions.map(item =>
+        <button key={item.id} type="button" aria-haspopup="dialog"
+          onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
+    </>;
+  }
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
   const welcome = <div className="welcome"><Mark /><h1>무엇부터 시작할까요?</h1></div>;
   return (
@@ -501,10 +515,6 @@ function Conversation({
         {panelButton}
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
-      {visible && session.sectionId && <FolderReadControl
-        key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
-        dialog={folderDialog} id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
-        disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
       {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references}
         tasks={<ConversationTasks hasSection={!!session.sectionId} choose={task => {
           flushSync(() => setTool(null));
@@ -537,21 +547,14 @@ function Conversation({
               </div>
               {t.workspaceReads && t.provider === "mock" ? <>
                 <div className="reply">{t.reply}</div>
-                {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
+                <div className="reply-actions">
+                  {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
+                  {turnActions(t)}
+                </div>
               </> : <ReplyText text={t.reply} rules={displayRules} extensions={t.status === "completed" ? displayExtensions : []}
-                finished={t.status !== "streaming" && visible} />}
-              {visible && t.status === "completed" && t.reply.trim() && <ReplyReviewButton open={(excerpt, opener) => {
-                try {
-                  if (reviewDraft.current?.prepare(excerpt, t.id)) openTool("review", opener);
-                } catch (e) { setError(problem(e)); }
-              }} />}
+                finished={t.status !== "streaming" && visible}>{turnActions(t)}</ReplyText>}
               {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
-              {t.status === "completed" && t.reply.trim() && <button type="button" aria-haspopup="dialog"
-                onClick={() => setSpeechTurn(t.id)}>답변 읽어주기</button>}
-              {t.status === "completed" && t.reply.trim() && replyActions.map(item =>
-                <button key={item.id} type="button" aria-haspopup="dialog"
-                  onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
               {(t.status !== "completed" || t.finishReason === "output_limit") && (
                 <div className="turn-status">
                   {t.finishReason === "output_limit" ? <PartialReplyStatus /> : <small className="status">{turnStatusLabel(t)}</small>}
@@ -585,6 +588,14 @@ function Conversation({
       </ChatDialog>}
       <div className="composer">
         {visible && ready && !busy && !remoteStreaming && <SendComposition token={token} session={session} draft={text} folderRead={!!readGrant} />}
+        {visible && session.sectionId && <FolderReadControl
+          key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
+          dialog={folderDialog} id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
+          disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} onRevoke={() => {
+            setReadGrant(undefined);
+            folderDialog.current?.hidePopover();
+            composerInput.current?.focus();
+          }} />}
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         <form onSubmit={send}>
