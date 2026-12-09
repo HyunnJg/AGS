@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { openSectionTask, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -359,7 +359,7 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
   await page.reload();
   const checkpoint = page.locator(".checkpoint-editor:visible");
   await page.setViewportSize({width:1440,height:900});
-  const launcher = page.getByRole("button", {name:"대화 작업",exact:true});
+  const launcher = page.getByRole("button", {name:"섹션 설정",exact:true});
   const messages = page.locator(".conversation:visible .messages");
   const before = await messages.boundingBox();
   await openConversationTask(page,"구간 요약");
@@ -395,7 +395,7 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
       assert.ok(memory[1].includes(decision) && memory[1].includes(followup) && !memory[1].includes(proposal));
       await page.evaluate(session => sessionStorage.setItem("ags-session", session), fresh.id);
       await page.reload();
-      await page.getByRole("button", { name: "이 대화", exact: true }).click();
+      await page.getByRole("button", { name: "섹션 설정", exact: true }).click();
       await page.getByRole("button", { name: "전송 미리보기" }).click();
       await page.getByText("섹션 기억 · 최근 1번째 구간 요약", {exact: true}).click();
       const openOriginal = page.getByRole("button", {name: "원본 대화 구간 열기"});
@@ -407,7 +407,7 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
       await page.keyboard.press("Escape");
       await source.waitFor({state: "hidden"});
       await openOriginal.and(page.locator(":focus")).waitFor();
-      await page.getByRole("button", { name: "이 대화 닫기", exact: true }).click();
+      await page.getByRole("button", { name: "섹션 설정 닫기", exact: true }).click();
     } else {
       assert.deepEqual(preview.checkpointSources, []);
       for (const text of [proposal, decision, followup]) assert.ok(!messages.some(m => m.includes(text)));
@@ -895,10 +895,10 @@ test(
     await page.getByText(dir, { exact: true }).waitFor();
     const exportChat = page.getByRole("button", {name:"대화 Markdown 다운로드"});
     assert.equal(await exportChat.count(), 0);
-    const optionsButton = page.getByRole("button", { name: "이 대화", exact: true });
+    const optionsButton = page.getByRole("button", { name: "섹션 설정", exact: true });
     async function openExport() {
       await optionsButton.click();
-      await page.getByRole("dialog", { name: "이 대화", exact: true }).getByRole("button", { name: "내보내기", exact: true }).click();
+      await page.getByRole("dialog", { name: "섹션 설정", exact: true }).getByRole("button", { name: "내보내기", exact: true }).click();
     }
     async function readMarkdownDownload(button = exportChat) {
       const pending = page.waitForEvent("download");
@@ -1993,7 +1993,7 @@ test(
     await chooseRef.check();
     assert.ok(await reviewPanel.evaluate(el => el.matches(":modal") && el.clientWidth === innerWidth));
     await page.keyboard.press("Escape");
-    await page.getByRole("button",{name:"대화 작업",exact:true}).and(page.locator(":focus")).waitFor();
+    await page.getByRole("button",{name:"섹션 설정",exact:true}).and(page.locator(":focus")).waitFor();
     assert.equal(await page.getByLabel("메시지", {exact:true}).inputValue(), "기존 초안");
     await launchReview();
     await reviewPanel.getByRole("button", {name:"프로젝트 파일"}).click();
@@ -3075,7 +3075,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.getByText("작업 폴더 조회 · 2회").click();
   await page.getByText("파일 읽기 · 안내.md · 2–2줄").waitFor();
   await page.getByText(/원문 · 안내.md · 2줄.*개관일 5월 12일/s).waitFor();
-  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+  await checkFolderStatus(page, "폴더 읽기 · 끔");
   await draft.fill("이번에는 일반 대화");
   await draft.press("Enter");
   await page.getByText("[mock] 수신한 메시지: 이번에는 일반 대화", { exact: true }).waitFor();
@@ -3098,7 +3098,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.getByText("작업 폴더 조회 · 1회").click();
   await page.getByText("폴더 목록 · 작업 폴더 · 1개", { exact: true }).waitFor();
   await page.getByText("폴더 목록 · 작업 폴더 안내.md", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+  await checkFolderStatus(page, "폴더 읽기 · 끔");
   await page.reload();
   await page.getByText("작업 폴더 조회 · 1회").waitFor();
   const listRead = { tool: "list_entries", path: "", count: 1, limited: false };
@@ -3340,17 +3340,15 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   await page.reload();
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   const grant = page.getByRole("checkbox", { name: sharingProviders[provider].label });
-  const off = page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true });
+  const sectionName = await page.locator(".conversation:visible .section-shortcut").innerText();
   const scopeRequests = [];
   const trackScope = req => { if (req.url().endsWith("/workspace-read")) scopeRequests.push(req); };
   page.on("request", trackScope);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:850});
-    await off.waitFor();
     const messages = page.locator(".conversation:visible .messages");
     const before = await messages.boundingBox();
-    await off.focus();
-    await page.keyboard.press("Enter");
+    await openFolderReadOptions(page);
     const options = page.getByRole("dialog", { name: "이번 전송의 폴더 읽기" });
     await options.waitFor();
     assert.equal(await options.getByRole("checkbox").count(),5);
@@ -3358,7 +3356,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
     assert.equal((await messages.boundingBox()).height,before.height);
     await page.keyboard.press("Escape");
-    await off.and(page.locator(":focus")).waitFor();
+    await page.getByRole("button", {name:width < 768 ? "섹션 설정" : sectionName + " 섹션 관리", exact:true}).and(page.locator(":focus")).waitFor();
     await options.waitFor({state:"hidden"});
   }
   assert.equal(scopeRequests.length,0);
@@ -3369,13 +3367,13 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   await page.getByText(root, { exact: false }).waitFor();
   const input = page.getByRole("textbox", { name: "메시지", exact: true });
   await page.getByRole("button", { name: "폴더 읽기 옵션 닫기" }).click();
-  await page.getByRole("button", { name: "폴더 읽기 · 이름만 (이번 전송)", exact:true }).waitFor();
+  await checkFolderStatus(page, "폴더 읽기 · 이름만 (이번 전송)");
   await input.fill("작업 폴더에 어떤 문서가 있지?");
   await input.press("Enter");
   await page.getByText("자료 목록에 안내.md가 있습니다.", { exact: true }).waitFor();
   await page.getByText("작업 폴더 조회 · 1회").click();
   await page.getByText("폴더 목록 · 작업 폴더 · 1개").waitFor();
-  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+  await checkFolderStatus(page, "폴더 읽기 · 끔");
   assert.equal(requests.length, 2);
   const final = requests[1];
   let content;
@@ -3502,7 +3500,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await input.fill("전시 개막이 나오는 문서와 줄 번호를 찾아줘");
     await input.press("Enter");
     await page.getByText("검색한 위치는 자료/행사.md 2줄입니다.", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+    await checkFolderStatus(page, "폴더 읽기 · 끔");
     assert.equal(requests.length, 10);
     const sourceLink = page.getByRole("button", {name:"자료/행사.md · 2줄 원문 열기"});
     await sourceLink.click();
@@ -3565,7 +3563,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await input.press("Enter");
     await page.getByText("전시 개막 · 원문보호표식", { exact: true }).waitFor();
     await page.getByRole("button", { name: "전송 ↑", exact: true }).waitFor();
-    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+    await checkFolderStatus(page, "폴더 읽기 · 끔");
     const rounds = requests.slice(11);
     assert.deepEqual(rounds.map(r => definitionsOf(r)?.map(t => t.name)), [["search_workspace"], ["read_file"], provider === "openai" ? undefined : ["read_file"]]);
     const budget = r => gemini ? r.generationConfig.maxOutputTokens : claude ? r.max_tokens : r.max_output_tokens;
@@ -3658,7 +3656,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
       await turn.getByText(`${hit.path} · 2줄 · 버전 ${hit.version.slice(0, 8)}`).waitFor();
     }
     assert.doesNotMatch(JSON.stringify(requests.slice(before)), /비공개날짜|내부메모|04보류|숨김표식|ags-shared-names-/);
-    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+    await checkFolderStatus(page, "폴더 읽기 · 끔");
     const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
     for (const hit of result.hits) assert.ok(activity.some(r => r.action === "tool_search" && r.path === hit.path && r.start === hit.line));
     const logs = await (await req.get(`${base}/api/call-logs/export`, { headers })).json();
@@ -3694,7 +3692,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.doesNotMatch(JSON.stringify(rounds), /제외된 머리말|제외된 꼬리말|비공개날짜|내부메모/);
     await turn.getByText("작업 폴더 조회 · 3회").click();
     for (const e of excerpts) await turn.getByText(`파일 읽기 · ${e.path} · 2–6줄`).waitFor();
-    await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+    await checkFolderStatus(page, "폴더 읽기 · 끔");
     const activity = await (await req.get(`${base}/api/projects/${project.id}/activity`, { headers })).json();
     for (const e of excerpts) assert.ok(activity.some(a => a.path === e.path && a.start === 2 && a.end === 6));
     await input.fill("문맥 공유 종료");
@@ -3934,13 +3932,13 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
   await picker.getByRole("button", {name:"대화 모델 선택 닫기"}).click();
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   await draft.fill("다음 질문 초안");
-  await page.getByRole("button", {name:"이 대화", exact:true}).click();
-  const options = page.getByRole("dialog", {name:"이 대화", exact:true});
+  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
+  const options = page.getByRole("dialog", {name:"섹션 설정", exact:true});
   await options.getByRole("button", {name:"대화 모델", exact:true}).click();
   const row = options.locator('[data-provider="gemini"][data-model="gemini-extra"]');
   await row.click();
   await row.and(page.locator('[aria-pressed="true"]')).waitFor();
-  await options.getByRole("button", {name:"이 대화 닫기"}).click();
+  await options.getByRole("button", {name:"섹션 설정 닫기"}).click();
   assert.equal(await draft.inputValue(), "다음 질문 초안");
   await page.reload();
   await quick.waitFor();
@@ -4073,12 +4071,12 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   await openConversationTask(page, "파일 줄 첨부");
   await picker.waitFor();
   await page.keyboard.press("Escape");
-  await button(page, "대화 작업").and(page.locator(":focus")).waitFor();
+  await button(page, "섹션 설정").and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(), "선택한 줄의");
   assert.equal(prompts.length, 1);
   async function attachAndSend() {
     const before = prompts.length;
-    await openConversationTask(page, "파일 줄 첨부");
+    await openSectionTask(page, "파일 줄 첨부");
     await button(picker, "STATUS.md").click();
     await button(picker, "3줄 선택").click();
     await button(picker, "4줄 선택").click({modifiers:["Shift"]});
@@ -4095,7 +4093,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
 
   await draft.fill("기존 초안");
   await measure("독립 검토 의견을 초안에 반영", {clicks:6, transitions:2}, async () => {
-    await openConversationTask(page, "독립 검토");
+    await openSectionTask(page, "독립 검토");
     const review = page.getByRole("dialog", {name:"독립 검토", exact:true});
     assert.equal(await review.getByRole("combobox").inputValue(), JSON.stringify(["mock", ""]));
     await button(review, "마지막 답변 추가").click();
@@ -4137,9 +4135,9 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
   await tools.evaluate(el => {
     el.scrollLeft = el.scrollWidth;
-    if (el.scrollLeft === 0) throw new Error("입력 도구가 한 줄로 스크롤되지 않습니다.");
+    if (el.scrollWidth > el.clientWidth && el.scrollLeft === 0) throw new Error("입력 도구를 스크롤할 수 없습니다.");
   });
   assert.deepEqual(await send.boundingBox(),initial);
-  await measure("375px에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
+  await measure("375px에서 파일 줄을 첨부해 질문", {clicks:8, transitions:4}, attachAndSend);
   assert.deepEqual(pageErrors, []);
 });

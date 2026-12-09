@@ -109,7 +109,7 @@ a:focus-visible {
   padding: var(--space-6) var(--space-4);
   min-height: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: column; overflow-y: auto;
 }
 .layout aside .brand {
   padding: 0 var(--space-1-5);
@@ -154,7 +154,7 @@ a:focus-visible {
   color: var(--text-muted);
 }
 .layout nav {
-  overflow: auto;
+  flex: 1 1 0; min-height: 3rem; overflow: auto; overscroll-behavior: contain;
   display: grid;
   align-content: start;
   gap: var(--space-half);
@@ -378,19 +378,16 @@ header h2 {
 .conversation[hidden] {
   display: none;
 }
-.sidebar-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-top: auto;
-}
-.sidebar-tools button {
-  flex: 1;
-  white-space: nowrap;
-}
+.sidebar-tools { flex: none; display: grid; gap: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.sidebar-tools button { display: flex; align-items: center; gap: var(--space-2); min-height: 2.5rem; padding-inline: var(--space-3); text-align: start; }
+.sidebar-tools button > span:first-child { width: 1.25em; text-align: center; }
+.sidebar-tools .task-count { margin-inline-start: auto; }
+.section-tasks { padding: 0; margin: 0; border: 0; min-width: 0; }
+.section-conversations .section-tasks { border-block: 1px solid var(--border); }
+.section-task-hint { padding-inline: var(--space-3); color: var(--text-muted); font-size: .875rem; }
+.conversation-task-options { margin: 0 0 var(--space-3); border: 0; padding: 0; }
+.conversation-task-options .section-tasks { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .task-count { display: inline-block; margin-inline-start: var(--space-1); padding-inline: .4em; border-radius: 1em; background: var(--accent); color: var(--on-accent); font-variant-numeric: tabular-nums; }
-.media-tools summary { min-height: 44px; align-content: center; padding: var(--space-2); cursor: pointer; font-weight: 600; }
-.media-tools button { display: block; width: 100%; margin-block-start: var(--space-1); }
 .settings-center {
   padding: 0;
   position: fixed;
@@ -890,28 +887,27 @@ header h2 {
   }
   .composer-tools .quick-model { overflow: hidden; text-overflow: ellipsis; }
 }
-.folder-read-chip[data-granted="true"] { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-border); }
 .context-limit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .context-limit-heading small { overflow-wrap: anywhere; }
 .context-limit-heading button { font-size: .85rem; padding: var(--space-1) var(--space-2); }
-.folder-read-options, .context-budget-help, .conversation-tasks, .section-conversations {
+.folder-read-options, .context-budget-help, .section-conversations {
   max-width: calc(100vw - 2rem); max-height: 65dvh; overflow: auto;
   border: 1px solid var(--border-control); border-radius: .75rem; color: inherit;
   box-shadow: var(--shadow-popover);
 }
+.folder-read-options { position: fixed; inset: 0; margin: auto; }
 .folder-read-options, .context-budget-help { width: min(26rem, calc(100vw - 2rem)); padding: var(--space-3) var(--space-4); }
-.conversation-tasks, .section-conversations { padding: var(--space-1); }
+.section-conversations { padding: var(--space-1); }
 .section-conversations { width: min(19rem, calc(100vw - 2rem)); }
 .section-conversations ul { margin: 0; padding: 0; list-style: none; }
 .section-conversations button { overflow-wrap: anywhere; }
 .section-conversations [aria-current] { background: var(--accent-tint); color: var(--accent-text); }
 .section-conversations ul:has(+ button) { border-bottom: 1px solid var(--border); }
-.conversation-tasks button, .section-conversations button { display: block; width: 100%; text-align: start; border: 0; padding: var(--space-2) var(--space-4); }
+.section-conversations button { display: block; width: 100%; text-align: start; border: 0; padding: var(--space-2) var(--space-4); }
 @supports (position-area: top) {
   @media (min-width: 720px) {
     .context-budget-help, .section-conversations { position-area: bottom; position-try-fallbacks: flip-block; margin: var(--space-1) 0 0; justify-self: anchor-center; }
   }
-  .folder-read-options, .conversation-tasks { position-area: top; position-try-fallbacks: flip-block; margin: 0 0 var(--space-1-5); justify-self: anchor-center; }
 }
 .folder-read-options header, .context-budget-help header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .folder-read-options label { display: flex; align-items: baseline; gap: var(--space-2); padding-block: var(--space-1-5); }
@@ -1036,7 +1032,9 @@ header h2 {
   .sidebar-action-menu { position-area: bottom; position-try-fallbacks: flip-block; margin: var(--space-1) 0; justify-self: anchor-center; }
 }
 .group-children { margin-inline-start: var(--space-2); padding-inline-start: var(--space-1); border-inline-start: 1px solid var(--border); }
-.layout nav .group-toggle { width: 100%; max-width: 100%; padding: var(--space-1-5); font-size: .85rem; font-weight: 600; color: var(--text-muted); }
+.layout nav .group-toggle { width: 100%; max-width: 100%; padding: var(--space-1-5); font-size: 1rem; font-weight: 650; color: inherit; }
+.layout nav .group-children .group-toggle { font-size: .9375rem; font-weight: 600; }
+.layout nav .session-row .session-link { font-size: .875rem; }
 .group-toggle::before { content: ""; display: inline-block; width: .42em; height: .42em; margin: 0 .6em .12em .15em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .group-toggle[aria-expanded=true]::before { transform: rotate(45deg); }
 .session-row:has([aria-current]) { background: var(--accent-tint); }
@@ -1204,7 +1202,7 @@ header h2 {
   .messages .reply { font-size: 1.2rem; }
   .messages article button, .review-editor button, .review-editor select,
   .review-editor summary, .workspace-panel .dialog-top button,
-  .workspace-panel header button, .composer [aria-label="대화 작업"] {
+  .workspace-panel header button, .sidebar-tools button, .section-conversations button {
     min-height: 44px;
   }
   .messages .raw-reply, .reply-review-button { font-size: .933rem; }

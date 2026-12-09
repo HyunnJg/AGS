@@ -19,7 +19,7 @@ import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ComposerPreset } from "./ComposerPreset.tsx";
 import { SendComposition } from "./SendComposition.tsx";
 import { ConversationOptions } from "./ConversationOptions.tsx";
-import { ConversationTasks } from "./ConversationTasks.tsx";
+import { ConversationTasks, type ConversationTask } from "./ConversationTasks.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
 import { ReplyReviewButton } from "./ReplyReviewButton.tsx";
@@ -34,7 +34,8 @@ import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
 import { ReplyText } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type Ref, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
@@ -122,7 +123,10 @@ const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | n
   projectPage: null, tool: null, side: true,
 };
 
+type TaskHandler = (task: ConversationTask, opener: HTMLButtonElement) => void;
+
 function Conversation({
+  taskHandler,
   onReferenceCount,
   handoffEnabled, newHandoffChat,
   token,
@@ -156,6 +160,7 @@ function Conversation({
   openSectionFiles,
 }: {
   token: string;
+  taskHandler: Ref<TaskHandler> | null;
   onReferenceCount: (summary: {session: string; count: number | undefined}) => void;
   replyActions: LocalExtension[];
   handoffEnabled:boolean;
@@ -451,6 +456,22 @@ function Conversation({
   const referencesOpen = panelTool === "references";
   const checkpointOpen = panelTool === "checkpoint";
   const panelId = `conversation-panel-${session.id}`;
+  const folderDialog = useRef<HTMLDialogElement>(null);
+  function runTask(task: ConversationTask, origin: HTMLButtonElement) {
+    if (!visible || ((task === "folder" || task === "checkpoint") && !session.sectionId)) return;
+    const opener = origin.checkVisibility() ? origin : optionsOpener.current;
+    if (!opener) return;
+    opener.focus({preventScroll:true});
+    if (task === "folder") {
+      folderDialog.current?.showPopover();
+      folderDialog.current?.querySelector("button")?.focus();
+    } else if (task === "attach") setExcerptOpener(opener);
+    else {
+      openTool(task, opener);
+      requestAnimationFrame(() => document.getElementById(panelId)?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus({preventScroll:true}));
+    }
+  }
+  useImperativeHandle(taskHandler, () => runTask);
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
@@ -478,9 +499,17 @@ function Conversation({
           {session.archived && <small>보관된 대화</small>}
         </div>
         {panelButton}
-        <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화</button>
+        <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
-      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references} close={() => {
+      {visible && session.sectionId && <FolderReadControl
+        key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
+        dialog={folderDialog} id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
+        disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
+      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references}
+        tasks={<ConversationTasks hasSection={!!session.sectionId} choose={task => {
+          flushSync(() => setTool(null));
+          if (optionsOpener.current) runTask(task, optionsOpener.current);
+        }} />} close={() => {
         setTool(null);
         requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
       }} />}
@@ -589,11 +618,7 @@ function Conversation({
                 aria-controls={panelId} onClick={e => referencesOpen ? dismissPanel() : openTool("references", e.currentTarget)}>
                 첨부 자료 {references.refs.length}개
               </button>}
-              {visible && session.sectionId && <FolderReadControl
-                key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
-                id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
-                disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
-              {visible && <ConversationTasks hasSection={!!session.sectionId} panelId={panelId} open={openTool} attachFile={setExcerptOpener} />}
+
             </div>
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
@@ -677,6 +702,7 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 
 function Workspace({ token }: { token: string }) {
   const [referenceSummary, setReferenceSummary] = useState<{session: string; count: number | undefined}>();
+  const taskHandler = useRef<TaskHandler>(null);
   const sidebar = useRef<HTMLDialogElement>(null);
   const sidebarLauncher = useRef<HTMLButtonElement>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -1025,6 +1051,10 @@ function Workspace({ token }: { token: string }) {
           sectionAction={(project, section, label, chats) => <>
             <SectionConversations section={section} label={label} chats={chats} current={currentSession}
               locked={locked || running.includes(id) || remoteId === id} changeSection={changeCurrentSection}
+              runTask={(task, opener) => {
+                if (sidebar.current?.open) sidebar.current.close();
+                taskHandler.current?.(task, opener);
+              }}
               openSession={chat => select(chat.id)} openFiles={opener => openSectionFiles(opener, {projectId:project, sectionId:section})} />
             <SectionChatMenu token={token} project={project}
               label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
@@ -1050,20 +1080,17 @@ function Workspace({ token }: { token: string }) {
             </SessionRow>
           )} />
         {error && <p role="alert">{error}</p>}
-        <section className="installed-workspaces" aria-label="작업실 목록">
-          <details className="media-tools">
-            <summary>도구</summary>
-            <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("image")}>이미지 작업실</button>
-            <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("video")}>영상 작업실</button>
-          </details>
+        {workspaces.length > 0 && <section className="installed-workspaces" aria-label="작업실 목록">
           {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
             onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
-        </section>
-        <div className="sidebar-tools">
+        </section>}
+        <section className="sidebar-tools" aria-label="작업실 메뉴">
           <WorkListButton token={token} buttonRef={workListButton} disabled={!ready || locked} open={workListOpen} show={() => setWorkListOpen(true)}/>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
-        </div>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("image")}><span aria-hidden="true">🖼️</span>이미지 작업실</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("video")}><span aria-hidden="true">🎬</span>영상 작업실</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}><span aria-hidden="true">🗂️</span>기록</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}><span aria-hidden="true">⚙️</span>설정</button>
+        </section>
       </ConversationSidebar>
       {workListOpen && <WorkList token={token} close={() => {
         restoreWorkListFocus.current = true;
@@ -1147,6 +1174,7 @@ function Workspace({ token }: { token: string }) {
       {mounted.length ? (
         mounted.map((current) => (
           <Conversation
+            taskHandler={current.id === id ? taskHandler : null}
             onReferenceCount={setReferenceSummary}
             key={current.id}
             replyActions={replyActions}

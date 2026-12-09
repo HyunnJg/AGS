@@ -41,7 +41,7 @@ export function DeveloperApiSettings({ token }: { token: string }) {
     finally { setBusy(false); }
   }
   return <div className="developer-api">
-    <p>새 키는 대화 제목 옆의 ‘이 대화 → 외부 앱 공유’에서 발췌를 선택해 발급하세요.</p>
+    <p>새 키는 대화 제목 옆의 ‘섹션 설정 → 외부 앱 공유’에서 발췌를 선택해 발급하세요.</p>
     <ConnectionHelp />
     <h4>발급한 키</h4>
     {keys?.length === 0 && <p>발급한 키가 없습니다.</p>}

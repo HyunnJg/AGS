@@ -1,9 +1,12 @@
 import { useId, useRef } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 
-export function SectionConversations({ section, label, chats, current, locked, changeSection, openSession, openFiles }: {
+import { ConversationTasks, type ConversationTask } from "./ConversationTasks.tsx";
+
+export function SectionConversations({ section, label, chats, current, locked, changeSection, openSession, openFiles, runTask }: {
   section: string;
   label: string;
+  runTask: (task: ConversationTask, opener: HTMLButtonElement) => void;
   openFiles: (opener: HTMLButtonElement) => void;
   chats: Session[];
   current: Session | undefined;
@@ -27,6 +30,11 @@ export function SectionConversations({ section, label, chats, current, locked, c
         picker.current?.hidePopover();
         if (trigger.current) openFiles(trigger.current);
       }}>섹션 파일 열기</button>
+      {canUnlink && <ConversationTasks hasSection choose={task => {
+        picker.current?.hidePopover();
+        if (trigger.current) runTask(task, trigger.current);
+      }} />}
+      {!canUnlink && <p className="section-task-hint">{chats.length ? "이 섹션의 대화를 열면 폴더 읽기와 대화 작업을 사용할 수 있습니다." : "섹션 옆 ＋로 대화를 만들면 폴더 읽기와 대화 작업을 사용할 수 있습니다."}</p>}
       {chats.length > 0 && <ul>
         {chats.map(chat => <li key={chat.id}>
           <button type="button" aria-current={chat.id === current?.id ? "true" : undefined}
