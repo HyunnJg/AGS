@@ -49,7 +49,7 @@ import {
   type ProviderId,
   type ModelSelection,
 } from "../../../packages/contracts/src/providers.ts";
-import { RecordsCenter } from "./RecordsCenter.tsx";
+import { RecordsCenter, type RecordsTarget } from "./RecordsCenter.tsx";
 import { WorkList, WorkListButton } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
@@ -765,7 +765,7 @@ function Workspace({ token }: { token: string }) {
       workListButton.current?.focus({preventScroll:true});
     }
   }, [workListOpen]);
-  const [records, setRecords] = useState<"all" | ProviderId | null>(null);
+  const [records, setRecords] = useState<RecordsTarget | null>(null);
   const extensions = useLocalExtensions(token, settings);
   const [workspacePath,setWorkspacePath] = useState("");
   const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
@@ -1082,6 +1082,7 @@ function Workspace({ token }: { token: string }) {
           open={!panel.tool}
           tab={panel.projectPage}
           showProject={showProject}
+          openActivity={project => setRecords({project})}
           openReview={() => openTool("review")}
           openReferences={() => openTool("references")}
           openCheckpoint={() => openTool("checkpoint")}
@@ -1122,7 +1123,7 @@ function Workspace({ token }: { token: string }) {
           onRulesSaved={setDisplayRules}
         />
       )}
-      {records && <RecordsCenter token={token} session={currentSession} provider={records === "all" ? undefined : records}
+      {records && <RecordsCenter token={token} session={currentSession} target={records}
         close={() => setRecords(null)} />}
       {mounted.length ? (
         mounted.map((current) => (
