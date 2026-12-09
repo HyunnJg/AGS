@@ -19,6 +19,37 @@ export async function closeSidebar(page) {
   await page.locator(".sidebar-drawer:modal").waitFor({state:"hidden"});
 }
 
+export async function reachSidebar(page) {
+  const panel = page.locator(".workspace-panel:modal");
+  if (await panel.isVisible()) await panel.getByRole("button", {name:"작업공간 닫기"}).click();
+  if (page.viewportSize().width < 768 && !await page.locator(".sidebar-drawer:modal").isVisible()) await openSidebar(page);
+}
+
+export async function startSectionChat(page) {
+  const label = await page.locator(".workspace-panel[open] .project-breadcrumb").innerText();
+  await reachSidebar(page);
+  const name = label + " 대화 만들기";
+  await page.getByRole("button", {name, exact:true}).click();
+  const changed = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST" && r.ok());
+  await page.getByRole("dialog", {name, exact:true}).getByRole("button", {name:"빈 대화", exact:true}).click();
+  const chat = await (await changed).json();
+  await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, chat.id);
+}
+
+export async function projectAction(page, action, projectName) {
+  if (!projectName && action !== "새 프로젝트") {
+    projectName = await page.locator(".workspace-panel[open] .project-breadcrumb span").first().innerText();
+  }
+  await reachSidebar(page);
+  if (action === "새 프로젝트") {
+    await page.getByRole("button", {name:"＋ 새 프로젝트", exact:true}).click();
+    return;
+  }
+  const name = projectName + " 프로젝트 관리";
+  await page.getByRole("button", {name, exact:true}).click();
+  await page.getByRole("dialog", {name, exact:true}).getByRole("button", {name:action, exact:true}).click();
+}
+
 export async function openConversationTask(page, task) {
   await page.getByRole("button", { name: "대화 작업", exact: true }).click();
   await page.getByRole("dialog", { name: "대화 작업" }).getByRole("button", { name: task, exact: true }).click();

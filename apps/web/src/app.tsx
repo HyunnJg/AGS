@@ -10,6 +10,7 @@ import { SessionRow } from "./SessionRow.tsx";
 import { ConversationSidebar } from "./ConversationSidebar.tsx";
 import { MoveSession } from "./MoveSession.tsx";
 import { SessionList } from "./SessionList.tsx";
+import { SectionConversations } from "./SectionConversations.tsx";
 import { SectionChatMenu } from "./SectionChatMenu.tsx";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
@@ -38,7 +39,7 @@ import { createRoot } from "react-dom/client";
 import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
 import { turnStatusLabel, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
-import { api, chatEvents, createSectionChat, outputBudgetMessage } from "./api.ts";
+import { api, changeSessionSection, chatEvents, createSectionChat, outputBudgetMessage } from "./api.ts";
 import {
   isModelSelection,
   providerNames,
@@ -46,7 +47,6 @@ import {
   folderShareFlags,
   isFolderProvider,
   type ProviderOption,
-  type ProviderId,
   type ModelSelection,
 } from "../../../packages/contracts/src/providers.ts";
 import { RecordsCenter, type RecordsTarget } from "./RecordsCenter.tsx";
@@ -748,10 +748,10 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, page);
     setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
-  function openSectionFiles(opener: HTMLButtonElement) {
+  function openSectionFiles(opener: HTMLButtonElement, destination?: ProjectDestination) {
     panelOpener.current = opener;
-    showProject("files", currentSession?.projectId && currentSession.sectionId
-      ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined);
+    showProject("files", destination ?? (currentSession?.projectId && currentSession.sectionId
+      ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
@@ -872,7 +872,7 @@ function Workspace({ token }: { token: string }) {
     }
     setSearchHit(hit ? { ...hit } : undefined);
     if (!keepSearch) setSessionQuery("");
-    setPanel(previous => previous.tool || previous.projectPage === "knowledge" ? closedPanel : previous);
+    setPanel(previous => previous.tool || previous.projectPage === "knowledge" ? closedPanel : { ...previous, destination: undefined });
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
@@ -953,6 +953,20 @@ function Workspace({ token }: { token: string }) {
       setLocked(false);
     }
   }
+  async function changeCurrentSection(section: string | null) {
+    if (!currentSession || locked) return;
+    setLocked(true);
+    setError("");
+    try {
+      sectionChanged(await changeSessionSection(token, currentSession, section));
+    } catch (e) {
+      setError(problem(e));
+      try {
+        const data = await (await api(token, `/api/sessions/${currentSession.id}`)).json();
+        sectionChanged(data.session);
+      } catch { /* Keep the original error when a refresh is unavailable. */ }
+    } finally { setLocked(false); }
+  }
   const panelPage = activePage ?? resumePage;
   const sidebarButton = <button ref={sidebarLauncher} type="button" className="sidebar-toggle"
     aria-label="대화 목록 열기" aria-haspopup="dialog" aria-controls="conversation-sidebar"
@@ -1002,12 +1016,20 @@ function Workspace({ token }: { token: string }) {
         </button>}
         <SessionList sessions={visibleSessions} catalog={sidebarCatalog} current={currentSession} searching={terms.length > 0}
           manageProject={(projectId, action, opener) => {
-            panelOpener.current = opener;
-            showProject("files", { projectId, action });
+            if (action === "files") openSectionFiles(opener, {projectId});
+            else {
+              panelOpener.current = opener;
+              showProject("files", {projectId, action});
+            }
           }}
-          sectionAction={(project, section, label) => <SectionChatMenu token={token} project={project}
-            label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
-            create={preset => void create(section, preset)} />}
+          sectionAction={(project, section, label, chats) => <>
+            <SectionConversations section={section} label={label} chats={chats} current={currentSession}
+              locked={locked || running.includes(id) || remoteId === id} changeSection={changeCurrentSection}
+              openSession={chat => select(chat.id)} openFiles={opener => openSectionFiles(opener, {projectId:project, sectionId:section})} />
+            <SectionChatMenu token={token} project={project}
+              label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
+              create={preset => void create(section, preset)} />
+          </>}
           archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
               move={() => setMoveId(s.id)}
@@ -1094,9 +1116,6 @@ function Workspace({ token }: { token: string }) {
           customPresets={customPresets}
           restorePreset={restorePreset}
           current={currentSession}
-          streaming={running.includes(id) || Boolean(id && remoteId === id)}
-          onSectionChanged={sectionChanged}
-          sessions={sessions}
           close={() => dismissPanel()}
           openSession={(s) => {
             setSessions((prev) => (prev.some((item) => item.id === s.id) ? prev : [s, ...prev]));
