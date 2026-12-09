@@ -326,6 +326,8 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 `GET /api/sessions/{id}/resume`은 현재 섹션의 마지막 승인 요약 `checkpoint: {version,summary}`, 연결 폴더 식별자 `source: {project,rootKey}`, 지정된 상태 원문 `state: {path,version} | null`, 해당 승인 뒤 기록한 `completed` 목록을 반환한다. 섹션·연결 폴더·승인 요약이 없거나 섹션 기억 참조가 꺼져 있으면 응답은 `null`이다. 마지막 요약 파일이 변경됐으면 `summary`가 null이고 그보다 오래된 기록으로 대체하지 않는다.
 
+새 대화 첫 화면은 `GET /api/sessions/{id}/resume?include=state`를 사용한다. 승인 요약이 있으면 기존 응답을 사용한다. 요약이 없고 해당 섹션에 상태 파일이 지정된 경우 `{stateFile:{path,version,text}}`를 반환한다. 승인한 버전의 파일을 읽을 수 없으면 text는 null이다. 섹션 기억이 꺼져 있거나 지정한 파일이 없으면 null을 반환한다.
+
 `POST /api/sessions/{id}/resume`은 `{checkpoint,root,rootKey,revision,text,path,version,start,end}`를 받는다. checkpoint는 확인한 마지막 요약 버전, revision은 대화의 sectionRevision이다. 사용자가 작성한 완료 내용(최대 240자)과 선택한 파일의 검증된 줄 범위·버전·발췌(최대 240자)를 저장한다. 같은 입력의 재시도는 한 건으로 유지한다. 새 요약을 승인하거나 작업 범위가 바뀐 뒤 이전 화면으로 저장하면 409다. 완료 기록은 로컬 재개 화면에서만 사용한다.
 
 `POST /api/sessions/{id}/resume/source`는 `{checkpoint,rootKey,path,version,start,end?,context?}`로 그 목록에 있는 원문 범위를 읽는다. 완료 기록에 문맥을 요청할 때도 저장된 start와 end를 그대로 보내고 `context:true`를 추가한다. 서버가 해당 기록을 확인한 뒤 같은 파일 버전의 앞뒤 최대 3줄씩을 포함한다. 상태 파일은 start 1, end 생략으로 전체를 읽는다. 응답 형식은 프로젝트 file과 같다. 현재 섹션과 기준 요약, 폴더와 파일 버전을 확인하고, 변경된 파일은 409로 알린다.

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { comparePull } from "./pr-comparison.ts";
 
 const prTemplate = `# PR {{.number}}
 {{.url}}
@@ -39,13 +40,22 @@ function commentEvidence(repo: string, pr: string, selectedUrl: string | undefin
 
 export function exportPrEvidence(args: string[], directory = ".", read = readGitHub) {
   const [repo, pr, ...options] = args;
+  const usage = "사용법: node export-pr-evidence.ts 소유자/저장소 PR번호 [관련이슈번호] [--comment PR대화댓글URL] 또는 PR번호 뒤에 --compare PR대화댓글URL 리뷰커밋";
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !pr || !/^[1-9]\d*$/.test(pr)) throw new Error(usage);
+  if (options[0] === "--compare") {
+    const [, url, commit] = options;
+    if (options.length !== 3 || !url || !commit) throw new Error(usage);
+    const report = comparePull(repo, pr, url, commit, read);
+    const path = resolve(directory, `pr-${pr}-comparison-${new Date().toISOString().replaceAll(":", "-")}.md`);
+    writeFileSync(path, report, { flag: "wx" });
+    return path;
+  }
   const issue = options[0] !== "--comment" ? options.shift() : undefined;
   const [flag, selectedUrl] = options;
   const validComment = options.length === 2 && flag === "--comment" && selectedUrl &&
     /^https:\/\/[^\s?#]+\/pull\/[1-9]\d*#issuecomment-[1-9]\d*$/.test(selectedUrl);
-  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !pr || !/^[1-9]\d*$/.test(pr) ||
-      (issue !== undefined && !/^[1-9]\d*$/.test(issue)) || (options.length && !validComment)) {
-    throw new Error("사용법: node export-pr-evidence.ts 소유자/저장소 PR번호 [관련이슈번호] [--comment PR대화댓글URL]");
+  if ((issue !== undefined && !/^[1-9]\d*$/.test(issue)) || (options.length && !validComment)) {
+    throw new Error(usage);
   }
   const started = new Date().toISOString();
   const prInfo = read(["pr", "view", pr, "--repo", repo, "--json", "number,url,state,headRefOid,statusCheckRollup", "--template", prTemplate]);

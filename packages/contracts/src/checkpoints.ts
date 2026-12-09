@@ -31,3 +31,7 @@ export interface SectionResume {
   state: { path: string; version: string } | null;
   completed: CompletionRecord[];
 }
+
+export interface SectionStateWelcome {
+  stateFile: { path: string; version: string; text: string | null };
+}

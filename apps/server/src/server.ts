@@ -771,8 +771,10 @@ export function createChatServer(
       store.removeReference(sessionId, references[2]);
       return json(store.references(sessionId));
     }
-    const resumeRoute = /^\/api\/sessions\/([a-f0-9-]{36})\/resume(\/source)?$/.exec(path);
+    const resumeRoute = /^\/api\/sessions\/([a-f0-9-]{36})\/resume(\/source|\?include=state)?$/.exec(path);
     if (resumeRoute?.[1] && store) {
+      if (resumeRoute[2] === "?include=state") return req.method === "GET"
+        ? json(await sectionResume(store, resumeRoute[1], true)) : allow("GET");
       if (resumeRoute[2]) return req.method === "POST"
         ? json(await resumeSource(store, resumeRoute[1], await readBody(req))) : allow("POST");
       if (req.method === "GET") return json(await sectionResume(store, resumeRoute[1]));

@@ -1,6 +1,6 @@
-import type { SectionResume } from "../../../packages/contracts/src/checkpoints.ts";
+import type { SectionResume, SectionStateWelcome } from "../../../packages/contracts/src/checkpoints.ts";
 import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts";
-import { checkpointSummary } from "./section-state.ts";
+import { checkpointSummary, stateText } from "./section-state.ts";
 import type { SessionStore } from "./sessions.ts";
 import { readLines, sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 
@@ -11,7 +11,7 @@ function resumeScope(store: SessionStore, id: string) {
   const projectId = store.sectionProject(section);
   const project = projectId && store.project(projectId);
   const checkpoint = store.latestApprovedCheckpoint(section);
-  if (!projectId || !project || !project.root || !project.identity || !checkpoint) return;
+  if (!projectId || !project || !project.root || !project.identity) return;
   const root = { path: project.root, identity: project.identity };
   return { section, revision: session.sectionRevision, checkpoint, root,
     source: { project: projectId, rootKey: sourceRootKey(root) } };
@@ -20,12 +20,25 @@ function resumeScope(store: SessionStore, id: string) {
 function stillCurrent(store: SessionStore, id: string, previous: NonNullable<ReturnType<typeof resumeScope>>) {
   const now = resumeScope(store, id);
   return now && now.section === previous.section && now.revision === previous.revision &&
-    now.checkpoint.version === previous.checkpoint.version && now.source.rootKey === previous.source.rootKey;
+    now.checkpoint?.version === previous.checkpoint?.version && now.source.rootKey === previous.source.rootKey;
 }
 
-export async function sectionResume(store: SessionStore, id: string): Promise<SectionResume | null> {
+export async function sectionResume(store: SessionStore, id: string, includeState = false): Promise<SectionResume | SectionStateWelcome | null> {
   const scope = resumeScope(store, id);
   if (!scope) return null;
+  if (!scope.checkpoint) {
+    const state = includeState && store.activeState(scope.section);
+    if (!state) return null;
+    let text: string | null = null;
+    try {
+      text = await stateText(scope.root, state.path, state.version);
+    } catch (e) {
+      if (!(e instanceof WorkspaceError) && !(e instanceof Error && "code" in e)) throw e;
+    }
+    if (!stillCurrent(store, id, scope) || store.activeState(scope.section)?.key !== state.key)
+      throw new WorkspaceError(409, "resume_changed");
+    return { stateFile: { path: state.path, version: state.version, text } };
+  }
   const summary = await checkpointSummary(scope.root, scope.checkpoint);
   if (!stillCurrent(store, id, scope)) throw new WorkspaceError(409, "resume_changed");
   const state = store.activeState(scope.section);
@@ -36,7 +49,7 @@ export async function sectionResume(store: SessionStore, id: string): Promise<Se
 
 export async function recordCompletion(store: SessionStore, id: string, body: unknown) {
   const scope = resumeScope(store, id);
-  if (!scope || !body || typeof body !== "object" || !("checkpoint" in body) || !("rootKey" in body) ||
+  if (!scope?.checkpoint || !body || typeof body !== "object" || !("checkpoint" in body) || !("rootKey" in body) ||
       !("revision" in body) || !("root" in body) || body.root !== scope.root.path || scope.checkpoint.version !== body.checkpoint ||
       scope.source.rootKey !== body.rootKey || scope.revision !== body.revision)
     throw new WorkspaceError(409, "resume_changed");
@@ -62,7 +75,7 @@ export async function recordCompletion(store: SessionStore, id: string, body: un
 
 export async function resumeSource(store: SessionStore, id: string, body: unknown) {
   const scope = resumeScope(store, id);
-  if (!scope || !body || typeof body !== "object" || !("checkpoint" in body) || scope.checkpoint.version !== body.checkpoint ||
+  if (!scope?.checkpoint || !body || typeof body !== "object" || !("checkpoint" in body) || scope.checkpoint.version !== body.checkpoint ||
       !("rootKey" in body) || body.rootKey !== scope.source.rootKey || !("path" in body) || typeof body.path !== "string" ||
       !("version" in body) || typeof body.version !== "string" || !("start" in body))
     throw new WorkspaceError(409, "resume_changed");

@@ -433,6 +433,52 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
   }
 });
 
+test("승인 요약 없이 지정한 PR 근거를 재시작 뒤 같은 섹션에서 읽고 바뀐 원문은 구분한다", async t => {
+  const { page, base, token, start, stop } = await openBrowserWorkspace(t);
+  const headers = {authorization:`Bearer ${token}`};
+  async function post(path, data) {
+    const response = await page.request.post(base + path, {headers, data});
+    assert.ok(response.ok());
+    return response.json();
+  }
+  const folder = await mkdtemp(join(tmpdir(), "ags-pr-section-"));
+  t.after(() => rm(folder, {recursive:true, force:true}));
+  const file = "PR-7.md", url = "https://github.com/example/repo/pull/7#issuecomment-9";
+  await writeFile(join(folder,file), `# 병합 근거\n\n[검토 댓글](${url}) · 리뷰와 CI 일치`);
+  const project = await post("/api/projects", {name:"PR 검토"});
+  const registered = await page.request.put(`${base}/api/projects/${project.id}/root`, {headers,data:{previous:null,path:folder,writable:false}});
+  assert.ok(registered.ok());
+  const section = await post(`/api/projects/${project.id}/sections`, {name:"병합 기록"});
+  const other = await post(`/api/projects/${project.id}/sections`, {name:"다른 작업"});
+  const chat = await post("/api/sessions", {sectionId:section.id});
+  const open = async id => {
+    await page.evaluate(id => sessionStorage.setItem("ags-session",id), id);
+    await page.reload();
+  };
+  await open(chat.id);
+  await page.getByRole("button", {name:"PR 검토 / 병합 기록 파일 열기"}).click();
+  const panel = page.getByRole("dialog", {name:"프로젝트 · 파일"});
+  await panel.getByRole("button", {name:file,exact:true}).click();
+  await panel.getByText("섹션 현재 상태", {exact:true}).click();
+  await panel.getByRole("button", {name:"현재 파일을 상태로 지정"}).click();
+  await panel.getByText("섹션 현재 상태 · " + file, {exact:true}).waitFor();
+  await stop(); await start(new URL(base).port);
+  const next = await post("/api/sessions", {sectionId:section.id});
+  await open(next.id);
+  const card = page.getByRole("region", {name:"섹션 현재 상태"});
+  assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);
+  const resume = id => page.request.get(`${base}/api/sessions/${id}/resume?include=state`, {headers});
+  const elsewhere = await post("/api/sessions", {sectionId:other.id});
+  assert.equal(await (await resume(elsewhere.id)).json(), null);
+  assert.equal(await (await page.request.get(`${base}/api/sessions/${next.id}/resume`, {headers})).json(), null);
+  await writeFile(join(folder,file), "확인 전 변경된 결론");
+  await page.reload();
+  await card.getByText(/지정한 버전의 파일을 확인할 수 없습니다/).waitFor();
+  assert.equal(await card.getByRole("link").count(), 0);
+  await page.request.put(base + "/api/settings/section-memory", {headers,data:{enabled:false}});
+  assert.equal(await (await resume(next.id)).json(), null);
+});
+
 test("새 대화에서 승인 요약 뒤 완료한 일과 근거 줄을 보고 원문을 연다", { timeout: 60_000 }, async t => {
   const { page, base, token, stop, start } = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(), "ags-completion-"));
