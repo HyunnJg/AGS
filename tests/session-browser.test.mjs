@@ -3739,13 +3739,17 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:850});
     const area = await composer.boundingBox();
-    const model = await composer.getByRole("button", {name:"등록 모델 선택"}).boundingBox();
-    const preset = await controls.boundingBox();
+    const modelButton = composer.getByRole("button", {name:"등록 모델 선택"});
     const send = await composer.getByRole("button", {name:"전송 ↑"}).boundingBox();
-    for (const box of [model,preset,send]) {
-      assert.ok(box.x >= area.x - 1 && box.x + box.width <= area.x + area.width + 1);
+    assert.ok(send.x >= area.x && send.x + send.width <= area.x + area.width);
+    const visibleTools = width < 768 ? await composer.locator(".composer-tools").boundingBox() : area;
+    for (const chip of [modelButton,controls]) {
+      await chip.scrollIntoViewIfNeeded();
+      const box = await chip.boundingBox();
+      assert.ok(box.x >= visibleTools.x - 1 && box.x + box.width <= visibleTools.x + visibleTools.width + 1);
     }
-    if (width === 1440) assert.ok(Math.abs(model.y + model.height / 2 - preset.y - preset.height / 2) < 2);
+    const model = await modelButton.boundingBox(), preset = await controls.boundingBox();
+    assert.ok(Math.abs(model.y + model.height / 2 - preset.y - preset.height / 2) < 2);
   }
   assert.equal(await draft.inputValue(), "이어서 작성");
   await edit.click();
