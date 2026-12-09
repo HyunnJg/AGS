@@ -10,6 +10,59 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
+test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보드로 높이를 바꾼다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:375, height:812});
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("대조할 문장입니다. ".repeat(80) + "마지막 근거");
+  await draft.press("Enter");
+  await page.getByRole("button", {name:"답변 복사", exact:true}).waitFor();
+  await draft.fill("검토 후 이어 쓸 초안");
+  await draft.press("F8");
+  const sheet = page.locator(".workspace-panel:modal");
+  const expand = sheet.getByRole("button", {name:"작업 패널 전체 화면으로"});
+  const reduce = sheet.getByRole("button", {name:"작업 패널 반 화면으로"});
+  const bounds = await sheet.boundingBox();
+  assert.equal(bounds.y, 406);
+  assert.equal(bounds.y + bounds.height, 812);
+  const reply = await page.locator(".reply").boundingBox();
+  assert.ok(reply.y + reply.height > 64 && reply.y + reply.height <= bounds.y);
+  const touch = await page.context().newCDPSession(page);
+  async function swipe(handle, delta) {
+    const box = await handle.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{x,y}]});
+    await touch.send("Input.dispatchTouchEvent", {type:"touchMove", touchPoints:[{x,y:y+delta}]});
+    await page.waitForFunction(expected => Math.abs(document.querySelector(".workspace-panel:modal").getBoundingClientRect().top - expected) < 2,
+      Math.round(box.y + delta));
+    await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+  }
+  await swipe(expand, -120);
+  await reduce.waitFor();
+  assert.equal((await sheet.boundingBox()).y, 0);
+  await sheet.getByRole("button", {name:"독립 검토", exact:true}).click();
+  await reduce.waitFor();
+  await swipe(reduce, 120);
+  await expand.waitFor();
+  assert.equal((await sheet.boundingBox()).y, 406);
+  await expand.press("Enter");
+  await reduce.press("Space");
+  await expand.waitFor();
+  await page.keyboard.press("Escape");
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "검토 후 이어 쓸 초안");
+  await openSidebar(page);
+  const createProject = page.getByRole("button", {name:"＋ 새 프로젝트"});
+  await createProject.click();
+  await expand.waitFor();
+  assert.equal(await page.locator(".sidebar-drawer:modal").isVisible(), false);
+  await page.keyboard.press("F8");
+  await createProject.and(page.locator(":focus")).waitFor();
+  await closeSidebar(page);
+  assert.deepEqual(pageErrors, []);
+});
+
 for (const width of [390, 1280]) {
   test(`답변 문장 검토에서 근거를 확인하고 초안의 커서로 돌아온다 (${width}px)`, { timeout: 60_000 }, async t => {
     const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
