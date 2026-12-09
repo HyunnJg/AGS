@@ -3,13 +3,14 @@ type Read = (args: string[]) => string;
 type Pull = { url: string; state: string; headRefOid: string; mergeCommit: { oid: string } | null };
 type Check = { name: string; head_sha: string; status: string; conclusion: string | null; html_url: string };
 
-export function comparePull(repo: string, number: string, url: string, revision: string, read: Read) {
+export function comparePull(repo: string, number: string, url: string, revision: string, read: Read, expectedHead?: string) {
   const pullUrl = `https://github.com/${repo}/pull/${number}`;
   const id = url.slice(pullUrl.length).match(/^#issuecomment-([1-9]\d*)$/)?.[1];
   if (!url.startsWith(pullUrl) || !id || !/^[a-f\d]{7,40}$/i.test(revision))
     throw new Error("같은 PR의 리뷰 댓글 링크와 댓글이 지목한 커밋(7~40자리)이 필요합니다.");
   const pull = (): Pull => JSON.parse(read(["pr", "view", number, "--repo", repo, "--json", "url,state,headRefOid,mergeCommit"]));
   const first = pull();
+  if (expectedHead && first.headRefOid !== expectedHead) throw new Error("근거를 조회한 PR head가 검토 대상과 다릅니다.");
   const api = (route: string) => ["api", `repos/${repo}/${route}`];
   const comment = JSON.parse(read(api(`issues/comments/${id}`))) as {html_url: string; body: string};
   if (comment.html_url !== url) throw new Error("선택한 댓글이 해당 PR에 속하지 않습니다.");
