@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 
+export const panelCloseName = /^(패널 닫기|대화로 돌아가기)$/;
+
 export async function openSidebar(page) {
   await page.locator(".sidebar-drawer:modal").waitFor({state:"hidden"});
   await page.getByRole("button", {name:"대화 목록 열기"}).click();
@@ -21,7 +23,7 @@ export async function closeSidebar(page) {
 
 export async function reachSidebar(page) {
   const panel = page.locator(".workspace-panel:modal");
-  if (await panel.isVisible()) await panel.getByRole("button", {name:"작업공간 닫기"}).click();
+  if (await panel.isVisible()) await panel.getByRole("button", {name:panelCloseName}).click();
   if (page.viewportSize().width < 768 && !await page.locator(".sidebar-drawer:modal").isVisible()) await openSidebar(page);
 }
 

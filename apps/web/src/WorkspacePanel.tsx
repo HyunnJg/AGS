@@ -43,7 +43,7 @@ function SheetHandle({expanded, toggle}: {expanded: boolean; toggle: () => void}
   </button>;
 }
 
-export function WorkspacePanel({ id, title, open, side, pages, referenceCount, toggleSide, close, closeLabel, children }: {
+export function WorkspacePanel({ id, title, open, side, pages, referenceCount, toggleSide, close, children }: {
   id: string;
   title: string;
   open: boolean;
@@ -52,7 +52,6 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
   referenceCount: number | undefined;
   toggleSide: () => void;
   close: () => void;
-  closeLabel: string;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -118,7 +117,10 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
           <button type="button" className="workspace-size" onClick={toggleSide}>
             {side ? "넓게 보기" : "대화와 나란히 보기"}
           </button>
-          <button type="button" aria-label={closeLabel} onClick={close}>대화로 돌아가기</button>
+          <button type="button" onClick={close}>
+            <span className="panel-close-label">패널 닫기</span>
+            <span className="panel-return-label">대화로 돌아가기</span>
+          </button>
         </div>
       </header>
       {pages && <fieldset aria-label="작업 패널 전환" className="panel-pages">

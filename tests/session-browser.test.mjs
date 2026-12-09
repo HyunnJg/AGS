@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openSectionTask, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, openSectionTask, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -1689,7 +1689,7 @@ test(
     await panel.getByLabel("대소문자 구분").check();
     await panel.getByRole("button", { name: "검색", exact: true }).click();
     await panel.getByText(/일치한 줄 0개/).waitFor();
-    await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+    await panel.getByRole("button", { name: panelCloseName }).click();
     assert.equal(await chat.inputValue(), "보존할 대화 초안");
     await openWorkspace();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1740,7 +1740,7 @@ test(
     await guide.getByRole("button", {name:/대조할 원본 기록/}).waitFor();
     await guide.getByRole("button", {name:"처음 안내도"}).click();
     await guide.getByRole("button", {name:/전시 자료 조사 방법/}).waitFor();
-    await guidePanel.getByRole("button", {name:"지식 안내도 닫기"}).click();
+    await guidePanel.getByRole("button", {name:panelCloseName}).click();
     await page.locator(".sidebar-drawer:modal").waitFor();
     await page.getByRole("button", {name:"설정",exact:true}).click();
     await page.getByRole("button", {name:"기억·지식 검색"}).click();
@@ -1794,7 +1794,7 @@ test(
     const copiedKnowledgeLocation = await page.evaluate(() => navigator.clipboard.readText());
     assert.ok((await previewRefs()).messages.some(m => m.content.includes("11월 4일")));
     assert.ok(!(await previewRefs()).messages.some(m => m.content.includes("새 원본 기록")));
-    await page.getByRole("button", {name:"첨부 자료 닫기"}).click();
+    await page.getByRole("button", {name:panelCloseName}).click();
     await openWorkspace();
     await panel.getByRole("button", { name: "INDEX.md", exact: true }).click();
     await panel.getByRole("button", { name: "전시 안내 초안 · notes/intro.md" }).click();
@@ -1897,7 +1897,7 @@ test(
     }
     await attachStatusRevision(`${originalStatus}\n다른 줄만 변경`);
     await writeFile(statusFile, originalStatus);
-    await panel.getByRole("button", {name:"작업공간 닫기"}).click();
+    await panel.getByRole("button", {name:panelCloseName}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
     await openConversationTask(page,"구간 요약");
     const summaryPanel = page.getByRole("dialog",{name:"구간 요약",exact:true});
@@ -2081,7 +2081,7 @@ test(
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
     await panel.getByText("1–1줄을 첨부했습니다.", { exact: true }).waitFor();
     await attachStatusRevision("검토용 두 번째 판본");
-    await panel.getByRole("button", {name:"작업공간 닫기"}).click();
+    await panel.getByRole("button", {name:panelCloseName}).click();
     await writeFile(statusFile, "확인하지 않은 새 내용");
     const launchReview = () => openConversationTask(page,"독립 검토");
     const reviewPanel = page.getByRole("dialog", {name:"독립 검토"});
@@ -2200,7 +2200,7 @@ test(
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), freshId);
     assert.deepEqual(await logIds(), beforeReuse);
     await reviewHistory.click();
-    await reviewPanel.getByRole("button", {name:"독립 검토 닫기"}).click();
+    await reviewPanel.getByRole("button", {name:panelCloseName}).click();
     await page.setViewportSize({width:390, height:844});
     const outdated = await previewState();
     assert.equal(outdated.stateStale, true);
@@ -2881,7 +2881,7 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
   await crumb.getByText("기록", {exact:true}).waitFor();
   const project = await crumb.getAttribute("data-project");
   const section = await crumb.getAttribute("data-section");
-  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await panel.getByRole("button", { name: panelCloseName }).click();
   const path = `/api/projects/${project}/chat-presets`;
   const saved = await post(path, { ...preset, name: "보고서 작성" });
   await post(path, { name: "외부 연결", preset: "general", provider: "openai", model: "fixture" });
@@ -4176,7 +4176,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     await button(project, "4줄 선택").click({modifiers:["Shift"]});
     await button(project, "현재 대화에 첨부").click();
     await project.getByText("3–4줄을 첨부했습니다.", {exact:true}).waitFor();
-    await button(project, "작업공간 닫기").click();
+    await button(project, panelCloseName).click();
     await draft.click();
     await draft.fill("선택한 줄의 결정을 알려줘");
     await button(page, "전송 ↑").click();

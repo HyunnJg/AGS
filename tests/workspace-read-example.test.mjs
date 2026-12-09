@@ -8,7 +8,7 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지하며 목록만 스크롤한다", async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
@@ -57,6 +57,34 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
     if (width === 375) await closeSidebar(page);
   }
   assert.equal(await page.locator(".composer").getByRole("button", {name:/폴더 읽기|대화 작업/}).count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업 패널의 닫기 문구가 열린 상태에서도 화면 폭에 맞게 바뀐다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("패널을 닫고 이어 쓸 초안");
+  await draft.press("F8");
+  const panel = page.locator(".workspace-panel[open]");
+  const closeButton = name => panel.getByRole("button", {name, exact:true});
+  for (const width of [1000, 999, 375, 1440]) {
+    await page.setViewportSize({width, height:812});
+    const label = width < 1000 ? "대화로 돌아가기" : "패널 닫기";
+    await panel.and(page.locator(width < 1000 ? ":modal" : ":not(:modal)")).waitFor();
+    await closeButton(label).waitFor();
+    assert.equal(await closeButton(label).innerText(), label);
+  }
+  await panel.getByRole("button", {name:"넓게 보기"}).click();
+  await panel.and(page.locator(":modal")).waitFor();
+  await closeButton("패널 닫기").click();
+  await draft.and(page.locator(":focus")).waitFor();
+
+  await page.setViewportSize({width:375, height:812});
+  await draft.press("F8");
+  await closeButton("대화로 돌아가기").click();
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "패널을 닫고 이어 쓸 초안");
   assert.deepEqual(pageErrors, []);
 });
 
@@ -198,7 +226,7 @@ for (const width of [390, 1280]) {
     await review.and(page.locator(resizedWidth < 1000 ? ":modal" : ":not(:modal)")).waitFor();
     await openSource.and(page.locator(":focus")).waitFor();
     if (width === 390) {
-      await review.getByRole("button", { name: "독립 검토 닫기" }).click();
+      await review.getByRole("button", { name: panelCloseName }).click();
       await trigger.and(page.locator(":focus")).waitFor();
       await trigger.press("Enter");
     }
@@ -265,7 +293,7 @@ test("검토 패널에서 작업실 권한을 켠 뒤 별도로 승인한 요청
   await panel.getByRole("button", { name: "승인하고 검토 요청" }).click();
   assert.ok((await response).ok());
   assert.equal(sends, 1);
-  await panel.getByRole("button", { name: "독립 검토 닫기" }).click();
+  await panel.getByRole("button", { name: panelCloseName }).click();
   assert.equal(await draft.inputValue(), "원래 대화의 초안");
   assert.deepEqual(pageErrors, []);
 });
@@ -328,7 +356,7 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
   const second = await page.request.post(base+route,{headers,data:{id:crypto.randomUUID(), approved:true,
     target:{provider:"mock",model:""},message:"두 번째 요청을 따로 확인해 주세요."}});
   assert.ok(second.ok());
-  await button("독립 검토 닫기").click();
+  await button(panelCloseName).click();
   await page.getByRole("button",{name:"＋ 새 대화",exact:true}).click();
   await page.waitForFunction(id => sessionStorage.getItem("ags-session") !== id, owner);
   const other = await page.evaluate(() => sessionStorage.getItem("ags-session"));
@@ -483,7 +511,7 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await panel.and(page.locator(":not(:modal)")).waitFor();
   await choose("둘째 독서");
   await at(1,0);
-  await click("작업공간 닫기");
+  await click(panelCloseName);
   await choose("첫 독서");
   await launch();
   await click(name);
@@ -495,7 +523,7 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await click("발췌 · "+name+" · 42–43줄");
   await at(42,0);
   await panel.getByText("42–43줄 · 범위 직접 입력", {exact:true}).waitFor();
-  await click("지식 안내도 닫기");
+  await click(panelCloseName);
   await writeFile(join(folder,name),"개정한 짧은 문서");
   await launch();
   await click("문서 · "+name);
@@ -584,7 +612,7 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   await launch("프로젝트 파일");
   await openTab("인수인계 노트");
   await atStart(notes);
-  await page.getByRole("button",{name:"작업 인수인계 노트 닫기"}).click();
+  await page.getByRole("button",{name:panelCloseName}).click();
   await nav.getByRole("button",{name:"합성 전시 자료 확인",exact:true}).click();
   await launch("인수인계 노트");
   await atItem(notes,items[3].id);
@@ -639,7 +667,7 @@ test("대화 목록에서 첫 프로젝트와 다음 프로젝트를 만들고 �
     await name.fill(title);
     await panel.getByRole("button", { name:"프로젝트 만들기", exact:true }).click();
     await panel.locator(".project-breadcrumb").getByText(title, {exact:true}).waitFor();
-    await panel.getByRole("button", { name:"작업공간 닫기" }).click();
+    await panel.getByRole("button", { name:panelCloseName }).click();
     await launch.and(page.locator(":focus")).waitFor();
     await page.getByRole("button", { name:title + " / 일반 대화 만들기", exact:true }).waitFor();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), session);
@@ -702,7 +730,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "대화 프로젝트 / 일반 파일 열기" }).click();
   await panel.and(page.locator(":not(:modal)")).waitFor();
-  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await panel.getByRole("button", { name: panelCloseName }).click();
   await manage("섹션 추가");
   const sectionName = panel.getByLabel("섹션 이름");
   await sectionName.and(page.locator(":focus")).waitFor();
@@ -718,7 +746,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   await manage("폴더 연결");
   await path.and(page.locator(":focus")).waitFor();
   assert.equal(await path.inputValue(), await realpath(folder));
-  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await panel.getByRole("button", { name: panelCloseName }).click();
   await trigger.and(page.locator(":focus")).waitFor();
   const updated = await get("/api/projects");
   assert.equal(updated.projects.find(p => p.id === home.id).root, null);
@@ -735,7 +763,7 @@ test("사이드바에서 고른 프로젝트의 폴더·섹션·프리셋을 관
   await manage("섹션 추가");
   await panel.getByRole("alert").filter({ hasText: "선택한 프로젝트를 찾을 수 없습니다" }).waitFor();
   assert.equal(await panel.getByLabel("섹션 이름").count(), 0);
-  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await panel.getByRole("button", { name: panelCloseName }).click();
   await page.getByRole("button", { name: /^작업 패널 / }).and(page.locator(":focus")).waitFor();
   assert.deepEqual(pageErrors, []);
 });
@@ -841,7 +869,7 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
   assert.equal(await crumb.getAttribute("data-section"), section.id);
   await nav.getByRole("button", { name: session.title, exact: true }).click();
   assert.equal(await draft.inputValue(), "파일 확인 후 이어 쓸 질문");
-  await panel.getByRole("button", { name: "작업공간 닫기" }).click();
+  await panel.getByRole("button", { name: panelCloseName }).click();
 
   await page.setViewportSize({ width: 390, height: 850 });
   await openSidebar(page);
@@ -944,7 +972,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   await page.keyboard.press("Escape");
   await openConversationTask(page,"독립 검토");
   await panel("독립 검토").getByRole("button",{name:"프로젝트 파일"}).click();
-  await panel("프로젝트 · 파일").getByRole("button",{name:"작업공간 닫기"}).click();
+  await panel("프로젝트 · 파일").getByRole("button",{name:panelCloseName}).click();
   await tasks.and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(),"검토 후 이어 쓸 초안");
   assert.deepEqual(submissions,[]);
@@ -953,7 +981,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   assert.equal(await page.getByRole("dialog").count(),0);
   await launcher("프로젝트 파일").click();
   await panel("프로젝트 · 파일").getByRole("button",{name:"지식 안내도"}).click();
-  await panel("지식 안내도").getByRole("button",{name:"지식 안내도 닫기"}).click();
+  await panel("지식 안내도").getByRole("button",{name:panelCloseName}).click();
   await choose("첫 자료 검토");
   await draft.press("F8");
   await panel("독립 검토").waitFor();
@@ -1096,7 +1124,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await review.getByRole("button",{name:"승인하고 검토 요청"}).click();
   await review.getByLabel("반영할 검토 내용").waitFor();
   assert.equal((await api("GET",path+"/review")).message,"근거\n- 근거 B");
-  await btn("독립 검토 닫기").click();
+  await btn(panelCloseName).click();
   await launcher.click();
   await review.getByRole("button",{name:"인수인계 노트",exact:true}).click();
   await page.setViewportSize({width:390,height:820});
@@ -2363,7 +2391,7 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
   assert.equal(await range.textContent(), "79–83줄 · 범위 직접 입력");
   await button("현재 대화에 첨부").click();
   await panel.getByText("79–83줄을 첨부했습니다.", { exact: true }).waitFor();
-  await button("작업공간 닫기").click();
+  await button(panelCloseName).click();
   await page.setViewportSize({width:1440, height:900});
   const messages = page.locator(".conversation:visible .messages");
   const message = page.getByRole("textbox", {name:"메시지",exact:true});
@@ -2474,7 +2502,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
     await row.getByText("notes/register.md · 5–5줄", { exact: true }).waitFor();
   }
   await records.getByRole("button", { name: "파일로 돌아가기" }).click();
-  await project.getByRole("button", { name: "작업공간 닫기" }).click();
+  await project.getByRole("button", { name: panelCloseName }).click();
   const otherResponse = await page.request.post(base + "/api/projects", { headers, data: { name: "새 프로젝트" } });
   assert.ok(otherResponse.ok());
   const other = await otherResponse.json();
@@ -2513,7 +2541,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   const relink = page.waitForResponse(r => r.url().endsWith("/root") && r.request().method() === "PUT");
   await project.getByRole("button", {name:"읽기 전용 연결"}).click();
   assert.ok((await relink).ok());
-  await project.getByRole("button", {name:"작업공간 닫기"}).click();
+  await project.getByRole("button", {name:panelCloseName}).click();
   await openSource.click();
   await source.getByRole("alert").filter({hasText:"연결 폴더가 바뀌었습니다"}).waitFor();
   assert.equal(await source.locator("pre").count(), 0);
@@ -3105,7 +3133,7 @@ test("달빛 여관 귀환의 초안과 승인 결정을 양쪽 검색 결과에
     await panel.getByRole("button",{name:"현재 대화에 첨부"}).click();
     await panel.getByText(range+"줄을 첨부했습니다.",{exact:true}).waitFor();
   }
-  await panel.getByRole("button",{name:"작업공간 닫기"}).click();
+  await panel.getByRole("button",{name:panelCloseName}).click();
   await page.getByRole("button",{name:"첨부 자료 4개"}).click();
   await page.getByRole("button",{name:"문구·의미 검색 비교"}).click();
   const comparison = page.getByRole("dialog",{name:"문구·의미 검색 비교"});
