@@ -15,7 +15,7 @@ export function WorkspaceSearch({
   project: Project;
   token: string;
   folder: string;
-  open: (hit: SearchHit) => void;
+  open: (hit: SearchHit, end: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -32,6 +32,10 @@ export function WorkspaceSearch({
     setBusy(false);
     setResult(undefined);
     setError("");
+  }
+  function openHit(hit: SearchHit, end = hit.line) {
+    open(hit, end);
+    if (details.current) details.current.open = false;
   }
   async function search(e: FormEvent) {
     e.preventDefault();
@@ -125,16 +129,19 @@ export function WorkspaceSearch({
               <li key={`${hit.path}:${hit.line}`}>
                 <button
                   type="button"
-                  onClick={() => {
-                    open(hit);
-                    if (details.current) details.current.open = false;
-                  }}
+                  onClick={() => openHit(hit)}
                 >
                   <strong>
                     {hit.path} · {hit.line}줄
                   </strong>
                   <span>{hit.excerpt}</span>
                 </button>
+                {hit.following && <div className="search-heading-context">
+                  <p>{hit.following.line}줄 · {hit.following.excerpt}</p>
+                  <button type="button" onClick={() => openHit(hit, hit.following?.line)}>
+                    {hit.line}–{hit.following.line}줄 함께 열기
+                  </button>
+                </div>}
               </li>
             ))}
           </ul>

@@ -236,13 +236,13 @@ function FileBrowser({
             token={token}
             project={project}
             folder={view.folder ? view.path : view.path.split("/").slice(0, -1).join("/")}
-            open={(hit) => {
+            open={(hit, end) => {
               setSaved("");
               setView({
                 path: hit.path,
                 folder: false,
                 position: hit.line,
-                end: hit.line,
+                end,
                 version: hit.version,
                 excerpt: hit.excerpt,
               });

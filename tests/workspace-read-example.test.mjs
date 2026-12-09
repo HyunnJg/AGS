@@ -2998,6 +2998,87 @@ test("Voyage 기본 후보를 확인하고 승인한 질문과 발췌를 서로 
   assert.deepEqual(pageErrors, []);
 });
 
+test("달빛 여관 귀환의 초안과 승인 결정을 양쪽 검색 결과에서 대조하고 원문을 연다", {timeout:60_000}, async t => {
+  const topic = "달빛 여관 귀환";
+  const inputs = [];
+  const fixture = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const {input} = JSON.parse(Buffer.concat(chunks));
+    inputs.push(input);
+    // The draft deliberately scores highest: similarity is not approval.
+    const vectors = input.map((text,i) => i === 0 || text.includes("초안 제안:") ? [1,0] :
+      text.includes("승인 결정:") ? [0.9,0.1] : [0,1]);
+    res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({
+      data:vectors.map((embedding,index) => ({index,embedding})),
+    }));
+  });
+  fixture.listen(0,"127.0.0.1");
+  await once(fixture,"listening");
+  t.after(() => new Promise(done => fixture.close(done)));
+  const port = fixture.address().port;
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,port);
+  const api = async (method,path,data) => {
+    const response = await page.request.fetch(base + path, {method, data, headers:{authorization:`Bearer ${token}`}});
+    assert.ok(response.ok(), `${path} ${response.status()}`);
+    return response.json();
+  };
+  const connection = await api("PUT","/api/settings/connections/custom",{revision:0,defaultModel:"",baseUrl:`http://127.0.0.1:${port}/v1/`});
+  await api("PUT","/api/settings/embeddings",{provider:"custom",revision:connection.view.revision,model:"vector-test"});
+  const project = await api("POST","/api/projects",{name:"게임 규칙 확인"});
+  const projectPath = `/api/projects/${project.id}`;
+  const {root} = await api("PUT",projectPath+"/root",{path:resolve("examples/P2-game-design"),previous:null});
+  const section = (await api("GET","/api/projects")).sections.find(s => s.projectId === project.id);
+  const session = await api("POST","/api/sessions",{sectionId:section.id});
+  // Include two unrelated excerpts so the top three are a meaningful subset.
+  for (const [path,start] of [["01-여행-초안.md",7],["02-출시-결정.md",25]]) {
+    const {version} = await api("POST",projectPath+"/file",{root,path});
+    await api("POST",projectPath+"/attach",{session:session.id,root,path,version,start,end:start+2});
+  }
+  await page.reload();
+  await page.getByRole("button",{name:/파일 열기$/}).filter({hasText:"게임 규칙 확인"}).click();
+  const panel = page.getByRole("dialog",{name:"프로젝트 · 파일"});
+  for (const [range,statement] of [["85–86","초안 제안:"],["79–80","승인 결정:"]]) {
+    await panel.getByText("파일 내용 검색",{exact:true}).click();
+    await panel.getByLabel("검색 문구").fill(topic);
+    await panel.getByRole("button",{name:"검색",exact:true}).click();
+    const hit = panel.locator(".workspace-search li").filter({hasText:statement});
+    await hit.getByRole("button",{name:range+"줄 함께 열기"}).click();
+    await panel.getByRole("button",{name:"현재 대화에 첨부"}).click();
+    await panel.getByText(range+"줄을 첨부했습니다.",{exact:true}).waitFor();
+  }
+  await panel.getByRole("button",{name:"작업공간 닫기"}).click();
+  await page.getByRole("button",{name:"첨부 자료 4개"}).click();
+  await page.getByRole("button",{name:"문구·의미 검색 비교"}).click();
+  const comparison = page.getByRole("dialog",{name:"문구·의미 검색 비교"});
+  for (const checkbox of await comparison.getByRole("checkbox").all()) await checkbox.check();
+  const literal = comparison.locator(".comparison-results ul");
+  const semantic = comparison.locator(".comparison-results ol");
+  const source = page.getByRole("dialog",{name:"근거 원문",exact:true});
+  for (const query of [topic, "달빛 여관 귀환 요금과 하루 이용 횟수는?"]) {
+    await comparison.getByLabel("비교 질문").fill(query);
+    await comparison.getByRole("button",{name:"승인하고 검색 비교"}).click();
+    await semantic.locator("li").nth(3).waitFor();
+    await comparison.getByRole("heading",{name:"문구 일치"}).and(page.locator(":focus")).waitFor();
+    if (query === topic) {
+      assert.equal(await literal.locator("li").count(),2);
+      await literal.getByText(/하루 세 번까지.*은화 20닢/).waitFor();
+    } else await comparison.getByText("질문과 일치하는 문구가 없습니다.").waitFor();
+    const top = (await semantic.locator("li").allTextContents()).slice(0,3);
+    assert.ok(top.some(row => row.includes("초안 제안:")));
+    assert.ok(top.some(row => row.includes("승인 결정:")));
+    for (const list of query === topic ? [literal,semantic] : [semantic]) {
+      const approved = list.locator("li").filter({hasText:"승인 결정:"});
+      await approved.getByRole("button",{name:/79–80줄 원문 열기/}).click();
+      await source.getByRole("heading",{name:"기록한 근거 · 79–80줄"}).waitFor();
+      assert.match(await source.locator("pre").innerText(), /승인 결정:.*하루 한 번, 무료/);
+      await source.getByRole("button",{name:"근거 원문 닫기"}).click();
+    }
+  }
+  assert.deepEqual(inputs.map(batch => batch.length),[5,5]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("등록된 임베딩 모델로 승인한 발췌만 비교하고 오래된 원본·모델을 거부한다", {timeout:60_000}, async t => {
   const calls = [];
   let beforeReply;

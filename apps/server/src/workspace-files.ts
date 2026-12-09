@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
-import type { DirectoryPage, FilePage, WorkspaceSearch } from "../../../packages/contracts/src/workspace.ts";
+import type { DirectoryPage, FilePage, SearchHit, WorkspaceSearch } from "../../../packages/contracts/src/workspace.ts";
 
 export class WorkspaceError extends Error {
   readonly status: number;
@@ -261,7 +261,7 @@ export async function searchWorkspace(
   query: string,
   checkActive: () => void,
   caseSensitive = true,
-  options: { include?: (entry: SearchEntry) => boolean; matches?: "first" | "documents" } = {},
+  options: { include?: (entry: SearchEntry) => boolean; matches?: "first" | "documents"; headingContext?: boolean } = {},
 ): Promise<WorkspaceSearch> {
   if (scope.split("/").some((part) => excluded.has(part.toLowerCase())))
     throw new WorkspaceError(400, "excluded_folder");
@@ -323,11 +323,20 @@ export async function searchWorkspace(
         }
         const from = Math.max(0, hit - 32),
           to = Math.min(line.length, hit + query.length + 48);
+        let following: SearchHit["following"];
+        if (options.headingContext && /\.md$/i.test(path) && /^ {0,3}#{1,6}\s/.test(line)) {
+          // A heading often names the topic while the first body line contains the answer.
+          const next = lines[index + 1]?.trim() ? index + 1 : index + 2;
+          const body = lines[next]?.trim();
+          if (body && !/^#{1,6}(?:\s|$)/.test(body))
+            following = { line: next + 1, excerpt: body.length > 160 ? body.slice(0, 160) + "…" : body };
+        }
         result.hits.push({
           path,
           line: index + 1,
           version,
           excerpt: (from ? "…" : "") + line.slice(from, to) + (to < line.length ? "…" : ""),
+          ...(following && { following }),
         });
         if (options.matches === "first") break traversal;
         if (options.matches === "documents") break;

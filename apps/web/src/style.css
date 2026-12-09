@@ -806,6 +806,8 @@ header h2 {
 
 .workspace-search { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
 .workspace-search li span { display: block; color: var(--text-muted); white-space: pre-wrap; }
+.search-heading-context { margin: var(--space-1) 0 var(--space-3); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border); }
+.search-heading-context p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 
 .project-activity-link { margin-bottom: var(--space-2); }
 .document-line { display: inline-block; min-width: 100%; }
@@ -1252,6 +1254,8 @@ header h2 {
 .chat-dialog.excerpt-picker, .chat-dialog:has(.embedding-compare) { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
 .comparison-results { display: grid; gap: var(--space-4); margin-top: var(--space-5); }
 .comparison-results section { min-width: 0; border-top: 1px solid var(--border-control); }
+.embedding-compare .comparison-results li { margin-block: var(--space-3); }
+.embedding-compare blockquote { margin: var(--space-1) 0; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border); white-space: pre-wrap; }
 .developer-api { display: grid; gap: var(--space-4); max-width: 52rem; overflow-wrap: anywhere; }
 .developer-api :is(h4,p) { margin: 0; }
 .developer-api fieldset, .developer-api section { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-4); border: 1px solid var(--border-control); border-radius: .6rem; }

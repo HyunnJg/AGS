@@ -35,6 +35,7 @@ export interface SearchHit {
   line: number;
   excerpt: string;
   version: string;
+  following?: { line: number; excerpt: string };
 }
 export interface WorkspaceSearch {
   hits: SearchHit[];
