@@ -3946,20 +3946,33 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   await controls.getByText("내 분야 프리셋", {exact:true}).waitFor();
   await edit.and(page.locator(":focus")).waitFor();
   assert.equal(await picker.locator("option:checked").textContent(), name);
-  for (const width of [390,1440]) {
+  const modelButton = composer.getByRole("button", {name:"등록 모델 선택"});
+  const presetChip = controls.locator("label");
+  for (const width of [320, 375, 768, 1440]) {
     await page.setViewportSize({width,height:850});
     const area = await composer.boundingBox();
-    const modelButton = composer.getByRole("button", {name:"등록 모델 선택"});
-    const send = await composer.getByRole("button", {name:"전송 ↑"}).boundingBox();
+    const sendButton = composer.getByRole("button", {name:"전송 ↑"});
+    const send = await sendButton.boundingBox();
     assert.ok(send.x >= area.x && send.x + send.width <= area.x + area.width);
     const visibleTools = width < 768 ? await composer.locator(".composer-tools").boundingBox() : area;
-    for (const chip of [modelButton,controls]) {
+    const model = await modelButton.boundingBox();
+    for (const chip of [modelButton, presetChip, edit]) {
       await chip.scrollIntoViewIfNeeded();
       const box = await chip.boundingBox();
       assert.ok(box.x >= visibleTools.x - 1 && box.x + box.width <= visibleTools.x + visibleTools.width + 1);
+      assert.equal(box.height, model.height);
+      if (width < 768) {
+        assert.ok(box.height >= 44);
+        assert.equal(box.y, model.y);
+        assert.deepEqual(await sendButton.boundingBox(), send);
+      }
     }
-    const model = await modelButton.boundingBox(), preset = await controls.boundingBox();
-    assert.ok(Math.abs(model.y + model.height / 2 - preset.y - preset.height / 2) < 2);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await modelButton.focus();
+    await page.keyboard.press("Tab");
+    await picker.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    await edit.and(page.locator(":focus")).waitFor();
   }
   assert.equal(await draft.inputValue(), "이어서 작성");
   await edit.click();
