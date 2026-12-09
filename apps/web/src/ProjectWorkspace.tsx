@@ -611,6 +611,7 @@ export type ProjectDestination =
 
 export function ProjectWorkspace({
   onCatalog,
+  referenceCount,
   destination,
   open,
   tab,
@@ -634,6 +635,7 @@ export function ProjectWorkspace({
 }: {
   destination: ProjectDestination | undefined;
   onCatalog: (catalog: WorkspaceCatalog) => void;
+  referenceCount: number | undefined;
   token: string;
   open: boolean;
   tab: ProjectPage;
@@ -757,6 +759,7 @@ export function ProjectWorkspace({
     pickerEnabled={Boolean(catalog?.folderPicker)} refresh={refresh} />;
   return (
     <WorkspacePanel id="project-workspace" title={knowledge ? "지식 안내도" : "프로젝트 · 파일"} open={open} side={side}
+      referenceCount={referenceCount}
       pages={{"프로젝트 파일":knowledge ? () => showProject("files") : null,
         "지식 안내도":knowledge ? null : () => showProject("knowledge"),
         "첨부 자료":current ? openReferences : undefined, "독립 검토":current ? openReview : undefined,

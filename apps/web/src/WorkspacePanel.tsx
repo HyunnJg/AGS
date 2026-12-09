@@ -1,6 +1,9 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
-const panelPages = ["프로젝트 파일", "지식 안내도", "첨부 자료", "독립 검토", "구간 요약", "인수인계 노트"] as const;
+const panelPages = [
+  ["프로젝트 파일", "파일"], ["지식 안내도", "지식"], ["첨부 자료", "자료"],
+  ["독립 검토", "검토"], ["구간 요약", "요약"], ["인수인계 노트", "노트"],
+] as const;
 
 function SheetHandle({expanded, toggle}: {expanded: boolean; toggle: () => void}) {
   const drag = useRef<{pointer: number; y: number; height: number} | null>(null);
@@ -40,12 +43,13 @@ function SheetHandle({expanded, toggle}: {expanded: boolean; toggle: () => void}
   </button>;
 }
 
-export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close, closeLabel, children }: {
+export function WorkspacePanel({ id, title, open, side, pages, referenceCount, toggleSide, close, closeLabel, children }: {
   id: string;
   title: string;
   open: boolean;
   side: boolean;
-  pages?: Partial<Record<(typeof panelPages)[number], (() => void) | null | undefined>> | undefined;
+  pages?: Partial<Record<(typeof panelPages)[number][0], (() => void) | null | undefined>> | undefined;
+  referenceCount: number | undefined;
   toggleSide: () => void;
   close: () => void;
   closeLabel: string;
@@ -118,10 +122,15 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
         </div>
       </header>
       {pages && <fieldset aria-label="작업 패널 전환" className="panel-pages">
-        {panelPages.map(label => pages[label] !== undefined && (
-          <button type="button" key={label} aria-current={pages[label] ? undefined : "page"}
-            onClick={pages[label] ?? undefined}>{label}</button>
-        ))}
+        {panelPages.map(([label, shortLabel]) => {
+          if (pages[label] === undefined) return null;
+          const count = label === "첨부 자료" ? referenceCount : undefined;
+          return <button type="button" key={label} aria-label={label} title={label}
+            aria-description={count === undefined ? undefined : `첨부 자료 ${count}개`}
+            aria-current={pages[label] ? undefined : "page"} onClick={pages[label] ?? undefined}>
+            {shortLabel}{count !== undefined && <span className="reference-count" aria-hidden="true">{count}</span>}
+          </button>;
+        })}
       </fieldset>}
       {children}
     </dialog>

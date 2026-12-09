@@ -26,6 +26,10 @@ test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보
   const bounds = await sheet.boundingBox();
   assert.equal(bounds.y, 406);
   assert.equal(bounds.y + bounds.height, 812);
+  const tabBoxes = await sheet.getByRole("group", {name:"작업 패널 전환"}).getByRole("button").evaluateAll(
+    buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
+  assert.ok(tabBoxes.length >= 4);
+  assert.ok(tabBoxes.every(box => box.top === tabBoxes[0].top && box.width >= 44 && box.height >= 44 && box.right <= 375));
   const reply = await page.locator(".reply").boundingBox();
   assert.ok(reply.y + reply.height > 64 && reply.y + reply.height <= bounds.y);
   const touch = await page.context().newCDPSession(page);
@@ -241,15 +245,22 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
     assert.ok(chat && dock && chat.x + chat.width <= dock.x + 1);
   }
   await checkDock("프로젝트 · 파일");
+  const materials = count => panel.getByRole("button", {name:"첨부 자료", exact:true})
+    .and(panel.locator(`[aria-description="첨부 자료 ${count}개"]`));
+  await materials(0).click();
+  await button("파일에서 줄 고르기").click();
+  await checkDock("프로젝트 · 파일");
   await button("일정.md").click();
   await button("2줄 선택").click();
   await button("현재 대화에 첨부").click();
   await panel.getByText("2–2줄을 첨부했습니다.", { exact: true }).waitFor();
-  await button("첨부 자료").click();
+  await materials(1).click();
   await checkDock("첨부 자료");
+  assert.equal((await materials(1).textContent()).trim(), "자료1");
   await panel.locator("pre").filter({ hasText: /^개막 안내는 금요일까지 확정한다\.$/ }).waitFor();
   await button("독립 검토").click();
   await checkDock("독립 검토");
+  await materials(1).waitFor();
   await panel.getByLabel("검토 모델에 보낼 내용").fill("안내 확정 시점을 확인해 주세요.");
   await panel.getByRole("checkbox", { name: /일정\.md · 2–2줄/ }).check();
   await button("승인하고 검토 요청").click();
