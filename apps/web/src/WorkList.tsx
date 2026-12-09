@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import type { PendingWorkflowApproval, WorkflowHistoryDetail, WorkflowRecoveryTask, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import type { ArrivedReview } from "../../../packages/contracts/src/reviews.ts";
 import { api } from "./api.ts";
@@ -9,9 +9,52 @@ import { SavedWorkflowStep, workflowStatusLabels } from "./WorkflowHistoryPanel.
 type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
 type Selection = PendingWorkflowApproval | WorkflowRecoveryTask;
 
-function TaskItems({token, open, openReview}: {token: string; open: (item: Selection) => void; openReview: OpenReview}) {
+function useTaskItems(token: string, active: boolean, interval: number) {
   const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]}>();
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let pending = false;
+    async function refresh() {
+      clearTimeout(timer);
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const response = await api(token, "/api/tasks", "GET", undefined, controller.signal);
+        const next = await response.json();
+        if (!controller.signal.aborted) { setRows(next); setError(""); }
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "작업 목록을 읽지 못했습니다.");
+      } finally {
+        pending = false;
+        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(refresh, interval);
+      }
+    }
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort(); clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [token, active, interval]);
+  return {rows,error};
+}
+
+export function WorkListButton({token, disabled, open, show, buttonRef}: {
+  token:string; disabled:boolean; open:boolean; show:()=>void; buttonRef:Ref<HTMLButtonElement>;
+}) {
+  const {rows,error} = useTaskItems(token, !disabled && !open, 5000);
+  const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length : 0;
+  return <button ref={buttonRef} type="button" aria-haspopup="dialog" disabled={disabled} onClick={show}
+    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}>작업 목록
+    {count > 0 && <span className="task-count" aria-hidden="true">{count}</span>}
+  </button>;
+}
+
+function TaskItems({token, open, openReview}: {token: string; open: (item: Selection) => void; openReview: OpenReview}) {
+  const {rows,error} = useTaskItems(token, true, 2000);
   const [openError, setOpenError] = useState("");
   const navigation = useRef<AbortController | null>(null);
   useEffect(() => () => navigation.current?.abort(), []);
@@ -23,23 +66,6 @@ function TaskItems({token, open, openReview}: {token: string; open: (item: Selec
     try { await openReview(item, controller.signal); }
     catch (e) { if (!controller.signal.aborted) setOpenError(e instanceof Error ? e.message : "요청 대화를 열지 못했습니다."); }
   }
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const response = await api(token, "/api/tasks", "GET", undefined, controller.signal);
-        const next = await response.json();
-        if (!controller.signal.aborted) { setRows(next); setError(""); }
-      } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "작업 목록을 읽지 못했습니다.");
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(refresh, 2000);
-      }
-    }
-    void refresh();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [token]);
   if (error) return <p role="alert">{error}</p>;
   if (!rows) return <output>작업 목록을 불러오는 중…</output>;
   return <>{!rows.approvals.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">{rows.approvals.map(row =>

@@ -218,6 +218,7 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
     if (req.method() === "POST" && /\/(review|chat)$/.test(new URL(req.url()).pathname)) newCalls.push(req.url());
   });
   const tasks = page.getByRole("button",{name:"작업 목록",exact:true});
+  await tasks.getByText("2",{exact:true}).waitFor();
   const list = page.getByRole("list",{name:"도착한 독립 검토"});
   await tasks.click();
   await list.waitFor();
@@ -1022,6 +1023,8 @@ test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안
   });
   const items = async () => (await api("GET", "/api/tasks/approvals")).json();
   assert.deepEqual(await items(), [{title:pkg.name,workflowPath:path,runId:first.id,stepId:"review",index:1,stepCount:3}]);
+  const badge = button("작업 목록").locator(".task-count");
+  await badge.filter({hasText:/^1$/}).waitFor();
   await button("작업 목록").click();
   await row("review").click();
   const actual = list.getByRole("region", {name:"실행 상태"});
@@ -1049,6 +1052,8 @@ test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안
   assert.deepEqual(await items(), []);
   await button("작업 목록 닫기").click();
   await button("작업 목록").and(page.locator(":focus")).waitFor();
+  await badge.waitFor({state:"detached"});
+  assert.ok(await button("작업 목록").isEnabled());
   assert.equal(await draft.inputValue(), "다른 대화에서 쓰던 초안");
   await page.reload();
   await button("작업 목록").click();
@@ -1163,6 +1168,7 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   assert.equal(item.status,"failed");
   assert.equal(item.stepId,"final");
   await page.setViewportSize({width:390,height:844});
+  await button("작업 목록").getByText("1",{exact:true}).waitFor();
   await button("작업 목록").click();
   const list = page.getByRole("dialog",{name:"작업 목록"});
   const openFailure = list.getByRole("button",{name:/문구 검토 순서.*실패.*3 \/ 3단계.*final/});
@@ -2374,6 +2380,8 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
   const headers = {authorization:"Bearer "+token};
   const button = name => page.getByRole("button",{name,exact:true});
+  assert.equal(await button("영상 작업실").isVisible(),false);
+  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("영상 작업실").click();
   await button("Google Gemini 연결 설정 · 키 미등록").click();
   await page.getByLabel("API 키",{exact:true}).fill("synthetic-video");
@@ -2409,6 +2417,7 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   await button("보낼 내용 확인").click(); await button("확인하고 영상 생성").click();
   await page.getByText(/gemini-omni-1.2-flash · 생성 실패/).waitFor();
   await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("영상 작업실").click(); await button("결과 열기").click(); await loaded();
   assert.equal(requests.length,3); assert.equal(downloads,1);
   assert.ok(keys.every(key => key === "synthetic-video"));
@@ -2452,6 +2461,7 @@ test("이미지 작업실은 확인한 발췌만 보내고 재시작 뒤에도 �
   const button = name => page.getByRole("button",{name,exact:true});
   await page.reload();
   await button("이미지 테스트 대화").click();
+  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("이미지 작업실").click();
   await button("OpenAI 연결 설정 · 키 미등록").click();
   await page.getByLabel("API 키",{exact:true}).fill("image-fixture");
@@ -2492,6 +2502,7 @@ test("이미지 작업실은 확인한 발췌만 보내고 재시작 뒤에도 �
   assert.doesNotMatch(JSON.stringify(jobs),/private upstream detail|image-fixture|보낼 색상|비공개파일명/);
   assert.equal((await page.request.get(base+`/api/images/${request.id}/result`)).status(),401);
   await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("이미지 작업실").click(); await button("결과 열기").click();
   await image.evaluate(el => el.decode());
   assert.equal(calls.length,2);
