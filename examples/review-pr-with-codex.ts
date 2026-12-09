@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { comparePull } from "./pr-comparison.ts";
@@ -94,14 +94,11 @@ function askCodex(prompt: string) {
       `Codex CLI 검토 실패 (${failure.code ?? failure.status ?? "결과 읽기"}). 설치 버전, codex login status 및 서비스 연결을 확인하세요.`,
     );
   } finally {
-    for (const path of [result, format]) {
-      try {
-        unlinkSync(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      console.warn(`Codex CLI 임시 폴더를 정리하지 못했습니다: ${dir}`);
     }
-    rmdirSync(dir);
   }
 }
 
