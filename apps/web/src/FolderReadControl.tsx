@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   candidateShareFor, contextShareFor, lineShareFor, providerNames, searchShareFor, workspaceToolModes,
@@ -7,8 +8,8 @@ import {
 export type GrantMode = "default" | NonNullable<ReturnType<typeof searchShareFor | typeof lineShareFor | typeof candidateShareFor | typeof contextShareFor>>;
 export type ReadGrant = { scope: string; folder: string; mode: GrantMode };
 
-export function FolderReadControl({ id, provider, grant, loading, disabled, error, toggle }: {
-  id: string; provider: ProviderId; grant: ReadGrant | undefined; loading: boolean; disabled: boolean;
+export function FolderReadControl({ dialog, id, provider, grant, loading, disabled, error, toggle }: {
+  dialog: RefObject<HTMLDialogElement | null>; id: string; provider: ProviderId; grant: ReadGrant | undefined; loading: boolean; disabled: boolean;
   error: string; toggle: (mode: GrantMode) => Promise<void>;
 }) {
   const name = providerNames[provider];
@@ -30,20 +31,16 @@ export function FolderReadControl({ id, provider, grant, loading, disabled, erro
   ];
   const selected = grant && options.find(option => option.mode === grant.mode);
   const status = loading ? "확인 중" : selected?.short ?? (supported ? "끔" : "미지원");
-  return <>
-    <button type="button" className="folder-read-chip" data-granted={!!selected} popoverTarget={id} aria-haspopup="dialog">
-      폴더 읽기 · {status}{selected && " (이번 전송)"}
-    </button>
-    {createPortal(<dialog id={id} popover="auto" className="folder-read-options" aria-label="이번 전송의 폴더 읽기">
-      <header><strong>이번 전송의 폴더 읽기</strong>
-        <button type="button" popoverTarget={id} popoverTargetAction="hide" aria-label="폴더 읽기 옵션 닫기">닫기</button>
-      </header>
-      {supported ? options.map(({mode, label}) => mode && <label key={mode}>
-        <input type="checkbox" checked={grant?.mode === mode} disabled={disabled || loading}
-          onChange={() => void toggle(mode)} />{label}
-      </label>) : <p>{name} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</p>}
-      {error && <p role="alert">{error}</p>}
-      {selected && <p>{grant?.folder} · {selected.detail}</p>}
-    </dialog>, document.body)}
-  </>;
+  return createPortal(<dialog ref={dialog} id={id} popover="auto" className="folder-read-options" aria-label="이번 전송의 폴더 읽기">
+    <header><strong>이번 전송의 폴더 읽기</strong>
+      <button type="button" popoverTarget={id} popoverTargetAction="hide" aria-label="폴더 읽기 옵션 닫기">닫기</button>
+    </header>
+    <output>폴더 읽기 · {status}{selected && " (이번 전송)"}</output>
+    {supported ? options.map(({mode, label}) => mode && <label key={mode}>
+      <input type="checkbox" checked={grant?.mode === mode} disabled={disabled || loading}
+        onChange={() => void toggle(mode)} />{label}
+    </label>) : <p>{name} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 프로젝트에서 파일을 열고 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</p>}
+    {error && <p role="alert">{error}</p>}
+    {selected && <p>{grant?.folder} · {selected.detail}</p>}
+  </dialog>, document.body);
 }

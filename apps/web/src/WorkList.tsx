@@ -48,7 +48,7 @@ export function WorkListButton({token, disabled, open, show, buttonRef}: {
   const {rows,error} = useTaskItems(token, !disabled && !open, 5000);
   const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length : 0;
   return <button ref={buttonRef} type="button" aria-haspopup="dialog" disabled={disabled} onClick={show}
-    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}>작업 목록
+    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}><span aria-hidden="true">📋</span>작업 목록
     {count > 0 && <span className="task-count" aria-hidden="true">{count}</span>}
   </button>;
 }

@@ -51,14 +51,28 @@ export async function projectAction(page, action, projectName) {
 }
 
 export async function openConversationTask(page, task) {
-  await page.getByRole("button", { name: "대화 작업", exact: true }).click();
-  await page.getByRole("dialog", { name: "대화 작업" }).getByRole("button", { name: task, exact: true }).click();
+  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
+  await page.getByRole("dialog", {name:"섹션 설정", exact:true}).getByRole("button", {name:task, exact:true}).click();
+}
+
+export async function openSectionTask(page, task) {
+  const label = await page.locator(".conversation:visible .section-shortcut").innerText();
+  await reachSidebar(page);
+  await page.getByRole("button", {name:label + " 섹션 관리", exact:true}).click();
+  await page.getByRole("dialog", {name:label + " 섹션 대화", exact:true}).getByRole("button", {name:task, exact:true}).click();
 }
 
 export async function openFolderReadOptions(page) {
-  const options = page.getByRole("dialog", { name: "이번 전송의 폴더 읽기" });
-  if (!await options.isVisible()) await page.getByRole("button", { name: /^폴더 읽기 ·/ }).click();
+  const options = page.getByRole("dialog", {name:"이번 전송의 폴더 읽기"});
+  if (!await options.isVisible()) await openSectionTask(page, "폴더 읽기");
   await options.waitFor();
+}
+
+export async function checkFolderStatus(page, status) {
+  await openFolderReadOptions(page);
+  const dialog = page.getByRole("dialog", {name:"이번 전송의 폴더 읽기"});
+  await dialog.getByText(status, {exact:true}).waitFor();
+  await dialog.getByRole("button", {name:"폴더 읽기 옵션 닫기"}).click();
 }
 
 export async function openBrowserWorkspace(t, providerPort, extensionPython = "", fixtureOpenAI = false) {

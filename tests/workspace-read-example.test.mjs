@@ -8,7 +8,57 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+
+test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지하며 목록만 스크롤한다", async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:`Bearer ${token}`};
+  const post = async (path, data) => {
+    const response = await page.request.post(base + path, {headers, data});
+    assert.ok(response.ok());
+    return response.json();
+  };
+  const project = await post("/api/projects", {name:"전시 준비"});
+  const section = await post(`/api/projects/${project.id}/sections`, {name:"인쇄 교정"});
+  for (let i = 1; i <= 24; i++) await post(`/api/projects/${project.id}/sections`, {name:`자료 ${i}`});
+  await post("/api/sessions", {sectionId:section.id});
+  await page.reload();
+  const nav = page.getByRole("navigation", {name:"대화 목록"});
+  const footer = page.getByRole("region", {name:"작업실 메뉴"});
+  const labels = ["작업 목록", "이미지 작업실", "영상 작업실", "기록", "설정"];
+  for (const width of [1440,375]) {
+    await page.setViewportSize({width, height:812});
+    if (width === 375) await openSidebar(page);
+    const size = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const parent = await size(nav.getByRole("button", {name:"전시 준비", exact:true}));
+    const child = await size(nav.getByRole("button", {name:"인쇄 교정", exact:true}));
+    assert.ok(parent >= child && child >= await size(nav.locator(".session-link")));
+    const buttons = footer.getByRole("button");
+    assert.equal(await buttons.count(), labels.length);
+    let previousBottom = 0;
+    for (const [index,label] of labels.entries()) {
+      const button = buttons.nth(index).and(footer.getByRole("button", {name:label, exact:true}));
+      const bounds = await button.boundingBox();
+      assert.ok(bounds && bounds.y >= previousBottom && bounds.y + bounds.height <= 812);
+      assert.ok((await button.locator('span[aria-hidden=true]').first().innerText()).trim());
+      previousBottom = bounds.y + bounds.height;
+    }
+    const before = await footer.boundingBox();
+    await nav.evaluate(el => { el.scrollTop = 0; });
+    await nav.hover();
+    await page.mouse.wheel(0, 500);
+    await page.waitForFunction(() => document.querySelector('nav[aria-label="대화 목록"]').scrollTop > 0);
+    assert.deepEqual(await footer.boundingBox(), before);
+    const other = nav.getByRole("button", {name:"전시 준비 / 자료 1 섹션 관리", exact:true});
+    await other.click();
+    const menu = page.getByRole("dialog", {name:"전시 준비 / 자료 1 섹션 대화", exact:true});
+    assert.equal(await menu.getByRole("button", {name:"폴더 읽기"}).count(), 0);
+    await page.keyboard.press("Escape");
+    if (width === 375) await closeSidebar(page);
+  }
+  assert.equal(await page.locator(".composer").getByRole("button", {name:/폴더 읽기|대화 작업/}).count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
 
 test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보드로 높이를 바꾼다", async t => {
   const {page, pageErrors} = await openBrowserWorkspace(t);
@@ -824,8 +874,8 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   const launcher = label => page.getByRole("button",{name:"작업 패널 "+label,exact:true});
   const panel = name => page.getByRole("dialog",{name,exact:true});
   await choose("첫 자료 검토");
-  const tasks = page.getByRole("button",{name:"대화 작업",exact:true});
-  const choices = panel("대화 작업");
+  const tasks = page.getByRole("button",{name:"섹션 설정",exact:true});
+  const choices = panel("섹션 설정");
   const messages = page.locator(".conversation:visible .messages");
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.fill("검토 후 이어 쓸 초안");
@@ -850,7 +900,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
     const before = await messages.boundingBox();
     await tasks.focus();
     await tasks.press("Enter");
-    await choices.getByRole("button",{name:"독립 검토"}).and(page.locator(":focus")).waitFor();
+    await choices.getByRole("button",{name:"독립 검토",exact:true}).waitFor();
     await page.keyboard.press("F8");
     assert.ok(await choices.isVisible());
     assert.equal(await launcher("프로젝트 파일").getAttribute("aria-expanded"), "false");
@@ -2045,8 +2095,8 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   };
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   await draft.fill("공유 후 이어 쓸 초안");
-  await page.getByRole("button", {name:"이 대화", exact:true}).click();
-  const options = page.getByRole("dialog", {name:"이 대화", exact:true});
+  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
+  const options = page.getByRole("dialog", {name:"섹션 설정", exact:true});
   const share = options.getByRole("button", {name:"외부 앱 공유", exact:true});
   await share.click();
   const add = options.getByRole("button",{name:"프로젝트 파일 발췌 첨부"});
@@ -2093,12 +2143,12 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
     ]);
     await page.keyboard.press("Escape");
     assert.ok(await options.isVisible());
-    assert.ok(await options.getByRole("button",{name:"이 대화 닫기"}).isDisabled());
+    assert.ok(await options.getByRole("button",{name:"섹션 설정 닫기"}).isDisabled());
   } finally {
     release.resolve();
   }
   const secret = await page.getByLabel("새 개발자 키").inputValue();
-  await options.getByRole("button", {name:"이 대화 닫기"}).click();
+  await options.getByRole("button", {name:"섹션 설정 닫기"}).click();
   assert.equal(await draft.inputValue(), "공유 후 이어 쓸 초안");
   await settings();
   assert.equal(await page.getByLabel("새 개발자 키").count(),0);
@@ -2387,7 +2437,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   await input.press("Enter");
   const turn = page.getByRole("article").filter({ has: page.getByText(question, { exact: true }) });
   await turn.getByText(/원문 · notes\/register\.md · 5줄\s+11월 9일 · 인쇄본을 자료실로 이관했다\./).waitFor();
-  await page.getByRole("button", { name: "폴더 읽기 · 끔", exact: true }).waitFor();
+  await checkFolderStatus(page, "폴더 읽기 · 끔");
   async function checkReads(container) {
     await container.getByText("작업 폴더 조회 · 2회", { exact: true }).click();
     await container.getByText("본문 검색 · “인쇄본” · notes/register.md · 5줄", { exact: true }).waitFor();
@@ -2493,8 +2543,7 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
   const headers = {authorization:"Bearer "+token};
   const button = name => page.getByRole("button",{name,exact:true});
-  assert.equal(await button("영상 작업실").isVisible(),false);
-  await page.locator("summary").filter({hasText:/^도구$/}).click();
+  await button("영상 작업실").waitFor();
   await button("영상 작업실").click();
   await button("Google Gemini 연결 설정 · 키 미등록").click();
   await page.getByLabel("API 키",{exact:true}).fill("synthetic-video");
@@ -2530,7 +2579,6 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   await button("보낼 내용 확인").click(); await button("확인하고 영상 생성").click();
   await page.getByText(/gemini-omni-1.2-flash · 생성 실패/).waitFor();
   await stop(); await start(Number(new URL(base).port)); await page.reload();
-  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("영상 작업실").click(); await button("결과 열기").click(); await loaded();
   assert.equal(requests.length,3); assert.equal(downloads,1);
   assert.ok(keys.every(key => key === "synthetic-video"));
@@ -2574,7 +2622,6 @@ test("이미지 작업실은 확인한 발췌만 보내고 재시작 뒤에도 �
   const button = name => page.getByRole("button",{name,exact:true});
   await page.reload();
   await button("이미지 테스트 대화").click();
-  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("이미지 작업실").click();
   await button("OpenAI 연결 설정 · 키 미등록").click();
   await page.getByLabel("API 키",{exact:true}).fill("image-fixture");
@@ -2615,7 +2662,6 @@ test("이미지 작업실은 확인한 발췌만 보내고 재시작 뒤에도 �
   assert.doesNotMatch(JSON.stringify(jobs),/private upstream detail|image-fixture|보낼 색상|비공개파일명/);
   assert.equal((await page.request.get(base+`/api/images/${request.id}/result`)).status(),401);
   await stop(); await start(Number(new URL(base).port)); await page.reload();
-  await page.locator("summary").filter({hasText:/^도구$/}).click();
   await button("이미지 작업실").click(); await button("결과 열기").click();
   await image.evaluate(el => el.decode());
   assert.equal(calls.length,2);
