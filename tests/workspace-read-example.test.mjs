@@ -88,6 +88,35 @@ test("작업 패널의 닫기 문구가 열린 상태에서도 화면 폭에 맞
   assert.deepEqual(pageErrors, []);
 });
 
+test("섹션 설정을 보는 중 화면이 좁아져도 작업 패널은 설정을 닫을 때까지 기다린다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:1440, height:900});
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("설정 확인 후 이어 쓸 초안");
+  await draft.press("F8");
+  const panel = page.locator(".workspace-panel[open]");
+  await panel.getByRole("button", {name:"지식 안내도", exact:true}).click();
+  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
+  const settings = page.getByRole("dialog", {name:"섹션 설정", exact:true});
+  await settings.getByRole("button", {name:"내보내기", exact:true}).click();
+  await page.setViewportSize({width:375, height:812});
+  // Wait for the resize event and dialog layout before checking the top layer.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await panel.evaluate(el => el.matches(":modal")), false);
+  await settings.getByRole("button", {name:"외부 앱 공유", exact:true}).click();
+  await settings.getByRole("heading", {name:"읽기 전용 키 발급"}).waitFor();
+  await page.keyboard.press("F8");
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
+  await panel.and(page.locator(":modal")).waitFor();
+  assert.equal(await panel.getByRole("button", {name:"지식 안내도", exact:true}).getAttribute("aria-current"), "page");
+  await panel.getByRole("button", {name:"대화로 돌아가기", exact:true}).click();
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "설정 확인 후 이어 쓸 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보드로 높이를 바꾼다", async t => {
   const {page, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:375, height:812});
