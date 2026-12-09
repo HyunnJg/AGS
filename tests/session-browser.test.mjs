@@ -3945,7 +3945,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     let body = "";
     for await (const chunk of req) body += chunk;
     prompts.push(JSON.parse(body).messages);
-    if (prompts.length <= 2) {
+    if (!prompts.at(-1).at(-1).content.includes("실패 예제")) {
       const event = {choices:[{delta:{content:reply}, finish_reason:"stop"}]};
       res.writeHead(200, {"content-type":"text/event-stream"}).end(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`);
     } else {
@@ -4029,7 +4029,8 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   await button(page, "대화 작업").and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(), "선택한 줄의");
   assert.equal(prompts.length, 1);
-  await measure("대화 작업에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, async () => {
+  async function attachAndSend() {
+    const before = prompts.length;
     await openConversationTask(page, "파일 줄 첨부");
     await button(picker, "STATUS.md").click();
     await button(picker, "3줄 선택").click();
@@ -4037,12 +4038,13 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     await button(picker, "현재 대화에 첨부").click();
     await draft.and(page.locator(":focus")).waitFor();
     assert.equal(await draft.inputValue(), "선택한 줄의");
-    assert.equal(prompts.length, 1);
+    assert.equal(prompts.length, before);
     await draft.fill(question);
     await button(page, "전송 ↑").click();
     await page.getByRole("article").getByText(reply, {exact:true}).waitFor();
-    assert.deepEqual(prompts[1], prompts[0]);
-  });
+    assert.deepEqual(prompts.at(-1), prompts[0]);
+  }
+  await measure("대화 작업에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
 
   await draft.fill("기존 초안");
   await measure("독립 검토 의견을 초안에 반영", {clicks:6, transitions:2}, async () => {
@@ -4076,5 +4078,21 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     await log.locator("pre").filter({hasText:"fixture quota reached"}).waitFor();
     assert.equal(prompts.length, 3);
   });
+  await button(page, "실패한 호출 닫기").click();
+  await page.setViewportSize({width:375,height:812});
+  await page.locator(".conversation:visible header").getByRole("button",{name:/ 파일 열기$/}).click();
+  await button(project, "섹션에서 새 대화").click();
+  await project.waitFor({state:"hidden"});
+  await draft.fill("선택한 줄의");
+  const send = button(page, "전송 ↑");
+  const tools = page.locator(".conversation:visible .composer-tools");
+  const initial = await send.boundingBox();
+  assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
+  await tools.evaluate(el => {
+    el.scrollLeft = el.scrollWidth;
+    if (el.scrollLeft === 0) throw new Error("입력 도구가 한 줄로 스크롤되지 않습니다.");
+  });
+  assert.deepEqual(await send.boundingBox(),initial);
+  await measure("375px에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
   assert.deepEqual(pageErrors, []);
 });

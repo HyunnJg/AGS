@@ -566,23 +566,25 @@ function Conversation({
           {draftUnsaved && <small role="alert">초안을 탭에 저장하지 못했습니다. 새로고침 전에 복사해 두세요.</small>}
           {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
-            <button type="button" className="quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
-              disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
-              <span>모델</span> {session.model || providerNames[session.provider]} ▾
-            </button>
-            <ComposerPreset value={session.preset} customPresets={customPresets} editButton={presetEditButton}
-              disabled={!ready || busy || remoteStreaming || savingPreset}
-              change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
-            {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
-              aria-haspopup="dialog" aria-expanded={referencesOpen}
-              aria-controls={panelId} onClick={e => referencesOpen ? dismissPanel() : openTool("references", e.currentTarget)}>
-              첨부 자료 {references.refs.length}개
-            </button>}
-            {visible && session.sectionId && <FolderReadControl
-              key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
-              id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
-              disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
-            {visible && <ConversationTasks hasSection={!!session.sectionId} panelId={panelId} open={openTool} attachFile={setExcerptOpener} />}
+            <div className="composer-tools">
+              <button type="button" className="quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
+                disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
+                <span>모델</span> {session.model || providerNames[session.provider]} ▾
+              </button>
+              <ComposerPreset value={session.preset} customPresets={customPresets} editButton={presetEditButton}
+                disabled={!ready || busy || remoteStreaming || savingPreset}
+                change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
+              {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
+                aria-haspopup="dialog" aria-expanded={referencesOpen}
+                aria-controls={panelId} onClick={e => referencesOpen ? dismissPanel() : openTool("references", e.currentTarget)}>
+                첨부 자료 {references.refs.length}개
+              </button>}
+              {visible && session.sectionId && <FolderReadControl
+                key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
+                id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
+                disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} />}
+              {visible && <ConversationTasks hasSection={!!session.sectionId} panelId={panelId} open={openTool} attachFile={setExcerptOpener} />}
+            </div>
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단

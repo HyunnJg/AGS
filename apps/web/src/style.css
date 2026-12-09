@@ -899,8 +899,22 @@ header h2 {
 .partial-reply p, .reference-version p { margin: var(--space-1) 0 0; }
 .attached-references article button { margin: var(--space-1-5) var(--space-1-5) var(--space-1-5) 0; }
 .composer .actions { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-1-5) var(--space-1); }
-.composer .actions > button:not(.quick-model) { padding-inline: var(--space-2); }
+.composer-tools { display: contents; }
+.composer .actions > button, .composer-tools > button:not(.quick-model) { padding-inline: var(--space-2); }
 .composer .actions > button:last-child { margin-inline-start: auto; }
+@media (width < 768px) {
+  .conversation { grid-template-columns: minmax(0, 1fr); }
+  .composer .actions { flex-wrap: nowrap; }
+  .composer-tools {
+    display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+    padding: var(--space-1); scroll-padding-inline: var(--space-1);
+  }
+  .composer-tools > :is(button, .composer-preset), .composer .actions > button {
+    flex: none; min-height: 44px; white-space: nowrap;
+  }
+  .composer-tools .quick-model { overflow: hidden; text-overflow: ellipsis; }
+}
 .folder-read-chip[data-granted="true"] { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-border); }
 .context-limit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .context-limit-heading small { overflow-wrap: anywhere; }
