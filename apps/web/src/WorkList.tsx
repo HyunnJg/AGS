@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { PendingWorkflowApproval } from "../../../packages/contracts/src/extensions.ts";
+import type { PendingWorkflowApproval, WorkflowHistoryDetail, WorkflowRecoveryTask, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import type { ArrivedReview } from "../../../packages/contracts/src/reviews.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
+import { SavedWorkflowStep, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 
 type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
+type Selection = PendingWorkflowApproval | WorkflowRecoveryTask;
 
-function TaskItems({token, open, openReview}: {token: string; open: (item: PendingWorkflowApproval) => void; openReview: OpenReview}) {
-  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]}>();
+function TaskItems({token, open, openReview}: {token: string; open: (item: Selection) => void; openReview: OpenReview}) {
+  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]}>();
   const [error, setError] = useState("");
   const [openError, setOpenError] = useState("");
   const navigation = useRef<AbortController | null>(null);
@@ -52,19 +54,69 @@ function TaskItems({token, open, openReview}: {token: string; open: (item: Pendi
       </button></li>
     )}</ul> : <p>새로 확인할 검토 결과가 없습니다.</p>}
     {openError && <p role="alert">{openError}</p>}
+    <h3>복구할 단계</h3>
+    {rows.recoveries.length ? <ul className="approval-list" aria-label="복구할 단계">{rows.recoveries.map(item =>
+      <li key={item.runId}><button type="button" onClick={() => open(item)}>
+        <strong>{item.title}</strong><span>{workflowStatusLabels[item.status]} · {item.index + 1} / {item.stepCount}단계 · {item.stepId}</span>
+        <small>{new Date(item.updated).toLocaleString()}</small>
+      </button></li>
+    )}</ul> : <p>복구할 단계가 없습니다.</p>}
+  </>;
+}
+
+function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecoveryTask; onRestored:(id:string)=>void}) {
+  const [detail,setDetail] = useState<WorkflowHistoryDetail>();
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  useEffect(() => {
+    if (busy) return;
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await api(token,item.workflowPath + "/history/" + item.runId,"GET",undefined,controller.signal);
+        const data:WorkflowHistoryDetail = await response.json();
+        if (!controller.signal.aborted) setDetail(data);
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "저장된 단계를 열지 못했습니다.");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  },[token,item,busy]);
+  async function restore() {
+    setBusy(true); setError("");
+    try {
+      const response = await api(token,item.workflowPath + "/restore","POST",{approved:true,run:item.runId});
+      const run:WorkflowRun = await response.json();
+      onRestored(run.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "승인 화면을 복원하지 못했습니다.");
+      setDetail(undefined);
+    } finally { setBusy(false); }
+  }
+  return <>
+    {detail ? <SavedWorkflowStep detail={detail} stepCount={item.stepCount} disabled={busy} restore={() => void restore()}>
+      <p>마지막 기록 {new Date(item.updated).toLocaleString()} · {item.stepId}</p>
+      {!detail.canRestore && <p>이 단계는 더 이상 복원할 수 없습니다. 작업 목록에서 현재 단계를 확인하세요.</p>}
+    </SavedWorkflowStep> : !error && <output>저장된 단계를 불러오는 중…</output>}
+    {error && <p role="alert">{error}</p>}
   </>;
 }
 
 function focusHeading(element: HTMLHeadingElement | null) { element?.focus(); }
 
 export function WorkList({token, close, openReview}: {token: string; close: () => void; openReview: OpenReview}) {
-  const [selected, setSelected] = useState<PendingWorkflowApproval>();
+  const [selected, setSelected] = useState<Selection>();
   return <ChatDialog title="작업 목록" close={close} className="work-list">
     <h3 key={selected?.runId ?? "list"} ref={focusHeading} tabIndex={-1}>{selected?.title ?? "승인 대기"}</h3>
     {selected ? <>
       <button type="button" onClick={() => setSelected(undefined)}>작업 목록으로</button>
-      <WorkflowPanel key={selected.runId + "/" + selected.stepId} token={token} path={selected.workflowPath}
-        approval={selected} onApproved={() => setSelected(current => current === selected ? undefined : current)}/>
+      {"status" in selected ? <RecoveryStep key={selected.runId} token={token} item={selected}
+        onRestored={runId => setSelected(current => current === selected ? {
+          title:selected.title,workflowPath:selected.workflowPath,stepId:selected.stepId,index:selected.index,stepCount:selected.stepCount,runId
+        } : current)}/> :
+        <WorkflowPanel key={selected.runId + "/" + selected.stepId} token={token} path={selected.workflowPath}
+          approval={selected} onApproved={() => setSelected(current => current === selected ? undefined : current)}/>}
     </> : <TaskItems token={token} open={setSelected} openReview={openReview}/>}
   </ChatDialog>;
 }

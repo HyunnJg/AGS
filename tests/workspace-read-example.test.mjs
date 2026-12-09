@@ -1150,7 +1150,41 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   assert.deepEqual(calls,[expected,finalText,expected,expected,finalText,finalText]);
   const logs = await (await api("GET","/api/call-logs/export")).json();
   assert.deepEqual(logs.filter(log => log.kind === "workflow").map(log => log.status).sort(),["cancelled","completed","completed","completed","completed","failed"]);
+  await page.getByLabel("실행 입력").fill("작업 목록에서 복구할 실행");
+  await page.getByLabel("실행 모델").selectOption({label:"OpenAI · fixture-a"});
+  await start.click(); await invoke.click();
+  await region.getByText("다시 확인 검토 결과",{exact:true}).waitFor();
+  mode = "fail";
+  await invoke.click(); await region.getByRole("alert").waitFor();
   await button("설정 닫기").click();
+  const beforeRecovery = [...calls];
+  const recoveries = async () => (await (await api("GET","/api/tasks")).json()).recoveries;
+  const [item] = await recoveries();
+  assert.equal(item.status,"failed");
+  assert.equal(item.stepId,"final");
+  await page.setViewportSize({width:390,height:844});
+  await button("작업 목록").click();
+  const list = page.getByRole("dialog",{name:"작업 목록"});
+  const openFailure = list.getByRole("button",{name:/문구 검토 순서.*실패.*3 \/ 3단계.*final/});
+  await openFailure.click();
+  const detail = list.getByRole("region",{name:"실행 상세"});
+  assert.equal(await detail.locator("pre").textContent(),finalText);
+  await detail.getByText(/전송 대상.*fixture-a/).waitFor();
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("작업 목록으로").click(); await openFailure.click();
+  await button("이 단계의 승인 화면 복원").click();
+  await region.getByText("이번에 보낼 문구").waitFor();
+  assert.equal(await region.locator("pre").textContent(),finalText);
+  assert.deepEqual(await recoveries(),[]);
+  assert.equal((await api("POST",path+"/restore",{approved:true,run:item.runId})).status(),409);
+  assert.deepEqual(calls,beforeRecovery);
+  mode = "answer";
+  await invoke.click();
+  await list.getByText("복구할 단계가 없습니다.").waitFor();
+  await page.waitForFunction(async ({path,token}) =>
+    (await (await fetch(path,{headers:{authorization:"Bearer "+token}})).json()).run?.status === "completed",{path,token});
+  assert.deepEqual(calls,[...beforeRecovery,finalText]);
+  await button("작업 목록 닫기").click();
   assert.equal(await draft.inputValue(),"보존할 초안");
   assert.deepEqual(pageErrors,[]);
 });
@@ -1188,27 +1222,32 @@ test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이�
   let path = await getPath();
   const first = await (await api("POST",path+"/start",{approved:true,input:"본문",target:{provider:"openai",model:"fixture-a"}})).json();
   assert.ok((await api("POST",path+"/invoke",{approved:true,run:first.id,step:"review"})).ok());
-  async function waitForStatus(status) {
-    await page.waitForFunction(async ({path,token,status}) => {
+  async function waitForStatus(status,index) {
+    await page.waitForFunction(async ({path,token,status,index}) => {
       const data = await (await fetch(path,{headers:{authorization:"Bearer "+token}})).json();
-      return data.run?.status === status && data.run.index === 2;
-    },{path,token,status});
+      return data.run?.status === status && data.run.index === index;
+    },{path,token,status,index});
   }
-  await waitForStatus("awaiting");
+  await waitForStatus("awaiting",2);
   await button("첫 대화 시작").click();
   async function reboot(signal) {
     await stop(signal); await start(Number(new URL(base).port)); await page.reload();
     assert.deepEqual(await (await api("GET","/api/tasks/approvals")).json(), []);
     assert.equal((await api("GET",path)).status(),403);
     path = await getPath();
-    await button("설정").click(); await button("사용자 · 문구 검토 순서").click(); await button("실행 이력 열기").click();
     assert.equal((await (await api("GET",path)).json()).run,null);
+  }
+  async function openHistory() {
+    await button("설정").click(); await button("사용자 · 문구 검토 순서").click(); await button("실행 이력 열기").click();
   }
   const history = page.getByRole("region",{name:"실행 상세"});
   const active = page.getByRole("region",{name:"실행 상태"});
   const restore = button("이 단계의 승인 화면 복원");
   const last = "마무리\n\n첫 결과";
   await reboot("SIGTERM");
+  const recoveries = async () => (await (await api("GET","/api/tasks")).json()).recoveries;
+  assert.deepEqual((await recoveries()).map(row => [row.runId,row.status]),[[first.id,"paused"]]);
+  await openHistory();
   await page.getByLabel("저장된 실행").selectOption(first.id);
   await history.getByRole("heading",{name:/승인 전 서버 종료/}).waitFor();
   assert.equal(await history.locator("pre").textContent(),last);
@@ -1219,14 +1258,18 @@ test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이�
   assert.equal((await api("POST",path+"/restore",{approved:true,run:first.id})).status(),409);
   await button("이 문구로 한 번 호출").click(); await held.promise;
   await reboot("SIGKILL");
-  await page.getByLabel("저장된 실행").selectOption(second.id);
+  assert.deepEqual((await recoveries()).map(row => [row.runId,row.status]),[[second.id,"interrupted"]]);
+  await button("작업 목록").click();
+  await page.getByRole("button",{name:/문구 검토 순서.*전송 결과 미확인.*last/}).click();
   await history.getByText(/공급자에서 이전 요청을 처리했을 수 있습니다/).waitFor();
   await restore.click(); await active.getByText("이번에 보낼 문구").waitFor();
   assert.equal(await active.locator("pre").textContent(),last);
   assert.equal(inputs.length,2);
-  await button("이 문구로 한 번 호출").click(); await active.getByText("처리 결과").waitFor();
+  await button("이 문구로 한 번 호출").click(); await waitForStatus("completed",3);
   const final = (await (await api("GET",path)).json()).run.id;
   await reboot("SIGTERM");
+  assert.deepEqual(await recoveries(),[]);
+  await openHistory();
   await page.getByLabel("저장된 실행").selectOption(final);
   await history.getByText("저장된 결과").waitFor();
   assert.equal(await history.locator("pre").textContent(),"최종 결과");

@@ -242,6 +242,7 @@ test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기
   const extensions = new LocalExtensions(directory,"",history);
   const install = () => extensions.install({source,digest,reviewed:true});
   install();
+  extensions.configure(plugin,{enabled:true,approved:true,digest});
   const row = {status:"failed" as const, index:1, text:"전송할 문구", target:{provider:"mock" as const,model:""}, destination:""};
   for (let i=0;i<=100;i++) history.save(scope,{...row,id:String(i)},1,null);
   assert.equal(history.list(scope).length,100);
@@ -250,6 +251,11 @@ test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기
   assert.throws(() => history.read({...scope,plugin:"user-other"},"100"));
   assert.throws(() => history.read({...scope,digest:"different"},"100"));
   assert.ok(history.read(scope,"100").canRestore);
+  const candidates = extensions.recoveryTasks();
+  assert.equal(candidates.length,100);
+  assert.deepEqual(Object.keys(candidates[0] ?? {}).sort(),
+    ["title","workflowPath","runId","stepId","index","stepCount","status","updated"].sort());
+  assert.equal(candidates[0]?.runId,"100");
   const runs = new WorkflowRuns(60_000,history);
   const plan = manifest.workflow;
   assert.ok(plan);
@@ -258,6 +264,7 @@ test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기
     /workspace_model_changed/);
   extensions.configure(plugin,{enabled:false});
   assert.equal(history.read(scope,"100").canRestore,false);
+  assert.deepEqual(extensions.recoveryTasks(),[]);
   extensions.remove(plugin,{digest}); install();
   assert.deepEqual(history.list(scope),[]);
 });
