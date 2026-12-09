@@ -166,9 +166,10 @@ function FileBrowser({
   const editResult = data?.view.path === view.path && data.view.folder === view.folder ? data : undefined;
   const pageStart = result?.file?.start ?? view.position;
   const nextOffset = result?.dir?.next;
-  const enter = (path: string, folder: boolean, position?: number, end?: number) => {
+  const enter = (path: string, folder: boolean, position?: number, end?: number, version?: string) => {
     setSaved("");
-    setView({ path, folder, position: folder ? 0 : position ?? 1, resume: !folder && position === undefined, ...(end !== undefined && { end }) });
+    setView({ path, folder, position: folder ? 0 : position ?? 1, resume: !folder && position === undefined,
+      ...(end !== undefined && { end }), ...(version && { version }) });
     setLine(String(position ?? 1));
   };
   const jump = (position: number) => {
@@ -275,7 +276,9 @@ function FileBrowser({
       {!result && <output>불러오는 중…</output>}
       {result?.error && (
         <>
-          <p role="alert">{result.error}</p>
+          <p role="alert">{knowledge && view.version && result.stale
+            ? "안내도에 기록한 버전과 현재 원본이 다릅니다. 최신 파일에서 근거를 다시 확인하세요."
+            : result.error}</p>
           {knowledge && view.path === "INDEX.md" && (
             <small>연결한 작업 폴더의 INDEX.md가 지식 안내도의 시작 문서입니다.</small>
           )}
@@ -323,6 +326,7 @@ function FileBrowser({
             {result.file.total
               ? `${result.file.start}–${result.file.end} / ${result.file.total}줄`
               : "빈 파일"}
+            {knowledge && view.version && ` · 기록한 버전 ${result.file.version.slice(0, 8)}`}
           </small>
           {view.excerpt && result.file.clipped && <p>검색 일치 부분 · {view.excerpt}</p>}
           <DocumentExcerpt
@@ -344,9 +348,9 @@ function FileBrowser({
               <IndexLinks
                 path={view.path}
                 text={result.file.text}
-                open={(p, line, end) => {
+                open={(p, line, end, version) => {
                   if (knowledge) setTrail((previous) => [...previous.slice(-31), { ...view, position: pageStart }]);
-                  enter(p, false, line, end);
+                  enter(p, false, line, end, version);
                 }}
               />
             )}
@@ -396,14 +400,19 @@ function IndexLinks({
 }: {
   path: string;
   text: string;
-  open: (p: string, line?: number, end?: number) => void;
+  open: (p: string, line?: number, end?: number, version?: string) => void;
 }) {
-  const links = new Map<string, { label: string; path: string; line?: number; end?: number }>();
+  const links = new Map<string, { label: string; path: string; line?: number; end?: number; version?: string }>();
   for (const match of text.matchAll(/(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g)) {
-    const [target, anchor] = (match[2] ?? "").split("#");
+    const destination = match[2] ?? "";
+    const titleStart = destination.search(/\s+"sha256:/i);
+    const version = titleStart < 0 ? undefined : /^"sha256:([a-f\d]{64})"$/i
+      .exec(destination.slice(titleStart).trim())?.[1]?.toLowerCase();
+    const [target, anchor, extra] = (titleStart < 0 ? destination : destination.slice(0, titleStart)).split("#");
     const line = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(anchor ?? "");
+    if (titleStart >= 0 && (!version || !line || extra !== undefined)) continue;
     const position = line ? Number(line[1]) : 1;
-    const end = line?.[2] ? Number(line[2]) : undefined;
+    const end = line?.[2] ? Number(line[2]) : version ? position : undefined;
     if (
       !Number.isSafeInteger(position) ||
       (end !== undefined && (!Number.isSafeInteger(end) || end < position))
@@ -423,11 +432,12 @@ function IndexLinks({
     }
     if (valid && parts.length) {
       const path = parts.join("/");
-      links.set(`${path}#${line ? position : ""}-${end ?? ""}`, {
+      links.set(`${path}#${line ? position : ""}-${end ?? ""}:${version ?? ""}`, {
         label: match[1] ?? target,
         path,
         ...(line && { line: position }),
         ...(end !== undefined && { end }),
+        ...(version && { version }),
       });
     }
   }
@@ -435,7 +445,7 @@ function IndexLinks({
     links.size > 0 && (
       <section className="index-links" aria-label="안내도 링크">
         {[...links].map(([key, link]) => (
-          <button type="button" key={key} onClick={() => open(link.path, link.line, link.end)}>
+          <button type="button" key={key} onClick={() => open(link.path, link.line, link.end, link.version)}>
             {link.label} · {link.path}
             {link.end !== undefined ? ` · ${link.line}–${link.end}줄` : (link.line ?? 1) > 1 && ` · ${link.line}줄`}
           </button>
