@@ -72,8 +72,8 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
         nestedDialogs.disconnect();
         return;
       }
-      if (el.querySelector("dialog:modal") || document.querySelector(".source-reader:modal, .records-center:modal")) {
-        // The source reader and records center can open above this panel from outside its subtree.
+      if (el.querySelector("dialog:modal") || document.querySelector(".source-reader:modal, .records-center:modal, .conversation-options:modal")) {
+        // These dialogs can open above the panel from outside its subtree.
         nestedDialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
         return;
       }
