@@ -7,6 +7,7 @@ import { ExtensionForm, useLocalExtensions } from "./LocalExtensions.tsx";
 import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
+import { ConversationSidebar } from "./ConversationSidebar.tsx";
 import { MoveSession } from "./MoveSession.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { SectionChatMenu } from "./SectionChatMenu.tsx";
@@ -142,6 +143,7 @@ function Conversation({
   draftUnsaved,
   searchHit,
   visible,
+  sidebarButton,
   panelButton,
   panelTool,
   reviewId,
@@ -161,6 +163,7 @@ function Conversation({
   update: (s: Partial<Session> & Pick<Session, "id">, previousTitle?: string) => void;
   activity: (id: string, running: boolean) => void;
   visible: boolean;
+  sidebarButton: ReactNode;
   panelButton: ReactNode;
   panelTool: ConversationTool | null;
   reviewId?: string | undefined;
@@ -459,6 +462,7 @@ function Conversation({
     <>
     <section className="conversation" hidden={!visible}>
       <header>
+        {sidebarButton}
         <div className="conversation-title">
           {session.sectionId && <button type="button" className="section-shortcut"
             aria-label={`${session.sectionLabel} 파일 열기`} title={`${session.sectionLabel} 파일 열기`}
@@ -664,6 +668,8 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 }
 
 function Workspace({ token }: { token: string }) {
+  const sidebar = useRef<HTMLDialogElement>(null);
+  const sidebarLauncher = useRef<HTMLButtonElement>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sidebarCatalog, setSidebarCatalog] = useState<WorkspaceCatalog>();
   const [moveId, setMoveId] = useState("");
@@ -826,7 +832,8 @@ function Workspace({ token }: { token: string }) {
   const onPanelShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "F8" || !ready || event.defaultPrevented || event.repeat || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (document.querySelector(":modal:not(.workspace-panel), :popover-open")) return;
+    if (document.querySelector(":modal:not(.workspace-panel, .sidebar-drawer), :popover-open")
+      || (sidebar.current?.matches(":modal") && !document.querySelector(".workspace-panel:modal"))) return;
     event.preventDefault();
     const focus = document.activeElement;
     togglePanel(focus instanceof HTMLElement && focus !== document.body ? focus : null);
@@ -847,6 +854,13 @@ function Workspace({ token }: { token: string }) {
     setRunning((prev) => (active ? [...prev, key] : prev.filter((item) => item !== key)));
   const mounted = ready ? sessions.filter((s) => s.id === id || running.includes(s.id)) : [];
   const select = useCallback((id: string, keepSearch = false, hit?: TurnSearchHit) => {
+    if (sidebar.current?.matches(":modal")) {
+      sidebar.current.close();
+      // Changing sessions replaces the header button that launched the drawer.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) sidebarLauncher.current?.focus({preventScroll:true});
+      });
+    }
     setSearchHit(hit ? { ...hit } : undefined);
     if (!keepSearch) setSessionQuery("");
     setPanel(previous => previous.tool || previous.projectPage === "knowledge" ? closedPanel : previous);
@@ -931,6 +945,9 @@ function Workspace({ token }: { token: string }) {
     }
   }
   const panelPage = activePage ?? resumePage;
+  const sidebarButton = <button ref={sidebarLauncher} type="button" className="sidebar-toggle"
+    aria-label="대화 목록 열기" aria-haspopup="dialog" aria-controls="conversation-sidebar"
+    onClick={() => sidebar.current?.showModal()}><span aria-hidden="true">☰</span></button>;
   const panelButton = <button type="button" className="panel-toggle" ref={panelLauncher}
     aria-label={`작업 패널 ${panelNames[panelPage]}`} aria-expanded={Boolean(activePage)}
     aria-controls={isProjectPage(panelPage) ? "project-workspace" : `conversation-panel-${id}`}
@@ -940,10 +957,11 @@ function Workspace({ token }: { token: string }) {
   </button>;
   return (
     <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"}>
-      <aside>
+      <ConversationSidebar drawer={sidebar}>
         <div className="brand">
           <Mark />
           <span>AI General Staff</span>
+          <button type="button" className="sidebar-close" aria-label="대화 목록 닫기" onClick={() => sidebar.current?.close()}>닫기</button>
         </div>
         <div className="list-heading">
           <h2 className="nav-label">대화 목록</h2>
@@ -1015,7 +1033,7 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>기록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}>설정</button>
         </div>
-      </aside>
+      </ConversationSidebar>
       {workListOpen && <WorkList token={token} close={() => {
         restoreWorkListFocus.current = true;
         setWorkListOpen(false);
@@ -1108,6 +1126,7 @@ function Workspace({ token }: { token: string }) {
             activity={activity}
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
+            sidebarButton={current.id === id ? sidebarButton : null}
             panelButton={current.id === id ? panelButton : null}
             panelTool={current.id === id ? panel.tool : null}
             reviewId={current.id === id ? panel.reviewId : undefined}
@@ -1149,7 +1168,7 @@ function Workspace({ token }: { token: string }) {
       ) : (
         <section className="empty">
           <Mark />
-          <header><h1>작업실</h1>{panelButton}</header>
+          <header>{sidebarButton}<h1>작업실</h1>{panelButton}</header>
           <button type="button" className="primary" disabled={!ready || locked} onClick={() => void create()}>
             첫 대화 시작
           </button>
