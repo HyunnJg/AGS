@@ -31,9 +31,8 @@ export async function startSectionChat(page) {
   const label = await page.locator(".workspace-panel[open] .project-breadcrumb").innerText();
   await reachSidebar(page);
   const name = label + " 대화 만들기";
-  await page.getByRole("button", {name, exact:true}).click();
   const changed = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST" && r.ok());
-  await page.getByRole("dialog", {name, exact:true}).getByRole("button", {name:"빈 대화", exact:true}).click();
+  await page.getByRole("button", {name, exact:true}).click();
   const chat = await (await changed).json();
   await page.waitForFunction(id => sessionStorage.getItem("ags-session") === id, chat.id);
 }
