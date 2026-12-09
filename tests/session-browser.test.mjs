@@ -57,6 +57,39 @@ test("모바일 대화 목록이 헤더에서 열리고 초안과 검색을 보�
   assert.deepEqual(pageErrors, []);
 });
 
+test("대화 헤더에서 답변과 입력창의 폭을 바꾸고 새 대화와 새로고침에도 유지한다", async t => {
+  const {page} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:1600,height:900});
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const chat = page.locator(".conversation:visible");
+  const toggle = chat.getByRole("button", {name:"대화 넓게 보기", exact:true});
+  const input = chat.getByRole("textbox", {name:"메시지", exact:true});
+  await input.fill("너비 비교");
+  await chat.getByRole("button", {name:"전송 ↑", exact:true}).click();
+  await chat.getByRole("button", {name:"답변 복사", exact:true}).waitFor();
+  const reply = chat.locator(".reply").first();
+  const width = async element => (await element.boundingBox()).width;
+  const initial = [await width(reply), await width(input)];
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  await input.fill("쓰던 초안");
+  await toggle.press("Enter");
+  assert.ok(await width(reply) > initial[0] && await width(input) > initial[1]);
+  assert.equal(await input.inputValue(), "쓰던 초안");
+  await page.getByRole("button", {name:"＋ 새 대화", exact:true}).click();
+  await chat.getByText("무엇부터 시작할까요?", {exact:true}).waitFor();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  await page.reload();
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  await page.setViewportSize({width:375,height:812});
+  const mobileWidth = await width(input);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await toggle.click();
+  assert.equal(await width(input), mobileWidth);
+  await page.setViewportSize({width:1600,height:900});
+  assert.equal(await width(input), initial[1]);
+});
+
 test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취소·재접속·다른 탭에서도 선택을 유지한다", async t => {
   const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
   const root = page.locator("html");
@@ -466,6 +499,11 @@ test("승인 요약 없이 지정한 PR 근거를 재시작 뒤 같은 섹션에
   const next = await post("/api/sessions", {sectionId:section.id});
   await open(next.id);
   const card = page.getByRole("region", {name:"섹션 현재 상태"});
+  assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);
+  await page.setViewportSize({width:1600,height:900});
+  const defaultRecordWidth = (await card.boundingBox()).width;
+  await page.getByRole("button", {name:"대화 넓게 보기", exact:true}).click();
+  assert.ok((await card.boundingBox()).width > defaultRecordWidth);
   assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);
   const resume = id => page.request.get(`${base}/api/sessions/${id}/resume?include=state`, {headers});
   const elsewhere = await post("/api/sessions", {sectionId:other.id});

@@ -207,6 +207,7 @@ a:focus-visible {
   border-bottom: 1px solid var(--border);
   padding: var(--space-4) var(--chat-gutter);
 }
+.conversation > header { container: chat-header / inline-size; }
 header h2 {
   margin: 0;
   white-space: nowrap;
@@ -224,7 +225,7 @@ header h2 {
 }
 .column,
 .composer {
-  width: min(100% - 2 * var(--space-4), 780px);
+  width: min(100% - 2 * var(--space-4), var(--chat-reading-width, 780px));
   margin: auto;
 }
 .welcome {
@@ -232,7 +233,7 @@ header h2 {
 }
 .resume-welcome {
   margin: var(--section-gap) auto;
-  max-width: 42rem;
+  max-width: var(--chat-reading-width, 42rem);
   overflow-wrap: anywhere;
 }
 .resume-welcome h1 { margin: 0 0 var(--space-3); font-size: 1.5rem; }
@@ -737,6 +738,16 @@ header h2 {
 .empty > header { display: flex; align-items: center; gap: var(--space-2); }
 .empty > header h1 { margin: 0; }
 .panel-toggle { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; }
+.layout[data-wide-chat="true"] > .conversation { --chat-reading-width: 1080px; }
+.chat-width-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
+  flex: none; min-width: 44px; min-height: 44px;
+}
+.chat-width-toggle[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-tint); border-color: currentColor; }
+@container chat-header (max-width: 48rem) {
+  .chat-width-toggle { padding-inline: 0; }
+  .chat-width-toggle span:last-child { display: none; }
+}
 .panel-toggle[aria-expanded="true"] { color: var(--accent-text); border-color: currentColor; }
 .panel-glyph { display: flex; justify-content: flex-end; width: 20px; height: 16px; border: 2px solid currentColor; border-radius: 3px; }
 .panel-glyph::after { content: ""; width: 5px; border-inline-start: 2px solid currentColor; }

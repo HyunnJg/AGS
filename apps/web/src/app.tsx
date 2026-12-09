@@ -149,7 +149,7 @@ function Conversation({
   searchHit,
   visible,
   sidebarButton,
-  panelButton,
+  headerActions,
   panelTool,
   reviewId,
   side,
@@ -171,7 +171,7 @@ function Conversation({
   activity: (id: string, running: boolean) => void;
   visible: boolean;
   sidebarButton: ReactNode;
-  panelButton: ReactNode;
+  headerActions: ReactNode;
   panelTool: ConversationTool | null;
   reviewId?: string | undefined;
   side: boolean;
@@ -512,7 +512,7 @@ function Conversation({
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
-        {panelButton}
+        {headerActions}
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
       {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} models={modelPicker} references={references}
@@ -712,6 +712,15 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 }
 
 function Workspace({ token }: { token: string }) {
+  const [wideChat, setWideChat] = useState(() => {
+    try { return localStorage.getItem("ags-chat-width") === "wide"; }
+    catch { return false; }
+  });
+  function toggleChatWidth() {
+    setWideChat(!wideChat);
+    try { localStorage.setItem("ags-chat-width", wideChat ? "default" : "wide"); }
+    catch { /* The current workspace still keeps its choice when storage is unavailable. */ }
+  }
   const [referenceSummary, setReferenceSummary] = useState<{session: string; count: number | undefined}>();
   const taskHandler = useRef<TaskHandler>(null);
   const sidebar = useRef<HTMLDialogElement>(null);
@@ -1016,7 +1025,7 @@ function Workspace({ token }: { token: string }) {
     <span className="panel-glyph" aria-hidden="true"/>
   </button>;
   return (
-    <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"}>
+    <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"} data-wide-chat={wideChat}>
       <ConversationSidebar drawer={sidebar}>
         <div className="brand">
           <Mark />
@@ -1197,7 +1206,13 @@ function Workspace({ token }: { token: string }) {
             searchHit={searchHit?.sessionId === current.id ? searchHit : undefined}
             visible={current.id === id}
             sidebarButton={current.id === id ? sidebarButton : null}
-            panelButton={current.id === id ? panelButton : null}
+            headerActions={current.id === id && <>
+              <button type="button" className="chat-width-toggle" aria-label="대화 넓게 보기" aria-pressed={wideChat}
+                title={wideChat ? "기본 폭으로 돌아가기" : "대화 넓게 보기"} onClick={toggleChatWidth}>
+                <span aria-hidden="true">↔</span><span>넓게 보기</span>
+              </button>
+              {panelButton}
+            </>}
             panelTool={current.id === id ? panel.tool : null}
             reviewId={current.id === id ? panel.reviewId : undefined}
             side={panel.side}
