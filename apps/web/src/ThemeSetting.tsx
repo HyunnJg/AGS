@@ -98,31 +98,36 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PaletteP
               onChange={() => choose("custom")} />{custom.name} (사용자)</span>
           </label>}
         </fieldset>
-        <section className="theme-files" aria-label="사용자 테마 JSON">
-          <label>테마 JSON 가져오기
-            <input type="file" accept=".json,application/json" onChange={e => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) void importFile(file);
-            }} />
-          </label>
-          <div>
-            <button type="button" disabled={reading} onClick={exportFile}>미리본 테마 내보내기</button>
-            <button type="button" onClick={() => { choose("white"); setModeDraft("system"); }}>기본 테마로 복원</button>
-          </div>
-          {reading && <output>테마 파일을 읽는 중…</output>}
-          {error && <p role="alert">{error}</p>}
-        </section>
       </div>
       <section className="palette-preview" aria-label="채팅 미리보기">
         <h3>채팅 미리보기</h3>
         <div className="palette-chat" ref={preview} data-palette={base} data-theme={previewMode}
           style={themeProperties(previewCustom) as CSSProperties}>
           <div className="palette-chat-header">{name} · {modes[previewMode]}</div>
-          <p className="user-message">다음 작업을 정리해 줘.</p>
-          <div className="palette-chat-reply"><strong>AGS</strong><p>회의록에서 결정 사항과 남은 일을 나눠 볼게요.</p></div>
+          <div className="palette-messages">
+            <p className="user-message">전시 준비 회의에서 결정한 일과 남은 일을 정리해 줘.</p>
+            <div className="palette-chat-reply">
+              <strong>AGS</strong>
+              <p className="reply">안내문은 하늘색 표지로 인쇄하기로 했어요. 인쇄소에 보내기 전에 마지막 장의 전시 일정을 확인해 주세요.</p>
+            </div>
+          </div>
           <div className="palette-composer" aria-hidden="true"><span>메시지 입력</span><b>↑</b></div>
         </div>
+      </section>
+      <section className="theme-files" aria-label="사용자 테마 JSON">
+        <label>테마 JSON 가져오기
+          <input type="file" accept=".json,application/json" onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void importFile(file);
+          }} />
+        </label>
+        <div>
+          <button type="button" disabled={reading} onClick={exportFile}>미리본 테마 내보내기</button>
+          <button type="button" onClick={() => { choose("white"); setModeDraft("system"); }}>기본 테마로 복원</button>
+        </div>
+        {reading && <output>테마 파일을 읽는 중…</output>}
+        {error && <p role="alert">{error}</p>}
       </section>
     </div>
     <footer className="palette-footer">

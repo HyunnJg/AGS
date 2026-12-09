@@ -121,9 +121,26 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   assert.equal(await root.evaluate(canvas), skyLight);
   assert.equal(await other.locator("html").evaluate(canvas), skyDark);
 
-  for (const [width, height] of [[1440, 900], [390, 844]]) {
+  for (const [width, height] of [[1440, 900], [375, 812]]) {
     await page.setViewportSize({ width, height });
     await opener.click();
+    const controls = await editor.locator(".palette-controls").boundingBox();
+    const chat = await preview.boundingBox();
+    const files = editor.getByRole("region", { name: "사용자 테마 JSON" });
+    const bounds = await files.boundingBox();
+    const footer = await apply.boundingBox();
+    assert.ok(footer.y + footer.height <= height);
+    assert.ok(await editor.locator(".palette-content").evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (width === 1440) {
+      assert.ok(chat.x >= controls.x + controls.width && chat.width >= 1.8 * controls.width);
+      assert.ok(chat.height >= 400 && chat.y + chat.height <= footer.y);
+    } else {
+      assert.ok(controls.y + controls.height <= chat.y && chat.y + chat.height <= bounds.y);
+      assert.ok(chat.width >= width * .85 && chat.y + chat.height <= footer.y);
+      assert.ok(await editor.locator(".palette-option").first().evaluate(el => el.clientHeight >= 44));
+      await files.scrollIntoViewIfNeeded();
+      assert.deepEqual(await apply.boundingBox(), footer);
+    }
     for (const brightness of ["light", "dark"]) {
       await mode.selectOption(brightness);
       const colors = new Set();
