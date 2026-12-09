@@ -61,7 +61,6 @@ export function SendComposition({ token, session, draft, folderRead }: {
   return <>
     <button ref={trigger} className="send-composition" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <strong>이번 전송 구성</strong> · {error ? "다시 확인" : summary ? summaryLine(summary) : "계산 중…"}
-      {folderRead && " · 폴더 읽기 별도"}
     </button>
     {open && <ChatDialog title="이번 전송 구성" close={() => {
       setOpen(false);

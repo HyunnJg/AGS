@@ -10,7 +10,7 @@ function selectedReply(button: HTMLButtonElement) {
 
 export function ReplyReviewButton({ open }: { open: (excerpt: string, opener: HTMLButtonElement) => void }) {
   const pointerSelection = useRef("");
-  return <button type="button" className="reply-review-button" aria-haspopup="dialog"
+  return <button type="button" aria-haspopup="dialog"
     onPointerDown={event => { pointerSelection.current = selectedReply(event.currentTarget); }}
     onPointerCancel={() => { pointerSelection.current = ""; }}
     onClick={event => {

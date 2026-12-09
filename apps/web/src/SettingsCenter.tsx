@@ -358,7 +358,11 @@ export function SettingsCenter({
                   </button>
                 ))}
               </fieldset>
-              <button type="button" aria-haspopup="dialog" disabled={saving} onClick={() => openProviderHistory(provider)}>{providerNames[provider]} 최근 호출 보기</button>
+              <div className="provider-history-row">
+                {provider === "mock" && <small>API 키 없이 응답을 확인하는 로컬 테스트 모델입니다.</small>}
+                <button type="button" aria-label={`${providerNames[provider]} 최근 호출 보기`} aria-haspopup="dialog"
+                  disabled={saving} onClick={() => openProviderHistory(provider)}>최근 호출 보기</button>
+              </div>
               {provider !== "mock" && (
                 <ProviderConnection
                   key={provider}
@@ -387,7 +391,6 @@ export function SettingsCenter({
                   )}
                 </ProviderConnection>
               )}
-              {provider === "mock" && <small>API 키 없이 응답을 확인하는 로컬 테스트 모델입니다.</small>}
               </>}
             </div>
           ) : section === "기억·지식 검색" ? (

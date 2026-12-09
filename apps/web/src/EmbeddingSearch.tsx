@@ -93,9 +93,11 @@ export function EmbeddingSettings({token,onOptions,initialProvider = "openai",op
       setSelected(e.target.value); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }}>{targets.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]}</option>)}</select></label>
     {target && <>
-      <small>공급자 키 · {target.hasKey ? "등록됨" : "미등록"}　/　임베딩 모델 · {target.enabled
-        ? target.model ? "사용 가능 · " + target.model : "모델 선택 필요" : "연결 필요"}</small>
-      {openHistory && <button type="button" aria-haspopup="dialog" onClick={() => openHistory(target.provider)}>{providerNames[target.provider]} 최근 호출 보기</button>}
+      <div className="provider-history-row">
+        <small>공급자 키 · {target.hasKey ? "등록됨" : "미등록"}　/　임베딩 모델 · {target.enabled
+          ? target.model ? "사용 가능 · " + target.model : "모델 선택 필요" : "연결 필요"}</small>
+        {openHistory && <button type="button" aria-label={`${providerNames[target.provider]} 최근 호출 보기`} aria-haspopup="dialog" onClick={() => openHistory(target.provider)}>최근 호출 보기</button>}
+      </div>
       <button type="button" ref={connectionButton} aria-haspopup="dialog" disabled={busy || !ready}
         onClick={() => setConnectionOpen(true)}>{providerNames[target.provider]} 연결 설정</button>
       {connectionOpen && <ChatDialog title={`${providerNames[target.provider]} 연결 설정`} pending={savingConnection} close={() => closeConnection(false)}>

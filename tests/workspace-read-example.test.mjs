@@ -136,6 +136,13 @@ for (const width of [390, 1280]) {
     const turn = page.getByRole("article").first();
     const trigger = turn.getByRole("button", { name: "문장 검토" });
     await trigger.waitFor();
+    const row = await Promise.all(["답변 복사","문장 검토","답변 읽어주기"].map(name =>
+      turn.getByRole("button", {name,exact:true}).evaluate(el => {
+        const {height,top} = el.getBoundingClientRect();
+        return {height,top,font:getComputedStyle(el).fontSize};
+      })));
+    assert.deepEqual(row[0], row[1]);
+    assert.deepEqual(row[1], row[2]);
     const sentence = "11월 9일 · 인쇄본을 자료실로 이관했다.";
     const sent = [];
     page.on("request", r => {
