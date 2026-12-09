@@ -568,7 +568,6 @@ test("새 대화에서 승인 요약 뒤 완료한 일과 근거 줄을 보고 �
   await page.setViewportSize({ width: 390, height: 844 });
   await openSidebar(page);
   await page.getByRole("button", { name: "전시 / 일반 대화 만들기" }).click();
-  await page.getByRole("button", { name: "빈 대화", exact: true }).click();
   const welcome = page.getByRole("region", { name: "이전 작업 이어가기" });
   await welcome.getByText("색 견본 검수 완료", { exact: true }).waitFor();
   assert.equal(await welcome.locator("blockquote").textContent(), evidence);
@@ -2854,6 +2853,51 @@ test(
     assert.deepEqual(pageErrors, []);
   },
 );
+
+test("섹션 ＋는 템플릿이 없을 때 한 번에 대화를 만들고 조회 실패 시 선택을 기다린다", async t => {
+  const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
+  const project = await page.request.post(base + "/api/projects", {
+    headers: { authorization: `Bearer ${token}` }, data: { name: "빈 프로젝트" },
+  });
+  assert.ok(project.ok());
+  await page.reload();
+  await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const name = "빈 프로젝트 / 일반 대화 만들기";
+  const trigger = page.getByRole("button", { name, exact: true });
+  const choices = page.getByRole("dialog", { name, exact: true });
+  const path = "**/chat-presets";
+  const calls = [];
+  page.on("request", r => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions") calls.push(r.postDataJSON());
+  });
+  await page.route(path, route => route.fulfill({ status: 503, json: { error: "unavailable" } }));
+  await trigger.click();
+  await choices.getByRole("alert").waitFor();
+  assert.equal(calls.length, 0);
+  await page.keyboard.press("Escape");
+  await trigger.and(page.locator(":focus")).waitFor();
+  await page.unroute(path);
+
+  let release;
+  const deferred = new Promise(resolve => { release = resolve; });
+  let loads = 0;
+  await page.route(path, async route => {
+    loads++;
+    await deferred;
+    await route.continue();
+  });
+  const original = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const requested = page.waitForRequest(path);
+  await trigger.click();
+  await requested;
+  await trigger.press("Enter");
+  assert.ok(!await choices.isVisible());
+  release();
+  await page.waitForFunction(id => sessionStorage.getItem("ags-session") !== id, original);
+  assert.equal(loads, 1);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(pageErrors, []);
+});
 
 test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프리셋을 적용한다", { timeout: 60_000 }, async t => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);

@@ -15,21 +15,40 @@ export function SectionChatMenu({ token, project, label, disabled, providers, cu
   create: (preset?: string) => void;
 }) {
   const id = useId();
-  const menu = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
-  const [presets, setPresets] = useState<ProjectChatPreset[]>();
+  const menu = useRef<HTMLDialogElement & { showPopover(options: { source: HTMLElement }): void }>(null);
+  const pending = useRef<AbortController | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [presets, setPresets] = useState<ProjectChatPreset[]>([]);
   const [error, setError] = useState("");
-  useEffect(() => {
-    if (!open) return;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A lookup must expire when its project, credentials or availability changes.
+  useEffect(() => () => pending.current?.abort(), [project, token, disabled]);
+
+  async function start(button: HTMLButtonElement) {
+    if (pending.current) return;
+    button.focus({ preventScroll: true });
     const request = new AbortController();
-    api(token, `/api/projects/${project}/chat-presets`, "GET", undefined, request.signal)
-      .then(response => response.json()).then(rows => {
-        if (!request.signal.aborted) setPresets(rows);
-      }).catch(e => {
-        if (!request.signal.aborted) setError(e instanceof Error ? e.message : "작업 템플릿을 읽지 못했습니다.");
-      });
-    return () => request.abort();
-  }, [open, project, token]);
+    pending.current = request;
+    setLoading(true);
+    try {
+      const response = await api(token, `/api/projects/${project}/chat-presets`, "GET", undefined, request.signal);
+      const rows: ProjectChatPreset[] = await response.json();
+      if (request.signal.aborted) return;
+      if (!rows.length) {
+        create();
+        return;
+      }
+      setPresets(rows);
+      setError("");
+    } catch (e) {
+      if (request.signal.aborted) return;
+      setPresets([]);
+      setError(e instanceof Error ? e.message : "작업 템플릿을 읽지 못했습니다.");
+    } finally {
+      pending.current = null;
+      setLoading(false);
+    }
+    menu.current?.showPopover({ source: button });
+  }
 
   function choose(preset?: string) {
     menu.current?.hidePopover();
@@ -37,17 +56,19 @@ export function SectionChatMenu({ token, project, label, disabled, providers, cu
   }
   return <>
     <button type="button" className="section-create" disabled={disabled} aria-label={`${label} 대화 만들기`}
-      title="이 섹션에서 대화 만들기" aria-haspopup="dialog" popoverTarget={id}>＋</button>
+      title={loading ? "작업 템플릿 확인 중" : "이 섹션에서 대화 만들기"} aria-haspopup="dialog" aria-busy={loading} popoverTarget={id}
+      onBlur={() => pending.current?.abort()} onKeyDown={e => { if (e.key === "Escape") pending.current?.abort(); }}
+      onClick={e => {
+        if (menu.current?.matches(":popover-open")) return;
+        e.preventDefault();
+        void start(e.currentTarget);
+      }}>{loading ? "…" : "＋"}</button>
     <dialog ref={menu} id={id} popover="auto" className="sidebar-action-menu" aria-label={`${label} 대화 만들기`}
       onToggle={e => {
-        const shown = e.currentTarget.matches(":popover-open");
-        setOpen(shown);
-        if (shown) e.currentTarget.querySelector("button")?.focus({ preventScroll: true });
-        else { setPresets(undefined); setError(""); }
+        if (e.currentTarget.matches(":popover-open")) e.currentTarget.querySelector("button")?.focus({ preventScroll: true });
       }}>
       <button type="button" disabled={disabled} onClick={() => choose()}>빈 대화</button>
-      {!presets && !error && <small>작업 템플릿을 읽는 중…</small>}
-      {presets?.map(p => <TemplateChatStart key={p.id} template={p} providers={providers}
+      {presets.map(p => <TemplateChatStart key={p.id} template={p} providers={providers}
         customPresets={customPresets} restorePreset={restorePreset} compact disabled={disabled} start={() => choose(p.id)} />)}
       {error && <small role="alert">{error}</small>}
     </dialog>
