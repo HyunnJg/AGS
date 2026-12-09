@@ -2,6 +2,44 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 const panelPages = ["프로젝트 파일", "지식 안내도", "첨부 자료", "독립 검토", "구간 요약", "인수인계 노트"] as const;
 
+function SheetHandle({expanded, toggle}: {expanded: boolean; toggle: () => void}) {
+  const drag = useRef<{pointer: number; y: number; height: number} | null>(null);
+  const swiped = useRef(false);
+  return <button type="button" className="sheet-handle"
+    aria-label={expanded ? "작업 패널 반 화면으로" : "작업 패널 전체 화면으로"}
+    onPointerDown={event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      const button = event.currentTarget;
+      const sheet = button.closest("dialog");
+      if (!sheet) return;
+      swiped.current = false;
+      drag.current = {pointer:event.pointerId, y:event.clientY, height:sheet.clientHeight};
+      button.setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={event => {
+      const start = drag.current;
+      if (!start || start.pointer !== event.pointerId) return;
+      const offset = start.y - event.clientY;
+      if (Math.abs(offset) > 8) swiped.current = true;
+      if (swiped.current) event.currentTarget.closest("dialog")?.style.setProperty("--sheet-drag-height", `${start.height + offset}px`);
+    }}
+    onPointerUp={event => {
+      const start = drag.current;
+      if (!start || start.pointer !== event.pointerId) return;
+      const offset = start.y - event.clientY;
+      if (Math.abs(offset) > 8) swiped.current = true;
+      if ((expanded && offset < -32) || (!expanded && offset > 32)) toggle();
+    }}
+    onLostPointerCapture={event => {
+      if (drag.current?.pointer !== event.pointerId) return;
+      event.currentTarget.closest("dialog")?.style.removeProperty("--sheet-drag-height");
+      drag.current = null;
+    }}
+    onClick={event => { if (!event.detail || !swiped.current) toggle(); }}>
+    {expanded ? "반 화면으로" : "전체 화면으로"}
+  </button>;
+}
+
 export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close, closeLabel, children }: {
   id: string;
   title: string;
@@ -16,7 +54,12 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const el = dialog.current;
-    if (!open || !el) return;
+    return () => el?.close();
+  }, []);
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    if (!open) { el.close(); return; }
     const media = window.matchMedia("(min-width: 1000px)");
     // Keep the editor or source dialog on top if the viewport changes while reading it.
     const nestedDialogs = new MutationObserver(() => layout());
@@ -33,9 +76,13 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
       }
       nestedDialogs.disconnect();
       const focused = document.activeElement;
+      const messages = window.matchMedia("(width < 768px)").matches
+        ? el.closest(".layout")?.querySelector<HTMLElement>(".conversation:not([hidden]) .messages") : null;
+      const atEnd = messages && messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 2;
       if (el.open) el.close();
       if (modal) el.showModal();
       else el.show();
+      if (messages && atEnd) messages.scrollTop = messages.scrollHeight;
       if (focused instanceof HTMLElement && el.contains(focused)) focused.focus({ preventScroll: true });
     };
     layout();
@@ -43,12 +90,11 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
     return () => {
       nestedDialogs.disconnect();
       media.removeEventListener("change", layout);
-      el.close();
     };
   }, [open, side]);
 
   return (
-    <dialog id={id} ref={dialog} className="settings-center workspace-panel" aria-label={title}
+    <dialog id={id} ref={dialog} className="settings-center workspace-panel" aria-label={title} data-expanded={!side}
       onCancel={event => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
@@ -61,6 +107,7 @@ export function WorkspacePanel({ id, title, open, side, pages, toggleSide, close
           close();
         }
       }}>
+      <SheetHandle expanded={!side} toggle={toggleSide}/>
       <header>
         <h2>{title}</h2>
         <div className="workspace-actions">
