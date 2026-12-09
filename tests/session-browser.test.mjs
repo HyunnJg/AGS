@@ -1653,6 +1653,7 @@ test(
     await guide.getByRole("button", {name:"처음 안내도"}).click();
     await guide.getByRole("button", {name:/전시 자료 조사 방법/}).waitFor();
     await guidePanel.getByRole("button", {name:"지식 안내도 닫기"}).click();
+    await openSidebar(page);
     await page.getByRole("button", {name:"설정",exact:true}).click();
     await page.getByRole("button", {name:"기억·지식 검색"}).click();
     for (const label of await page.locator(".module-setting label").all()) {
@@ -1669,6 +1670,7 @@ test(
     assert.ok(!(await previewRefs()).messages.some(m => m.content.includes("notes/register.md")));
     assert.equal((await refs())[0].paused, true);
     await page.getByRole("button", {name:"설정 닫기"}).click();
+    await closeSidebar(page);
     const attached = page.locator(".attached-references:visible");
     const openAttachments = page.getByRole("button", {name:"첨부 자료 1개", exact:true});
     await openAttachments.click();
@@ -1676,6 +1678,7 @@ test(
     assert.equal(await attached.getByRole("button", {name:"첨부 위치 복사"}).count(), 0);
     await page.keyboard.press("Escape");
     assert.ok(await openAttachments.evaluate(el => el === document.activeElement));
+    await openSidebar(page);
     await page.getByRole("button", {name:"설정",exact:true}).click();
     await page.getByRole("button", {name:"기억·지식 검색"}).click();
     const toggleOn = page.waitForResponse(r => r.url().endsWith("/settings/knowledge") && r.request().method() === "PUT");
@@ -1685,6 +1688,7 @@ test(
     await toggleOn;
     assert.equal((await refs())[0].paused, false);
     await page.getByRole("button",{name:"설정 닫기"}).click();
+    await closeSidebar(page);
     await openAttachments.click();
     await attached.getByText("원본 일치", { exact: true }).click();
     await attached.getByText(/발췌 당시와 같은 버전/).waitFor();
@@ -1955,6 +1959,7 @@ test(
     assert.equal(generated.status(),200);
     assert.match((await generated.json()).summary,/현장 검수/);
     assert.ok((await page.request.patch(freshPath, { headers, data: { provider: "custom", model: "ui/test-model" } })).ok());
+    await openSidebar(page);
     await page.getByRole("button", {name:"설정", exact:true}).click();
     await page.getByRole("button", {name:"기능·확장", exact:true}).click();
     await page.getByRole("group", {name:"기능·확장 항목"}).getByRole("button", {name:"독립 검토", exact:true}).click();
@@ -1981,6 +1986,7 @@ test(
     assert.ok(!(await previewState()).messages.some(m=>m.content.includes("발굴 조사 연표")));
     await flip();
     await page.getByRole("button", {name:"설정 닫기"}).click();
+    await closeSidebar(page);
     await openWorkspace();
     await panel.getByRole("button", { name: "STATUS.md", exact: true }).click();
     await panel.getByRole("button", { name: "1줄 선택", exact: true }).click();
