@@ -63,6 +63,7 @@ test("v9 작업실의 기존 대화를 유지하고 보관 상태를 재시작 �
   db.finishCheckpoint("saved.md", true);
   db.close();
   const legacy = new DatabaseSync(path);
+  legacy.exec("DROP INDEX unacknowledged_reviews; ALTER TABLE reviews DROP COLUMN acknowledged");
   legacy.exec("ALTER TABLE checkpoints DROP COLUMN savedAt; ALTER TABLE turns DROP COLUMN finishReason; DROP TRIGGER clear_checkpoints; ALTER TABLE checkpoints DROP COLUMN sectionId; ALTER TABLE sessions DROP COLUMN sectionRevision; DROP TABLE archived_sessions; PRAGMA user_version=9");
   legacy.close();
   db = new SessionStore(path);
@@ -89,6 +90,7 @@ test("이전 CRLF 프리셋의 재등록은 기존 ID와 원본을 보존한다"
   const old = new DatabaseSync(path);
   const id = "custom-00000000-0000-4000-8000-000000000001";
   const original = "# 원칙\r\n근거를 확인한다.\r\n";
+  old.exec("DROP INDEX unacknowledged_reviews; ALTER TABLE reviews DROP COLUMN acknowledged");
   old.exec("ALTER TABLE checkpoints DROP COLUMN savedAt; ALTER TABLE turns DROP COLUMN finishReason; DROP TRIGGER clear_checkpoints; ALTER TABLE checkpoints DROP COLUMN sectionId; ALTER TABLE sessions DROP COLUMN sectionRevision; ALTER TABLE custom_presets DROP COLUMN archived; PRAGMA user_version=7");
   old.prepare("INSERT INTO custom_presets VALUES(?,?,?)").run(id, "역사", original);
   old.close();

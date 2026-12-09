@@ -30,16 +30,30 @@ const states = {
 function ReviewResult({
   token,
   review,
+  requester,
   project,
   insert,
 }: {
   token: string;
   review: Review;
+  requester: string;
   project: Project | undefined;
   insert: (value: string) => void;
 }) {
   const [excerpt, setExcerpt] = useState(review.reply);
   const [notice, setNotice] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [ackError, setAckError] = useState("");
+  async function acknowledge() {
+    setSaving(true);
+    setAckError("");
+    try {
+      await api(token, `/api/sessions/${requester}/review/${review.id}/acknowledge`, "PUT");
+      setAcknowledged(true);
+    } catch (e) { setAckError(e instanceof Error ? e.message : "확인 상태를 저장하지 못했습니다."); }
+    finally { setSaving(false); }
+  }
   return (
     <section>
       <small>
@@ -66,6 +80,9 @@ function ReviewResult({
           >
             입력창에 추가
           </button>
+          {review.acknowledged || acknowledged ? <small>확인 완료</small> :
+            <button type="button" disabled={saving} onClick={() => void acknowledge()}>확인 완료</button>}
+          {ackError && <p role="alert">{ackError}</p>}
           {(!project?.root || !project.writable) && (
             <small>
               프로젝트 섹션에서 작업 폴더를 승인형 저장으로 연결하면 검토 결과를 파일로 저장할 수 있습니다.
@@ -93,20 +110,20 @@ function ReviewResult({
   );
 }
 
-function PastReview({ token, path, project, insert }: {
-  token: string;
-  path: string;
+type SavedReviewProps = {
+  token: string; requester: string; id: string;
   project: Project | undefined;
   insert: (value: string) => void;
-}) {
-  const [request, setRequest] = useState(0);
+};
+
+function SavedReview({token, requester, id, project, insert}: SavedReviewProps) {
+  const path = `/api/sessions/${requester}/review/${id}`;
   const [result, setResult] = useState<Review>();
   const [error, setError] = useState(false);
   useEffect(() => {
-    if (!request) return;
+    if (error) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setError(false);
     api(token, path, "GET", undefined, signal)
       .then(response => response.json())
       .then((review: Review) => {
@@ -116,21 +133,21 @@ function PastReview({ token, path, project, insert }: {
         if (!signal.aborted) setError(true);
       });
     return () => controller.abort();
-  }, [token, path, request]);
-  return (
-    <details onToggle={event => {
-      if (event.currentTarget.open && !request) setRequest(1);
-    }}>
-      <summary>이전 검토 결과 사용</summary>
-      {result ? <ReviewResult token={token} review={result} project={project} insert={insert} />
-        : error ? (
-          <div role="alert">
-            검토 결과를 읽지 못했습니다.{" "}
-            <button type="button" onClick={() => setRequest(n => n + 1)}>다시 읽기</button>
-          </div>
-        ) : <small>검토 결과를 읽는 중…</small>}
-    </details>
-  );
+  }, [token, path, error]);
+  if (result) return <ReviewResult token={token} requester={requester} review={result} project={project} insert={insert} />;
+  if (error) return <div role="alert">
+    검토 결과를 읽지 못했습니다.{" "}
+    <button type="button" onClick={() => setError(false)}>다시 읽기</button>
+  </div>;
+  return <small>검토 결과를 읽는 중…</small>;
+}
+
+function PastReview(props: SavedReviewProps) {
+  const [requested, setRequested] = useState(false);
+  return <details onToggle={event => { if (event.currentTarget.open) setRequested(true); }}>
+    <summary>이전 검토 결과 사용</summary>
+    {requested && <SavedReview {...props}/>}
+  </details>;
 }
 
 function ReplyExcerpt({ turns, draft, references, insert }: {
@@ -188,6 +205,7 @@ function ReplyExcerpt({ turns, draft, references, insert }: {
 
 export function ReviewEditor({
   handoffRef,
+  reviewId,
   open,
   token,
   session,
@@ -204,10 +222,13 @@ export function ReviewEditor({
   turns: Turn[];
   insert: (value: string, atCursor: boolean) => void;
   open: boolean;
+  reviewId?: string | undefined;
   handoffRef: Ref<ReviewDraftHandle>;
   onCreated: (id: string, open?: boolean) => void;
 }) {
   const route = `/api/sessions/${session.id}/review`;
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (open && reviewId) resultHeading.current?.focus(); }, [open, reviewId]);
   const [excerptOpen, setExcerptOpen] = useState(false);
   const [sourceId, setSourceId] = useState<string>();
   const sourceTurnIndex = turns.findIndex(turn => turn.id === sourceId);
@@ -279,7 +300,7 @@ export function ReviewEditor({
         if (!c.signal.aborted && read === settingsRead) setError(e instanceof Error ? e.message : "설정을 읽지 못했습니다.");
       }
     }
-    if (!busy) void load();
+    if (!busy && !reviewId) void load();
     void settings();
     window.addEventListener("ags-collaboration-setting", settings);
     window.addEventListener("focus", settings);
@@ -289,7 +310,7 @@ export function ReviewEditor({
       window.removeEventListener("ags-collaboration-setting", settings);
       window.removeEventListener("focus", settings);
     };
-  }, [open, token, latest, session.sectionId, busy]);
+  }, [open, token, latest, session.sectionId, busy, reviewId]);
   const available = choices.some((c) => JSON.stringify([c.provider, c.model]) === selection);
   useEffect(() => {
     if (open && enabled && focusAfterEnable.current) modelPicker.current?.focus({ preventScroll: true });
@@ -369,6 +390,11 @@ export function ReviewEditor({
     return true;
   }}));
   const insertResult = (value: string) => insert(value, !!sourceTurn);
+  if (open && reviewId) return <div className="review-editor">
+    <h3 tabIndex={-1} ref={resultHeading}>도착한 검토 결과 · {session.title}</h3>
+    <SavedReview key={reviewId} token={token} requester={session.id} id={reviewId}
+      project={project?.id === session.projectId ? project : undefined} insert={value => insert(value, false)}/>
+  </div>;
   return (
     <div className="review-editor" hidden={!open}>
       {sourceTurn && <section aria-label="검토할 답변">
@@ -520,7 +546,7 @@ export function ReviewEditor({
                   {turnStatusLabel(item, states)} · 대화 열기
                 </button>
                 {item.status === "completed" && item.id !== review?.id && (
-                  <PastReview token={token} path={`${route}/${item.id}`} project={project} insert={insertResult} />
+                  <PastReview token={token} requester={session.id} id={item.id} project={project} insert={insertResult} />
                 )}
               </li>
             ))}
@@ -531,6 +557,7 @@ export function ReviewEditor({
         <ReviewResult
           key={review.id + review.status}
           token={token}
+          requester={session.id}
           review={review}
           project={project}
           insert={insertResult}

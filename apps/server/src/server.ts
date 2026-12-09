@@ -212,6 +212,8 @@ export function createChatServer(
     }
     if (store && path === "/api/tasks/approvals")
       return req.method === "GET" ? json(workflows.pendingApprovals()) : allow("GET");
+    if (store && path === "/api/tasks")
+      return req.method === "GET" ? json({approvals:workflows.pendingApprovals(), reviews:store.arrivedReviews()}) : allow("GET");
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");
     if (store && (path === "/api/settings/plugins/preview" || path === "/api/settings/plugins")) {
@@ -626,11 +628,17 @@ export function createChatServer(
       }
       return allow("GET, POST");
     }
-    const reviewRoute = /^\/api\/sessions\/([a-f0-9-]{36})\/review(?:\/(history|[a-f0-9-]{36}))?$/.exec(path);
+    const reviewRoute = /^\/api\/sessions\/([a-f0-9-]{36})\/review(?:\/(history|[a-f0-9-]{36})(\/acknowledge)?)?$/.exec(path);
     if (reviewRoute?.[1] && store) {
       const id = reviewRoute[1];
       if (!store.get(id)) throw new RequestError(404, "unknown_session");
       const entry = reviewRoute[2];
+      if (entry && reviewRoute[3]) {
+        if (entry === "history") throw new RequestError(404,"not_found");
+        if (req.method !== "PUT") return allow("PUT");
+        store.acknowledgeReview(id,entry);
+        return json({acknowledged:true});
+      }
       if (entry) {
         if (req.method !== "GET") return allow("GET");
         if (entry === "history") return json(store.reviewHistory(id));

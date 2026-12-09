@@ -2,7 +2,7 @@ import { CallCapture } from "../../../packages/providers/src/capture.ts";
 import { recordMonthlyUsage, readMonthlyUsage } from "./monthly-usage.ts";
 import { CallLogRedactor } from "../../../packages/providers/src/call-log-redactor.ts";
 import type { CallKind, CallLog, CallSummary } from "../../../packages/contracts/src/calls.ts";
-import type { Review, ReviewHistoryItem } from "../../../packages/contracts/src/reviews.ts";
+import type { ArrivedReview, Review, ReviewHistoryItem } from "../../../packages/contracts/src/reviews.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { FileActivity, FileAction, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import type { Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
@@ -33,7 +33,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
-export const sessionSchemaVersion = 22;
+export const sessionSchemaVersion = 23;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -281,6 +281,10 @@ export class SessionStore {
           text TEXT NOT NULL,path TEXT NOT NULL,version TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,excerpt TEXT NOT NULL,
           UNIQUE(checkpoint,text,path,version,start,end)); PRAGMA user_version=22`);
       }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 22) {
+        this.db.exec(`ALTER TABLE reviews ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 1 CHECK(acknowledged IN (0,1));
+          CREATE INDEX unacknowledged_reviews ON reviews(id) WHERE acknowledged=0; PRAGMA user_version=23`);
+      }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
       this.db.exec("UPDATE workflow_history SET status=CASE status WHEN 'awaiting' THEN 'paused' ELSE 'interrupted' END WHERE status IN ('awaiting','running')");
@@ -526,9 +530,21 @@ export class SessionStore {
     this.db.prepare("UPDATE collaboration_setting SET enabled=? WHERE id=1").run(Number(enabled));
   }
   review(requester: string, id?: string) {
-    return this.db.prepare(`SELECT t.id,t.session_id AS reviewer,t.message,t.reply,t.status,t.finishReason,t.provider,t.model
+    const row = this.db.prepare(`SELECT t.id,t.session_id AS reviewer,t.message,t.reply,t.status,t.finishReason,t.provider,t.model,r.acknowledged
       FROM reviews r JOIN turns t ON r.id=t.id WHERE r.requester=? AND (? IS NULL OR r.id=?)
-      ORDER BY r.rowid DESC LIMIT 1`).get(requester,id ?? null,id ?? null) as unknown as Review | undefined;
+      ORDER BY r.rowid DESC LIMIT 1`).get(requester,id ?? null,id ?? null) as unknown as (Omit<Review,"acknowledged"> & {acknowledged:number}) | undefined;
+    return row && {...row, acknowledged: !!row.acknowledged};
+  }
+  arrivedReviews() {
+    return this.db.prepare(`SELECT r.id,r.requester,s.title AS sessionTitle,
+      substr(t.message,1,min(48,instr(t.message||char(10),char(10))-1)) AS title
+      FROM reviews r JOIN turns t ON t.id=r.id JOIN sessions s ON s.id=r.requester
+      WHERE r.acknowledged=0 AND t.status='completed' ORDER BY r.rowid DESC`).all() as unknown as ArrivedReview[];
+  }
+  acknowledgeReview(requester: string, id: string) {
+    const result = this.db.prepare(`UPDATE reviews SET acknowledged=1 WHERE requester=? AND id=?
+      AND EXISTS(SELECT 1 FROM turns WHERE id=reviews.id AND status='completed')`).run(requester,id);
+    if (!result.changes) throw new WorkspaceError(404,"unknown_review");
   }
   reviewHistory(requester: string) {
     return this.db.prepare(`SELECT t.id,t.session_id AS reviewer,substr(t.message,1,48) AS title,t.status,t.finishReason,t.provider,t.model
@@ -547,7 +563,7 @@ export class SessionStore {
       this.db.prepare("UPDATE sessions SET title=? WHERE id=?").run(`검토 · ${Array.from(message).slice(0,24).join("")}`, reviewer.id);
       this.db.prepare(`INSERT INTO turns(id,session_id,message,status,preset,provider,model)
         VALUES(?,?,?,'streaming','general',?,?)`).run(id,reviewer.id,message,target.provider,target.model);
-      this.db.prepare("INSERT INTO reviews(id,requester,selectionKey) VALUES(?,?,?)").run(id,requester,selectionKey);
+      this.db.prepare("INSERT INTO reviews(id,requester,selectionKey,acknowledged) VALUES(?,?,?,0)").run(id,requester,selectionKey);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");

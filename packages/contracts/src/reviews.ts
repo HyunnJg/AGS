@@ -5,6 +5,14 @@ export const reviewInputLimit = 8000;
 export const reviewOutputTokens = 4096;
 export interface Review extends Pick<Turn, "id" | "provider" | "model" | "message" | "reply" | "status" | "finishReason"> {
   reviewer: string;
+  acknowledged: boolean;
+}
+
+export interface ArrivedReview {
+  id: string;
+  requester: string;
+  sessionTitle: string;
+  title: string;
 }
 
 export interface ReviewHistoryItem extends Pick<Review, "id" | "reviewer" | "model" | "provider" | "status" | "finishReason"> {
