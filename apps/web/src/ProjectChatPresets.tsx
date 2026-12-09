@@ -37,7 +37,7 @@ export function ProjectChatPresets({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -73,7 +73,7 @@ export function ProjectChatPresets({
     }
   }
   return (
-    <details data-project-action="presets" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details data-project-action="presets" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>작업 템플릿</summary>
       {open && (
         <fieldset className="source-fields" disabled={busy || !loaded}>

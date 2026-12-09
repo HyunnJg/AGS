@@ -6,7 +6,6 @@ import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
 import type { RestorePreset } from "./TemplateChatStart.tsx";
-import { SectionConversations } from "./SectionConversations.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
@@ -22,7 +21,7 @@ import type {
 } from "../../../packages/contracts/src/workspace.ts";
 import type { CustomPresetSummary, Session } from "../../../packages/contracts/src/sessions.ts";
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
-import { api, changeSessionSection, createSectionChat, SearchResultChanged } from "./api.ts";
+import { api, SearchResultChanged } from "./api.ts";
 
 function message(e: unknown) {
   return e instanceof Error ? e.message : "작업공간을 열 수 없습니다.";
@@ -626,12 +625,9 @@ export function ProjectWorkspace({
   providers,
   customPresets,
   restorePreset,
-  sessions,
   current,
   close,
   openSession,
-  onSectionChanged,
-  streaming,
 }: {
   destination: ProjectDestination | undefined;
   onCatalog: (catalog: WorkspaceCatalog) => void;
@@ -650,12 +646,9 @@ export function ProjectWorkspace({
   providers: ProviderOption[];
   customPresets: CustomPresetSummary[];
   restorePreset: RestorePreset;
-  sessions: Session[];
   current?: Session | undefined;
   close: () => void;
   openSession: (session: Session) => void;
-  onSectionChanged: (session: Session) => void;
-  streaming: boolean;
 }) {
   const knowledge = tab === "knowledge";
   // A direct visit to the guide only needs its document. Keep file drafts once the file page is visited.
@@ -666,8 +659,7 @@ export function ProjectWorkspace({
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [projectId, setProject] = useState(() => sessionStorage.getItem("ags-project") ?? ""),
     [sectionId, setSection] = useState("");
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const [error, setError] = useState("");
   const route = "/api/projects";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Switching chats restores its section even when both chats belong to the same section.
   useEffect(() => {
@@ -694,12 +686,17 @@ export function ProjectWorkspace({
     if (!destination?.projectId) return;
     setProject(destination.projectId);
     if (destination.sectionId) setSection(destination.sectionId);
+    sessionStorage.setItem("ags-project", destination.projectId);
   }, [destination]);
   const selectedProject = catalog?.projects.find((p) => p.id === projectId);
   const missingDestination = catalog && destination?.projectId === projectId && !selectedProject;
   const project = selectedProject ?? (missingDestination ? undefined : catalog?.projects[0]);
+  const action = destination?.projectId && destination.projectId !== project?.id ? undefined : destination?.action;
   const sections = catalog?.sections.filter((s) => s.projectId === project?.id) ?? [];
-  const section = sections.find((s) => s.id === sectionId) ?? sections[0];
+  const selectedSection = sections.find((s) => s.id === sectionId);
+  const missingSection = project && destination?.projectId === project.id && destination.sectionId
+    && destination.sectionId === sectionId && !selectedSection;
+  const section = selectedSection ?? (missingSection ? undefined : sections[0]);
   const layout = useRef<HTMLDivElement>(null);
   const focused = useRef<ProjectDestination>(undefined);
   useLayoutEffect(() => {
@@ -707,8 +704,6 @@ export function ProjectWorkspace({
     if (destination.action !== "create" && project?.id !== destination.projectId) return;
     const form = layout.current?.querySelector<HTMLElement>(`[data-project-action="${destination.action}"]`);
     if (!form) return;
-    const management = form.closest<HTMLDetailsElement>(".project-management");
-    if (management) management.open = true;
     if (form instanceof HTMLDetailsElement) form.open = true;
     const control = destination.action === "presets" ? "summary" : "input:not(:disabled)";
     (form.querySelector<HTMLElement>(control) ?? form.querySelector("summary"))?.focus();
@@ -725,37 +720,6 @@ export function ProjectWorkspace({
     onCatalog(data);
     if (id !== project?.id) choose(id);
   }
-  async function changeCurrentSection(sectionId: string | null) {
-    if (!current || busy) return;
-    const path = `/api/sessions/${current.id}`;
-    setBusy(true);
-    setError("");
-    try {
-      onSectionChanged(await changeSessionSection(token, current, sectionId));
-    } catch (e) {
-      setError(message(e));
-      try {
-        const data = await (await api(token, path)).json();
-        onSectionChanged(data.session);
-      } catch { /* Preserve the original error if the session cannot be refreshed. */ }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function createSession() {
-    if (!section || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const session = await createSectionChat(token, section.id);
-      openSession(session);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   const folderConnection = project && <FolderConnection key={project.root} project={project} token={token}
     pickerEnabled={Boolean(catalog?.folderPicker)} refresh={refresh} />;
   return (
@@ -769,63 +733,32 @@ export function ProjectWorkspace({
       {(visitedFiles || !knowledge) && <div ref={layout} className="project-body project-layout" hidden={knowledge}>
         {error && <p role="alert">{error}</p>}
         {missingDestination && <p role="alert">선택한 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 확인하세요.</p>}
+        {missingSection && <p role="alert">선택한 섹션을 찾을 수 없습니다. 사이드바에서 다시 선택하세요.</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
-        <div className="project-navigation">
-          {catalog && (catalog.projects.length
-            ? <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={choose} />
-            : <ProjectCreation first token={token} refresh={refresh} />)}
-          {project && (
-            <section key={project.id}>
-              <label>
-                섹션 선택
-                <select value={section?.id} onChange={(e) => setSection(e.target.value)}>
-                  {sections.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="section-sessions">
-                <button className="primary" type="button" disabled={busy} onClick={() => void createSession()}>
-                  섹션에서 새 대화
-                </button>
-                {section && open && !knowledge && <SectionConversations key={section.id} section={section}
-                  sessions={sessions} current={current} locked={busy || streaming}
-                  changeSection={changeCurrentSection} openSession={openSession} />}
-              </div>
-            </section>
-          )}
-          {catalog && catalog.projects.length > 0 && (
-            <details className="project-management">
-              <summary>프로젝트 관리</summary>
-              <ProjectCreation first={false} token={token} refresh={refresh} />
-              {project && <div key={project.id}>
-                {project.root && folderConnection}
-                <details data-project-action="section">
-                  <summary>새 섹션</summary>
-                  <NameForm
-                    label="섹션"
-                    save={async (name) => {
-                      const s = await (
-                        await api(token, `${route}/${project.id}/sections`, "POST", { name })
-                      ).json();
-                      await refresh(project.id);
-                      setSection(s.id);
-                    }}
-                  />
-                </details>
-                {section && <ProjectChatPresets token={token} project={project.id} section={section.id}
-                  current={current} providers={providers} customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
-              </div>}
-            </details>
-          )}
-        </div>
+        {project && <p className="project-breadcrumb"
+          data-project={project.id} data-section={section?.id}>
+          <span>{project.name}</span>{section && <> / <span>{section.name}</span></>}
+        </p>}
+        {catalog && (!catalog.projects.length || action === "create") && <ProjectCreation first={!catalog.projects.length} token={token}
+          refresh={async id => { await refresh(id); showProject("files"); }} />}
+        {project && action === "section" && <details key={`section-${project.id}`} data-project-action="section" open>
+          <summary>새 섹션</summary>
+          <NameForm label="섹션" save={async name => {
+            const created = await (await api(token, `${route}/${project.id}/sections`, "POST", {name})).json();
+            await refresh(project.id);
+            setSection(created.id);
+            showProject("files");
+          }} />
+        </details>}
+        {project && section && action === "presets" && <ProjectChatPresets key={`presets-${project.id}`} token={token}
+          project={project.id} section={section.id} current={current} providers={providers}
+          customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
         {project && (
           <section className="project-content" key={project.id}>
             <button className="project-activity-link" type="button" aria-haspopup="dialog" onClick={() => openActivity(project.id)}>
               프로젝트 활동 보기
             </button>
+            {project.root && action === "folder" && folderConnection}
             {project.root
               ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} />
               : folderConnection}
