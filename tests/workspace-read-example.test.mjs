@@ -1181,8 +1181,7 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   mode = "answer";
   await invoke.click();
   await list.getByText("복구할 단계가 없습니다.").waitFor();
-  await page.waitForFunction(async ({path,token}) =>
-    (await (await fetch(path,{headers:{authorization:"Bearer "+token}})).json()).run?.status === "completed",{path,token});
+  await t.waitFor(async () => assert.equal((await (await api("GET",path)).json()).run?.status,"completed"));
   assert.deepEqual(calls,[...beforeRecovery,finalText]);
   await button("작업 목록 닫기").click();
   assert.equal(await draft.inputValue(),"보존할 초안");
@@ -1222,13 +1221,13 @@ test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이�
   let path = await getPath();
   const first = await (await api("POST",path+"/start",{approved:true,input:"본문",target:{provider:"openai",model:"fixture-a"}})).json();
   assert.ok((await api("POST",path+"/invoke",{approved:true,run:first.id,step:"review"})).ok());
-  async function waitForStatus(status,index) {
-    await page.waitForFunction(async ({path,token,status,index}) => {
-      const data = await (await fetch(path,{headers:{authorization:"Bearer "+token}})).json();
-      return data.run?.status === status && data.run.index === index;
-    },{path,token,status,index});
+  async function waitForSavedStep(id,status,index) {
+    await t.waitFor(async () => {
+      const {run} = await (await api("GET",path + "/history/" + id)).json();
+      assert.deepEqual([run.status,run.index],[status,index]);
+    });
   }
-  await waitForStatus("awaiting",2);
+  await waitForSavedStep(first.id,"awaiting",2);
   await button("첫 대화 시작").click();
   async function reboot(signal) {
     await stop(signal); await start(Number(new URL(base).port)); await page.reload();
@@ -1265,8 +1264,8 @@ test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이�
   await restore.click(); await active.getByText("이번에 보낼 문구").waitFor();
   assert.equal(await active.locator("pre").textContent(),last);
   assert.equal(inputs.length,2);
-  await button("이 문구로 한 번 호출").click(); await waitForStatus("completed",3);
   const final = (await (await api("GET",path)).json()).run.id;
+  await button("이 문구로 한 번 호출").click(); await waitForSavedStep(final,"completed",3);
   await reboot("SIGTERM");
   assert.deepEqual(await recoveries(),[]);
   await openHistory();
