@@ -1182,6 +1182,8 @@ header h2 {
 }
 .web-actions { justify-content: flex-end; }
 .web-workspace li button { font-size: .875rem; padding: var(--space-2); }
+.web-workspace .github-status { color: var(--accent-text); font-weight: 600; }
+.web-workspace input[type="password"] { min-width: 0; width: 100%; }
 .web-workspace li button:first-child { color: var(--accent-text); background: var(--accent-tint); }
 @media (max-width: 520px) {
   .chat-dialog.web-workspace { padding: var(--space-4); }

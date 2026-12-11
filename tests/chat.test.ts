@@ -56,9 +56,11 @@ test("웹 작업공간은 섹션과 링크 버전을 확인하고 HTTPS 주소�
   assert.equal((await fetch(path(section))).status, 401);
   assert.equal((await send(path(section).replace(project, store.addProject("다른 프로젝트")))).status, 404);
   for (const url of ["http://example.org", "javascript:alert(1)", "https://me:pw@example.org/",
-    "https://example.org/?access_token=secret", "https://example.org/\nother", "https://"]) {
+    "https://example.org/?access_token=secret", "https://example.org/\nother", "https://",
+    "https://example.org/github%5Fpat_test_only_0123456789"]) {
     assert.equal((await send(path(section), "POST", { name: "자료", url })).status, 400);
   }
+  assert.equal((await send(path(section), "POST", {name:"github_pat_test_only_0123456789",url:"https://example.org"})).status,400);
   const link = { name: "회의", url: "https://example.org/work?view=2#review" };
   const response = await send(path(section), "POST", link);
   assert.equal(response.status, 201);

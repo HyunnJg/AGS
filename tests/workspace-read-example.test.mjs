@@ -72,6 +72,78 @@ test("GitHub 문서 대조는 요청할 때만 읽고 재시작 뒤 최신본 �
   assert.deepEqual(pageErrors,[]);
 });
 
+test("비공개 문서의 재시작·인증 거부·재연결·연결 해제 후에도 로컬 초안을 유지한다", async t => {
+  const key = "github_pat_synthetic_browser_only_123456";
+  const sha = "a".repeat(40);
+  const calls = [];
+  let rejected = false;
+  const fixture = createServer((req,res) => {
+    calls.push(req.url);
+    assert.equal(req.headers.authorization,`Bearer ${key}`);
+    if (rejected) return res.writeHead(401).end(key);
+    res.setHeader("content-type","application/json");
+    if (req.url.endsWith("/commits?per_page=1")) return res.end(JSON.stringify([{sha}]));
+    const bytes = Buffer.from("비공개 문서");
+    res.end(JSON.stringify({path:"guide.md",type:"file",encoding:"base64",size:bytes.length,
+      sha:createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"),content:bytes.toString("base64")}));
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const post = async (path,data) => (await page.request.post(base+path,{headers:{authorization:`Bearer ${token}`},data})).json();
+  const project = await post("/api/projects",{name:"업무"});
+  const section = await post(`/api/projects/${project.id}/sections`,{name:"교정"});
+  await post("/api/sessions",{sectionId:section.id});
+  await post(`/api/projects/${project.id}/sections/${section.id}/web-links`,{
+    name:"비공개 가이드",url:`https://github.com/team/private/blob/${sha}/guide.md`,
+  });
+  await page.reload();
+  await page.setViewportSize({width:375,height:812});
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("비공개 대조 중인 초안");
+  await openConversationTask(page,"웹 작업공간");
+  const dialog = page.getByRole("dialog",{name:"웹 작업공간",exact:true});
+  const button = name => dialog.getByRole("button",{name,exact:true});
+  async function connect() {
+    await button("비공개 연결").click({timeout:5000});
+    const input = dialog.getByLabel("GitHub 세분화 토큰");
+    assert.equal(await input.inputValue(),"");
+    await input.fill(key);
+    await button("확인 후 연결").click();
+    await button("연결 관리").waitFor();
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  await connect();
+  assert.equal(calls.length,1);
+  await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await openConversationTask(page,"웹 작업공간");
+  if (process.platform !== "win32") {
+    await dialog.getByText("연결 해제됨",{exact:true}).waitFor();
+    await connect();
+  }
+  await button("최신본 대조").click();
+  await dialog.getByText("문서 내용 동일",{exact:true}).waitFor();
+  rejected=true;
+  await button("다시 대조").click();
+  await dialog.getByRole("alert").filter({hasText:/만료/}).waitFor();
+  assert.equal(await button("다시 대조").count(),0);
+  assert.ok(!(await dialog.textContent()).includes(key));
+  await button("목록으로").click();
+  await dialog.getByText("재인증 필요",{exact:true}).waitFor();
+  assert.equal(await button("최신본 대조").count(),0);
+  rejected=false;
+  await connect();
+  calls.length=0;
+  await button("연결 관리").click();
+  await button("연결 해제").click();
+  await dialog.getByText("연결 해제됨",{exact:true}).waitFor();
+  assert.equal(await button("최신본 대조").count(),0);
+  await button("웹 작업공간 닫기").click();
+  assert.equal(await draft.inputValue(),"비공개 대조 중인 초안");
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("웹 작업공간에서 같은 섹션의 링크만 다시 열고 확인한 발췌와 출처를 초안에 더한다", async t => {
   const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};

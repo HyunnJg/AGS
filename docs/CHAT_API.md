@@ -226,11 +226,13 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/example` | 빈 작업공간에서 `{}`를 보내면 동봉된 전시 예제 문서를 작업실 데이터 폴더 옆의 새 `ags-example-*` 폴더에 복사한다. 읽기 전용 프로젝트와 일반 섹션을 함께 생성하고 201과 `{id}`를 반환한다. 이미 프로젝트가 있으면 409, 복사할 수 없으면 503이다. |
 | `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 null이다. 실제 연결은 기존 root 요청으로 확인한다. |
 | `POST /api/projects`, `POST /api/projects/{id}/sections` | `{name}`으로 생성하고 `{id}`를 반환한다. 프로젝트와 기본 ‘일반’ 섹션은 함께 생성한다. |
-| `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 웹 작업공간 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision}`이다. 프로젝트와 섹션이 맞지 않으면 404다. |
+| `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 웹 작업공간 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision,github?}`이다. 프로젝트와 섹션이 맞지 않으면 404다. |
 | `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
 | `PUT /api/projects/{id}/sections/{section}/web-links/{link}` | `{name,url,revision}`으로 수정하고 버전을 1 올린 항목을 반환한다. 수정·삭제 모두 섹션 안에서 해당 ID와 버전이 일치하지 않으면 409 `web_link_changed`다. |
 | `DELETE /api/projects/{id}/sections/{section}/web-links/{link}` | `{revision}`을 보내면 해당 링크를 삭제하고 `{removed:true}`를 반환한다. 외부 페이지를 조회하거나 원문을 바꾸지 않는다. |
-| `POST /api/projects/{id}/sections/{section}/web-links/{link}/compare` | 사용자가 대조를 누를 때 `{revision,approved:true}`를 보낸다. 서버가 해당 섹션에 저장한 공개 GitHub 문서 링크만 읽는다. 응답은 `{pinned,latest}`이며 각각 `{commit,blob,text}`다. 조회 전후 링크 버전이 다르면 409로 거부한다. |
+| `PUT /api/projects/{id}/sections/{section}/web-links/{link}/github` | `{revision,approved:true,key}`로 세분화 토큰을 등록하거나 교체한다. 최신 커밋 읽기에 성공하고 링크 버전이 일치할 때만 저장한다. 키 형식 오류는 400이다. |
+| `DELETE /api/projects/{id}/sections/{section}/web-links/{link}/github` | `{revision,approved:true}`로 로컬 연결을 해제한다. 등록·교체·해제 모두 버전을 올리고 갱신한 링크를 반환한다. 키 원문과 암호문은 반환하지 않는다. |
+| `POST /api/projects/{id}/sections/{section}/web-links/{link}/compare` | 사용자가 대조를 누를 때 `{revision,approved:true}`를 보낸다. 서버가 해당 섹션에 저장한 GitHub 문서 링크만 읽는다. 응답은 `{pinned,latest}`이며 각각 `{commit,blob,text}`다. 조회 전후 링크 버전이 다르면 409로 거부한다. |
 | `PUT /api/projects/{id}/root` | `{path,previous,writable?}`로 로컬 폴더를 연결한다. writable의 기본값은 false이고 매 연결마다 기존 수정안은 만료된다. path가 null이면 연결을 해제하고, 기존 경로가 previous와 다르면 409를 반환한다. |
 | `POST /api/projects/{id}/entries` | `{path,offset?}`으로 목록을 최대 100개와 다음 offset으로 반환한다. path는 등록 폴더 기준이며 빈 문자열은 최상위다. |
 | `POST /api/projects/{id}/attach` | `{session,root,path,version,start,end}`로 사용자가 확인한 줄 범위를 대화에 첨부한다. file 응답의 version이 현재 텍스트와 달라지면 409다. 최대 80줄·6,000자이고 화면에서 잘린 줄은 제외해야 한다. 같은 대화·프로젝트·경로·버전·범위의 재요청은 같은 id를 반환한다. |
@@ -247,7 +249,11 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 작업 템플릿을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
 | `POST /api/sessions` + `{sectionId,projectPresetId}` | 같은 프로젝트의 작업 템플릿에서 모델·분야 지침을 가져와 해당 섹션에 새 대화를 만든다. 템플릿이 없으면 404, 공급자가 비활성화됐거나 지침이 보관됐으면 409다. |
 
-문서 대조는 [기본 브랜치 최신 커밋](https://docs.github.com/en/rest/commits/commits#list-commits)을 한 번 정한 뒤 [같은 경로의 파일](https://docs.github.com/en/rest/repos/contents#get-repository-content)을 양쪽 커밋 SHA로 읽는다. 같은 SHA는 한 번만 읽는다. 외부 요청은 `api.github.com`으로 보내는 무인증 GET으로 한정하며 리디렉션을 따라가지 않는다. 15초 안에 각 문서의 경로·바이트 수·Git blob 해시와 UTF-8을 검사한다. 문서당 512 KiB, JSON 응답당 1 MiB까지 허용한다.
+문서 대조는 [기본 브랜치 최신 커밋](https://docs.github.com/en/rest/commits/commits#list-commits)을 한 번 정한 뒤 [같은 경로의 파일](https://docs.github.com/en/rest/repos/contents#get-repository-content)을 양쪽 커밋 SHA로 읽는다. 같은 SHA는 한 번만 읽는다. 외부 요청은 `api.github.com`으로 보내는 GET으로 한정하며 리디렉션을 따라가지 않는다. 15초 안에 각 문서의 경로·바이트 수·Git blob 해시와 UTF-8을 검사한다. 문서당 512 KiB, JSON 응답당 1 MiB까지 허용한다.
+
+`github`가 없으면 익명으로 읽는다. `connected`(Windows DPAPI)와 `temporary`(서버 메모리)일 때만 해당 링크의 Bearer 토큰을 사용한다. 주소 변경·해제·백업 복원 뒤에는 `disconnected`(409)로, 저장된 토큰으로 GitHub 401을 받으면 키를 지우고 버전을 올려 `rejected`(403 `github_auth_invalid`)로 전환한다. 두 상태 모두 재연결 전까지 조회하지 않는다. AGS 자체의 401과 구별한다. 토큰 교체가 실패하면 기존 연결을 유지한다.
+
+인증 요청의 GitHub 403은 `github_access_denied`, 최신 커밋 조회의 404는 `github_repository_unavailable`, 파일 조회의 404는 `github_document_missing`이다. 한도가 소진됐거나 Retry-After가 있는 403은 429로 처리한다. Windows 복호화 실패는 409 `github_unlock_failed`다.
 
 승인 누락 및 지원하지 않는 링크는 400, 공개 읽기 거부는 403, 문서가 없거나 비공개인 경우는 404, 형식·크기·무결성 검사 실패는 422, 요청 한도는 429, 연결 오류·시간 초과는 503이다. 외부 응답 오류 본문은 전달하지 않는다.
 

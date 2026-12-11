@@ -34,7 +34,8 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
-export const sessionSchemaVersion = 24;
+import { GitHubAccess } from "./github-access.ts";
+export const sessionSchemaVersion = 25;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -91,12 +92,14 @@ export class SessionStore {
   protectCall?: (target: Pick<CallLogRedactor, "protect">) => void;
 
   readonly developerKeys: DeveloperKeys;
+  readonly github: GitHubAccess;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.workflowHistory = new WorkflowHistory(this.db);
     this.images = new MediaJobs(this.db,"image",dirname(path));
     this.videos = new MediaJobs(this.db,"video",dirname(path));
     this.developerKeys = new DeveloperKeys(this.db);
+    this.github = new GitHubAccess(this.db);
     try {
       // A second server must not mark the first server's live turns as interrupted.
       this.db.exec(`
@@ -292,6 +295,16 @@ export class SessionStore {
           name TEXT NOT NULL, url TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1);
           CREATE INDEX IF NOT EXISTS web_links_by_section ON section_web_links(section);
           PRAGMA user_version=24`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 24) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS github_link_access(
+          link TEXT PRIMARY KEY REFERENCES section_web_links(id) ON DELETE CASCADE,
+          encrypted TEXT, rejected INTEGER NOT NULL DEFAULT 0);
+          CREATE TRIGGER IF NOT EXISTS detach_github_access AFTER UPDATE OF url ON section_web_links
+          WHEN NEW.url <> OLD.url BEGIN
+            UPDATE github_link_access SET encrypted=NULL,rejected=0 WHERE link=OLD.id;
+          END;
+          PRAGMA user_version=25`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -588,11 +601,14 @@ export class SessionStore {
     this.db.prepare("UPDATE checkpoint_setting SET enabled=? WHERE id=1").run(Number(enabled));
   }
   webLinks(section: string): WebLink[] {
-    const rows = this.db.prepare("SELECT id,name,url,revision FROM section_web_links WHERE section=? ORDER BY rowid").all(section);
+    const rows = this.db.prepare(`SELECT id,name,url,revision,rejected,encrypted IS NOT NULL AS persisted
+      FROM section_web_links l LEFT JOIN github_link_access ON link=l.id WHERE section=? ORDER BY l.rowid`).all(section);
     return rows.map(row => {
       const input = webLinkInput(row);
       if (!input) throw new WorkspaceError(400, "invalid_web_link");
-      return { id: String(row.id), revision: Number(row.revision), ...input };
+      const id = String(row.id);
+      return { id, revision: Number(row.revision), ...input, ...(row.rejected === null ? {} :
+        { github:this.github.status(id, Boolean(row.rejected), Boolean(row.persisted)) }) };
     });
   }
   addWebLink(section: string, input: WebLinkInput): WebLink {
@@ -602,12 +618,14 @@ export class SessionStore {
     return { id, ...input, revision: 1 };
   }
   changeWebLink(section: string, id: string, revision: number, input?: WebLinkInput) {
+    const previous = this.db.prepare("SELECT url FROM section_web_links WHERE section=? AND id=?").get(section,id);
     const result = input
       ? this.db.prepare("UPDATE section_web_links SET name=?,url=?,revision=revision+1 WHERE section=? AND id=? AND revision=?")
         .run(input.name, input.url, section, id, revision)
       : this.db.prepare("DELETE FROM section_web_links WHERE section=? AND id=? AND revision=?").run(section, id, revision);
     if (!result.changes) throw new WorkspaceError(409, "web_link_changed");
-    return input ? { id, ...input, revision: revision + 1 } : { removed: true };
+    if (!input || previous?.url !== input.url) this.github.forget(id);
+    return input ? this.webLinks(section).find(item => item.id === id) : { removed: true };
   }
   sectionProject(id: string) {
     return this.db.prepare("SELECT projectId FROM sections WHERE id=?").get(id)?.projectId as
@@ -1122,6 +1140,7 @@ export class SessionStore {
     this.db.prepare("UPDATE turns SET status=? WHERE id=? AND status='streaming'").run(status, id);
   }
   close() {
+    this.github.clear();
     this.images.stop();
     this.videos.stop();
     this.db.close();
