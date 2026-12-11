@@ -35,7 +35,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
-export const sessionSchemaVersion = 25;
+export const sessionSchemaVersion = 26;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -305,6 +305,16 @@ export class SessionStore {
             UPDATE github_link_access SET encrypted=NULL,rejected=0 WHERE link=OLD.id;
           END;
           PRAGMA user_version=25`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 25) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS github_cli_accounts(
+          link TEXT PRIMARY KEY REFERENCES github_link_access(link) ON DELETE CASCADE,
+          account INTEGER NOT NULL, login TEXT NOT NULL);
+          CREATE TRIGGER IF NOT EXISTS detach_github_cli AFTER UPDATE OF url ON section_web_links
+          WHEN NEW.url <> OLD.url BEGIN
+            DELETE FROM github_cli_accounts WHERE link=OLD.id;
+          END;
+          PRAGMA user_version=26`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -601,14 +611,19 @@ export class SessionStore {
     this.db.prepare("UPDATE checkpoint_setting SET enabled=? WHERE id=1").run(Number(enabled));
   }
   webLinks(section: string): WebLink[] {
-    const rows = this.db.prepare(`SELECT id,name,url,revision,rejected,encrypted IS NOT NULL AS persisted
-      FROM section_web_links l LEFT JOIN github_link_access ON link=l.id WHERE section=? ORDER BY l.rowid`).all(section);
+    const rows = this.db.prepare(`SELECT id,name,url,revision,rejected,encrypted IS NOT NULL AS persisted,account,login
+      FROM section_web_links l LEFT JOIN github_link_access a ON a.link=l.id
+      LEFT JOIN github_cli_accounts c ON c.link=a.link WHERE section=? ORDER BY l.rowid`).all(section);
     return rows.map(row => {
       const input = webLinkInput(row);
       if (!input) throw new WorkspaceError(400, "invalid_web_link");
       const id = String(row.id);
-      return { id, revision: Number(row.revision), ...input, ...(row.rejected === null ? {} :
-        { github:this.github.status(id, Boolean(row.rejected), Boolean(row.persisted)) }) };
+      const link: WebLink = { id, revision: Number(row.revision), ...input };
+      if (row.account !== null) {
+        link.github = "cli";
+        link.githubAccount = { id:Number(row.account),login:String(row.login) };
+      } else if (row.rejected !== null) link.github=this.github.status(id, Boolean(row.rejected), Boolean(row.persisted));
+      return link;
     });
   }
   addWebLink(section: string, input: WebLinkInput): WebLink {

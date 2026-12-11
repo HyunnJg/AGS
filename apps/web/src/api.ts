@@ -25,9 +25,13 @@ const workspaceMessages: Record<string, string> = {
   invalid_github_document: "GitHub 문서의 전체 커밋 SHA가 포함된 고정 링크를 확인하세요.",
   github_document_missing: "GitHub에서 문서를 찾을 수 없습니다. 커밋과 파일 경로, 읽기 권한을 확인하세요.",
   invalid_github_key: "github_pat_로 시작하는 GitHub 세분화 토큰을 입력하세요.",
+  invalid_github_account: "연결할 GitHub 계정을 다시 확인하세요.",
+  github_cli_missing: "GitHub CLI를 찾지 못했습니다. CLI를 설치하거나 아래 고급 옵션에서 토큰을 사용하세요.",
+  github_cli_login: "GitHub CLI에 로그인이 필요합니다. 터미널에서 gh auth login --hostname github.com --web 을 실행한 뒤 다시 연결하세요.",
+  github_cli_changed: "GitHub CLI 계정이 바뀌었습니다. 기존 계정으로 돌아가거나 연결 관리에서 새 계정을 확인하세요.",
   github_auth_invalid: "GitHub 인증이 거부됐습니다. 토큰이 만료·취소됐거나 잘못됐을 수 있습니다. 새 토큰으로 연결하세요.",
-  github_access_denied: "GitHub가 읽기를 거부했습니다. 토큰의 Contents 읽기 권한과 조직 승인을 확인하세요.",
-  github_repository_unavailable: "저장소를 확인할 수 없습니다. 저장소 주소와 토큰의 접근 대상을 확인하세요.",
+  github_access_denied: "GitHub가 읽기를 거부했습니다. 계정의 저장소 읽기 권한과 조직 승인을 확인하세요.",
+  github_repository_unavailable: "저장소를 확인할 수 없습니다. 저장소 주소와 접근 권한을 확인하세요.",
   github_disconnected: "이 문서의 비공개 연결이 해제됐습니다. 목록에서 다시 연결하세요.",
   github_unlock_failed: "저장한 토큰을 이 Windows 계정에서 열 수 없습니다. 연결 관리에서 토큰을 교체하세요.",
   key_storage_failed: "Windows에서 토큰을 암호화하지 못했습니다. 다시 시도하세요.",
@@ -222,7 +226,8 @@ export async function api(
     if (path.includes("/handoff") || path.startsWith("/api/projects") || path.startsWith("/api/settings/developer-keys") || path.includes("/resume") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
       (path === "/api/sessions" && value && typeof value === "object" && "projectPresetId" in value)) {
       const body = await res.json().catch(() => ({}));
-      if (body.error === "github_auth_invalid") throw new GitHubAuthError(workspaceMessages.github_auth_invalid);
+      if (body.error === "github_auth_invalid" || body.error === "github_cli_login")
+        throw new GitHubAuthError(workspaceMessages[body.error]);
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);
       if (body.error === "search_result_changed")
         throw new SearchResultChanged(workspaceMessages.search_result_changed);

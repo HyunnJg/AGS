@@ -1183,6 +1183,16 @@ header h2 {
 .web-actions { justify-content: flex-end; }
 .web-workspace li button { font-size: .875rem; padding: var(--space-2); }
 .web-workspace .github-status { color: var(--accent-text); font-weight: 600; }
+.github-account {
+  margin-block: var(--space-4); padding: var(--space-4); border-radius: var(--radius-control);
+  background: var(--surface-subtle); border: 1px solid var(--border);
+}
+.github-login { margin-left: var(--space-2); color: var(--accent-text); }
+.github-account p:last-child { margin-bottom: 0; }
+.github-connection details { border-block: 1px solid var(--border); padding-block: var(--space-3); }
+.github-connection summary { cursor: pointer; font-size: .9375rem; }
+.github-connection .web-actions, .github-connection button[type="submit"] { margin-top: var(--space-4); }
+.github-connection .web-actions button:nth-last-child(2) { margin-right: auto; }
 .web-workspace input[type="password"] { min-width: 0; width: 100%; }
 .web-workspace li button:first-child { color: var(--accent-text); background: var(--accent-tint); }
 @media (max-width: 520px) {

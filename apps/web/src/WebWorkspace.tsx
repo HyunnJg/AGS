@@ -5,10 +5,11 @@ import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
 import { GitHubCompare } from "./GitHubCompare.tsx";
+import { GitHubConnection } from "./GitHubConnection.tsx";
 
 type Page = { kind: "edit"; link?: WebLink } | { kind: "delete" | "excerpt" | "preview" | "github"; link: WebLink };
-const accessLabels = { connected:"비공개 연결됨", temporary:"이번 실행만 연결됨", rejected:"재인증 필요", disconnected:"연결 해제됨" };
-const connected = (link: WebLink) => link.github === "connected" || link.github === "temporary";
+const accessLabels = { cli:"GitHub CLI", connected:"비공개 연결됨", temporary:"이번 실행만 연결됨", rejected:"재인증 필요", disconnected:"연결 해제됨" };
+const connected = (link: WebLink) => link.github === "cli" || link.github === "connected" || link.github === "temporary";
 
 export function WebWorkspace({ token, session, insert, close }: {
   token: string; session: Session; insert: (text: string) => void; close: () => void;
@@ -43,17 +44,12 @@ export function WebWorkspace({ token, session, insert, close }: {
     setExcerpt("");
     setError("");
   }
-  async function submit(form: HTMLFormElement, disconnect = false) {
-    if (!page || pending) return;
+  async function submit(form: HTMLFormElement) {
+    if (!page || page.kind === "github" || pending) return;
     setError("");
     setPending(true);
     try {
-      if (page.kind === "github") {
-        const key = disconnect ? undefined : String(new FormData(form).get("key") ?? "").trim();
-        form.reset();
-        await api(token, `${path}/${page.link.id}/github`, disconnect ? "DELETE" : "PUT",
-          {revision:page.link.revision, approved:true, key});
-      } else if (page.kind === "edit") {
+      if (page.kind === "edit") {
         const input = newWebLinkInput(Object.fromEntries(new FormData(form)));
         if (!input) throw new Error("이름과 HTTPS 주소를 확인하세요. 로그인 정보나 인증 토큰이 든 주소는 제외하세요.");
         if (source) await api(token, `${path}/${source.id}`, "PUT", { ...input, revision: source.revision });
@@ -99,7 +95,8 @@ export function WebWorkspace({ token, session, insert, close }: {
             <a href={link.url} target="_blank" rel="noopener noreferrer">
               <strong>{link.name} <span aria-hidden="true">↗</span></strong>
               <small>{doc ? `${doc.repository} / ${doc.path} · ${doc.commit.slice(0, 10)}` : link.url}</small>
-              {doc && link.github && <small className="github-status">{accessLabels[link.github]}</small>}
+              {doc && link.github && <small className="github-status">{accessLabels[link.github]}
+                {link.githubAccount && ` · @${link.githubAccount.login}`}</small>}
             </a>
             <div className="web-actions">
               {doc && (!link.github || connected(link)) && <button type="button" title="GitHub에서 고정본과 기본 브랜치의 문서를 읽습니다"
@@ -112,18 +109,10 @@ export function WebWorkspace({ token, session, insert, close }: {
             </div>
           </li>;
         })}</ul>
-      </> : <form autoComplete="off" onSubmit={event => { event.preventDefault(); void submit(event.currentTarget); }}>
+      </> : page.kind === "github" ? <GitHubConnection token={token} path={path} link={page.link}
+        back={back} pending={pending} setPending={setPending} /> : <form autoComplete="off" onSubmit={event => { event.preventDefault(); void submit(event.currentTarget); }}>
         <fieldset disabled={pending}>
-          {page.kind === "github" ? <>
-            <h3>{connected(page.link) ? "비공개 연결 관리" : "비공개 저장소 연결"}</h3>
-            <strong>{githubDocument(page.link.url)?.repository}</strong>
-            <small>{page.link.name} · {githubDocument(page.link.url)?.path}</small>
-            <p>위 저장소만 선택하고 Contents에 읽기 권한만 부여한 토큰을 사용하세요. 연결할 때 최신 커밋을 확인하며, 이 링크를 대조할 때만 문서를 읽습니다.</p>
-            <label>GitHub 세분화 토큰<input name="key" type="password" required maxLength={512} autoComplete="off"
-              placeholder="github_pat_…" spellCheck={false} /></label>
-            <p>Windows에서는 현재 사용자 계정으로 암호화해 저장합니다. 다른 환경에서는 서버를 종료하면 연결이 해제됩니다. 토큰은 백업에 포함되지 않습니다.</p>
-            {connected(page.link) && <p>연결을 해제하면 AGS에서 이 링크의 토큰을 지웁니다. GitHub에서 발급한 토큰 자체는 유지됩니다.</p>}
-          </> : page.kind === "edit" ? <>
+          {page.kind === "edit" ? <>
             <label>링크 이름<input name="name" required maxLength={80} defaultValue={source?.name} placeholder="예시 · 교정 검토" /></label>
             <label>HTTPS 주소<input name="url" type="url" required maxLength={2048} defaultValue={source?.url}
               placeholder="https://" autoComplete="off" spellCheck={false} /></label>
@@ -140,15 +129,12 @@ export function WebWorkspace({ token, session, insert, close }: {
                 placeholder="브라우저에서 직접 고른 문장을 붙여 넣으세요." /></label>}
           </>}
           <div className="web-actions">
-            {page.kind === "github" && connected(page.link) && <button type="button" onClick={event => {
-              if (event.currentTarget.form) void submit(event.currentTarget.form,true);
-            }}>연결 해제</button>}
             <button type="button" onClick={() => {
               if (page.kind === "preview") { setPage({kind:"excerpt", link:page.link}); setError(""); }
               else back();
             }}>{page.kind === "preview" ? "발췌 수정" : "취소"}</button>
             <button type="submit" className="primary" disabled={page.kind === "excerpt" && !excerpt.trim()}>
-              {{edit:"저장", delete:"삭제 확인", excerpt:"미리보기", preview:"초안에 추가", github:source && connected(source) ? "토큰 교체" : "확인 후 연결"}[page.kind]}
+              {{edit:"저장", delete:"삭제 확인", excerpt:"미리보기", preview:"초안에 추가"}[page.kind]}
             </button>
           </div>
         </fieldset>

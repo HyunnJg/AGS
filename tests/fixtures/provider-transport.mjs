@@ -1,4 +1,24 @@
 // Preloaded only in the browser test's server process. All provider traffic stays on its fixture port.
+import childProcess from "node:child_process";
+import { createHash } from "node:crypto";
+
+// Never use the machine's signed-in GitHub account in browser tests.
+const run = childProcess.execFile;
+childProcess.execFile = (file, ...rest) => {
+  if (!/(^|[/\\])gh(\.exe)?$/i.test(file)) return run(file,...rest);
+  const [args,,done] = rest;
+  const path = args.at(-1);
+  const sha = "a".repeat(40);
+  const prefix = "repos/team/cli-demo";
+  const bytes = Buffer.from("인증된 원문");
+  const data = path === "user" ? {id:123,login:"demo-user"} :
+    path === prefix+"/commits?per_page=1" ? [{sha,url:"https://api.github.com/"+prefix+"/commits/"+sha}] :
+    path === prefix+"/contents/guide.md?ref="+sha ? {url:"https://api.github.com/"+path,
+      type:"file",size:bytes.length,encoding:"base64",path:"guide.md",content:bytes.toString("base64"),
+      sha:createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")} : null;
+  if (!data) throw new Error("Unexpected GitHub CLI endpoint");
+  done(null,`HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(data)}`);
+};
 const send = globalThis.fetch;
 const port = process.env.AGS_TEST_PROVIDER_PORT;
 const NativeSocket = globalThis.WebSocket;

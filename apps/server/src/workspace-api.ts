@@ -8,6 +8,7 @@ import { newWebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { compareGitHubDocument, githubHead } from "./github-document.ts";
 import { githubDocument } from "../../../packages/contracts/src/github-document.ts";
 import { changedLink, validGitHubKey } from "./github-access.ts";
+import { cliAccount, validAccount } from "./github-cli.ts";
 import type { IncomingMessage } from "node:http";
 import type { SessionStore } from "./sessions.ts";
 import {
@@ -42,8 +43,13 @@ export async function workspaceApi(
     if (store.sectionProject(section) !== links[1]) throw new WorkspaceError(404, "unknown_section");
     if (link && links[4]) {
       const manage = links[4] === "/github";
+      if (manage && req.method === "GET") {
+        const source = store.webLinks(section).find(item => item.id === link);
+        if (!source || !githubDocument(source.url)) throw new WorkspaceError(400,"invalid_github_document");
+        return json(await cliAccount(AbortSignal.timeout(10_000)));
+      }
       if (manage ? req.method !== "PUT" && req.method !== "DELETE" : req.method !== "POST")
-        return allow(manage ? "PUT, DELETE" : "POST");
+        return allow(manage ? "GET, PUT, DELETE" : "POST");
       const body = await readBody(req);
       if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
           !("revision" in body) || !Number.isSafeInteger(body.revision)) throw new WorkspaceError(400, "invalid_github_document");
@@ -56,7 +62,15 @@ export async function workspaceApi(
       if (manage) {
         const document = githubDocument(source.url);
         if (!document) throw new WorkspaceError(400,"invalid_github_document");
-        if (req.method === "PUT") {
+        if (req.method === "PUT" && "cli" in body) {
+          if ("key" in body || !validAccount(body.cli)) throw new WorkspaceError(400,"invalid_github_account");
+          const signal = AbortSignal.timeout(15_000);
+          const account = await cliAccount(signal,body.cli);
+          selected();
+          await githubHead(document.repository,signal,account);
+          await cliAccount(signal,account);
+          await store.github.save(section,source,account);
+        } else if (req.method === "PUT") {
           if (!("key" in body) || !validGitHubKey(body.key)) throw new WorkspaceError(400,"invalid_github_key");
           await githubHead(document.repository,AbortSignal.timeout(15_000),body.key);
           await store.github.save(section,source,body.key);
@@ -66,14 +80,14 @@ export async function workspaceApi(
         }
         return json(store.webLinks(section).find(item => item.id === link));
       }
-      const key = await store.github.key(source);
+      const key = await store.github.credential(source);
       try {
         const comparison = await compareGitHubDocument(source.url,key,selected);
         selected();
         return json(comparison);
       } catch (error) {
         selected();
-        if (key && error instanceof WorkspaceError && error.message === "github_auth_invalid")
+        if (key && error instanceof WorkspaceError && ["github_auth_invalid","github_cli_login"].includes(error.message))
           await store.github.save(section,source,undefined,true);
         throw error;
       }
