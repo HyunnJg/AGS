@@ -230,6 +230,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
 | `PUT /api/projects/{id}/sections/{section}/web-links/{link}` | `{name,url,revision}`으로 수정하고 버전을 1 올린 항목을 반환한다. 수정·삭제 모두 섹션 안에서 해당 ID와 버전이 일치하지 않으면 409 `web_link_changed`다. |
 | `DELETE /api/projects/{id}/sections/{section}/web-links/{link}` | `{revision}`을 보내면 해당 링크를 삭제하고 `{removed:true}`를 반환한다. 외부 페이지를 조회하거나 원문을 바꾸지 않는다. |
+| `POST /api/projects/{id}/sections/{section}/web-links/{link}/compare` | 사용자가 대조를 누를 때 `{revision,approved:true}`를 보낸다. 서버가 해당 섹션에 저장한 공개 GitHub 문서 링크만 읽는다. 응답은 `{pinned,latest}`이며 각각 `{commit,blob,text}`다. 조회 전후 링크 버전이 다르면 409로 거부한다. |
 | `PUT /api/projects/{id}/root` | `{path,previous,writable?}`로 로컬 폴더를 연결한다. writable의 기본값은 false이고 매 연결마다 기존 수정안은 만료된다. path가 null이면 연결을 해제하고, 기존 경로가 previous와 다르면 409를 반환한다. |
 | `POST /api/projects/{id}/entries` | `{path,offset?}`으로 목록을 최대 100개와 다음 offset으로 반환한다. path는 등록 폴더 기준이며 빈 문자열은 최상위다. |
 | `POST /api/projects/{id}/attach` | `{session,root,path,version,start,end}`로 사용자가 확인한 줄 범위를 대화에 첨부한다. file 응답의 version이 현재 텍스트와 달라지면 409다. 최대 80줄·6,000자이고 화면에서 잘린 줄은 제외해야 한다. 같은 대화·프로젝트·경로·버전·범위의 재요청은 같은 id를 반환한다. |
@@ -245,6 +246,10 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `GET/POST /api/projects/{id}/chat-presets` | 프로젝트의 작업 템플릿 목록을 조회하거나 `{name,provider,model,preset}`으로 등록한다. 이름은 프로젝트 안에서 고유하다. |
 | `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 작업 템플릿을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
 | `POST /api/sessions` + `{sectionId,projectPresetId}` | 같은 프로젝트의 작업 템플릿에서 모델·분야 지침을 가져와 해당 섹션에 새 대화를 만든다. 템플릿이 없으면 404, 공급자가 비활성화됐거나 지침이 보관됐으면 409다. |
+
+문서 대조는 [기본 브랜치 최신 커밋](https://docs.github.com/en/rest/commits/commits#list-commits)을 한 번 정한 뒤 [같은 경로의 파일](https://docs.github.com/en/rest/repos/contents#get-repository-content)을 양쪽 커밋 SHA로 읽는다. 같은 SHA는 한 번만 읽는다. 외부 요청은 `api.github.com`으로 보내는 무인증 GET으로 한정하며 리디렉션을 따라가지 않는다. 15초 안에 각 문서의 경로·바이트 수·Git blob 해시와 UTF-8을 검사한다. 문서당 512 KiB, JSON 응답당 1 MiB까지 허용한다.
+
+승인 누락 및 지원하지 않는 링크는 400, 공개 읽기 거부는 403, 문서가 없거나 비공개인 경우는 404, 형식·크기·무결성 검사 실패는 422, 요청 한도는 429, 연결 오류·시간 초과는 503이다. 외부 응답 오류 본문은 전달하지 않는다.
 
 목록과 파일 읽기 요청에도 화면에서 확인한 root를 함께 보낼 수 있다. 연결이 바뀌면 409를 반환한다. 링크, 장치 파일, 운영체제의 최상위 폴더, 서버 비공개 상태 폴더와 겹치는 루트는 파일 도구의 범위에서 제외한다. 단순 조회는 모델 입력을 바꾸지 않는다. 사용자가 첨부한 발췌는 대화의 로컬 DB에 보관하고, 다음 요청 조립 시 retrieval 위치에서 직접 입력 자료 뒤에 각각 user 역할로 포함한다. 입력 예산에 들어가지 않는 발췌는 통째로 제외한다. 활동 기록에는 본문이 저장되지 않는다.
 

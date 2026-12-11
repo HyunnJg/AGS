@@ -930,8 +930,8 @@ header h2 {
 .file-diff strong { display: block; font-size: .85rem; }
 .file-diff pre { margin: var(--space-1) 0; padding: var(--space-1-5); max-height: 36dvh; overflow: auto; }
 .file-diff .diff-gap { display: block; border-block: 1px solid var(--border); padding: var(--space-1) 0; color: var(--text-muted); }
-.file-write .removed { background:var(--removed); }
-.file-write .added { background:var(--added); }
+.file-diff .removed { background:var(--removed); }
+.file-diff .added { background:var(--added); }
 .index-links { display:grid; gap:var(--space-1); }
 .checkpoint-editor { overflow: auto; min-height: 0; overflow-wrap: anywhere; padding: 1rem clamp(14px, 2vw, 28px); font-size: .9rem; }
 .checkpoint-editor summary { cursor: pointer; }
@@ -1156,6 +1156,15 @@ header h2 {
 .chat-dialog.conversation-options { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
 .conversation-options .settings-detail { padding: 0; }
 .chat-dialog.web-workspace { width: min(780px, calc(100vw - 24px)); max-height: 90dvh; overflow-wrap: anywhere; }
+.chat-dialog.web-workspace.comparing { width: min(1040px, calc(100vw - 24px)); }
+.github-compare h3 { margin-bottom: 0; }
+.github-compare strong { color: var(--text); }
+.github-versions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.github-versions a { border: 1px solid var(--border); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); }
+.github-compare details { border-top: 1px solid var(--border); padding-block: var(--space-3); }
+.github-compare summary { cursor: pointer; }
+.github-compare .file-diff section { margin-block: var(--space-4); }
+.github-compare .file-diff pre { padding: var(--space-3); }
 .web-heading, .web-actions, .web-workspace li {
   display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: space-between;
 }
