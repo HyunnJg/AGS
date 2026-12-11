@@ -484,6 +484,10 @@ test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존�
   await panel.getByRole("button",{name:"STATUS.md",exact:true}).click();
   const line = panel.getByRole("button",{name:"3줄 선택",exact:true});
   await line.click();
+  const reloads = [];
+  page.on("request", r => {
+    if (r.url().endsWith("/file") && r.postDataJSON()?.path === "STATUS.md") reloads.push(r.url());
+  });
   await review.click();
   await selected("독립 검토");
   const request = panel.getByLabel("검토 모델에 보낼 내용");
@@ -518,6 +522,7 @@ test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존�
   await files.press("Enter");
   await line.waitFor();
   await panel.getByText("3줄 · 범위 직접 입력",{exact:true}).waitFor();
+  assert.deepEqual(reloads,[], "탭 전환이나 접기만으로 발췌 대상 버전을 교체하지 않는다");
   await page.keyboard.press("Escape");
   await files.and(page.locator(":focus")).waitFor();
   await review.press("Enter");

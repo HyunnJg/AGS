@@ -1339,7 +1339,7 @@ function Workspace({ token }: { token: string }) {
           if (page === activePage) {
             // Keep the file and its selection mounted until the conversation changes.
             focusAfterDismiss.current = opener;
-            setPanel({ ...closedPanel, projectPage: panel.projectPage, collapsed: true });
+            setPanel({ ...closedPanel, projectPage: panel.projectPage, destination: panel.destination, collapsed: true });
             return;
           }
           if (isProjectPage(page)) {
