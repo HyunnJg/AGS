@@ -51,7 +51,7 @@ try {
   const app = join(stage, "resources/app");
   await mkdir(app, { recursive: true });
   await writeFile(join(app, "package.json"), JSON.stringify({ name: "ags", productName: "AGS", main: "main.cjs", type: "module" }));
-  for (const name of ["main.cjs", "preload.cjs"]) {
+  for (const name of ["main.cjs", "preload.cjs", "resume.cjs"]) {
     await copyFile(join(root, "apps/desktop", name), join(app, name));
   }
   await copyFile(process.execPath, join(app, "node.exe"));

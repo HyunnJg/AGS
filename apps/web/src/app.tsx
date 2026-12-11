@@ -1,4 +1,5 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
+import { desktop, restored, useDesktopResume } from "./desktop.ts";
 import { CopyText } from "./CopyText.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
 import { AnswerSpeech } from "./Speech.tsx";
@@ -690,12 +691,17 @@ function Conversation({
 }
 
 type ChatDraft = { text: string; unsaved: boolean };
-const desktop = "agsDesktop" in window && window.agsDesktop === true;
 
 function restoreDrafts(sessions: Session[]) {
   const drafts: Record<string, ChatDraft> = {};
+  const ids = new Set(sessions.map(s => s.id));
+  if (desktop) {
+    for (const [id, text] of restored?.drafts ?? []) {
+      if (ids.has(id) && text) drafts[id] = { text, unsaved: false };
+    }
+    return drafts;
+  }
   try {
-    const ids = new Set(sessions.map(s => s.id));
     for (const key of Object.keys(sessionStorage)) {
       if (key.startsWith("ags-draft:") && !ids.has(key.slice("ags-draft:".length))) sessionStorage.removeItem(key);
     }
@@ -754,14 +760,12 @@ function Workspace({ token }: { token: string }) {
   const [options, setOptions] = useState<ProviderOption[]>([]);
   const ready = sessionsReady && options.length > 0;
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
-  const hasDraft = Object.values(drafts).some(draft => draft.text.length > 0);
-  useEffect(() => {
-    if (!desktop || !hasDraft) return;
-    const confirmLeave = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", confirmLeave);
-    return () => window.removeEventListener("beforeunload", confirmLeave);
-  }, [hasDraft]);
+  useDesktopResume(sessionsReady, id, drafts);
   function saveDraft(id: string, text: string) {
+    if (desktop) {
+      setDrafts(prev => ({ ...prev, [id]: { text, unsaved: false } }));
+      return;
+    }
     const key = `ags-draft:${id}`;
     let unsaved = false;
     try {
@@ -944,7 +948,12 @@ function Workspace({ token }: { token: string }) {
         if (alive) {
           setDrafts(restoreDrafts(rows));
           setSessions(rows);
-          select(rows.find((s) => s.id === sessionStorage.getItem("ags-session"))?.id ?? rows.find(s => !s.archived)?.id ?? "");
+          if (restored) {
+            const last = restored.session;
+            select(rows.find(s => s.id === last && !s.archived)?.id ?? "");
+          } else {
+            select(rows.find(s => s.id === sessionStorage.getItem("ags-session"))?.id ?? rows.find(s => !s.archived)?.id ?? "");
+          }
           setSessionsReady(true);
         }
       } catch (e) {
@@ -1265,8 +1274,12 @@ function Workspace({ token }: { token: string }) {
         <section className="empty">
           <Mark />
           <header>{sidebarButton}<h1>작업실</h1>{panelButton}</header>
+          {ready && restored && (restored.session || sessions.length > 0) && (
+            <output>{restored.session && "마지막 대화가 보관되었거나 더 이상 열 수 없습니다. "}
+              {sessions.length ? "대화 목록에서 이어 쓸 대화를 선택하세요." : "새 대화를 시작하세요."}</output>
+          )}
           <button type="button" className="primary" disabled={!ready || locked} onClick={() => void create()}>
-            첫 대화 시작
+            {sessions.length ? "새 대화 시작" : "첫 대화 시작"}
           </button>
         </section>
       )}
