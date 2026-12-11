@@ -4,6 +4,7 @@ import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
 import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts";
+import { webLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import type { IncomingMessage } from "node:http";
 import type { SessionStore } from "./sessions.ts";
 import {
@@ -31,6 +32,22 @@ export async function workspaceApi(
     if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length)
       throw new WorkspaceError(400, "invalid_workspace_request");
     return json({ id: await createExampleProject(store, privateDir) }, 201);
+  }
+  const links = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/web-links(?:\/([a-f0-9-]{36}))?$/.exec(path);
+  if (links?.[2]) {
+    const section = links[2], link = links[3];
+    if (store.sectionProject(section) !== links[1]) throw new WorkspaceError(404, "unknown_section");
+    if (!link && req.method === "GET") return json(store.webLinks(section));
+    if (link ? req.method !== "PUT" && req.method !== "DELETE" : req.method !== "POST")
+      return allow(link ? "PUT, DELETE" : "GET, POST");
+    const body = await readBody(req);
+    const input = webLinkInput(body);
+    if (!input && req.method !== "DELETE") throw new WorkspaceError(400, "invalid_web_link");
+    if (!link && input) return json(store.addWebLink(section, input), 201);
+    if (!link || !body || typeof body !== "object" || !("revision" in body) ||
+        typeof body.revision !== "number" || !Number.isSafeInteger(body.revision) || body.revision < 1)
+      throw new WorkspaceError(400, "invalid_web_link");
+    return json(store.changeWebLink(section, link, body.revision, req.method === "DELETE" ? undefined : input));
   }
   const presets = /^\/api\/projects\/([a-f0-9-]{36})\/chat-presets(?:\/([a-f0-9-]{36}))?$/.exec(path);
   if (presets?.[1]) {

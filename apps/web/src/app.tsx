@@ -20,6 +20,7 @@ import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ComposerPreset } from "./ComposerPreset.tsx";
 import { SendComposition } from "./SendComposition.tsx";
 import { ConversationOptions } from "./ConversationOptions.tsx";
+import { WebWorkspace } from "./WebWorkspace.tsx";
 import { ConversationTasks, type ConversationTask } from "./ConversationTasks.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
@@ -431,7 +432,7 @@ function Conversation({
     }
   }
   const optionsOpener = useRef<HTMLButtonElement>(null);
-  const [tool, setTool] = useState<"model" | "preset" | "options" | null>(null);
+  const [tool, setTool] = useState<"model" | "preset" | "options" | "web" | null>(null);
   const presetEditButton = useRef<HTMLButtonElement>(null);
   function closePresetEditor() {
     setTool(null);
@@ -463,7 +464,8 @@ function Conversation({
     const opener = origin.checkVisibility() ? origin : optionsOpener.current;
     if (!opener) return;
     opener.focus({preventScroll:true});
-    if (task === "folder") {
+    if (task === "web") setTool("web");
+    else if (task === "folder") {
       folderDialog.current?.showPopover();
       folderDialog.current?.querySelector("button")?.focus();
     } else if (task === "attach") setExcerptOpener(opener);
@@ -509,6 +511,15 @@ function Conversation({
         {headerActions}
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
+      {visible && tool === "web" && session.projectId && session.sectionId && (
+        <WebWorkspace key={session.sectionId} token={token} session={session}
+          close={() => setTool(null)} insert={value => {
+            const next = text ? `${text}\n\n${value}` : value;
+            reviewInsertion.current = { draft: next, end: next.length };
+            editDraft(next);
+            setTool(null);
+          }} />
+      )}
       {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} references={references}
         tasks={<ConversationTasks hasSection={!!session.sectionId} choose={task => {
           flushSync(() => setTool(null));

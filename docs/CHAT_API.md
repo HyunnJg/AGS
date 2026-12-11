@@ -226,6 +226,10 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/example` | 빈 작업공간에서 `{}`를 보내면 동봉된 전시 예제 문서를 작업실 데이터 폴더 옆의 새 `ags-example-*` 폴더에 복사한다. 읽기 전용 프로젝트와 일반 섹션을 함께 생성하고 201과 `{id}`를 반환한다. 이미 프로젝트가 있으면 409, 복사할 수 없으면 503이다. |
 | `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 null이다. 실제 연결은 기존 root 요청으로 확인한다. |
 | `POST /api/projects`, `POST /api/projects/{id}/sections` | `{name}`으로 생성하고 `{id}`를 반환한다. 프로젝트와 기본 ‘일반’ 섹션은 함께 생성한다. |
+| `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 웹 작업공간 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision}`이다. 프로젝트와 섹션이 맞지 않으면 404다. |
+| `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
+| `PUT /api/projects/{id}/sections/{section}/web-links/{link}` | `{name,url,revision}`으로 수정하고 버전을 1 올린 항목을 반환한다. 수정·삭제 모두 섹션 안에서 해당 ID와 버전이 일치하지 않으면 409 `web_link_changed`다. |
+| `DELETE /api/projects/{id}/sections/{section}/web-links/{link}` | `{revision}`을 보내면 해당 링크를 삭제하고 `{removed:true}`를 반환한다. 외부 페이지를 조회하거나 원문을 바꾸지 않는다. |
 | `PUT /api/projects/{id}/root` | `{path,previous,writable?}`로 로컬 폴더를 연결한다. writable의 기본값은 false이고 매 연결마다 기존 수정안은 만료된다. path가 null이면 연결을 해제하고, 기존 경로가 previous와 다르면 409를 반환한다. |
 | `POST /api/projects/{id}/entries` | `{path,offset?}`으로 목록을 최대 100개와 다음 offset으로 반환한다. path는 등록 폴더 기준이며 빈 문자열은 최상위다. |
 | `POST /api/projects/{id}/attach` | `{session,root,path,version,start,end}`로 사용자가 확인한 줄 범위를 대화에 첨부한다. file 응답의 version이 현재 텍스트와 달라지면 409다. 최대 80줄·6,000자이고 화면에서 잘린 줄은 제외해야 한다. 같은 대화·프로젝트·경로·버전·범위의 재요청은 같은 id를 반환한다. |

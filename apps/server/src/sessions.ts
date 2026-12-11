@@ -6,6 +6,7 @@ import type { ArrivedReview, Review, ReviewHistoryItem } from "../../../packages
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { FileActivity, FileAction, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import type { Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { webLinkInput, type WebLink, type WebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { WorkspaceError, sourceRootKey, type RegisteredRoot } from "./workspace-files.ts";
 import type { DisplaySettings, DisplayRule } from "../../../packages/contracts/src/display.ts";
 import {
@@ -33,7 +34,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
-export const sessionSchemaVersion = 23;
+export const sessionSchemaVersion = 24;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -284,6 +285,13 @@ export class SessionStore {
       if (this.db.prepare("PRAGMA user_version").get()?.user_version === 22) {
         this.db.exec(`ALTER TABLE reviews ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 1 CHECK(acknowledged IN (0,1));
           CREATE INDEX unacknowledged_reviews ON reviews(id) WHERE acknowledged=0; PRAGMA user_version=23`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 23) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS section_web_links(
+          id TEXT PRIMARY KEY, section TEXT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          name TEXT NOT NULL, url TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1);
+          CREATE INDEX IF NOT EXISTS web_links_by_section ON section_web_links(section);
+          PRAGMA user_version=24`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -578,6 +586,28 @@ export class SessionStore {
   }
   setUpdateMemoryEnabled(enabled: boolean) {
     this.db.prepare("UPDATE checkpoint_setting SET enabled=? WHERE id=1").run(Number(enabled));
+  }
+  webLinks(section: string): WebLink[] {
+    const rows = this.db.prepare("SELECT id,name,url,revision FROM section_web_links WHERE section=? ORDER BY rowid").all(section);
+    return rows.map(row => {
+      const input = webLinkInput(row);
+      if (!input) throw new WorkspaceError(400, "invalid_web_link");
+      return { id: String(row.id), revision: Number(row.revision), ...input };
+    });
+  }
+  addWebLink(section: string, input: WebLinkInput): WebLink {
+    const id = randomUUID();
+    this.db.prepare("INSERT INTO section_web_links(id,section,name,url) VALUES(?,?,?,?)")
+      .run(id, section, input.name, input.url);
+    return { id, ...input, revision: 1 };
+  }
+  changeWebLink(section: string, id: string, revision: number, input?: WebLinkInput) {
+    const result = input
+      ? this.db.prepare("UPDATE section_web_links SET name=?,url=?,revision=revision+1 WHERE section=? AND id=? AND revision=?")
+        .run(input.name, input.url, section, id, revision)
+      : this.db.prepare("DELETE FROM section_web_links WHERE section=? AND id=? AND revision=?").run(section, id, revision);
+    if (!result.changes) throw new WorkspaceError(409, "web_link_changed");
+    return input ? { id, ...input, revision: revision + 1 } : { removed: true };
   }
   sectionProject(id: string) {
     return this.db.prepare("SELECT projectId FROM sections WHERE id=?").get(id)?.projectId as
