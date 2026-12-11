@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
 const { homedir } = require("node:os");
 const { join, resolve } = require("node:path");
+const { attachResume } = require("./resume.cjs");
 
 const directory = resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private"));
 const profile = createHash("sha256").update(directory.toLowerCase()).digest("hex");
@@ -46,6 +47,7 @@ function openWorkspace(origin, token) {
   });
   window.removeMenu();
   const web = window.webContents;
+  attachResume(web, origin);
   web.session.setPermissionRequestHandler((_web, _permission, respond) => respond(false));
   web.session.setPermissionCheckHandler(() => false);
   web.session.webRequest.onBeforeSendHeaders((details, respond) => {
@@ -63,9 +65,9 @@ function openWorkspace(origin, token) {
   });
   web.on("will-prevent-unload", event => {
     const choice = dialog.showMessageBoxSync(window, {
-      type: "warning", title: "AGS", message: "보내지 않은 초안이 있습니다.",
-      detail: "작업실을 닫으면 작성 중인 초안이 사라집니다.",
-      buttons: ["계속 작성", "초안 버리고 닫기"], defaultId: 0, cancelId: 0,
+      type: "warning", title: "AGS", message: "대화 위치와 초안을 저장하지 못했습니다.",
+      detail: "계속 작성으로 돌아가 초안을 복사하거나 저장 공간을 확인하세요. 저장 없이 닫으면 다음에 이전 초안이 열릴 수 있습니다.",
+      buttons: ["계속 작성", "저장 없이 닫기"], defaultId: 0, cancelId: 0,
     });
     if (choice === 1) event.preventDefault();
   });

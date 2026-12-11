@@ -2,13 +2,56 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { _electron as electron } from "playwright";
 
-test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 90_000 }, async t => {
+async function api(page, method, path, data) {
+  return page.evaluate(async ({ method, path, data }) => {
+    const response = await fetch(path, { method, headers: {
+      Authorization: "Bearer ags-desktop", "Content-Type": "application/json",
+    }, body: JSON.stringify(data) });
+    if (!response.ok) throw new Error(`${method} ${path} ${response.status}`);
+    return response.status === 204 ? null : response.json();
+  }, { method, path, data });
+}
+
+const message = page => page.getByRole("textbox", { name: "메시지", exact: true });
+const active = page => page.evaluate(() => sessionStorage.getItem("ags-session"));
+
+// The hosted runner owns its clipboard. Local runs must not replace a user's copied data.
+async function checkClipboard(desktop, page) {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const markdown = "복사 예시\n\n~~~js\nconst value = 42;\n~~~";
+  await message(page).fill(markdown);
+  await message(page).press("Enter");
+  await button("답변 복사").waitFor();
+  async function copy(name, expected) {
+    const action = button(name).last();
+    await action.click();
+    await action.locator("xpath=following-sibling::output[1]").filter({ hasText: "복사했습니다." }).waitFor();
+    assert.equal(await desktop.evaluate(({ clipboard }, text) =>
+      clipboard.readText().replaceAll("\r\n", "\n") === text, expected), true);
+  }
+  await copy("코드 복사", "const value = 42;");
+  await copy("답변 복사", `[mock] 수신한 메시지: ${markdown}`);
+  // Exercise the real key-copy control without granting any external access.
+  await page.route("**/api/sessions/*/references", route => route.fulfill({ json: [{
+    id: "example", project: "시험", path: "예시.md", start: 1, end: 1, version: "01234567", text: "합성 자료",
+  }] }));
+  await page.route("**/api/settings/developer-keys", route => route.fulfill({ json: { secret: "fake-copy-example" } }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button("섹션 설정").click();
+  await button("외부 앱 공유").click();
+  await page.getByLabel("외부 앱 이름").fill("복사 시험");
+  await page.getByRole("checkbox", { name: /예시.md/ }).check();
+  await button("선택한 발췌 읽기 승인 및 키 발급").click();
+  await copy("개발자 키 복사", "fake-copy-example");
+}
+
+test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 120_000 }, async t => {
   const executablePath = resolve(process.env.AGS_DESKTOP_DIR || "dist/AGS-Desktop", "AGS.exe");
   const temp = await mkdtemp(join(tmpdir(), "ags desktop "));
   const env = {
@@ -69,6 +112,9 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   }
   await checkConflict(env.AGS_STATE_DIR, "0", "locked");
   await checkConflict(join(temp, "other"), new URL(page.url()).port, "port");
+  const file = join(await desktop.evaluate(({ app }) => app.getPath("userData")), "resume.bin");
+  // Block the atomic rename to exercise the failure dialog without touching real data.
+  await mkdir(file);
   // Electron handles beforeunload. Prevent Playwright from accepting it a second time.
   page.on("dialog", () => {});
   const prompt = await desktop.evaluate(({ BrowserWindow, dialog }) => {
@@ -82,19 +128,86 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   });
   assert.match(prompt, /초안/);
   assert.equal(await input.inputValue(), "이어서 쓸 내용");
+  await rm(file, { recursive: true });
   await input.press("Enter");
   await page.getByText("[mock] 수신한 메시지: 이어서 쓸 내용", { exact: true }).waitFor();
+  const first = await active(page);
+  await page.getByRole("button", { name: "대화 넓게 보기" }).click();
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("button", { name: "테마", exact: true }).click();
+  const theme = page.getByRole("dialog", { name: "테마", exact: true });
+  await theme.getByRole("radio", { name: "분홍" }).check();
+  await theme.getByLabel("화면 밝기").selectOption("dark");
+  await theme.getByRole("button", { name: "테마 적용" }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.palette === "pink");
   await close(page);
   const reopened = await open();
   await reopened.getByText("[mock] 수신한 메시지: 이어서 쓸 내용", { exact: true }).waitFor();
-  const composer = reopened.getByRole("textbox", { name: "메시지", exact: true });
+  assert.equal(await reopened.locator("html").getAttribute("data-palette"), "pink");
+  assert.equal(await reopened.locator("html").getAttribute("data-theme"), "dark");
+  assert.equal(await reopened.locator("main").getAttribute("data-wide-chat"), "true");
+  const composer = message(reopened);
+  assert.equal(await composer.inputValue(), "");
+  // Hold the request until the identical text has been entered as a new draft.
+  const release = Promise.withResolvers();
+  await reopened.route("**/chat", async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
   await composer.fill("중단 확인 ".repeat(800));
-  await composer.press("Enter");
+  try {
+    await Promise.all([reopened.waitForRequest("**/chat"), composer.press("Enter")]);
+    await composer.fill("");
+    await composer.fill("중단 확인 ".repeat(800));
+  } finally {
+    release.resolve();
+  }
   await reopened.locator(".reply").last().filter({ hasText: /중단 확인/ }).waitFor();
   await close(reopened);
+  assert.equal((await readFile(file)).includes(Buffer.from("중단 확인")), false);
   const resumed = await open();
   await resumed.getByText(/중단됨$/, { exact: true }).first().waitFor();
   assert.equal(await resumed.getByRole("article").count(), 2);
   assert.equal(await resumed.getByRole("button", { name: "중단" }).count(), 0);
+  assert.equal(await message(resumed).inputValue(), "중단 확인 ".repeat(800));
+  await message(resumed).fill("첫 대화만의 메모");
+  await resumed.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
+  await resumed.waitForFunction(id => sessionStorage.getItem("ags-session") !== id, first);
+  const second = await active(resumed);
+  await message(resumed).fill("두 번째 초안");
+  await resumed.locator(".session-link").filter({ hasText: "이어서 쓸 내용" }).click();
+  assert.equal(await message(resumed).inputValue(), "첫 대화만의 메모");
+  const project = await api(resumed, "POST", "/api/projects", { name: "현재 위치" });
+  const section = (await api(resumed, "GET", "/api/projects")).sections.find(s => s.projectId === project.id);
+  await api(resumed, "PUT", `/api/sessions/${first}/section`, { sectionId: section.id });
   await close(resumed);
+  const moved = await open();
+  await moved.locator(".section-shortcut").filter({ hasText: "현재 위치" }).waitFor();
+  assert.equal(await active(moved), first);
+  assert.equal(await message(moved).inputValue(), "첫 대화만의 메모");
+  await api(moved, "PUT", `/api/sessions/${first}/archive`, { archived: true });
+  await close(moved);
+  const archived = await open();
+  await archived.getByText(/마지막 대화가 보관/).waitFor();
+  assert.equal(await message(archived).count(), 0);
+  await archived.locator(".session-link").click();
+  assert.equal(await active(archived), second);
+  assert.equal(await message(archived).inputValue(), "두 번째 초안");
+  const path = `/api/sessions/${second}`;
+  const { confirmation } = await api(archived, "POST", `${path}/delete-preview`, {});
+  await api(archived, "DELETE", path, { confirmation });
+  await close(archived);
+  const deleted = await open();
+  await deleted.getByText(/더 이상 열 수 없습니다/).waitFor();
+  assert.equal(await message(deleted).count(), 0);
+  assert.deepEqual((await api(deleted, "GET", "/api/sessions")).map(s => s.id), [first]);
+  await deleted.getByRole("button", { name: "보관함 보기" }).click();
+  await deleted.locator(".session-link").click();
+  assert.equal(await message(deleted).inputValue(), "첫 대화만의 메모");
+  if (process.env.GITHUB_ACTIONS === "true") {
+    await deleted.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
+    await deleted.getByText("무엇부터 시작할까요?", { exact: true }).waitFor();
+    await checkClipboard(desktop, deleted);
+  }
+  await close(deleted);
 });
