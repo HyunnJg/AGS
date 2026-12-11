@@ -72,6 +72,122 @@ test("GitHub 문서 대조는 요청할 때만 읽고 재시작 뒤 최신본 �
   assert.deepEqual(pageErrors,[]);
 });
 
+test("GitHub 대조에서 선택한 문장에 해당 버전과 원문 줄만 붙여 확인 후 초안에 더한다", async t => {
+  const pin="a".repeat(40),head="b".repeat(40);
+  const calls=[];
+  const fixture=createServer((req,res)=>{
+    calls.push(req.url);
+    res.setHeader("content-type","application/json");
+    if(req.url.endsWith("commits?per_page=1")) return res.end(JSON.stringify([{sha:head}]));
+    const text=req.url.endsWith(pin) ? "서문\r\n같은 문장\r\n예전 안내\r\n같은 문장\r\n마침" :
+      "서문\r\n같은 문장\r\n새 안내입니다. 인용 시작\r\n+ 원문 기호 유지\r\n같은 문장\r\n마침";
+    const bytes=Buffer.from(text);
+    const sha=createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    res.end(JSON.stringify({path:"안 내.md",type:"file",encoding:"base64",sha,size:bytes.length,content:bytes.toString("base64")}));
+  });
+  fixture.listen(0,"127.0.0.1");await once(fixture,"listening");
+  t.after(()=>{fixture.closeAllConnections();fixture.close();});
+  const {page,base,token,pageErrors}=await openBrowserWorkspace(t,fixture.address().port);
+  const headers={authorization:`Bearer ${token}`};
+  const post=async(path,data)=>(await page.request.post(base+path,{headers,data})).json();
+  const project=await post("/api/projects",{name:"출처"});
+  const section=await post(`/api/projects/${project.id}/sections`,{name:"검토"});
+  const session=await post("/api/sessions",{sectionId:section.id});
+  const path=`/api/projects/${project.id}/sections/${section.id}/web-links`;
+  const url=sha=>`https://github.com/team/docs/blob/${sha}/${encodeURIComponent("안 내.md")}`;
+  const link=await post(path,{name:"가이드",url:`${url(pin)}#L1`});
+  await page.reload();
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("기존 초안");
+  const dialog=page.getByRole("dialog",{name:"웹 작업공간",exact:true});
+  const preview=page.getByRole("dialog",{name:"발췌 미리보기",exact:true});
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const open=async()=>{
+    await openConversationTask(page,"웹 작업공간");
+    await button("최신본 대조").click();
+    await dialog.getByText("문서 변경됨",{exact:true}).waitFor();
+  };
+  const pick=async(block,from,to,reverse=false)=>{
+    await block.evaluate((el,[start,end,reverse])=>{
+      const text=el.firstChild;
+      window.getSelection().setBaseAndExtent(text,reverse?end:start,text,reverse?start:end);
+    },[from,to,reverse]);
+    await button("발췌 미리보기").click();
+    await preview.waitFor();
+  };
+  await open();
+  assert.equal(await button("발췌 미리보기").count(),1);
+  await button("발췌 미리보기").click();
+  await dialog.getByRole("alert").waitFor();
+  await dialog.evaluate(el=>{
+    window.getSelection().setBaseAndExtent(el.querySelector(".removed").firstChild,0,el.querySelector(".added").firstChild,3);
+  });
+  await button("발췌 미리보기").click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await preview.count(),0);
+  await pick(dialog.locator(".removed"),0,7);
+  assert.ok((await preview.innerText()).includes(`${url(pin)}#L3`));
+  await button("취소").click();
+  assert.equal(await draft.inputValue(),"기존 초안");
+  const added=dialog.locator(".added");
+  const rendered=await added.textContent();
+  await pick(added,rendered.indexOf("인용"),rendered.length,true);
+  const value=await preview.locator("pre").innerText();
+  assert.equal(value.split("\n출처 · ")[0],"인용 시작\n+ 원문 기호 유지");
+  assert.match(value,/최신본 · b{10} · 3–4줄/);
+  assert.ok(value.endsWith(`${url(head)}#L3-L4`));
+  assert.equal(await draft.inputValue(),"기존 초안");
+  await button("초안에 추가").click();
+  await dialog.waitFor({state:"hidden"});
+  const first=`기존 초안\n\n${value}`;
+  assert.equal(await draft.inputValue(),first);
+  assert.equal(calls.length,3);
+  assert.ok(await draft.evaluate(el=>el===document.activeElement));
+  await page.setViewportSize({width:375,height:812});
+  await open();
+  await dialog.getByText("고정본 전체 보기").click();
+  const full=dialog.locator("details[open] pre");
+  const text=await full.textContent();
+  await pick(full,text.lastIndexOf("같은"),text.indexOf("마침"));
+  const second=await preview.locator("pre").innerText();
+  assert.ok(second.startsWith("같은 문장\n출처 · "));
+  assert.match(second,/고정본.*4줄/);
+  assert.ok(second.endsWith(`${url(pin)}#L4`));
+  assert.ok(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await button("초안에 추가").click();
+  await dialog.waitFor({state:"hidden"});
+  const combined=`${first}\n\n${second}`;
+  assert.equal(await draft.inputValue(),combined);
+  await open();
+  await dialog.locator(".added").selectText();
+  await button("다시 대조").click();
+  await dialog.getByText("문서 변경됨",{exact:true}).waitFor();
+  await button("발췌 미리보기").click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await preview.count(),0);
+  await dialog.getByText("최신본 전체 보기").click();
+  await pick(full,0,2);
+  assert.ok((await preview.innerText()).includes(`${url(head)}#L1`));
+  assert.ok((await page.request.put(`${base}${path}/${link.id}`,{headers,data:{revision:link.revision,name:"수정",url:url(pin)}})).ok());
+  await button("초안에 추가").click();
+  await preview.getByRole("alert").filter({hasText:/출처 링크/}).waitFor();
+  assert.equal(await draft.inputValue(),combined);
+  await button("취소").click();
+  await button("목록으로").click();
+  await button("최신본 대조").click();
+  await pick(dialog.locator(".added"),2,5);
+  const sessionUrl=`${base}/api/sessions/${session.id}`;
+  assert.ok((await page.request.put(`${sessionUrl}/section`,{headers,data:{
+    sectionId:null,previousSectionId:section.id,sectionRevision:session.sectionRevision,
+  }})).ok());
+  await button("초안에 추가").click();
+  await preview.getByRole("alert").filter({hasText:/대화 소속/}).waitFor();
+  assert.equal(await draft.inputValue(),combined);
+  assert.equal((await (await page.request.get(base+path,{headers})).json()).length,1);
+  assert.equal((await (await page.request.get(sessionUrl,{headers})).json()).turns.length,0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("GitHub CLI 계정으로 토큰 입력 없이 연결하고 재시작 후 원문 확인과 해제까지 진행한다",async t=>{
   const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t);
   const post=async(path,data)=>(await page.request.post(base+path,{headers:{authorization:`Bearer ${token}`},data})).json();
@@ -101,7 +217,20 @@ test("GitHub CLI 계정으로 토큰 입력 없이 연결하고 재시작 후 �
   await btn("최신본 대조").click();
   await dialog.getByText("고정본 전체 보기").click();
   await dialog.getByText("인증된 원문",{exact:true}).first().waitFor();
+  await dialog.locator("details[open] pre").selectText();
+  await btn("발췌 미리보기").click();
+  const preview=page.getByRole("dialog",{name:"발췌 미리보기",exact:true});
+  await preview.getByText(/인증된 원문/).waitFor();
+  const [saved]=await (await page.request.get(base+path,{headers:{authorization:`Bearer ${token}`}})).json();
+  assert.ok((await page.request.delete(`${base}${path}/${saved.id}/github`,{
+    headers:{authorization:`Bearer ${token}`},data:{revision:saved.revision,approved:true},
+  })).ok());
+  await btn("초안에 추가").click();
+  await preview.getByRole("alert").filter({hasText:/연결 상태/}).waitFor();
+  await btn("취소").click();
   await btn("목록으로").click();
+  await btn("비공개 연결").click();
+  await btn("현재 계정으로 연결").click();
   await btn("연결 관리").click();
   await dialog.getByText("@demo-user",{exact:true}).waitFor();
   assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));

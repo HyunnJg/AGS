@@ -13,6 +13,8 @@ export function FileDiff({ preview, before = "원본", after = "수정안" }: {
 }) {
   const { first, removed, added } = preview;
   const { changes, grouped } = useMemo(() => lineDiff(removed, added), [removed, added]);
+  const minus = grouped ? "" : "− ";
+  const plus = grouped ? "" : "+ ";
   return (
     <div className="file-diff">
       {preview.action === "create" && <small>새 파일</small>}
@@ -28,18 +30,18 @@ export function FileDiff({ preview, before = "원본", after = "수정안" }: {
             <section aria-label={label}>
               <strong>{label}</strong>
               {oldEnd > oldStart && (
-                <pre className="removed">
+                <pre className="removed" data-side="before" data-line={first + oldStart} data-prefix={minus.length}>
                   {removed
                     .slice(oldStart, oldEnd)
-                    .map((l) => (grouped ? l : `− ${l}`))
+                    .map(line => minus + line)
                     .join("\n")}
                 </pre>
               )}
               {newEnd > newStart && (
-                <pre className="added">
+                <pre className="added" data-side="after" data-line={first + newStart} data-prefix={plus.length}>
                   {added
                     .slice(newStart, newEnd)
-                    .map((l) => (grouped ? l : `+ ${l}`))
+                    .map(line => plus + line)
                     .join("\n")}
                 </pre>
               )}
