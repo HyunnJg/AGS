@@ -1,0 +1,114 @@
+const { app, BrowserWindow, dialog, shell } = require("electron");
+const { spawn } = require("node:child_process");
+const { createHash, randomBytes } = require("node:crypto");
+const { homedir } = require("node:os");
+const { join, resolve } = require("node:path");
+
+const directory = resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private"));
+const profile = createHash("sha256").update(directory.toLowerCase()).digest("hex");
+app.setPath("userData", join(app.getPath("appData"), "AGS", profile));
+
+let window;
+let server;
+let stopping = false;
+
+function stop() {
+  if (stopping) return;
+  stopping = true;
+  if (!server?.pid || server.exitCode !== null || server.signalCode) {
+    app.quit();
+    return;
+  }
+  if (server.connected) server.disconnect();
+  setTimeout(() => server.kill(), 5000).unref();
+}
+
+const failures = {
+  port: "지정한 포트를 사용 중입니다. AGS_PORT를 비우거나 다른 포트를 선택하세요.",
+  locked: "이 작업실을 사용 중인 AGS 서버를 종료한 뒤 다시 열어 주세요.",
+  startup: "데이터 폴더 권한과 포트 설정을 확인하고 패키지 전체를 다시 풀어 주세요.",
+};
+
+function fail(reason) {
+  if (stopping) return;
+  stop();
+  dialog.showErrorBox("AGS를 열 수 없습니다", failures[reason] ?? failures.startup);
+}
+
+function openWorkspace(origin, token) {
+  window = new BrowserWindow({
+    title: "AGS", width: 1280, height: 860, show: false,
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      sandbox: true, contextIsolation: true, nodeIntegration: false,
+      partition: "ags-workspace",
+    },
+  });
+  window.removeMenu();
+  const web = window.webContents;
+  web.session.setPermissionRequestHandler((_web, _permission, respond) => respond(false));
+  web.session.setPermissionCheckHandler(() => false);
+  web.session.webRequest.onBeforeSendHeaders((details, respond) => {
+    const { requestHeaders, url, frame } = details;
+    if (!stopping && details.webContentsId === web.id && frame === web.mainFrame &&
+        url.startsWith(`${origin}/api/`) && requestHeaders.Authorization === "Bearer ags-desktop") {
+      requestHeaders.Authorization = `Bearer ${token}`;
+    }
+    respond({ requestHeaders });
+  });
+  web.on("will-navigate", event => event.preventDefault());
+  web.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
+    return { action: "deny" };
+  });
+  web.on("will-prevent-unload", event => {
+    const choice = dialog.showMessageBoxSync(window, {
+      type: "warning", title: "AGS", message: "보내지 않은 초안이 있습니다.",
+      detail: "작업실을 닫으면 작성 중인 초안이 사라집니다.",
+      buttons: ["계속 작성", "초안 버리고 닫기"], defaultId: 0, cancelId: 0,
+    });
+    if (choice === 1) event.preventDefault();
+  });
+  window.on("closed", stop);
+  window.loadURL(origin).then(() => window.show()).catch(() => fail("startup"));
+}
+
+function launch() {
+  const token = randomBytes(32).toString("hex");
+  server = spawn(join(__dirname, "node.exe"), [join(__dirname, "dist/apps/server/src/main.js")], {
+    cwd: __dirname, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
+    env: { ...process.env, AGS_STATE_DIR: directory, AGS_DESKTOP_PICKER: "1", AGS_DESKTOP_IPC: "1",
+      AGS_PORT: process.env.AGS_PORT || "0", AGS_LOCAL_TOKEN: token },
+  });
+  const timeout = setTimeout(() => fail("startup"), 60000);
+  server.once("message", message => {
+    clearTimeout(timeout);
+    if (stopping) return;
+    if (!Number.isInteger(message.port)) return fail(message.error);
+    openWorkspace(`http://127.0.0.1:${message.port}`, token);
+  });
+  server.once("error", () => {
+    clearTimeout(timeout);
+    fail("startup");
+  });
+  // An explicitly disconnected IPC pipe can outlive the process's exit event.
+  server.once("exit", () => {
+    clearTimeout(timeout);
+    if (stopping) return app.quit();
+    if (!window) return fail("startup");
+    window.webContents.session.webRequest.onBeforeSendHeaders(null);
+    dialog.showErrorBox("AGS 서버가 종료됐습니다", "쓰던 초안을 복사한 뒤 창을 닫고 다시 실행하세요.");
+  });
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+  });
+  app.on("window-all-closed", stop);
+  app.whenReady().then(launch).catch(() => fail("startup"));
+}

@@ -690,6 +690,7 @@ function Conversation({
 }
 
 type ChatDraft = { text: string; unsaved: boolean };
+const desktop = "agsDesktop" in window && window.agsDesktop === true;
 
 function restoreDrafts(sessions: Session[]) {
   const drafts: Record<string, ChatDraft> = {};
@@ -753,6 +754,13 @@ function Workspace({ token }: { token: string }) {
   const [options, setOptions] = useState<ProviderOption[]>([]);
   const ready = sessionsReady && options.length > 0;
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
+  const hasDraft = Object.values(drafts).some(draft => draft.text.length > 0);
+  useEffect(() => {
+    if (!desktop || !hasDraft) return;
+    const confirmLeave = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", confirmLeave);
+    return () => window.removeEventListener("beforeunload", confirmLeave);
+  }, [hasDraft]);
   function saveDraft(id: string, text: string) {
     const key = `ags-draft:${id}`;
     let unsaved = false;
@@ -1266,7 +1274,7 @@ function Workspace({ token }: { token: string }) {
   );
 }
 function App() {
-  const [token, setToken] = useState(sessionStorage.getItem("ags-token") ?? "");
+  const [token, setToken] = useState(desktop ? "ags-desktop" : sessionStorage.getItem("ags-token") ?? "");
   useEffect(() => {
     const reset = () => setToken("");
     window.addEventListener("ags-unauthorized", reset);

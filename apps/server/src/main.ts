@@ -29,23 +29,36 @@ try {
     { totalTimeoutMs: timeoutValue(process.env.AGS_TIMEOUT_MS, 600_000), stateDirectory: directory, connections,
       ...(process.platform === "win32" && process.env.AGS_DESKTOP_PICKER === "1" && { pickFolder: pickWindowsFolder }) },
   );
-  server.once("error", () => {
+  const desktop = process.env.AGS_DESKTOP_IPC === "1" && process.send !== undefined;
+  server.once("error", (error: NodeJS.ErrnoException) => {
     store.close();
+    if (desktop && process.connected) process.send?.({ error: error.code === "EADDRINUSE" ? "port" : "startup" });
     console.error("서버를 열 수 없습니다. 사용 중인 포트를 확인해 주세요.");
     process.exitCode = 1;
   });
   server.on("close", () => store.close());
   const shutdown = () => {
+    if (!server.listening) return;
     server.stopStreams();
     server.close();
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+  // The desktop launcher owns this private IPC channel. A lost parent also releases the database.
+  if (desktop) process.once("disconnect", shutdown);
   server.listen(port, "127.0.0.1", () => {
     const address = server.address();
-    if (address && typeof address !== "string") console.log(`AGS http://127.0.0.1:${address.port}`);
+    if (address && typeof address !== "string") {
+      if (desktop && !process.connected) return shutdown();
+      if (desktop) process.send?.({ port: address.port });
+      console.log(`AGS http://127.0.0.1:${address.port}`);
+    }
   });
-} catch {
+} catch (error) {
+  if (process.env.AGS_DESKTOP_IPC === "1" && process.connected) {
+    const locked = error instanceof Error && /database is locked/.test(error.message);
+    process.send?.({ error: locked ? "locked" : "startup" });
+  }
   console.error("공급자 설정, 로컬 인증 토큰, 포트와 데이터 폴더의 사용 가능 여부를 확인해 주세요.");
   process.exitCode = 1;
 }

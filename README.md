@@ -4,6 +4,18 @@
 
 ## Windows에서 바로 열기
 
+### 데스크톱 시험판 (Windows x64)
+
+[Verify AGS 실행 목록](https://github.com/HyunnJg/AGS/actions/workflows/ci.yml)에서 성공한 실행의 **AGS-Desktop**을 내려받으세요. ZIP 전체를 풀고 **AGS.exe**를 두 번 클릭하면 내장 Node 서버에 자동으로 연결됩니다. 다시 실행하면 열려 있는 창으로 이동합니다.
+
+같은 작업실을 웹 서버에서 사용 중이면 해당 서버를 먼저 종료하세요. 기본 데이터 폴더는 사용자 홈의 `.ags/private`이며 `AGS_STATE_DIR`로 변경할 수 있습니다. 기본 포트는 자동으로 선택합니다. `AGS_PORT`를 지정한 경우 포트 충돌 안내가 뜨면 값을 비우고 다시 실행하세요.
+
+창을 닫으면 내장 서버도 종료됩니다. **미전송 초안은 종료 시 사라집니다.** 닫기 안내에서 **계속 작성**을 선택하면 돌아갈 수 있습니다. 기존 대화 기록은 다시 열 수 있습니다.
+
+소스에서 패키지를 만들려면 Windows x64에서 `.node-version`의 Node.js로 의존성을 설치하고 `pnpm run build`, `pnpm run desktop:package`를 실행하세요. 공식 Electron 배포본을 받아 SHA-256을 확인한 뒤 `dist/AGS-Desktop`을 만듭니다. 다시 빌드할 때는 `pnpm run desktop:package dist/AGS-Desktop-2`처럼 새 출력 폴더를 지정하세요.
+
+### 브라우저로 열기
+
 1. Node.js 24.22.3 이상 24.x를 설치하세요.
 2. GitHub Actions의 [Verify AGS 실행 목록](https://github.com/HyunnJg/AGS/actions/workflows/ci.yml)에서 성공한 실행을 열고 **AGS-Windows**를 내려받으세요. ZIP 전체를 푼 뒤 **Start-AGS.cmd**를 두 번 클릭하세요.
 3. 브라우저가 열리면 클립보드의 접속 토큰을 붙여 넣고 **작업실 열기 → 첫 대화 시작**을 누르세요. **로컬 mock**을 선택하면 API 키 없이 첫 메시지를 보낼 수 있습니다.
