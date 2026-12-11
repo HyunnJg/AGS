@@ -230,7 +230,8 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
 | `PUT /api/projects/{id}/sections/{section}/web-links/{link}` | `{name,url,revision}`으로 수정하고 버전을 1 올린 항목을 반환한다. 수정·삭제 모두 섹션 안에서 해당 ID와 버전이 일치하지 않으면 409 `web_link_changed`다. |
 | `DELETE /api/projects/{id}/sections/{section}/web-links/{link}` | `{revision}`을 보내면 해당 링크를 삭제하고 `{removed:true}`를 반환한다. 외부 페이지를 조회하거나 원문을 바꾸지 않는다. |
-| `PUT /api/projects/{id}/sections/{section}/web-links/{link}/github` | `{revision,approved:true,key}`로 세분화 토큰을 등록하거나 교체한다. 최신 커밋 읽기에 성공하고 링크 버전이 일치할 때만 저장한다. 키 형식 오류는 400이다. |
+| `GET /api/projects/{id}/sections/{section}/web-links/{link}/github` | 비공개 연결 화면에서 등록된 GitHub 문서에 대해 CLI 활성 계정 `{id,login}`만 확인한다. 저장소와 문서 조회는 하지 않는다. |
+| `PUT /api/projects/{id}/sections/{section}/web-links/{link}/github` | `{revision,approved:true,cli:{id,login}}` 또는 `{revision,approved:true,key}`로 연결한다. 두 인증 방식을 섞으면 400이다. 계정과 최신 커밋을 확인하고 링크 버전이 일치할 때만 교체한다. |
 | `DELETE /api/projects/{id}/sections/{section}/web-links/{link}/github` | `{revision,approved:true}`로 로컬 연결을 해제한다. 등록·교체·해제 모두 버전을 올리고 갱신한 링크를 반환한다. 키 원문과 암호문은 반환하지 않는다. |
 | `POST /api/projects/{id}/sections/{section}/web-links/{link}/compare` | 사용자가 대조를 누를 때 `{revision,approved:true}`를 보낸다. 서버가 해당 섹션에 저장한 GitHub 문서 링크만 읽는다. 응답은 `{pinned,latest}`이며 각각 `{commit,blob,text}`다. 조회 전후 링크 버전이 다르면 409로 거부한다. |
 | `PUT /api/projects/{id}/root` | `{path,previous,writable?}`로 로컬 폴더를 연결한다. writable의 기본값은 false이고 매 연결마다 기존 수정안은 만료된다. path가 null이면 연결을 해제하고, 기존 경로가 previous와 다르면 409를 반환한다. |
@@ -249,7 +250,9 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `DELETE /api/projects/{id}/chat-presets/{presetId}` | 해당 프로젝트의 작업 템플릿을 삭제한다. 이미 만든 대화는 그대로 사용할 수 있다. |
 | `POST /api/sessions` + `{sectionId,projectPresetId}` | 같은 프로젝트의 작업 템플릿에서 모델·분야 지침을 가져와 해당 섹션에 새 대화를 만든다. 템플릿이 없으면 404, 공급자가 비활성화됐거나 지침이 보관됐으면 409다. |
 
-문서 대조는 [기본 브랜치 최신 커밋](https://docs.github.com/en/rest/commits/commits#list-commits)을 한 번 정한 뒤 [같은 경로의 파일](https://docs.github.com/en/rest/repos/contents#get-repository-content)을 양쪽 커밋 SHA로 읽는다. 같은 SHA는 한 번만 읽는다. 외부 요청은 `api.github.com`으로 보내는 GET으로 한정하며 리디렉션을 따라가지 않는다. 15초 안에 각 문서의 경로·바이트 수·Git blob 해시와 UTF-8을 검사한다. 문서당 512 KiB, JSON 응답당 1 MiB까지 허용한다.
+문서 대조는 [기본 브랜치 최신 커밋](https://docs.github.com/en/rest/commits/commits#list-commits)을 한 번 정한 뒤 [같은 경로의 파일](https://docs.github.com/en/rest/repos/contents#get-repository-content)을 양쪽 커밋 SHA로 읽는다. 같은 SHA는 한 번만 읽는다. 공개·토큰 요청은 `api.github.com`으로 보내는 GET으로 한정하며 리디렉션을 따라가지 않는다. 15초 안에 각 문서의 경로·바이트 수·Git blob 해시와 UTF-8을 검사한다. 문서당 512 KiB, JSON 응답당 1 MiB까지 허용한다.
+
+`github:"cli"`이면 링크에 `githubAccount:{id,login}`이 포함된다. 서버는 [gh api](https://cli.github.com/manual/gh_api)를 셸 없이 실행해 github.com의 현재 사용자, 최신 커밋, 고정 SHA의 파일만 GET으로 요청한다. 저장소 응답 URL을 검사하고 조회 전·중·후의 계정이 다르면 409 `github_cli_changed`로 결과를 버린다. CLI 미설치는 503 `github_cli_missing`, 로그인 필요는 403 `github_cli_login`이다. 저장한 CLI 연결에서 로그인 거부를 감지하면 재인증 상태로 바꾼다. 비공개 상태 DB 26의 계정 연결은 백업에서 제외한다.
 
 `github`가 없으면 익명으로 읽는다. `connected`(Windows DPAPI)와 `temporary`(서버 메모리)일 때만 해당 링크의 Bearer 토큰을 사용한다. 주소 변경·해제·백업 복원 뒤에는 `disconnected`(409)로, 저장된 토큰으로 GitHub 401을 받으면 키를 지우고 버전을 올려 `rejected`(403 `github_auth_invalid`)로 전환한다. 두 상태 모두 재연결 전까지 조회하지 않는다. AGS 자체의 401과 구별한다. 토큰 교체가 실패하면 기존 연결을 유지한다.
 

@@ -74,6 +74,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   db.close();
   const imageDb = new DatabaseSync(join(source,"sessions.sqlite"));
   imageDb.prepare("INSERT INTO github_link_access(link,encrypted) VALUES(?,?)").run(link.id,"github-encrypted-fixture");
+  imageDb.prepare("INSERT INTO github_cli_accounts(link,account,login) VALUES(?,?,?)").run(link.id,123,"cli-private-fixture");
   const imageId = randomUUID(), interruptedId = randomUUID();
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const imageRow = imageDb.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)");
@@ -112,7 +113,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const raw = readFileSync(file, "utf8");
   assert.ok(!raw.includes(developerKey.secret) && !raw.includes(developerKey.id));
   assert.ok(!raw.includes(createHash("sha256").update(developerKey.secret).digest("hex")));
-  assert.doesNotMatch(raw, /plaintext-fixture|encrypted-fixture|token-fixture/);
+  assert.doesNotMatch(raw, /plaintext-fixture|encrypted-fixture|token-fixture|cli-private-fixture|github_cli_accounts/);
   assert.notEqual(run("export", file).status, 0);
   assert.equal(readFileSync(file, "utf8"), raw);
   const restored = run("restore", file, target);
@@ -189,6 +190,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
+  const v25 = payload.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,25]');
   const preAccess = payload.replace(/^\["table","github_link_access",.*\n(?:\["row",.*\n)*/m, "");
   const v24 = preAccess.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,24]');
   const preLinks = preAccess.replace(/^\["table","section_web_links",.*\n(?:\["row",.*\n)*/m, "");
@@ -243,7 +245,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -252,7 +254,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     const legacy = new SessionStore(join(legacyDir, "sessions.sqlite"));
     try {
       assert.equal(legacy.get(session.id)?.preset, version >= 7 ? profile.id : "general");
-      assert.deepEqual(legacy.webLinks(sectionId), version === 24 ? [link] : []);
+      assert.deepEqual(legacy.webLinks(sectionId), version === 25 ? [{...link,github:"disconnected"}] : version === 24 ? [link] : []);
       assert.deepEqual(legacy.projectChatPresets(project).map(p => ({ ...p })), version >= 14 ? [savedPreset] : []);
       assert.equal(legacy.review(session.id, partialId)?.finishReason, version >= 15 ? "output_limit" : null);
       assert.equal(legacy.review(session.id, partialId)?.reply, "부분 본문");

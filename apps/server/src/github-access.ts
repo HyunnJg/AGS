@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { GitHubAccessState, WebLink } from "../../../packages/contracts/src/web-links.ts";
+import type { GitHubAccessState, GitHubAccount, WebLink } from "../../../packages/contracts/src/web-links.ts";
 import { protectKey, unprotectKey } from "./connections.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
@@ -23,8 +23,12 @@ export class GitHubAccess {
     return this.keys.has(id) ? "temporary" : "disconnected";
   }
 
-  async key(link: WebLink) {
+  async credential(link: WebLink) {
     if (!link.github) return;
+    if (link.github === "cli") {
+      if (!link.githubAccount) throw disconnected();
+      return link.githubAccount;
+    }
     if (link.github === "rejected") throw new WorkspaceError(403,"github_auth_invalid");
     if (link.github === "disconnected") throw disconnected();
     const cached = this.keys.get(link.id);
@@ -37,7 +41,8 @@ export class GitHubAccess {
   }
 
   // The link revision is also the credential revision. No stale request can replace a newer key.
-  async save(section: string, link: WebLink, key?: string, rejected = false) {
+  async save(section: string, link: WebLink, credential?: string | GitHubAccount, rejected = false) {
+    const key = typeof credential === "string" ? credential : undefined;
     const encrypted = windows && key ? await protectKey(key) : null;
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -46,6 +51,10 @@ export class GitHubAccess {
       if (!updated.changes) throw changedLink();
       this.db.prepare("INSERT OR REPLACE INTO github_link_access(link,encrypted,rejected) VALUES(?,?,?)")
         .run(link.id,encrypted,Number(rejected));
+      // REPLACE cascades deletion of any previous CLI grant before recording a new one.
+      if (typeof credential === "object")
+        this.db.prepare("INSERT INTO github_cli_accounts(link,account,login) VALUES(?,?,?)")
+          .run(link.id,credential.id,credential.login);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");

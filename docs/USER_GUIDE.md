@@ -350,18 +350,23 @@ UTF-8로 작성된 512 KiB 이하의 `.md`, `.mdx`, `.txt`, `.rst` 문서를 지
 
 ### 비공개 GitHub 문서 연결
 
-1. [GitHub에서 세분화 토큰 발급](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) 시 대상 저장소 하나를 선택하고 **Contents → Read-only**만 허용하세요. 만료일을 정하고 조직 승인이 필요하면 승인을 확인하세요.
-2. 문서 옆 **비공개 연결**에서 대상 저장소와 파일을 확인합니다. 토큰은 전용 입력란에만 붙여 넣고 **확인 후 연결**을 누르세요. AGS가 최신 커밋을 확인한 뒤 이 링크에만 연결합니다. 같은 저장소의 다른 링크는 따로 연결해야 합니다.
-3. **최신본 대조**로 문서를 읽습니다. **연결 관리**에서는 토큰 교체와 연결 해제를 할 수 있습니다. 해제하면 이 링크에서 토큰을 지웁니다. 토큰 자체를 폐기하려면 GitHub에서도 삭제하세요.
+1. 고정 링크 옆 **비공개 연결**을 누르세요. AGS가 이 PC의 GitHub CLI에 로그인된 계정을 확인합니다. 브라우저에서만 로그인한 경우 [GitHub CLI](https://cli.github.com/)를 설치하고 터미널에서 [`gh auth login --hostname github.com --web`](https://cli.github.com/manual/gh_auth_login)을 실행한 뒤 **계정 다시 확인**을 누르세요.
+2. 저장소, 파일 경로와 **@계정**을 확인하고 **현재 계정으로 연결**을 누르세요. AGS가 기본 브랜치의 최신 커밋을 확인합니다. 다른 링크에 이 연결을 자동 적용하지 않습니다.
+3. **최신본 대조**를 누르면 두 원문을 읽습니다. 재시작 뒤에도 같은 계정으로 대조할 수 있습니다. CLI 계정이 달라졌다면 기존 계정으로 돌아가거나 **연결 관리 → 현재 계정으로 변경**에서 직접 변경하세요.
+
+**연결 해제**는 선택한 링크에만 적용됩니다. GitHub CLI 로그인과 GitHub에서 발급한 토큰은 유지됩니다. CLI 계정 자체에 쓰기 권한이 있어도 AGS는 계정 확인과 문서 대조에 필요한 읽기 요청만 실행합니다.
+
+**고급 옵션 · 토큰 직접 입력**은 CLI를 쓰지 않거나 별도 읽기 권한을 지정할 때 사용합니다. [GitHub에서 세분화 토큰 발급](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) 시 대상 저장소 하나를 선택하고 **Contents → Read-only**만 허용하세요. 토큰은 전용 입력란에만 붙여 넣으세요. 연결을 바꾸는 데 실패하면 기존 연결이 유지됩니다.
 
 | 표시 | 다음 동작 |
 |---|---|
+| GitHub CLI · @계정 | 이 링크를 승인한 계정입니다. 현재 CLI 로그인을 대조할 때 다시 확인합니다. |
 | 비공개 연결됨 | Windows의 현재 사용자 계정으로 암호화해 저장했습니다. 재시작 후에도 대조할 수 있습니다. |
 | 이번 실행만 연결됨 | Windows 이외 환경에서는 서버 종료 시 토큰이 사라집니다. |
-| 재인증 필요 | GitHub가 토큰을 거부했습니다. 만료·취소·입력 오류를 확인하고 **비공개 연결**에서 새 토큰을 등록하세요. |
+| 재인증 필요 | CLI 로그인이나 토큰이 유효한지 확인한 뒤 **비공개 연결**에서 다시 연결하세요. |
 | 연결 해제됨 | 직접 해제하거나 주소를 바꾼 경우, 백업을 복원한 경우 등에 표시됩니다. 다시 연결하기 전에는 익명으로도 대조하지 않습니다. |
 
-읽기 거부가 표시되면 토큰 권한과 조직 승인을 확인하세요. [GitHub는 권한이 없는 비공개 저장소도 찾을 수 없다고 응답할 수 있습니다.](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource) 이때는 저장소 주소와 접근 대상을 함께 확인하세요. 백업에는 링크와 비공개 연결을 사용했다는 표시만 남습니다.
+읽기 거부가 표시되면 계정 권한과 조직 승인을 확인하세요. [GitHub는 권한이 없는 비공개 저장소도 찾을 수 없다고 응답할 수 있습니다.](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource) 이때는 저장소 주소와 접근 대상을 함께 확인하세요. 백업에는 링크와 비공개 연결을 사용했다는 표시만 남습니다.
 
 ## 외부 앱에 발췌 공유
 

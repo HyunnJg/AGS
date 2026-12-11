@@ -46,7 +46,7 @@ function tables(db: DatabaseSync) {
     .all()) {
     if (typeof name !== "string" || !/^\w+$/.test(name)) throw invalid();
     // External app grants and installed plugin state do not travel with a workspace backup.
-    if (name === "developer_keys" || name === "developer_key_refs" || name === "workflow_history") continue;
+    if (name === "developer_keys" || name === "developer_key_refs" || name === "workflow_history" || name === "github_cli_accounts") continue;
     // Preserve private mode, never export or accept credentials from a backup.
     if (name === "github_link_access") {
       result.set(name, ["link"]);

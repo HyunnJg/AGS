@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import childProcess from "node:child_process";
 import { once } from "node:events";
 import test, { type TestContext } from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
@@ -51,8 +52,113 @@ async function fixture(t: TestContext) {
       method:key === undefined ? "DELETE" : "PUT", headers:{authorization:`Bearer ${token}`, "content-type":"application/json"},
       body: JSON.stringify({revision,approved,key}),
     });
-  return { db, section, saved, calls, replies, compare, authorization, access };
+  const cli = (body?: object) => original(`http://127.0.0.1:${address.port}/api/projects/${project}/sections/${section}/web-links/${saved.id}/github`, {
+    method:body ? "PUT" : "GET", headers:{authorization:`Bearer ${token}`, "content-type":"application/json"},
+    body:JSON.stringify(body),
+  });
+  return { db, section, saved, calls, replies, compare, authorization, access, cli };
 }
+
+function mockCli(t: TestContext) {
+  const state = {id:123,login:"alpha",status:200,missing:false,signedOut:false,paths:[] as string[],switchAtHead:false};
+  t.mock.method(childProcess,"execFile",(file: string,args: string[],opts: {env:NodeJS.ProcessEnv;shell:boolean},
+    callback:(error:unknown, output:string)=>void) => {
+    assert.match(file,/[/\\]gh(?:\.exe)?$/);
+    assert.deepEqual(args.slice(0,-1),["api","--hostname","github.com","--method","GET","--include"]);
+    assert.equal(opts.shell,false);
+    assert.equal(opts.env.GH_TOKEN,undefined);
+    assert.equal(opts.env.GITHUB_TOKEN,undefined);
+    assert.equal(opts.env.AGS_LOCAL_TOKEN,undefined);
+    const path=args.at(-1);
+    assert.ok(path);
+    state.paths.push(path);
+    if(state.missing) return callback({code:"ENOENT"},"");
+    if(state.signedOut) return callback({code:4},"");
+    const account = path==="user";
+    if (!account && state.switchAtHead && path.includes("/commits?")) state.id++;
+    const result = account ? {id:state.id,login:state.login,private_detail:"do-not-return"}
+      : path.endsWith("commits?per_page=1") ? [{sha:head,url:prefix+"/commits/"+head}]
+      : {...document(path.endsWith(pin) ? "기존" : "최신"),url:"https://api.github.com/"+path};
+    const code=account ? 200 : state.status;
+    callback(code===200 ? null : {code:1},`HTTP/2.0 ${code} Result\r\nX-Test: private\r\n\r\n${code===200?JSON.stringify(result):"do-not-return"}`);
+  });
+  return state;
+}
+
+test("CLI 계정으로 승인한 링크만 GET으로 읽고 해제 후 CLI와 익명 요청을 모두 차단한다",async t=>{
+  const {cli,access,compare,saved,db,section,calls}=await fixture(t);
+  const gh=mockCli(t);
+  const account={id:123,login:"alpha"};
+  assert.deepEqual(await (await cli()).json(),account);
+  assert.equal((await cli({revision:1,cli:account})).status,400);
+  assert.equal((await cli({revision:1,approved:true,cli:account,key:"mixed"})).status,400);
+  assert.deepEqual(gh.paths,["user"]);
+  const response=await cli({revision:1,approved:true,cli:account});
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{...saved,revision:2,github:"cli",githubAccount:account});
+  assert.deepEqual(gh.paths.filter(p=>p!=="user"),["repos/owner/repo/commits?per_page=1"]);
+  const request=(revision:number)=>compare(saved.id,{revision,approved:true});
+  const pair=await (await request(2)).json();
+  assert.equal(pair.pinned.text,"기존");
+  assert.equal(pair.latest.text,"최신");
+  assert.deepEqual(gh.paths.filter(p=>p.includes("/contents/")).sort(),[pin,head].map(sha=>"repos/owner/repo/contents/docs/guide.md?ref="+sha));
+  assert.equal((await access(2)).status,200);
+  gh.paths.length=0;
+  assert.deepEqual(await (await request(3)).json(),{error:"github_disconnected"});
+  assert.deepEqual(gh.paths,[]);
+  assert.deepEqual(calls,[]);
+  assert.equal((await cli({revision:3,approved:true,cli:account})).status,200);
+  db.changeWebLink(section,saved.id,4,{name:"새 문서",url:url.replace("repo","other")});
+  assert.deepEqual(await (await request(5)).json(),{error:"github_disconnected"});
+});
+
+test("CLI 미설치·계정 변경·읽기 거부를 구분하고, 계정 전환 중에는 본문을 조회하지 않는다",async t=>{
+  const {cli,compare,saved,calls}=await fixture(t);
+  const gh=mockCli(t);
+  gh.missing=true;
+  assert.deepEqual(await (await cli()).json(),{error:"github_cli_missing"});
+  gh.missing=false;
+  const input={revision:1,approved:true,cli:{login:"alpha",id:123}};
+  gh.id++;
+  assert.deepEqual(await (await cli(input)).json(),{error:"github_cli_changed"});
+  assert.ok(gh.paths.every(p=>p==="user"));
+  gh.id=123;
+  gh.status=403;
+  assert.deepEqual(await (await cli(input)).json(),{error:"github_access_denied"});
+  gh.status=200;
+  assert.equal((await cli(input)).status,200);
+  const request=()=>compare(saved.id,{revision:2,approved:true});
+  gh.paths.length=0;
+  gh.id++;
+  assert.deepEqual(await (await request()).json(),{error:"github_cli_changed"});
+  assert.deepEqual(gh.paths,["user"]);
+  gh.id=123;
+  gh.switchAtHead=true;
+  assert.deepEqual(await (await request()).json(),{error:"github_cli_changed"});
+  assert.ok(!gh.paths.some(p=>p.includes("/contents/")));
+  assert.deepEqual(calls,[]);
+});
+
+test("CLI 로그아웃은 재인증으로 전환하고 토큰 교체 후에는 계정 연결을 사용하지 않는다",async t=>{
+  const {cli,compare,saved,db,section,access,authorization}=await fixture(t);
+  const gh=mockCli(t);
+  const connect=(revision:number)=>cli({revision,approved:true,cli:{login:"alpha",id:123}});
+  assert.equal((await connect(1)).status,200);
+  gh.signedOut=true;
+  const request=(revision:number)=>compare(saved.id,{revision,approved:true});
+  assert.deepEqual(await (await request(2)).json(),{error:"github_cli_login"});
+  assert.equal(db.webLinks(section)[0]?.github,"rejected");
+  gh.signedOut=false;
+  assert.equal((await connect(3)).status,200);
+  assert.equal((await access(4,key)).status,200);
+  gh.paths.length=0;
+  assert.equal((await request(5)).status,200);
+  assert.deepEqual(gh.paths,[]);
+  assert.deepEqual(authorization,Array(4).fill(`Bearer ${key}`));
+  assert.equal((await connect(5)).status,200);
+  assert.equal((await request(6)).status,200);
+  assert.equal(authorization.length,4);
+});
 
 test("승인한 GitHub 고정 문서만 조회하며 변경된 링크와 위험한 경로는 네트워크 전에 거부한다", async t => {
   const {db,section,calls,compare,saved} = await fixture(t);

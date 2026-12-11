@@ -72,6 +72,45 @@ test("GitHub 문서 대조는 요청할 때만 읽고 재시작 뒤 최신본 �
   assert.deepEqual(pageErrors,[]);
 });
 
+test("GitHub CLI 계정으로 토큰 입력 없이 연결하고 재시작 후 원문 확인과 해제까지 진행한다",async t=>{
+  const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t);
+  const post=async(path,data)=>(await page.request.post(base+path,{headers:{authorization:`Bearer ${token}`},data})).json();
+  const project=await post("/api/projects",{name:"업무"});
+  const section=await post(`/api/projects/${project.id}/sections`,{name:"교정"});
+  await post("/api/sessions",{sectionId:section.id});
+  const path=`/api/projects/${project.id}/sections/${section.id}/web-links`;
+  await post(path,{name:"기획서",url:`https://github.com/team/cli-demo/blob/${"a".repeat(40)}/guide.md`});
+  const requests=[];
+  page.on("request",req=>{if(req.url().endsWith("/github")) requests.push(req.method());});
+  await page.reload();
+  const btn=name=>page.getByRole("button",{name,exact:true});
+  const dialog=page.getByRole("dialog",{name:"웹 작업공간",exact:true});
+  await openConversationTask(page,"웹 작업공간");
+  await btn("비공개 연결").waitFor();
+  assert.deepEqual(requests,[]);
+  await btn("비공개 연결").click();
+  await dialog.getByText("@demo-user",{exact:true}).waitFor({timeout:5000});
+  assert.equal(await dialog.getByLabel("GitHub 세분화 토큰").isVisible(),false);
+  assert.deepEqual(requests,["GET"]);
+  await btn("현재 계정으로 연결").click();
+  await dialog.getByText("GitHub CLI · @demo-user",{exact:true}).waitFor();
+  assert.deepEqual(requests,["GET","PUT"]);
+  await stop();await start(Number(new URL(base).port));await page.reload();
+  await page.setViewportSize({width:375,height:812});
+  await openConversationTask(page,"웹 작업공간");
+  await btn("최신본 대조").click();
+  await dialog.getByText("고정본 전체 보기").click();
+  await dialog.getByText("인증된 원문",{exact:true}).first().waitFor();
+  await btn("목록으로").click();
+  await btn("연결 관리").click();
+  await dialog.getByText("@demo-user",{exact:true}).waitFor();
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await btn("연결 해제").click();
+  await dialog.getByText("연결 해제됨",{exact:true}).waitFor();
+  assert.equal(await btn("최신본 대조").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("비공개 문서의 재시작·인증 거부·재연결·연결 해제 후에도 로컬 초안을 유지한다", async t => {
   const key = "github_pat_synthetic_browser_only_123456";
   const sha = "a".repeat(40);
@@ -106,6 +145,7 @@ test("비공개 문서의 재시작·인증 거부·재연결·연결 해제 후
   const button = name => dialog.getByRole("button",{name,exact:true});
   async function connect() {
     await button("비공개 연결").click({timeout:5000});
+    await dialog.getByText("고급 옵션 · 토큰 직접 입력",{exact:true}).click({timeout:5000});
     const input = dialog.getByLabel("GitHub 세분화 토큰");
     assert.equal(await input.inputValue(),"");
     await input.fill(key);

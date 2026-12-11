@@ -1,8 +1,9 @@
 import { validSessionTitle } from "./sessions.ts";
 
 export type WebLinkInput = { name: string; url: string };
-export type GitHubAccessState = "connected" | "temporary" | "rejected" | "disconnected";
-export type WebLink = WebLinkInput & { id: string; revision: number; github?: GitHubAccessState };
+export type GitHubAccount = { id: number; login: string };
+export type GitHubAccessState = "cli" | "connected" | "temporary" | "rejected" | "disconnected";
+export type WebLink = WebLinkInput & { id: string; revision: number; github?: GitHubAccessState; githubAccount?: GitHubAccount };
 
 // The same check applies to pasted links and links read from a restored workspace.
 export function webLinkInput(value: unknown): WebLinkInput | undefined {
