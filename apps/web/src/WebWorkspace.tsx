@@ -19,6 +19,7 @@ export function WebWorkspace({ token, session, insert, close }: {
   const [page, setPage] = useState<Page>();
   const [comparison, setComparison] = useState<{link: WebLink; document: GitHubDocument}>();
   const [excerpt, setExcerpt] = useState("");
+  const [citation, setCitation] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const active = useRef<HTMLDivElement>(null);
@@ -39,13 +40,33 @@ export function WebWorkspace({ token, session, insert, close }: {
 
   function back() {
     setComparison(undefined);
+    setCitation("");
     setPage(undefined);
     setLinks(undefined);
     setExcerpt("");
     setError("");
   }
+  async function addExcerpt(link: WebLink, value: string) {
+    if (pending) return;
+    setError("");
+    setPending(true);
+    try {
+      // Recheck the destination and the original link revision without transmitting the excerpt.
+      const [sessions, current]: [Session[], WebLink[]] = await Promise.all([
+        api(token, "/api/sessions").then(r => r.json()), api(token, path).then(r => r.json()),
+      ]);
+      if (!sessions.some(s => s.id === session.id && s.sectionId === session.sectionId && s.sectionRevision === session.sectionRevision))
+        throw new Error("대화 소속이 바뀌었습니다. 발췌를 복사한 뒤 대화를 다시 열어 주세요.");
+      if (!current.some(item => item.id === link.id && item.revision === link.revision))
+        throw new Error("출처 링크나 연결 상태가 바뀌었습니다. 발췌를 복사한 뒤 목록에서 다시 확인하세요.");
+      if (active.current) insert(value);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "대화와 출처를 확인하지 못했습니다.");
+    } finally { setPending(false); }
+  }
   async function submit(form: HTMLFormElement) {
     if (!page || page.kind === "github" || pending) return;
+    if (page.kind === "preview") return addExcerpt(page.link, preview);
     setError("");
     setPending(true);
     try {
@@ -59,26 +80,30 @@ export function WebWorkspace({ token, session, insert, close }: {
       } else if (page.kind === "excerpt") {
         if (excerpt.trim()) setPage({kind:"preview", link:page.link});
         return;
-      } else {
-        // Do not send the excerpt to the server. Recheck its destination and source only.
-        const [sessions, current]: [Session[], WebLink[]] = await Promise.all([
-          api(token, "/api/sessions").then(r => r.json()), api(token, path).then(r => r.json()),
-        ]);
-        if (!sessions.some(s => s.id === session.id && s.sectionId === session.sectionId && s.sectionRevision === session.sectionRevision))
-          throw new Error("대화 소속이 바뀌었습니다. 발췌를 복사한 뒤 대화를 다시 열어 주세요.");
-        if (!current.some(item => item.id === page.link.id && item.revision === page.link.revision))
-          throw new Error("출처 링크가 변경되거나 삭제됐습니다. 발췌를 복사한 뒤 목록에서 다시 확인하세요.");
-        if (active.current) insert(preview);
-        return;
       }
       back();
     } catch (e) {
       setError(e instanceof Error ? e.message : "웹 작업공간을 확인할 수 없습니다.");
     } finally { setPending(false); }
   }
-  if (comparison) return <ChatDialog title="웹 작업공간" heading="GitHub 문서 대조" className="web-workspace comparing" close={close}>
-    <div ref={active}><GitHubCompare token={token} path={path} {...comparison} back={back} /></div>
-  </ChatDialog>;
+  if (comparison) {
+    const cancel = () => { setCitation(""); setError(""); };
+    return <>
+      <ChatDialog title="웹 작업공간" heading="GitHub 문서 대조" className="web-workspace comparing" close={close}>
+        <div ref={active}><GitHubCompare token={token} path={path} {...comparison} back={back} preview={setCitation} /></div>
+      </ChatDialog>
+      {citation && <ChatDialog title="발췌 미리보기" className="web-workspace" pending={pending} close={cancel}>
+        <p>‘{session.title}’ 초안 끝에 아래 내용을 추가합니다. 전송 전에 수정할 수 있습니다.</p>
+        <pre>{citation}</pre>
+        {error && <p role="alert">{error}</p>}
+        <div className="web-actions">
+          <button type="button" disabled={pending} onClick={cancel}>취소</button>
+          <button type="button" className="primary" disabled={pending}
+            onClick={() => void addExcerpt(comparison.link, citation)}>초안에 추가</button>
+        </div>
+      </ChatDialog>}
+    </>;
+  }
   return <ChatDialog title="웹 작업공간" className="web-workspace" pending={pending} close={close}>
     <div ref={active}>
       <div className="web-heading">
@@ -86,7 +111,7 @@ export function WebWorkspace({ token, session, insert, close }: {
         {!page && links && <button type="button" className="primary" onClick={() => setPage({kind:"edit"})}>링크 추가</button>}
       </div>
       {!page ? <>
-        <p>링크는 브라우저에서 열립니다. 필요한 문장을 복사한 뒤 여기서 발췌를 가져오세요.</p>
+        <p>링크는 브라우저에서 열립니다. GitHub 문서는 대조 화면에서 바로 발췌할 수 있습니다.</p>
         {!links && !error && <output>링크를 불러오는 중…</output>}
         {links?.length === 0 && <div className="web-empty">아직 등록한 링크가 없습니다. 기획 대화나 검토 페이지를 추가해 보세요.</div>}
         <ul>{links?.map(link => {
