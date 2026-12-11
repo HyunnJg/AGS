@@ -2563,6 +2563,7 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
   async function attachFromPicker(line) {
     await add.click();
+    await picker.getByRole("combobox",{name:"프로젝트 선택"}).selectOption({label:"발췌 공유"});
     await picker.getByRole("button",{name:file,exact:true}).click();
     await picker.getByRole("button", {name:`${line}줄 선택`, exact:true}).click();
     await picker.getByRole("button",{name:"현재 대화에 첨부"}).click();

@@ -4165,6 +4165,105 @@ test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", as
   assert.equal((await projects()).projects[0].root, await realpath(folder));
 });
 
+test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹션의 파일과 웹 자료를 연다", async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const button = (name, scope = page) => scope.getByRole("button", {name, exact:true});
+  const add = button("자료 추가");
+  const menu = page.getByRole("dialog", {name:"자료 추가", exact:true});
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  const panel = page.getByRole("dialog", {name:"프로젝트 · 파일", exact:true});
+  const headers = {authorization:`Bearer ${token}`};
+  const writes = [];
+  page.on("request", r => {
+    if (r.method() !== "GET" && /\/(root|chat|workspace-read|compare|github)$/.test(new URL(r.url()).pathname))
+      writes.push(r.url());
+  });
+  await button("첫 대화 시작").click();
+  await draft.fill("아직 보내지 않은 질문");
+  assert.equal(await add.count(),1);
+  const open = async () => {
+    await add.click();
+    await button("파일 줄 첨부",menu).and(page.locator(":focus")).waitFor();
+    const box = await menu.boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x+box.width <= page.viewportSize().width);
+    assert.ok(box.y+box.height <= (await add.boundingBox()).y+1);
+  };
+  await open();
+  assert.equal(await button("웹 링크 · GitHub",menu).count(),0);
+  await button("작업 폴더 연결",menu).click();
+  await panel.getByRole("heading",{name:"내 폴더 연결"}).waitFor();
+  await button("예제 프로젝트로 둘러보기",panel).click();
+  await panel.locator(".project-breadcrumb").waitFor();
+  await panel.getByRole("button",{name:panelCloseName}).click();
+  await add.and(page.locator(":focus")).waitFor();
+  const entries = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname.endsWith("/entries")) entries.push(r.url());
+  });
+  await open();
+  await button("작업 폴더 연결",menu).click();
+  await panel.getByLabel("프로젝트 이름").and(page.locator(":focus")).waitFor();
+  assert.equal(await panel.locator(".project-breadcrumb").count(),0);
+  await panel.getByRole("button",{name:panelCloseName}).click();
+  await open();
+  await button("파일 줄 첨부",menu).click();
+  const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
+  const select = picker.getByRole("combobox",{name:"프로젝트 선택"});
+  await select.waitFor();
+  assert.equal(await select.inputValue(),"");
+  assert.deepEqual(entries,[]);
+  await select.selectOption({label:"전시 준비 예제"});
+  await button("STATUS.md",picker).waitFor();
+  await page.keyboard.press("Escape");
+  await open();
+  await button("기존 섹션에 연결",menu).click();
+  const move=page.getByRole("dialog",{name:"섹션으로 이동",exact:true});
+  await move.getByLabel("이동할 섹션").selectOption({index:1});
+  await button("이동",move).click();
+  await add.and(page.locator(":focus")).waitFor();
+  const label=await page.locator(".conversation:visible .section-shortcut").innerText();
+  for (const width of [320,375,1366]) {
+    await page.setViewportSize({width,height:812});
+    await open();
+    assert.ok((await menu.innerText()).includes(label));
+    await page.keyboard.press("Escape");
+    await add.and(page.locator(":focus")).waitFor();
+  }
+  await open();
+  await button("연결 폴더 변경",menu).click();
+  await panel.getByLabel("작업 폴더 절대 경로").and(page.locator(":focus")).waitFor();
+  await panel.getByRole("button",{name:panelCloseName}).click();
+  await open();
+  await button("프로젝트 파일 열기",menu).click();
+  await button("STATUS.md",panel).waitFor();
+  assert.equal(await panel.locator(".project-breadcrumb").innerText(),label);
+  await open();
+  await button("지식 안내도",menu).click();
+  const knowledge=page.getByRole("dialog",{name:"지식 안내도",exact:true});
+  await knowledge.locator(".knowledge-body").getByText(label,{exact:true}).waitFor();
+  await knowledge.getByRole("button",{name:panelCloseName}).click();
+  await page.setViewportSize({width:375,height:812});
+  await open();
+  await button("웹 링크 · GitHub",menu).click();
+  const web=page.getByRole("dialog",{name:"웹 작업공간",exact:true});
+  await web.getByText(label,{exact:true}).waitFor();
+  await button("링크 추가",web).click();
+  await web.getByLabel("HTTPS 주소").waitFor();
+  await page.keyboard.press("Escape");
+  await add.and(page.locator(":focus")).waitFor();
+  await open();
+  await button("파일 줄 첨부",menu).click();
+  await page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"}).waitFor();
+  await page.keyboard.press("Escape");
+  await add.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"아직 보내지 않은 질문");
+  assert.deepEqual(writes,[]);
+  const sessions = await (await page.request.get(`${base}/api/sessions`,{headers})).json();
+  assert.equal(sessions.length,1);
+  assert.equal(sessions[0].sectionLabel,label);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeout: 60_000 }, async t => {
   const reply = "개막 전에 안내문을 확정하세요.";
   const prompts = [];
@@ -4259,7 +4358,8 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   assert.equal(prompts.length, 1);
   async function attachAndSend() {
     const before = prompts.length;
-    await openSectionTask(page, "파일 줄 첨부");
+    await button(page, "자료 추가").click();
+    await button(page.getByRole("dialog",{name:"자료 추가",exact:true}), "파일 줄 첨부").click();
     await button(picker, "STATUS.md").click();
     await button(picker, "3줄 선택").click();
     await button(picker, "4줄 선택").click({modifiers:["Shift"]});
@@ -4272,7 +4372,7 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     await page.getByRole("article").getByText(reply, {exact:true}).waitFor();
     assert.deepEqual(prompts.at(-1), prompts[0]);
   }
-  await measure("대화 작업에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
+  await measure("입력창 ＋에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
 
   await draft.fill("기존 초안");
   await measure("독립 검토 의견을 초안에 반영", {clicks:6, transitions:2}, async () => {
@@ -4315,12 +4415,16 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   const send = button(page, "전송 ↑");
   const tools = page.locator(".conversation:visible .composer-tools");
   const initial = await send.boundingBox();
+  const add = button(page, "자료 추가");
+  const pinned = await add.boundingBox();
+  assert.ok(pinned && pinned.x >= 0 && pinned.width >= 44 && pinned.height >= 44 && pinned.x + pinned.width < initial.x);
   assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
   await tools.evaluate(el => {
     el.scrollLeft = el.scrollWidth;
     if (el.scrollWidth > el.clientWidth && el.scrollLeft === 0) throw new Error("입력 도구를 스크롤할 수 없습니다.");
   });
   assert.deepEqual(await send.boundingBox(),initial);
-  await measure("375px에서 파일 줄을 첨부해 질문", {clicks:8, transitions:4}, attachAndSend);
+  assert.deepEqual(await add.boundingBox(),pinned);
+  await measure("375px 입력창 ＋에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
   assert.deepEqual(pageErrors, []);
 });

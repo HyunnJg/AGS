@@ -593,7 +593,7 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
     setCatalog(await (await api(token, "/api/projects")).json());
     setSelected(id);
   }
-  const project = catalog?.projects.find(p => p.id === selected) ?? catalog?.projects[0];
+  const project = catalog?.projects.find(p => p.id === selected);
   const projectSections = catalog?.sections.filter(s => s.projectId === project?.id);
   const section = projectSections?.find(s => s.id === session.sectionId) ?? projectSections?.[0];
   return <ChatDialog title="프로젝트 파일 발췌 첨부" close={() => close(false)} className="excerpt-picker">
@@ -700,7 +700,8 @@ export function ProjectWorkspace({
   }, [destination]);
   const selectedProject = catalog?.projects.find((p) => p.id === projectId);
   const missingDestination = catalog && destination?.projectId === projectId && !selectedProject;
-  const project = selectedProject ?? (missingDestination ? undefined : catalog?.projects[0]);
+  const project = destination?.action === "create" && !current?.projectId
+    ? undefined : selectedProject ?? (missingDestination ? undefined : catalog?.projects[0]);
   const action = destination?.projectId && destination.projectId !== project?.id ? undefined : destination?.action;
   const sections = catalog?.sections.filter((s) => s.projectId === project?.id) ?? [];
   const selectedSection = sections.find((s) => s.id === sectionId);
