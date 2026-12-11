@@ -26,9 +26,9 @@ async function checkClipboard(desktop, page) {
   if (process.env.GITHUB_ACTIONS !== "true") {
     await desktop.evaluate(({ clipboard }) => {
       let buffer = "";
-      const write = text => { buffer = text; };
+      const write = async text => { buffer = text; };
       clipboard.writeText = write;
-      clipboard.readText = () => buffer;
+      clipboard.readText = async () => buffer;
       if (clipboard.writeText !== write) throw new Error("Could not isolate test clipboard");
     });
   }
@@ -42,10 +42,10 @@ async function checkClipboard(desktop, page) {
     const action = button(name).last();
     await action.click();
     const status = action.locator("xpath=following-sibling::output[1]");
-    await status.waitFor();
+    await status.filter({ hasText: /.+/ }).waitFor();
     assert.equal(await status.textContent(), "복사했습니다.");
-    assert.equal(await desktop.evaluate(({ clipboard }, text) =>
-      clipboard.readText().replaceAll("\r\n", "\n") === text, expected), true);
+    assert.equal(await desktop.evaluate(async ({ clipboard }, text) =>
+      (await clipboard.readText()).replaceAll("\r\n", "\n") === text, expected), true);
   }
   await copy("코드 복사", "const value = 42;");
   await copy("답변 복사", `[mock] 수신한 메시지: ${markdown}`);

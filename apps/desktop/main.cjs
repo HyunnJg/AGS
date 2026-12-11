@@ -49,9 +49,9 @@ function openWorkspace(origin, token) {
   const web = window.webContents;
   const trusted = event => event.senderFrame === web.mainFrame && web.mainFrame.url === `${origin}/`;
   attachResume(web, trusted);
-  web.ipc.handle("ags:copy-text", (event, text) => {
+  web.ipc.handle("ags:copy-text", async (event, text) => {
     if (stopping || !trusted(event) || typeof text !== "string") return false;
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     return true;
   });
   web.session.setPermissionRequestHandler((_web, _permission, respond) => respond(false));
