@@ -771,7 +771,7 @@ export function ProjectWorkspace({
             </button>
             {project.root && action === "folder" && folderConnection}
             {project.root
-              ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} />
+              ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} active={open} />
               : folderConnection}
           </section>
         )}

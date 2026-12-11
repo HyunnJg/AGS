@@ -815,8 +815,30 @@ header h2 {
 .activity-list li time, .activity-list li span, .activity-list li small { display:block; font-size:.85rem; }
 .project-body form label.match-case { display:flex; align-items:center; flex:0 0 auto; min-width:0; }
 .match-case input { width:auto; }
+.workspace-rail { display: none; }
 @media (min-width:1000px) {
-  .layout.with-workspace { grid-template-columns:clamp(175px,18vw,245px) minmax(0,1fr) clamp(335px,32vw,560px); }
+  .layout:has(> .workspace-rail) { grid-template-columns:clamp(210px,21vw,285px) minmax(0,1fr) 52px; }
+  .layout.with-workspace:has(> .workspace-rail) { grid-template-columns:clamp(175px,18vw,245px) minmax(0,1fr) clamp(335px,32vw,560px) 52px; }
+  .workspace-rail {
+    display:flex; grid-column:-2; grid-row:1; flex-direction:column; align-items:center; gap:var(--space-1);
+    margin:0; padding:var(--space-3) 0; border:0; min-width:0; min-height:0; overflow-y:auto; scrollbar-width:thin;
+    border-left:1px solid var(--border); background:var(--surface-sidebar);
+  }
+  .workspace-rail button {
+    display:grid; place-items:center; position:relative; flex:none; width:40px; height:40px;
+    padding:0; border:0; color:var(--text-muted); background:transparent;
+  }
+  .workspace-rail button:hover { color:var(--text); background:var(--surface-hover); }
+  .workspace-rail button span {
+    display:none; position:fixed; right:56px; z-index:5; pointer-events:none; white-space:nowrap;
+    padding:var(--space-1) var(--space-2); border-radius:var(--radius-control); font-size:.875rem;
+    color:var(--surface); background:var(--text); box-shadow:var(--shadow-popover);
+  }
+  .workspace-rail button:is(:hover, :focus-visible) span { display:block; }
+  .workspace-rail button[aria-pressed="true"] { color:var(--accent-text); background:var(--accent-tint); }
+  .workspace-rail button[aria-pressed="true"]::before {
+    content:""; position:absolute; left:0; width:3px; height:1.25rem; border-radius:2px; background:currentColor;
+  }
   .with-workspace > .conversation, .with-workspace > .empty { grid-column:2; grid-row:1; }
   .workspace-panel[open]:not(:modal) { position:static; grid-column:3; grid-row:1; margin:0; width:100%; height:100%; max-height:100%; max-width:none; border:0; border-left:1px solid var(--border-control); border-radius:0; box-shadow:none; overflow:auto; }
 }

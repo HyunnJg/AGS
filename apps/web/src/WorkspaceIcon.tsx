@@ -1,0 +1,18 @@
+const icons = {
+  attach: "M20 11 11 20a6 6 0 0 1-8-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l9-9",
+  files: "M3 18V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2M3 19h16l3-8H6z",
+  folder: "M2 18V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2M12 10v7m-3.5-3.5h7",
+  knowledge: "M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14",
+  web: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
+  move: "M4 4v10a3 3 0 0 0 3 3h13m-5-5 5 5-5 5",
+  review: "M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-6 4V5a1 1 0 0 1 1-1ZM8 10l3 3 5-5",
+  checkpoint: "M5 3h14v18l-7-4-7 4zM9 8h6m-6 4h4",
+  handoff: "M14 3H5v18h14v-8M10 15l1-4 8-8 3 3-8 8z",
+};
+
+type WorkspaceIconName = keyof typeof icons;
+
+export function WorkspaceIcon({name, size}: {name: WorkspaceIconName; size: number}) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>;
+}
