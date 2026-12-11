@@ -7,16 +7,19 @@ function lines(label: string, first: number, start: number, end: number) {
   return `${label} ${first + start}${end > start + 1 ? `–${first + end - 1}` : ""}줄`;
 }
 
-export function FileDiff({ preview }: { preview: WritePreview }) {
+export function FileDiff({ preview, before = "원본", after = "수정안" }: {
+  preview: Pick<WritePreview, "first" | "removed" | "added"> & { action?: WritePreview["action"] };
+  before?: string; after?: string;
+}) {
   const { first, removed, added } = preview;
   const { changes, grouped } = useMemo(() => lineDiff(removed, added), [removed, added]);
   return (
     <div className="file-diff">
       {preview.action === "create" && <small>새 파일</small>}
-      {grouped && <p>변경이 많아 이 범위의 원본과 수정안을 한 구간으로 표시합니다.</p>}
+      {grouped && <p>변경이 많아 이 범위의 {before}과 {after}을 한 구간으로 표시합니다.</p>}
       {changes.map(({ oldStart, oldEnd, newStart, newEnd }, index) => {
         const gap = index ? oldStart - (changes[index - 1]?.oldEnd ?? 0) : 0;
-        const label = [lines("원본", first, oldStart, oldEnd), lines("수정안", first, newStart, newEnd)]
+        const label = [lines(before, first, oldStart, oldEnd), lines(after, first, newStart, newEnd)]
           .filter(Boolean)
           .join(" · ");
         return (

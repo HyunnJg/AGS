@@ -1,5 +1,6 @@
 import { WebSocketServer } from "ws";
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
@@ -9,6 +10,67 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openSectionTask, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+
+test("GitHub 문서 대조는 요청할 때만 읽고 재시작 뒤 최신본 변경과 연결 실패를 구분한다", async t => {
+  const pin = "a".repeat(40), head = "b".repeat(40);
+  const calls = [];
+  let current = "확정";
+  const fixture = createServer((req,res) => {
+    calls.push(req.url);
+    assert.equal(req.method,"GET");
+    assert.equal(req.headers.authorization,undefined);
+    if (!current) return res.writeHead(503).end();
+    res.setHeader("content-type","application/json");
+    if (req.url === "/github/repos/team/notes/commits?per_page=1") return res.end(JSON.stringify([{sha:head}]));
+    const text = `기획\n${req.url.endsWith(pin) ? "초안" : current}\n<img src="https://example.org/remote">`;
+    const bytes = Buffer.from(text);
+    const sha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    res.end(JSON.stringify({path:"안내.md", type:"file", encoding:"base64", sha, size:bytes.length, content:bytes.toString("base64")}));
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  const {page, base, token, pageErrors, stop, start} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:`Bearer ${token}`};
+  const post = async (path, data) => (await page.request.post(base + path, {headers,data})).json();
+  const project = await post("/api/projects",{name:"기획"});
+  const section = await post(`/api/projects/${project.id}/sections`,{name:"교정"});
+  await post("/api/sessions",{sectionId:section.id});
+  await post(`/api/projects/${project.id}/sections/${section.id}/web-links`,{
+    name:"검토한 안내",url:`https://github.com/team/notes/blob/${pin}/안내.md#L2`,
+  });
+  await page.reload();
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("로컬 초안");
+  await openSectionTask(page,"웹 작업공간");
+  const button = name => page.getByRole("button",{name,exact:true});
+  await button("최신본 대조").waitFor({timeout:5000});
+  assert.deepEqual(calls,[]);
+  await button("최신본 대조").click();
+  const dialog = page.getByRole("dialog",{name:"웹 작업공간",exact:true});
+  await dialog.getByText("문서 변경됨",{exact:true}).waitFor();
+  assert.equal(await dialog.locator(".removed").innerText(),"− 초안");
+  assert.equal(await dialog.locator(".added").innerText(),"+ 확정");
+  assert.equal(calls.length,3);
+  await dialog.getByText("최신본 전체 보기").click();
+  assert.equal(await dialog.locator("img").count(),0);
+  assert.ok((await dialog.getByRole("link",{name:/최신본/}).getAttribute("href")).includes(head));
+  await stop(); await start(Number(new URL(base).port)); await page.reload();
+  await page.setViewportSize({width:375,height:812});
+  await openConversationTask(page,"웹 작업공간");
+  current = "초안";
+  await button("최신본 대조").click();
+  await dialog.getByText("문서 내용 동일",{exact:true}).waitFor();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  current = "";
+  await button("다시 대조").click();
+  await dialog.getByRole("alert").filter({hasText:/GitHub/}).waitFor();
+  assert.equal(await dialog.getByText("문서 내용 동일",{exact:true}).count(),0);
+  await button("목록으로").click();
+  await dialog.getByRole("link",{name:/검토한 안내/}).waitFor();
+  await button("웹 작업공간 닫기").click();
+  assert.equal(await draft.inputValue(),"로컬 초안");
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("웹 작업공간에서 같은 섹션의 링크만 다시 열고 확인한 발췌와 출처를 초안에 더한다", async t => {
   const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);

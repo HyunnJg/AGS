@@ -1,0 +1,48 @@
+import { createHash } from "node:crypto";
+import { githubDocument, type GitHubComparison, type GitHubVersion } from "../../../packages/contracts/src/github-document.ts";
+import { boundedJson } from "../../../packages/providers/src/bounded-json.ts";
+import { WorkspaceError } from "./workspace-files.ts";
+
+const unsupported = () => new WorkspaceError(422, "github_document_invalid");
+const unavailable = () => new WorkspaceError(503, "github_unavailable");
+
+async function read(path: string, signal: AbortSignal) {
+  const response = await fetch(`https://api.github.com/repos/${path}`, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "AGS-document-compare" },
+    signal, redirect: "error", credentials: "omit", cache: "no-store",
+  }).catch(() => { throw unavailable(); });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 429 || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0"))
+      throw new WorkspaceError(429, "github_rate_limit");
+    if (response.status === 401 || response.status === 403) throw new WorkspaceError(403, "github_forbidden");
+    if (response.status === 404) throw new WorkspaceError(404, "github_document_missing");
+    throw unavailable();
+  }
+  return boundedJson(response, 1024 * 1024).catch(() => { throw signal.aborted ? unavailable() : unsupported(); });
+}
+
+export async function compareGitHubDocument(link: string): Promise<GitHubComparison> {
+  const doc = githubDocument(link);
+  if (!doc) throw new WorkspaceError(400, "invalid_github_document");
+  const { repository, commit, encodedPath, path } = doc;
+  const signal = AbortSignal.timeout(15_000);
+  // Resolve the default branch once, then address both files by full SHA.
+  const commits = await read(`${repository}/commits?per_page=1`, signal);
+  const head = commits?.[0]?.sha;
+  if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head)) throw unsupported();
+  async function version(ref: string): Promise<GitHubVersion> {
+    const data = await read(`${repository}/contents/${encodedPath}?ref=${ref}`, signal);
+    if (data?.type !== "file" || data.path !== path || data.encoding !== "base64" ||
+        typeof data.content !== "string" || data.size > 512 * 1024) throw unsupported();
+    const bytes = Buffer.from(data.content, "base64");
+    const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    if (data.size !== bytes.length || data.sha !== blob || bytes.includes(0)) throw unsupported();
+    try {
+      return { commit: ref, blob, text: new TextDecoder("utf-8", { fatal:true, ignoreBOM:true }).decode(bytes) };
+    } catch { throw unsupported(); }
+  }
+  const first = version(commit);
+  const [pinned, latest] = await Promise.all([first, head === commit ? first : version(head)]);
+  return { pinned, latest };
+}

@@ -3,6 +3,8 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { webLinkInput, type WebLink } from "../../../packages/contracts/src/web-links.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
+import { GitHubCompare } from "./GitHubCompare.tsx";
 
 type Page = { kind: "edit"; link?: WebLink } | { kind: "delete" | "excerpt" | "preview"; link: WebLink };
 
@@ -12,6 +14,7 @@ export function WebWorkspace({ token, session, insert, close }: {
   const path = `/api/projects/${session.projectId}/sections/${session.sectionId}/web-links`;
   const [links, setLinks] = useState<WebLink[]>();
   const [page, setPage] = useState<Page>();
+  const [comparison, setComparison] = useState<{link: WebLink; document: GitHubDocument}>();
   const [excerpt, setExcerpt] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -20,7 +23,7 @@ export function WebWorkspace({ token, session, insert, close }: {
   const preview = source ? `${excerpt.trim()}\n출처 · ${source.name}\n${source.url}` : "";
 
   useEffect(() => {
-    if (page) {
+    if (page || comparison) {
       active.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
       return;
     }
@@ -29,9 +32,10 @@ export function WebWorkspace({ token, session, insert, close }: {
       if (!controller.signal.aborted) setLinks(rows);
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [token, path, page]);
+  }, [token, path, page, comparison]);
 
   function back() {
+    setComparison(undefined);
     setPage(undefined);
     setLinks(undefined);
     setExcerpt("");
@@ -69,6 +73,9 @@ export function WebWorkspace({ token, session, insert, close }: {
       setError(e instanceof Error ? e.message : "웹 작업공간을 확인할 수 없습니다.");
     } finally { setPending(false); }
   }
+  if (comparison) return <ChatDialog title="웹 작업공간" heading="GitHub 문서 대조" className="web-workspace comparing" close={close}>
+    <div ref={active}><GitHubCompare token={token} path={path} {...comparison} back={back} /></div>
+  </ChatDialog>;
   return <ChatDialog title="웹 작업공간" className="web-workspace" pending={pending} close={close}>
     <div ref={active}>
       <div className="web-heading">
@@ -79,17 +86,22 @@ export function WebWorkspace({ token, session, insert, close }: {
         <p>링크는 브라우저에서 열립니다. 필요한 문장을 복사한 뒤 여기서 발췌를 가져오세요.</p>
         {!links && !error && <output>링크를 불러오는 중…</output>}
         {links?.length === 0 && <div className="web-empty">아직 등록한 링크가 없습니다. 기획 대화나 검토 페이지를 추가해 보세요.</div>}
-        <ul>{links?.map(link => <li key={link.id}>
-          <a href={link.url} target="_blank" rel="noopener noreferrer">
-            <strong>{link.name} <span aria-hidden="true">↗</span></strong>
-            <small>{link.url}</small>
-          </a>
-          <div className="web-actions">
-            <button type="button" onClick={() => setPage({kind:"excerpt", link})}>발췌 가져오기</button>
-            <button type="button" onClick={() => setPage({kind:"edit", link})}>수정</button>
-            <button type="button" onClick={() => setPage({kind:"delete", link})}>삭제</button>
-          </div>
-        </li>)}</ul>
+        <ul>{links?.map(link => {
+          const doc = githubDocument(link.url);
+          return <li key={link.id}>
+            <a href={link.url} target="_blank" rel="noopener noreferrer">
+              <strong>{link.name} <span aria-hidden="true">↗</span></strong>
+              <small>{doc ? `${doc.repository} / ${doc.path} · ${doc.commit.slice(0, 10)}` : link.url}</small>
+            </a>
+            <div className="web-actions">
+              {doc && <button type="button" title="공개 GitHub에서 고정본과 기본 브랜치의 문서를 읽습니다"
+                onClick={() => setComparison({link, document:doc})}>최신본 대조</button>}
+              <button type="button" onClick={() => setPage({kind:"excerpt", link})}>발췌 가져오기</button>
+              <button type="button" onClick={() => setPage({kind:"edit", link})}>수정</button>
+              <button type="button" onClick={() => setPage({kind:"delete", link})}>삭제</button>
+            </div>
+          </li>;
+        })}</ul>
       </> : <form onSubmit={event => { event.preventDefault(); void submit(event.currentTarget); }}>
         <fieldset disabled={pending}>
           {page.kind === "edit" ? <>
@@ -97,6 +109,7 @@ export function WebWorkspace({ token, session, insert, close }: {
             <label>HTTPS 주소<input name="url" type="url" required maxLength={2048} defaultValue={source?.url}
               placeholder="https://" autoComplete="off" spellCheck={false} /></label>
             <p>주소는 작업실과 백업에 저장됩니다. 인증 정보와 비공개 접근 키가 든 링크는 넣지 마세요.</p>
+            <p>공개 GitHub 문서에서 <kbd>y</kbd>를 누른 뒤 주소창의 고정 링크를 복사해 등록하면 최신본과 대조할 수 있습니다.</p>
           </> : page.kind === "preview" ? <>
             <p>‘{session.title}’ 초안 끝에 아래 내용을 추가합니다. 전송 전에 수정할 수 있습니다.</p>
             <pre>{preview}</pre>

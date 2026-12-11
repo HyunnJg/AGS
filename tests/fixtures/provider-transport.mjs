@@ -13,6 +13,7 @@ const fixture = port ? new URL(`http://127.0.0.1:${port}`) : undefined;
 globalThis.fetch = (input, init) => {
   if (!fixture) throw new Error("Unexpected provider request in mock-only browser test");
   const url = new URL(input);
+  if (url.origin === "https://api.github.com") return send(new URL(`/github${url.pathname}${url.search}`, fixture), init);
   if (url.origin === "https://api.voyageai.com") return send(new URL(`/voyage${url.pathname}`, fixture), init);
   if (url.origin === "https://api.openai.com") return send(new URL(`/openai${url.pathname}`, fixture), init);
   if (url.href === "https://storage.googleapis.com/ags-fixture/clip.mp4") return send(new URL("/fixture-media/clip.mp4",fixture), init);
