@@ -10,6 +10,7 @@ import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import { ConversationSidebar } from "./ConversationSidebar.tsx";
 import { MoveSession } from "./MoveSession.tsx";
+import { ComposerSources } from "./ComposerSources.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { SectionConversations } from "./SectionConversations.tsx";
 import { SectionChatMenu } from "./SectionChatMenu.tsx";
@@ -159,7 +160,9 @@ function Conversation({
   openTool,
   dismissPanel,
   showProject,
-  openSectionFiles,
+  openProjectPanel,
+  catalog,
+  moveToSection,
 }: {
   token: string;
   taskHandler: Ref<TaskHandler> | null;
@@ -181,7 +184,9 @@ function Conversation({
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
   dismissPanel: (target?: HTMLElement | null) => void;
   showProject: (page: ProjectPage) => void;
-  openSectionFiles: (opener: HTMLButtonElement) => void;
+  openProjectPanel: (opener: HTMLButtonElement, destination?: ProjectDestination, page?: ProjectPage) => void;
+  catalog: WorkspaceCatalog | undefined;
+  moveToSection: (opener: HTMLButtonElement) => void;
   openModelSettings: () => void;
   favorites: ModelSelection[];
   customPresets: CustomPresetSummary[];
@@ -432,6 +437,7 @@ function Conversation({
     }
   }
   const optionsOpener = useRef<HTMLButtonElement>(null);
+  const webOpener = useRef<HTMLButtonElement>(null);
   const [tool, setTool] = useState<"model" | "preset" | "options" | "web" | null>(null);
   const presetEditButton = useRef<HTMLButtonElement>(null);
   function closePresetEditor() {
@@ -464,8 +470,10 @@ function Conversation({
     const opener = origin.checkVisibility() ? origin : optionsOpener.current;
     if (!opener) return;
     opener.focus({preventScroll:true});
-    if (task === "web") setTool("web");
-    else if (task === "folder") {
+    if (task === "web") {
+      webOpener.current = opener;
+      setTool("web");
+    } else if (task === "folder") {
       folderDialog.current?.showPopover();
       folderDialog.current?.querySelector("button")?.focus();
     } else if (task === "attach") setExcerptOpener(opener);
@@ -504,7 +512,7 @@ function Conversation({
           {session.sectionId && <button type="button" className="section-shortcut"
             aria-label={`${session.sectionLabel} 파일 열기`} title={`${session.sectionLabel} 파일 열기`}
             aria-haspopup="dialog" aria-controls="project-workspace"
-            onClick={e => openSectionFiles(e.currentTarget)}>{session.sectionLabel}</button>}
+            onClick={e => openProjectPanel(e.currentTarget)}>{session.sectionLabel}</button>}
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
@@ -513,7 +521,10 @@ function Conversation({
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
         <WebWorkspace key={session.sectionId} token={token} session={session}
-          close={() => setTool(null)} insert={value => {
+          close={() => {
+            setTool(null);
+            requestAnimationFrame(() => webOpener.current?.focus({preventScroll:true}));
+          }} insert={value => {
             const next = text ? `${text}\n\n${value}` : value;
             reviewInsertion.current = { draft: next, end: next.length };
             editDraft(next);
@@ -629,6 +640,14 @@ function Conversation({
           {draftUnsaved && <small role="alert">초안을 탭에 저장하지 못했습니다. 새로고침 전에 복사해 두세요.</small>}
           {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
+            <ComposerSources session={session} catalog={catalog} disabled={!ready || busy || remoteStreaming || savingPreset}
+              choose={(source, opener) => {
+                if (source === "web" || source === "attach") runTask(source, opener);
+                else if (source === "move") moveToSection(opener);
+                else if (source === "folder") openProjectPanel(opener, session.projectId && session.sectionId
+                  ? { projectId: session.projectId, sectionId: session.sectionId, action: "folder" } : { action: "create" });
+                else openProjectPanel(opener, undefined, source);
+              }} />
             <div className="composer-tools">
               <button type="button" className="composer-chip quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
                 disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
@@ -748,8 +767,8 @@ function Workspace({ token }: { token: string }) {
   const sidebarLauncher = useRef<HTMLButtonElement>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sidebarCatalog, setSidebarCatalog] = useState<WorkspaceCatalog>();
-  const [moveId, setMoveId] = useState("");
-  const moving = moveId ? sessions.find(s => s.id === moveId) : undefined;
+  const [move, setMove] = useState<{ id: string; opener?: HTMLButtonElement }>();
+  const moving = move && sessions.find(s => s.id === move.id);
   function sectionChanged(linked: Session) {
     setSessions(prev => prev.map(s => s.id === linked.id ? { ...s, ...sectionFields(s, linked) } : s));
   }
@@ -820,10 +839,11 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, page);
     setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
-  function openSectionFiles(opener: HTMLButtonElement, destination?: ProjectDestination) {
+  function openProjectPanel(opener: HTMLButtonElement, destination?: ProjectDestination, page: ProjectPage = "files") {
     panelOpener.current = opener;
-    showProject("files", destination ?? (currentSession?.projectId && currentSession.sectionId
+    showProject(page, destination ?? (currentSession?.projectId && currentSession.sectionId
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
+    if (destination?.action) return;
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
@@ -1093,7 +1113,7 @@ function Workspace({ token }: { token: string }) {
         </button>}
         <SessionList sessions={visibleSessions} catalog={sidebarCatalog} current={currentSession} searching={terms.length > 0}
           manageProject={(projectId, action, opener) => {
-            if (action === "files") openSectionFiles(opener, {projectId});
+            if (action === "files") openProjectPanel(opener, {projectId});
             else {
               panelOpener.current = opener;
               showProject("files", {projectId, action});
@@ -1106,14 +1126,14 @@ function Workspace({ token }: { token: string }) {
                 if (sidebar.current?.open) sidebar.current.close();
                 taskHandler.current?.(task, opener);
               }}
-              openSession={chat => select(chat.id)} openFiles={opener => openSectionFiles(opener, {projectId:project, sectionId:section})} />
+              openSession={chat => select(chat.id)} openFiles={opener => openProjectPanel(opener, {projectId:project, sectionId:section})} />
             <SectionChatMenu token={token} project={project}
               label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
               create={preset => void create(section, preset)} />
           </>}
           archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
-              move={() => setMoveId(s.id)}
+              move={() => setMove({id:s.id})}
               update={patch => setSessions(prev => prev.map(item => item.id === s.id ? {...item, ...patch} : item))}
               deleted={key => { forgetSession(key); deletedChannel.current?.postMessage(key); }}>
               <button className="session-link"
@@ -1170,8 +1190,8 @@ function Workspace({ token }: { token: string }) {
         append={appendPluginDraft} token={token} close={() => setWorkspacePath("")} />}
       {moving && <MoveSession key={moving.id} token={token} session={moving}
         running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {
-          setMoveId("");
-          requestAnimationFrame(() => (document.getElementById(`manage-session-${moving.id}`) ??
+          setMove(undefined);
+          requestAnimationFrame(() => (move.opener ?? document.getElementById(`manage-session-${moving.id}`) ??
             document.querySelector<HTMLInputElement>(".session-search input"))?.focus());
         }} />}
       {panel.projectPage && (
@@ -1251,7 +1271,9 @@ function Workspace({ token }: { token: string }) {
             openTool={openTool}
             dismissPanel={dismissPanel}
             showProject={showProject}
-            openSectionFiles={openSectionFiles}
+            openProjectPanel={openProjectPanel}
+            catalog={sidebarCatalog}
+            moveToSection={opener => setMove({id:current.id, opener})}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}
             setText={value => saveDraft(current.id, value)}
