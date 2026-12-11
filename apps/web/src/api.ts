@@ -18,6 +18,9 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
 const workspaceMessages: Record<string, string> = {
+  invalid_web_link: "링크 이름과 HTTPS 주소를 확인하세요. 인증 정보가 포함된 주소는 등록할 수 없습니다.",
+  web_link_changed: "다른 창에서 링크가 변경되거나 삭제됐습니다. 목록으로 돌아가 다시 확인하세요.",
+  unknown_section: "이 프로젝트에서 섹션을 찾을 수 없습니다.",
   invalid_handoff: "항목의 내용과 선택 범위를 확인하세요.",
   handoff_changed: "다른 창에서 노트를 수정했습니다. 초안을 복사해 두고 최신 노트를 다시 여세요.",
   handoff_source: "선택한 답변 원문을 현재 대화에서 확인할 수 없습니다.",

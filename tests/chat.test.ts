@@ -43,6 +43,42 @@ async function fixture(t: TestContext, provider?: Parameters<typeof createChatSe
   return { base, token, headers, chat, cancel };
 }
 
+test("웹 작업공간은 섹션과 링크 버전을 확인하고 HTTPS 주소만 저장한다", async t => {
+  const store = new SessionStore(":memory:");
+  t.after(() => store.close());
+  const project = store.addProject("기획");
+  const section = store.addSection(project, "검토");
+  const other = store.addSection(project, "별도");
+  const { base, headers } = await fixture(t, undefined, undefined, undefined, store);
+  const path = (id: string) => `${base}/api/projects/${project}/sections/${id}/web-links`;
+  const send = (url: string, method = "GET", data?: unknown) =>
+    fetch(url, { method, headers, body: JSON.stringify(data) });
+  assert.equal((await fetch(path(section))).status, 401);
+  assert.equal((await send(path(section).replace(project, store.addProject("다른 프로젝트")))).status, 404);
+  for (const url of ["http://example.org", "javascript:alert(1)", "https://me:pw@example.org/",
+    "https://example.org/?access_token=secret", "https://example.org/\nother", "https://"]) {
+    assert.equal((await send(path(section), "POST", { name: "자료", url })).status, 400);
+  }
+  const link = { name: "회의", url: "https://example.org/work?view=2#review" };
+  const response = await send(path(section), "POST", link);
+  assert.equal(response.status, 201);
+  const saved = await response.json();
+  const item = `${path(section)}/${saved.id}`;
+  assert.deepEqual(await (await send(path(other))).json(), []);
+  const edit = { ...link, name: "결정", revision: saved.revision };
+  for (const method of ["PUT", "DELETE"]) {
+    assert.equal((await send(`${path(other)}/${saved.id}`, method, edit)).status, 409);
+  }
+  assert.equal((await send(item, "PUT", { ...edit, url: "file:///private" })).status, 400);
+  assert.equal((await send(item, "PUT", edit)).status, 200);
+  assert.equal((await send(item, "PUT", edit)).status, 409);
+  assert.equal((await send(item, "DELETE", {revision: saved.revision})).status, 409);
+  const [updated] = await (await send(path(section))).json();
+  assert.deepEqual(updated, { ...edit, id: saved.id, revision: 2 });
+  assert.equal((await send(item, "DELETE", {revision: 2})).status, 200);
+  assert.deepEqual(await (await send(path(section))).json(), []);
+});
+
 test("실제 HTTP에서 한글·줄바꿈을 보존하고 done으로 한 번 종료한다", async t => {
   const { base, headers } = await fixture(t);
   const response = await fetch(`${base}/api/chat`, {

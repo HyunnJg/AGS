@@ -197,6 +197,25 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await moved.locator(".section-shortcut").filter({ hasText: "현재 위치" }).waitFor();
   assert.equal(await active(moved), first);
   assert.equal(await message(moved).inputValue(), "첫 대화만의 메모");
+  // Verify the browser handoff without opening a real site on the user's machine.
+  await desktop.evaluate(({ shell }) => {
+    globalThis.browserLaunch = Promise.withResolvers();
+    shell.openExternal = async url => { globalThis.browserLaunch.resolve(url); };
+  });
+  const button = name => moved.getByRole("button", {name, exact:true});
+  await button("섹션 설정").click();
+  await button("웹 작업공간").click();
+  await button("링크 추가").click();
+  await moved.getByLabel("링크 이름").fill("웹 검토");
+  await moved.getByLabel("HTTPS 주소").fill("https://example.org/work#review");
+  await moved.getByRole("dialog",{name:"웹 작업공간"}).getByRole("button",{name:"저장",exact:true}).click();
+  const external = moved.getByRole("link", {name:/웹 검토/});
+  await external.waitFor();
+  await external.click();
+  assert.equal(await desktop.evaluate(() => globalThis.browserLaunch.promise), "https://example.org/work#review");
+  assert.equal(desktop.windows().length, 1);
+  await button("웹 작업공간 닫기").click();
+  assert.equal(await message(moved).inputValue(), "첫 대화만의 메모");
   await api(moved, "PUT", `/api/sessions/${first}/archive`, { archived: true });
   await close(moved);
   const archived = await open();

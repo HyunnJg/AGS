@@ -1155,6 +1155,29 @@ header h2 {
 .handoff-overview button { margin: var(--space-half); }
 .chat-dialog.conversation-options { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
 .conversation-options .settings-detail { padding: 0; }
+.chat-dialog.web-workspace { width: min(780px, calc(100vw - 24px)); max-height: 90dvh; overflow-wrap: anywhere; }
+.web-heading, .web-actions, .web-workspace li {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: space-between;
+}
+.web-workspace ul, .web-workspace fieldset { min-width: 0; list-style: none; border: 0; margin: 0; padding: 0; }
+.web-workspace li { border-top: 1px solid var(--border); padding-block: var(--space-4); gap: var(--space-3); }
+.web-workspace a { flex: 1 1 18rem; min-width: 0; text-decoration: none; }
+.web-workspace a:hover strong { text-decoration: underline; }
+.web-workspace p, .web-workspace small, .web-empty { color: var(--text-muted); }
+.web-workspace small { display: block; margin-top: var(--space-1); font-size: .875rem; }
+.web-workspace [role="alert"] { color: var(--danger); }
+.web-workspace label { display: grid; gap: var(--space-1); margin-block: var(--space-4); }
+.web-workspace pre, .web-empty {
+  white-space: pre-wrap; font: inherit; background: var(--surface-subtle); border-radius: var(--radius-control);
+  padding: var(--space-4); max-height: 46dvh; overflow: auto;
+}
+.web-actions { justify-content: flex-end; }
+.web-workspace li button { font-size: .875rem; padding: var(--space-2); }
+.web-workspace li button:first-child { color: var(--accent-text); background: var(--accent-tint); }
+@media (max-width: 520px) {
+  .chat-dialog.web-workspace { padding: var(--space-4); }
+  .web-workspace li .web-actions { justify-content: flex-start; }
+}
 .chat-dialog.handoff-dialog { width: min(1120px, calc(100vw - 24px)); max-height: 92dvh; }
 .handoff-editor { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-4); align-items: start; }
 .handoff-editor section { min-width: 0; padding: var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
