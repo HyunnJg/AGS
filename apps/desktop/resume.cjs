@@ -14,9 +14,8 @@ function snapshot(value) {
   return { version: 1, session, drafts, theme, palette, width };
 }
 
-function attachResume(web, origin) {
+function attachResume(web, trusted) {
   const file = join(app.getPath("userData"), "resume.bin");
-  const trusted = event => event.senderFrame === web.mainFrame && web.mainFrame.url === `${origin}/`;
   let writable = false;
   web.ipc.on("ags:restore", event => {
     event.returnValue = read(event);

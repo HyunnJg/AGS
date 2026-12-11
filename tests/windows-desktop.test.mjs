@@ -23,6 +23,16 @@ const active = page => page.evaluate(() => sessionStorage.getItem("ags-session")
 
 // The hosted runner owns its clipboard. Local runs must not replace a user's copied data.
 async function checkClipboard(desktop, page) {
+  if (process.env.GITHUB_ACTIONS !== "true") {
+    await desktop.evaluate(({ clipboard }) => {
+      let buffer = "";
+      const write = text => { buffer = text; };
+      clipboard.writeText = write;
+      clipboard.readText = () => buffer;
+      if (clipboard.writeText !== write) throw new Error("Could not isolate test clipboard");
+    });
+  }
+  assert.equal(await page.evaluate(() => window.agsDesktop.copyText("no click")), false);
   const button = name => page.getByRole("button", { name, exact: true });
   const markdown = "복사 예시\n\n~~~js\nconst value = 42;\n~~~";
   await message(page).fill(markdown);
@@ -31,7 +41,9 @@ async function checkClipboard(desktop, page) {
   async function copy(name, expected) {
     const action = button(name).last();
     await action.click();
-    await action.locator("xpath=following-sibling::output[1]").filter({ hasText: "복사했습니다." }).waitFor();
+    const status = action.locator("xpath=following-sibling::output[1]");
+    await status.waitFor();
+    assert.equal(await status.textContent(), "복사했습니다.");
     assert.equal(await desktop.evaluate(({ clipboard }, text) =>
       clipboard.readText().replaceAll("\r\n", "\n") === text, expected), true);
   }
@@ -204,10 +216,8 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await deleted.getByRole("button", { name: "보관함 보기" }).click();
   await deleted.locator(".session-link").click();
   assert.equal(await message(deleted).inputValue(), "첫 대화만의 메모");
-  if (process.env.GITHUB_ACTIONS === "true") {
-    await deleted.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
-    await deleted.getByText("무엇부터 시작할까요?", { exact: true }).waitFor();
-    await checkClipboard(desktop, deleted);
-  }
+  await deleted.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
+  await deleted.getByText("무엇부터 시작할까요?", { exact: true }).waitFor();
+  await checkClipboard(desktop, deleted);
   await close(deleted);
 });

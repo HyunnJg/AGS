@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
 const { homedir } = require("node:os");
@@ -47,7 +47,13 @@ function openWorkspace(origin, token) {
   });
   window.removeMenu();
   const web = window.webContents;
-  attachResume(web, origin);
+  const trusted = event => event.senderFrame === web.mainFrame && web.mainFrame.url === `${origin}/`;
+  attachResume(web, trusted);
+  web.ipc.handle("ags:copy-text", (event, text) => {
+    if (stopping || !trusted(event) || typeof text !== "string") return false;
+    clipboard.writeText(text);
+    return true;
+  });
   web.session.setPermissionRequestHandler((_web, _permission, respond) => respond(false));
   web.session.setPermissionCheckHandler(() => false);
   web.session.webRequest.onBeforeSendHeaders((details, respond) => {

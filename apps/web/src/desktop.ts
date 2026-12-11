@@ -11,7 +11,11 @@ type Resume = {
 
 declare global {
   interface Window {
-    agsDesktop?: { restore(): Resume | null; save(state: Resume): boolean };
+    agsDesktop?: {
+      restore(): Resume | null;
+      save(state: Resume): boolean;
+      copyText(text: string): Promise<boolean> | false;
+    };
   }
 }
 

@@ -22,7 +22,11 @@ export function CopyText({ text, label }: { text: string; label: keyof typeof ti
     setStatus(undefined);
     setPending(true);
     try {
-      await navigator.clipboard.writeText(text);
+      if (window.agsDesktop) {
+        if (!await window.agsDesktop.copyText(text)) throw new Error("Copy denied");
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
       setStatus("copied");
     } catch {
       setStatus("denied");
@@ -32,7 +36,7 @@ export function CopyText({ text, label }: { text: string; label: keyof typeof ti
   }
   return (
     <>
-      <button className="raw-reply" type="button" title={titles[label]} disabled={pending} onClick={() => void copy()}>
+      <button className="raw-reply" data-ags-copy="" type="button" title={titles[label]} disabled={pending} onClick={() => void copy()}>
         {label}
       </button>
       <output>
