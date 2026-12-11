@@ -11,6 +11,7 @@
     "dev": "node scripts/mock.ts",
     "server": "node apps/server/src/main.ts",
     "server:start": "node dist/apps/server/src/main.js",
+    "desktop:package": "node scripts/package-windows.mjs",
     "lint": "biome lint apps scripts tests packages",
     "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json",
     "test": "node --test tests/*.test.ts",
