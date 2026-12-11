@@ -68,17 +68,25 @@ export class ConnectionError extends Error {
   }
 }
 
-function protectKey(key: string): Promise<string> {
+export function protectKey(key: string) {
+  return transformKey("Protect", Buffer.from(key, "utf8").toString("base64"));
+}
+
+export async function unprotectKey(encrypted: string) {
+  return Buffer.from(await transformKey("Unprotect", encrypted), "base64").toString("utf8");
+}
+
+function transformKey(operation: "Protect" | "Unprotect", value: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const fail = () => reject(new ConnectionError(503, "key_storage_failed"));
-    const child = execFile(powershell, dpapiArgs("Protect"), dpapiOptions, (error, stdout) => {
+    const child = execFile(powershell, dpapiArgs(operation), dpapiOptions, (error, stdout) => {
       if (error) return fail();
-      const encrypted = stdout.trimEnd();
-      if (!/^[A-Za-z0-9+/]+=*$/.test(encrypted)) fail();
-      else resolve(encrypted);
+      const result = stdout.trimEnd();
+      if (!/^[A-Za-z0-9+/]+=*$/.test(result)) fail();
+      else resolve(result);
     });
     child.stdin?.once("error", fail);
-    child.stdin?.end(Buffer.from(key, "utf8").toString("base64"));
+    child.stdin?.end(value);
   });
 }
 

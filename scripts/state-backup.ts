@@ -47,6 +47,11 @@ function tables(db: DatabaseSync) {
     if (typeof name !== "string" || !/^\w+$/.test(name)) throw invalid();
     // External app grants and installed plugin state do not travel with a workspace backup.
     if (name === "developer_keys" || name === "developer_key_refs" || name === "workflow_history") continue;
+    // Preserve private mode, never export or accept credentials from a backup.
+    if (name === "github_link_access") {
+      result.set(name, ["link"]);
+      continue;
+    }
     const columns = db.prepare("SELECT name FROM pragma_table_info(?) ORDER BY cid").all(name);
     result.set(
       name,
@@ -190,6 +195,7 @@ async function restoreInto(file: string, stage: string) {
         if (value < 22) remaining.delete("section_completions");
         if (value < 23) remaining.set("reviews", ["id","requester","selectionKey"]);
         if (value < 24) remaining.delete("section_web_links");
+        if (value < 25) remaining.delete("github_link_access");
         if (value < 20) remaining.delete("video_jobs");
         if (value < 19) remaining.delete("image_jobs");
         if (value < 18) remaining.delete("handoff_notes");

@@ -1,7 +1,8 @@
 import { validSessionTitle } from "./sessions.ts";
 
 export type WebLinkInput = { name: string; url: string };
-export type WebLink = WebLinkInput & { id: string; revision: number };
+export type GitHubAccessState = "connected" | "temporary" | "rejected" | "disconnected";
+export type WebLink = WebLinkInput & { id: string; revision: number; github?: GitHubAccessState };
 
 // The same check applies to pasted links and links read from a restored workspace.
 export function webLinkInput(value: unknown): WebLinkInput | undefined {
@@ -17,4 +18,13 @@ export function webLinkInput(value: unknown): WebLinkInput | undefined {
     }
     return { name: value.name.trim(), url: url.href };
   } catch { return; }
+}
+
+// Reject pasted tokens on new writes without making a legacy list impossible to open or edit.
+export function newWebLinkInput(value: unknown) {
+  const input = webLinkInput(value);
+  if (!input) return;
+  const decoded = [input.name,input.url].join(" ").replace(/%([a-f0-9]{2})/gi,
+    (_, hex: string) => String.fromCharCode(Number.parseInt(hex,16)));
+  return /(?:github_pat_|ghp_)[a-z0-9_]{16,}/i.test(decoded) ? undefined : input;
 }

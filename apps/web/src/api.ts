@@ -6,6 +6,7 @@ export class TitleConflict extends Error {
   }
 }
 export class SearchResultChanged extends Error {}
+export class GitHubAuthError extends Error {}
 export class WriteConflict extends Error {}
 export class SettingsConflict extends Error {
   constructor() {
@@ -22,7 +23,14 @@ const workspaceMessages: Record<string, string> = {
   web_link_changed: "다른 창에서 링크가 변경되거나 삭제됐습니다. 목록으로 돌아가 다시 확인하세요.",
   unknown_section: "이 프로젝트에서 섹션을 찾을 수 없습니다.",
   invalid_github_document: "GitHub 문서의 전체 커밋 SHA가 포함된 고정 링크를 확인하세요.",
-  github_document_missing: "GitHub에서 문서를 찾을 수 없습니다. 파일이 이동했거나 공개되지 않았을 수 있습니다.",
+  github_document_missing: "GitHub에서 문서를 찾을 수 없습니다. 커밋과 파일 경로, 읽기 권한을 확인하세요.",
+  invalid_github_key: "github_pat_로 시작하는 GitHub 세분화 토큰을 입력하세요.",
+  github_auth_invalid: "GitHub 인증이 거부됐습니다. 토큰이 만료·취소됐거나 잘못됐을 수 있습니다. 새 토큰으로 연결하세요.",
+  github_access_denied: "GitHub가 읽기를 거부했습니다. 토큰의 Contents 읽기 권한과 조직 승인을 확인하세요.",
+  github_repository_unavailable: "저장소를 확인할 수 없습니다. 저장소 주소와 토큰의 접근 대상을 확인하세요.",
+  github_disconnected: "이 문서의 비공개 연결이 해제됐습니다. 목록에서 다시 연결하세요.",
+  github_unlock_failed: "저장한 토큰을 이 Windows 계정에서 열 수 없습니다. 연결 관리에서 토큰을 교체하세요.",
+  key_storage_failed: "Windows에서 토큰을 암호화하지 못했습니다. 다시 시도하세요.",
   github_document_invalid: "원문을 확인할 수 없습니다. 512 KiB 이하의 UTF-8 텍스트 문서인지 확인하세요.",
   github_forbidden: "GitHub에서 공개 읽기를 허용하지 않았습니다. 브라우저에서 접근 권한을 확인하세요.",
   github_rate_limit: "GitHub 요청 한도에 도달했습니다. 잠시 후 다시 대조하세요.",
@@ -214,6 +222,7 @@ export async function api(
     if (path.includes("/handoff") || path.startsWith("/api/projects") || path.startsWith("/api/settings/developer-keys") || path.includes("/resume") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||
       (path === "/api/sessions" && value && typeof value === "object" && "projectPresetId" in value)) {
       const body = await res.json().catch(() => ({}));
+      if (body.error === "github_auth_invalid") throw new GitHubAuthError(workspaceMessages.github_auth_invalid);
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);
       if (body.error === "search_result_changed")
         throw new SearchResultChanged(workspaceMessages.search_result_changed);

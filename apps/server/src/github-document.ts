@@ -6,15 +6,19 @@ import { WorkspaceError } from "./workspace-files.ts";
 const unsupported = () => new WorkspaceError(422, "github_document_invalid");
 const unavailable = () => new WorkspaceError(503, "github_unavailable");
 
-async function read(path: string, signal: AbortSignal) {
+async function read(path: string, signal: AbortSignal, key?: string) {
   const response = await fetch(`https://api.github.com/repos/${path}`, {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "AGS-document-compare" },
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "AGS-document-compare",
+      ...(key && { Authorization: `Bearer ${key}` }) },
     signal, redirect: "error", credentials: "omit", cache: "no-store",
   }).catch(() => { throw unavailable(); });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    if (response.status === 429 || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0"))
+    if (response.status === 429 || (response.status === 403 &&
+        (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after"))))
       throw new WorkspaceError(429, "github_rate_limit");
+    if (key && response.status === 401) throw new WorkspaceError(403,"github_auth_invalid");
+    if (key && response.status === 403) throw new WorkspaceError(403,"github_access_denied");
     if (response.status === 401 || response.status === 403) throw new WorkspaceError(403, "github_forbidden");
     if (response.status === 404) throw new WorkspaceError(404, "github_document_missing");
     throw unavailable();
@@ -22,17 +26,28 @@ async function read(path: string, signal: AbortSignal) {
   return boundedJson(response, 1024 * 1024).catch(() => { throw signal.aborted ? unavailable() : unsupported(); });
 }
 
-export async function compareGitHubDocument(link: string): Promise<GitHubComparison> {
+export async function githubHead(repository: string, signal: AbortSignal, key?: string) {
+  const commits = await read(`${repository}/commits?per_page=1`, signal, key).catch(error => {
+    if (key && error instanceof WorkspaceError && error.status === 404)
+      throw new WorkspaceError(404,"github_repository_unavailable");
+    throw error;
+  });
+  const head = commits?.[0]?.sha;
+  if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head)) throw unsupported();
+  return head;
+}
+
+export async function compareGitHubDocument(link: string, key: string | undefined, check: () => void): Promise<GitHubComparison> {
   const doc = githubDocument(link);
   if (!doc) throw new WorkspaceError(400, "invalid_github_document");
   const { repository, commit, encodedPath, path } = doc;
   const signal = AbortSignal.timeout(15_000);
   // Resolve the default branch once, then address both files by full SHA.
-  const commits = await read(`${repository}/commits?per_page=1`, signal);
-  const head = commits?.[0]?.sha;
-  if (typeof head !== "string" || !/^[a-f0-9]{40}$/.test(head)) throw unsupported();
+  check();
+  const head = await githubHead(repository, signal, key);
+  check();
   async function version(ref: string): Promise<GitHubVersion> {
-    const data = await read(`${repository}/contents/${encodedPath}?ref=${ref}`, signal);
+    const data = await read(`${repository}/contents/${encodedPath}?ref=${ref}`, signal, key);
     if (data?.type !== "file" || data.path !== path || data.encoding !== "base64" ||
         typeof data.content !== "string" || data.size > 512 * 1024) throw unsupported();
     const bytes = Buffer.from(data.content, "base64");

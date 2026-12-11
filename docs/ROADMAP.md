@@ -92,7 +92,9 @@ Anthropic Messages API를 연결해 세 공식 공급자를 같은 모델 설정
 
 [#125](https://github.com/HyunnJg/AGS/issues/125)의 첫 사례로 PR 검토 중인 사용자 가이드를 선택했다. 기존 AGS 폴더 읽기는 현재 작업 폴더에 있는 파일만 보여 주므로 다른 커밋의 문서는 외부에서 별도로 찾아야 했다. GitHub 고정 링크를 쓰면 작업 폴더를 건드리지 않고 같은 경로의 두 원문을 확인할 수 있다.
 
-2026-12-11에 임시 작업실을 다시 열어 [병합 전 가이드](https://github.com/HyunnJg/AGS/blob/ef0a239da292b41339fbbc589829ec59f9dde489/docs/USER_GUIDE.md)와 [#291 병합본](https://github.com/HyunnJg/AGS/blob/7c35f3160c684d51188949caecb082cdc93914e0/docs/USER_GUIDE.md#L328-L338)을 대조했다. 최신본 328~338줄이 추가됐고 [검토한 커밋의 가이드](https://github.com/HyunnJg/AGS/blob/c7c93a06f40eb4117f35c974334280b85a175c0b/docs/USER_GUIDE.md)와 병합본은 Git blob이 같았다. 두 결과를 로컬 Git과 대조했다. 공개 읽기만 검증했으며 비공개 저장소의 인증 만료와 연결 해제 구분은 후속 범위다. 쓰기와 동기화는 보류한다.
+2026-12-11에 임시 작업실을 다시 열어 [병합 전 가이드](https://github.com/HyunnJg/AGS/blob/ef0a239da292b41339fbbc589829ec59f9dde489/docs/USER_GUIDE.md)와 [#291 병합본](https://github.com/HyunnJg/AGS/blob/7c35f3160c684d51188949caecb082cdc93914e0/docs/USER_GUIDE.md#L328-L338)을 대조했다. 최신본 328~338줄이 추가됐고 [검토한 커밋의 가이드](https://github.com/HyunnJg/AGS/blob/c7c93a06f40eb4117f35c974334280b85a175c0b/docs/USER_GUIDE.md)와 병합본은 Git blob이 같았다. 두 결과를 로컬 Git과 대조했다.
+
+비공개 문서는 링크별 세분화 토큰으로 연결한다. 상태 DB 25부터 작업실 백업은 비공개 링크를 연결 해제 상태로 복원한다. 합성 응답과 실제 Windows 암호화로 재시작, 인증 거부, 재연결, 명시적 해제와 초안 유지를 확인했다. 실제 비공개 저장소 및 조직 정책은 검증하지 않았다. 쓰기와 동기화는 보류한다.
 
 ### P6 첫 단계 · 비공개 상태 백업과 복원
 

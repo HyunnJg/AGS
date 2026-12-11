@@ -4,8 +4,10 @@ import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
 import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts";
-import { webLinkInput } from "../../../packages/contracts/src/web-links.ts";
-import { compareGitHubDocument } from "./github-document.ts";
+import { newWebLinkInput } from "../../../packages/contracts/src/web-links.ts";
+import { compareGitHubDocument, githubHead } from "./github-document.ts";
+import { githubDocument } from "../../../packages/contracts/src/github-document.ts";
+import { changedLink, validGitHubKey } from "./github-access.ts";
 import type { IncomingMessage } from "node:http";
 import type { SessionStore } from "./sessions.ts";
 import {
@@ -34,27 +36,53 @@ export async function workspaceApi(
       throw new WorkspaceError(400, "invalid_workspace_request");
     return json({ id: await createExampleProject(store, privateDir) }, 201);
   }
-  const links = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/web-links(?:\/([a-f0-9-]{36})(\/compare)?)?$/.exec(path);
+  const links = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/web-links(?:\/([a-f0-9-]{36})(\/compare|\/github)?)?$/.exec(path);
   if (links?.[2]) {
     const section = links[2], link = links[3];
     if (store.sectionProject(section) !== links[1]) throw new WorkspaceError(404, "unknown_section");
     if (link && links[4]) {
-      if (req.method !== "POST") return allow("POST");
+      const manage = links[4] === "/github";
+      if (manage ? req.method !== "PUT" && req.method !== "DELETE" : req.method !== "POST")
+        return allow(manage ? "PUT, DELETE" : "POST");
       const body = await readBody(req);
       if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
           !("revision" in body) || !Number.isSafeInteger(body.revision)) throw new WorkspaceError(400, "invalid_github_document");
-      const selected = () => store.webLinks(section).find(item => item.id === link && item.revision === body.revision);
+      const selected = () => {
+        const current = store.webLinks(section).find(item => item.id === link && item.revision === body.revision);
+        if (!current) throw changedLink();
+        return current;
+      };
       const source = selected();
-      if (!source) throw new WorkspaceError(409, "web_link_changed");
-      const comparison = await compareGitHubDocument(source.url);
-      if (!selected()) throw new WorkspaceError(409, "web_link_changed");
-      return json(comparison);
+      if (manage) {
+        const document = githubDocument(source.url);
+        if (!document) throw new WorkspaceError(400,"invalid_github_document");
+        if (req.method === "PUT") {
+          if (!("key" in body) || !validGitHubKey(body.key)) throw new WorkspaceError(400,"invalid_github_key");
+          await githubHead(document.repository,AbortSignal.timeout(15_000),body.key);
+          await store.github.save(section,source,body.key);
+        } else {
+          if (!source.github) throw new WorkspaceError(409,"github_disconnected");
+          await store.github.save(section,source);
+        }
+        return json(store.webLinks(section).find(item => item.id === link));
+      }
+      const key = await store.github.key(source);
+      try {
+        const comparison = await compareGitHubDocument(source.url,key,selected);
+        selected();
+        return json(comparison);
+      } catch (error) {
+        selected();
+        if (key && error instanceof WorkspaceError && error.message === "github_auth_invalid")
+          await store.github.save(section,source,undefined,true);
+        throw error;
+      }
     }
     if (!link && req.method === "GET") return json(store.webLinks(section));
     if (link ? req.method !== "PUT" && req.method !== "DELETE" : req.method !== "POST")
       return allow(link ? "PUT, DELETE" : "GET, POST");
     const body = await readBody(req);
-    const input = webLinkInput(body);
+    const input = newWebLinkInput(body);
     if (!input && req.method !== "DELETE") throw new WorkspaceError(400, "invalid_web_link");
     if (!link && input) return json(store.addWebLink(section, input), 201);
     if (!link || !body || typeof body !== "object" || !("revision" in body) ||
