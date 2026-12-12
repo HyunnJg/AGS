@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 // The main process adds the real credential only to the workbench's own requests.
 if (process.isMainFrame) {
@@ -7,7 +7,21 @@ if (process.isMainFrame) {
   window.addEventListener("click", event => {
     if (event.isTrusted && event.target.closest?.("button[data-ags-copy]")) copyClick = event;
   }, true);
+  // Only the real, single-item drop currently being dispatched to the composer.
+  let drop;
+  window.addEventListener("drop", event => {
+    if (event.isTrusted && event.dataTransfer?.files.length === 1 && event.target.closest?.(".composer form")) {
+      drop = event;
+      setTimeout(() => { if (drop === event) drop = undefined; }, 0);
+    }
+  }, true);
   contextBridge.exposeInMainWorld("agsDesktop", {
+    droppedPath: () => {
+      if (!drop?.eventPhase) return "";
+      const file = drop.dataTransfer.files[0];
+      drop = undefined;
+      return file ? webUtils.getPathForFile(file) : "";
+    },
     copyText: text => {
       if (!copyClick?.eventPhase) return false;
       copyClick = undefined;

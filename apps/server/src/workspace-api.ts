@@ -4,7 +4,7 @@ import { stateText } from "./section-state.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
-import { maxReferenceChars } from "../../../packages/contracts/src/workspace.ts";
+import { maxReferenceChars, type FileCandidates } from "../../../packages/contracts/src/workspace.ts";
 import { newWebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { compareGitHubDocument, githubHead } from "./github-document.ts";
 import { githubDocument } from "../../../packages/contracts/src/github-document.ts";
@@ -14,6 +14,8 @@ import type { IncomingMessage } from "node:http";
 import type { SessionStore } from "./sessions.ts";
 import {
   WorkspaceError,
+  droppedFile,
+  findFileNames,
   listEntries,
   readLines,
   sourceRootKey,
@@ -146,7 +148,7 @@ export async function workspaceApi(
     return json(store.addProjectChatPreset(project, body.name.trim(), body, body.preset), 201);
   }
   const route =
-    /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
+    /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|file-names|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
       path,
     );
   if (!route) throw new WorkspaceError(404, "unknown_route");
@@ -182,10 +184,29 @@ export async function workspaceApi(
       return json({ root: root?.path ?? null });
     }
     if (!project.root || !project.identity) throw new WorkspaceError(409, "no_workspace_folder");
-    if (!("path" in body) || typeof body.path !== "string" || body.path.length > 4096)
-      throw new WorkspaceError(400, "invalid_path");
     if ("root" in body && body.root !== project.root) throw new WorkspaceError(409, "folder_changed");
     const root = { path: project.root, identity: project.identity };
+    const checkActive = () => {
+      if (req.socket.destroyed) throw new WorkspaceError(409, "search_cancelled");
+      const current = store.project(id);
+      if (current?.root !== root.path || current.identity !== root.identity)
+        throw new WorkspaceError(409, "folder_changed");
+    };
+    if (action === "file-names") {
+      if (!("root" in body) || ("query" in body) === ("droppedPath" in body))
+        throw new WorkspaceError(400, "invalid_workspace_request");
+      let result: Omit<FileCandidates, "rootKey">;
+      if ("droppedPath" in body && typeof body.droppedPath === "string" && body.droppedPath.length <= 4096) {
+        result = { paths: [await droppedFile(root, body.droppedPath)], limited: false };
+      } else if ("query" in body && typeof body.query === "string" && body.query.length <= 255 &&
+          !/[\r\n\0]/.test(body.query) && (!("exact" in body) || typeof body.exact === "boolean")) {
+        result = await findFileNames(root, body.query, "exact" in body && body.exact === true, checkActive);
+      } else throw new WorkspaceError(400, "invalid_search");
+      checkActive();
+      return json({ ...result, rootKey: sourceRootKey(root) });
+    }
+    if (!("path" in body) || typeof body.path !== "string" || body.path.length > 4096)
+      throw new WorkspaceError(400, "invalid_path");
     if (action === "edit" || action === "propose" || action === "approve")
       return json(
         await workspaceWrite(
@@ -198,12 +219,6 @@ export async function workspaceApi(
           privateDir,
         ),
       );
-    const checkActive = () => {
-      if (req.socket.destroyed) throw new WorkspaceError(409, "search_cancelled");
-      const current = store.project(id);
-      if (current?.root !== root.path || current.identity !== root.identity)
-        throw new WorkspaceError(409, "folder_changed");
-    };
     if (action === "state-source") {
       if (
         !("section" in body) ||

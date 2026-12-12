@@ -1,5 +1,6 @@
 import { ProjectSelect } from "./ProjectSelect.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { FolderDropNotice, type FolderDrop } from "./FolderStart.tsx";
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { documentLocation, readDocumentPosition, type DocumentLocation } from "./DocumentText.tsx";
 import { SectionStateSource } from "./SectionMemory.tsx";
@@ -67,7 +68,9 @@ type View = {
   resume?: boolean;
 };
 const top: View = { path: "", folder: true, position: 0 };
+export type FileStart = { projectId: string; root: string; rootKey: string; path: string };
 function FileBrowser({
+  initialFile,
   token,
   project,
   current,
@@ -78,6 +81,7 @@ function FileBrowser({
   active = true,
 }: {
   onAttached?: (() => void) | undefined;
+  initialFile?: FileStart;
   knowledge?: boolean;
   active?: boolean;
   section: Section;
@@ -86,7 +90,8 @@ function FileBrowser({
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
+  const [view, setView] = useState<View>(initialFile ? {path:initialFile.path, position:1, folder:false}
+    : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
   const [trail, setTrail] = useState<View[]>([]);
   const [saved, setSaved] = useState("");
   const [data, setData] = useState<{
@@ -127,7 +132,7 @@ function FileBrowser({
       if (!current) return;
       let position = view.resume ? readDocumentPosition(location) : undefined;
       const read = async (start: number, version?: string): Promise<FilePage> => {
-        const response = await api(token, `/api/projects/${project.id}/file`, "POST", { ...base, start, version });
+        const response = await api(token, `/api/projects/${project.id}/file`, "POST", { ...base, start, version, rootKey:initialFile?.rootKey });
         return response.json();
       };
       let file: FilePage;
@@ -160,7 +165,7 @@ function FileBrowser({
     return () => {
       current = false;
     };
-  }, [active, project.id, token, view, project.root, rescan, session, section.id, knowledge]);
+  }, [active, project.id, token, view, project.root, rescan, session, section.id, knowledge, initialFile?.rootKey]);
   const result = data?.view === view ? data : undefined;
   // Keep an open write proposal while the same file's reading position loads for another conversation.
   const editResult = data?.view.path === view.path && data.view.folder === view.folder ? data : undefined;
@@ -454,14 +459,15 @@ function IndexLinks({
     )
   );
 }
-function FolderConnection({ token, project, pickerEnabled, refresh }: {
+function FolderConnection({ token, project, pickerEnabled, refresh, drop }: {
+  drop?: FolderDrop;
   token: string;
   project: Project;
   pickerEnabled: boolean;
   refresh: (id: string) => Promise<void>;
 }) {
-  const [path, setPath] = useState(project.root ?? "");
-  const [writable, setWritable] = useState(Boolean(project.writable));
+  const [path, setPath] = useState(drop?.path ?? project.root ?? "");
+  const [writable, setWritable] = useState(!drop && Boolean(project.writable));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const picker = useRef<AbortController | null>(null);
@@ -511,6 +517,10 @@ function FolderConnection({ token, project, pickerEnabled, refresh }: {
           void link(cleaned);
         }}
       >
+        {drop && <>
+          <FolderDropNotice drop={drop} />
+          {project.root && <p className="folder-drop-notice">연결하면 이 프로젝트의 모든 섹션에서 기존 폴더({project.root})가 바뀝니다.</p>}
+        </>}
         <label>
           작업 폴더 절대 경로
           <input required disabled={busy} value={path} onChange={(e) => setPath(e.target.value)} />
@@ -577,7 +587,9 @@ function ProjectCreation({ first, token, refresh }: {
   );
 }
 
-export function ProjectExcerptPicker({ token, session, close }: { token: string; session: Session; close: (attached: boolean) => void }) {
+export function ProjectExcerptPicker({ token, session, close, initialFile }: {
+  token: string; session: Session; close: (attached: boolean) => void; initialFile?: FileStart;
+}) {
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [selected, setSelected] = useState(session.projectId ?? "");
   const [error, setError] = useState("");
@@ -600,13 +612,15 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
     <div className="project-body">
       {error && <p role="alert">{error}</p>}
       {!catalog && !error && <p>프로젝트를 불러오는 중…</p>}
-      {catalog && <>
+      {catalog && !initialFile && <>
         {catalog.projects.length > 0 && <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={setSelected} />}
         <ProjectCreation first={!catalog.projects.length} token={token} refresh={refresh} />
       </>}
-      {catalog && project && (project.root
+      {catalog && initialFile && (project?.id !== initialFile.projectId || project.root !== initialFile.root)
+        ? <p role="alert">연결 폴더가 바뀌었습니다. 닫고 다시 검색하세요.</p>
+        : catalog && project && (project.root
         ? section && <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project} current={session}
-            section={section} refresh={refresh} onAttached={() => close(true)} />
+            section={section} refresh={refresh} onAttached={() => close(true)} initialFile={initialFile} />
         : <FolderConnection key={project.id} token={token} project={project} refresh={refresh} pickerEnabled={Boolean(catalog.folderPicker)} />)}
     </div>
   </ChatDialog>;
@@ -614,7 +628,7 @@ export function ProjectExcerptPicker({ token, session, close }: { token: string;
 
 export type ProjectPage = "files" | "knowledge";
 export type ProjectDestination =
-  | { projectId: string; sectionId?: string; action?: ProjectAction }
+  | { projectId: string; sectionId?: string; action?: ProjectAction; drop?: FolderDrop }
   | { action: "create"; projectId?: never; sectionId?: never };
 
 export function ProjectWorkspace({
@@ -731,8 +745,12 @@ export function ProjectWorkspace({
     onCatalog(data);
     if (id !== project?.id) choose(id);
   }
-  const folderConnection = project && <FolderConnection key={project.root} project={project} token={token}
-    pickerEnabled={Boolean(catalog?.folderPicker)} refresh={refresh} />;
+  const drop = destination?.projectId === project?.id && destination?.action === "folder" ? destination.drop : undefined;
+  const folderConnection = project && <FolderConnection key={JSON.stringify([project.root,drop])} project={project} token={token} drop={drop}
+    pickerEnabled={Boolean(catalog?.folderPicker)} refresh={async id => {
+      await refresh(id);
+      if (drop) showProject("files");
+    }} />;
   return (
     <WorkspacePanel id="project-workspace" title={knowledge ? "지식 안내도" : "프로젝트 · 파일"} open={open} side={side}
       referenceCount={referenceCount}

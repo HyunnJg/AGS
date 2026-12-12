@@ -4165,6 +4165,112 @@ test("폴더 선택은 경로만 채우고 연결은 별도로 확정한다", as
   assert.equal((await projects()).projects[0].root, await realpath(folder));
 });
 
+test("입력창에서 드롭과 @로 연결된 파일을 골라 확인한 줄만 첨부한다", async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(),"ags-drop-"));
+  t.after(() => rm(folder,{recursive:true,force:true}));
+  await mkdir(join(folder,"자료"));
+  await writeFile(join(folder,"기준.md"),"다른 문서");
+  await writeFile(join(folder,"자료","기준.md"),"뒷부분 제외\n채택한 결정\n근거 한 줄\n제외");
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  const button = (name,scope=page) => scope.getByRole("button",{name,exact:true});
+  const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
+  const list = page.getByRole("listbox",{name:"연결 폴더 파일"});
+  const reads = [], sends = [], attachments = [];
+  page.on("request",request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/file")) reads.push(request.postDataJSON());
+    if (path.endsWith("/attach")) attachments.push(request.postDataJSON());
+    if (/\/(chat|approve|workspace-read)$/.test(path)) sends.push(path);
+  });
+  async function drop(names) {
+    await draft.evaluate((el,names) => {
+      const dataTransfer = new DataTransfer();
+      for (const name of names) dataTransfer.items.add(new File(["외부 본문"],name));
+      el.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer}));
+    },names);
+  }
+  await button("첫 대화 시작").click();
+  await draft.fill("원래 초안");
+  const cdp = await page.context().newCDPSession(page);
+  const box = await draft.boundingBox();
+  for (const type of ["dragEnter","dragOver","drop"]) {
+    await cdp.send("Input.dispatchDragEvent",{type,x:box.x+12,y:box.y+10,
+      data:{items:[],files:[folder],dragOperationsMask:1}});
+  }
+  const folderDialog = page.getByRole("dialog",{name:"작업 폴더 연결"});
+  await folderDialog.getByText(/전체 경로를 알 수 없습니다/).waitFor();
+  assert.equal(await folderDialog.getByLabel("작업 폴더 절대 경로").inputValue(),"");
+  await page.keyboard.press("Escape");
+  await cdp.detach();
+  await drop(["기준.md"]);
+  await page.getByText(/먼저 작업 폴더를 연결/).waitFor({timeout:3000});
+  assert.equal(await draft.inputValue(),"원래 초안");
+  await button("작업 폴더 연결").click();
+  await page.getByLabel("작업 폴더 절대 경로").fill(folder);
+  await button("폴더 확인").click();
+  await button("만들고 대화 연결").click();
+  const panel = page.getByRole("dialog",{name:"프로젝트 · 파일"});
+  await button("기준.md",panel).waitFor();
+  await panel.getByRole("button",{name:panelCloseName}).click();
+  await page.setViewportSize({width:375,height:812});
+  await draft.fill("이메일 me@example.org");
+  assert.equal(await list.count(),0);
+  await draft.fill("검토 요청 @기준");
+  await list.getByRole("option",{name:"자료/기준.md"}).waitFor();
+  assert.equal(await list.evaluate(el => el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().top>=0),true);
+  assert.deepEqual(reads,[]);
+  await draft.press("ArrowDown");
+  await draft.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+  assert.deepEqual(sends,[]);
+  await draft.press("Enter");
+  await button("2줄 선택",picker).waitFor();
+  assert.equal(reads.at(-1).path,"자료/기준.md");
+  assert.ok(reads.at(-1).rootKey);
+  assert.ok(await button("프로젝트 파일 발췌 첨부 닫기",picker).evaluate(el=>el.clientHeight<=48));
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(),"검토 요청 @기준");
+  await draft.press("ArrowDown");
+  await list.waitFor();
+  await draft.press("Escape");
+  await draft.fill("취소 @기");
+  await list.waitFor();
+  await draft.press("Escape");
+  await list.waitFor({state:"hidden"});
+  assert.equal(await draft.inputValue(),"취소 @기");
+  await draft.fill("원래 초안");
+  await drop(["기준.md","다른.md"]);
+  await page.getByText(/하나씩/).waitFor();
+  await drop(["기준.md"]);
+  await list.getByRole("option",{name:"자료/기준.md"}).waitFor();
+  assert.equal(await list.getByRole("option").count(),2);
+  assert.equal(reads.length,1);
+  await list.getByRole("option",{name:"자료/기준.md"}).click();
+  await picker.getByText("채택한 결정",{exact:true}).first().waitFor();
+  assert.equal((await picker.innerText()).includes("외부 본문"),false);
+  await page.keyboard.press("Escape");
+  assert.deepEqual(attachments,[]);
+  await draft.fill("질문 @기준 뒤 문장");
+  await draft.evaluate(el => el.setSelectionRange(6,6));
+  await draft.press("Backspace");
+  await list.getByRole("option",{name:"자료/기준.md"}).click();
+  await button("2줄 선택",picker).click();
+  await button("3줄 선택",picker).click({modifiers:["Shift"]});
+  await button("현재 대화에 첨부",picker).click();
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"질문  뒤 문장");
+  assert.equal(await draft.evaluate(el=>el.selectionStart),3);
+  assert.deepEqual(attachments.map(a=>[a.path,a.start,a.end]),[["자료/기준.md",2,3]]);
+  assert.deepEqual(sends,[]);
+  const headers = {authorization:"Bearer "+token};
+  const project = (await (await page.request.get(base+"/api/projects",{headers})).json()).projects[0];
+  const endpoint = base+"/api/projects/"+project.id+"/file-names";
+  const post = data => page.request.post(endpoint,{headers,data});
+  assert.equal((await post({root:"stale",query:""})).status(),409);
+  assert.equal((await post({root:project.root,droppedPath:join(tmpdir(),"기준.md")})).status(),403);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("미소속 대화에서 폴더를 먼저 확인하고 승인 후 연결하며 같은 폴더는 재사용한다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const temp = await mkdtemp(join(tmpdir(),"ags-folder-"));

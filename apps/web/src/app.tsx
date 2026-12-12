@@ -12,7 +12,8 @@ import { SessionRow } from "./SessionRow.tsx";
 import { ConversationSidebar } from "./ConversationSidebar.tsx";
 import { MoveSession } from "./MoveSession.tsx";
 import { ComposerSources } from "./ComposerSources.tsx";
-import { FolderStart } from "./FolderStart.tsx";
+import { FolderStart, type FolderDrop } from "./FolderStart.tsx";
+import { useComposerFiles, type Mention } from "./ComposerFiles.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { SectionConversations } from "./SectionConversations.tsx";
 import { SectionChatMenu } from "./SectionChatMenu.tsx";
@@ -33,7 +34,7 @@ import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { ResumeWelcome } from "./SectionResume.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
 import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
-import { type ProjectDestination, type ProjectPage, ProjectExcerptPicker, ProjectWorkspace } from "./ProjectWorkspace.tsx";
+import { type FileStart, type ProjectDestination, type ProjectPage, ProjectExcerptPicker, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
 import { forgetDocumentPositions } from "./DocumentText.tsx";
@@ -193,7 +194,7 @@ function Conversation({
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
   dismissPanel: (target?: HTMLElement | null) => void;
   showProject: (page: ProjectPage) => void;
-  openProjectPanel: (opener: HTMLButtonElement, destination?: ProjectDestination, page?: ProjectPage) => void;
+  openProjectPanel: (opener: HTMLElement, destination?: ProjectDestination, page?: ProjectPage) => void;
   catalog: WorkspaceCatalog | undefined;
   moveToSection: (opener: HTMLButtonElement) => void;
   openModelSettings: () => void;
@@ -453,15 +454,28 @@ function Conversation({
     setTool(null);
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
-  const [excerptOpener, setExcerptOpener] = useState<HTMLButtonElement | null>(null);
-  const [folderOpener, setFolderOpener] = useState<HTMLButtonElement | null>(null);
+  const [excerpt, setExcerpt] = useState<{ opener: HTMLElement; file?: FileStart; mention?: Mention }>();
+  const [folder, setFolder] = useState<{ opener: HTMLElement; drop?: FolderDrop }>();
+  function chooseFolder(opener: HTMLElement, drop?: FolderDrop) {
+    if (session.projectId && session.sectionId)
+      openProjectPanel(opener, { projectId: session.projectId, sectionId: session.sectionId, action: "folder", drop });
+    else setFolder({opener, drop});
+  }
+  const files = useComposerFiles({
+    token, input:composerInput, project:catalog?.projects.find(p => p.id === session.projectId),
+    enabled: visible && ready && !busy && !remoteStreaming && !savingPreset,
+    openFolder: drop => { if (composerInput.current) chooseFolder(composerInput.current, drop); },
+    openFile: (file, mention) => {
+      if (composerInput.current) setExcerpt({opener:composerInput.current, file, mention});
+    },
+  });
   const focusAfterExcerpt = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (excerptOpener) return;
+    if (excerpt) return;
     const target = focusAfterExcerpt.current;
     focusAfterExcerpt.current = null;
     if (visible && target?.isConnected) target.focus({preventScroll:true});
-  }, [excerptOpener, visible]);
+  }, [excerpt, visible]);
   const [failedCall, setFailedCall] = useState<{id: string; opener: HTMLButtonElement}>();
   function closeFailedCall() {
     setFailedCall(undefined);
@@ -486,7 +500,7 @@ function Conversation({
     } else if (task === "folder") {
       folderDialog.current?.showPopover();
       folderDialog.current?.querySelector("button")?.focus();
-    } else if (task === "attach") setExcerptOpener(opener);
+    } else if (task === "attach") setExcerpt({opener});
     else {
       openTool(task, opener);
       requestAnimationFrame(() => document.getElementById(panelId)?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus({preventScroll:true}));
@@ -610,19 +624,25 @@ function Conversation({
           <div ref={end} />
         </div>
       </div>
-      {visible && folderOpener && <FolderStart token={token} session={session} picker={!!catalog?.folderPicker}
+      {visible && folder && <FolderStart token={token} session={session} picker={!!catalog?.folderPicker} drop={folder.drop}
         close={() => {
-          setFolderOpener(null);
-          requestAnimationFrame(() => folderOpener.focus({preventScroll:true}));
+          setFolder(undefined);
+          requestAnimationFrame(() => folder.opener.focus({preventScroll:true}));
         }} linked={linked => {
-          setFolderOpener(null);
+          setFolder(undefined);
           update({id:linked.id, ...sectionFields(session, linked)});
           if (linked.projectId && linked.sectionId)
-            openProjectPanel(folderOpener, {projectId:linked.projectId, sectionId:linked.sectionId});
+            openProjectPanel(folder.opener, {projectId:linked.projectId, sectionId:linked.sectionId});
         }} />}
-      {visible && excerptOpener && <ProjectExcerptPicker token={token} session={session} close={attached => {
-        focusAfterExcerpt.current = attached ? composerInput.current : excerptOpener;
-        setExcerptOpener(null);
+      {visible && excerpt && <ProjectExcerptPicker token={token} session={session} initialFile={excerpt.file} close={attached => {
+        const mention = excerpt.mention;
+        if (attached && mention && text === mention.draft) {
+          const draft = text.slice(0,mention.start) + text.slice(mention.end);
+          reviewInsertion.current = {draft, end:mention.start};
+          editDraft(draft);
+        }
+        focusAfterExcerpt.current = attached ? composerInput.current : excerpt.opener;
+        setExcerpt(undefined);
       }} />}
       {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
         <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
@@ -646,15 +666,19 @@ function Conversation({
           }} />}
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
-        <form onSubmit={send}>
+        <form onSubmit={send} {...files.form}>
+          {files.menu}
           <textarea
             ref={composerInput}
+            {...files.inputProps}
             disabled={!ready}
             aria-label="메시지"
-            placeholder="메시지 입력"
+            placeholder="메시지 입력 · @ 파일 검색 또는 파일·폴더 놓기"
             value={text}
-            onChange={(e) => editDraft(e.target.value)}
+            onChange={(e) => { editDraft(e.target.value); files.changed(e.target); }}
+            onSelect={e => files.moved(e.currentTarget)}
             onKeyDown={(e) => {
+              if (files.intercept(e)) return;
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
@@ -668,11 +692,7 @@ function Conversation({
               choose={(source, opener) => {
                 if (source === "web" || source === "attach") runTask(source, opener);
                 else if (source === "move") moveToSection(opener);
-                else if (source === "folder") {
-                  if (session.projectId && session.sectionId)
-                    openProjectPanel(opener, { projectId: session.projectId, sectionId: session.sectionId, action: "folder" });
-                  else setFolderOpener(opener);
-                }
+                else if (source === "folder") chooseFolder(opener);
                 else openProjectPanel(opener, undefined, source);
               }} />
             <div className="composer-tools">
@@ -779,6 +799,14 @@ function sectionFields(current: Session, patch: Partial<Session>) {
 }
 
 function Workspace({ token }: { token: string }) {
+  useEffect(() => {
+    // A missed file drop must not navigate the browser away from the draft.
+    function stay(event: DragEvent) {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    }
+    window.addEventListener("drop", stay);
+    return () => window.removeEventListener("drop", stay);
+  }, []);
   const [wideChat, setWideChat] = useState(() => {
     try { return localStorage.getItem("ags-chat-width") === "wide"; }
     catch { return false; }
@@ -869,7 +897,7 @@ function Workspace({ token }: { token: string }) {
   function focusActiveTab() {
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.workspace-panel[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
   }
-  function openProjectPanel(opener: HTMLButtonElement, destination?: ProjectDestination, page: ProjectPage = "files") {
+  function openProjectPanel(opener: HTMLElement, destination?: ProjectDestination, page: ProjectPage = "files") {
     panelOpener.current = opener;
     showProject(page, destination ?? (currentSession?.projectId && currentSession.sectionId
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
