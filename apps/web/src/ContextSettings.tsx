@@ -78,7 +78,7 @@ export function ContextSettings({
       }}
     >
       <div className="context-limit-heading">
-        <small>적용할 대화 · {session.title}</small>
+        <small>현재 대화에만 적용 · {session.title}</small>
         <button type="button" popoverTarget={helpId} aria-haspopup="dialog">예산 계산 방법</button>
       </div>
       <dialog id={helpId} popover="auto" className="context-budget-help" aria-labelledby={`${helpId}-title`}>

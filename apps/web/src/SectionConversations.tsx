@@ -1,12 +1,10 @@
 import { useId, useRef } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 
-import { ConversationTasks, type ConversationTask } from "./ConversationTasks.tsx";
-
-export function SectionConversations({ section, label, chats, current, locked, changeSection, openSession, openFiles, runTask }: {
+export function SectionConversations({ section, label, chats, current, locked, changeSection, openSession, openFiles, openFolderRead }: {
   section: string;
   label: string;
-  runTask: (task: ConversationTask, opener: HTMLButtonElement) => void;
+  openFolderRead: (opener: HTMLButtonElement) => void;
   openFiles: (opener: HTMLButtonElement) => void;
   chats: Session[];
   current: Session | undefined;
@@ -30,11 +28,10 @@ export function SectionConversations({ section, label, chats, current, locked, c
         picker.current?.hidePopover();
         if (trigger.current) openFiles(trigger.current);
       }}>섹션 파일 열기</button>
-      {canUnlink && <ConversationTasks hasSection choose={task => {
+      {canUnlink && <button type="button" aria-description="이번 전송에만 적용" onClick={() => {
         picker.current?.hidePopover();
-        if (trigger.current) runTask(task, trigger.current);
-      }} />}
-      {!canUnlink && <p className="section-task-hint">{chats.length ? "이 섹션의 대화를 열면 폴더 읽기와 대화 작업을 사용할 수 있습니다." : "섹션 옆 ＋로 대화를 만들면 폴더 읽기와 대화 작업을 사용할 수 있습니다."}</p>}
+        if (trigger.current) openFolderRead(trigger.current);
+      }}>폴더 읽기 <small aria-hidden="true">이번 전송</small></button>}
       {chats.length > 0 && <ul>
         {chats.map(chat => <li key={chat.id}>
           <button type="button" aria-current={chat.id === current?.id ? "true" : undefined}

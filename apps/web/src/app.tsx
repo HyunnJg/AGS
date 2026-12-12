@@ -26,7 +26,6 @@ import { ComposerPreset } from "./ComposerPreset.tsx";
 import { SendComposition } from "./SendComposition.tsx";
 import { ConversationOptions } from "./ConversationOptions.tsx";
 import { WebWorkspace } from "./WebWorkspace.tsx";
-import { ConversationTasks, type ConversationTask } from "./ConversationTasks.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
 import { ReplyReviewButton } from "./ReplyReviewButton.tsx";
@@ -137,7 +136,7 @@ const closedPanel: {
   projectPage: null, tool: null, side: true,
 };
 
-type TaskHandler = (task: ConversationTask, opener: HTMLButtonElement) => void;
+type TaskHandler = (task: "folder" | "web", opener: HTMLButtonElement) => void;
 
 function Conversation({
   taskHandler,
@@ -494,8 +493,8 @@ function Conversation({
   const checkpointOpen = panelTool === "checkpoint";
   const panelId = `conversation-panel-${session.id}`;
   const folderDialog = useRef<HTMLDialogElement>(null);
-  function runTask(task: ConversationTask, origin: HTMLButtonElement) {
-    if (!visible || ((task === "folder" || task === "checkpoint") && !session.sectionId)) return;
+  function runTask(task: "folder" | "web" | "attach", origin: HTMLButtonElement) {
+    if (!visible || (task !== "attach" && !session.sectionId)) return;
     const opener = origin.checkVisibility() ? origin : optionsOpener.current;
     if (!opener) return;
     opener.focus({preventScroll:true});
@@ -505,11 +504,7 @@ function Conversation({
     } else if (task === "folder") {
       folderDialog.current?.showPopover();
       folderDialog.current?.querySelector("button")?.focus();
-    } else if (task === "attach") setExcerpt({opener});
-    else {
-      openTool(task, opener);
-      requestAnimationFrame(() => document.getElementById(panelId)?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus({preventScroll:true}));
-    }
+    } else setExcerpt({opener});
   }
   useImperativeHandle(taskHandler, () => runTask);
   const handoffOpen = panelTool === "handoff";
@@ -575,13 +570,10 @@ function Conversation({
           }} />
       )}
       {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} references={references}
-        tasks={<ConversationTasks hasSection={!!session.sectionId} choose={task => {
-          flushSync(() => setTool(null));
-          if (optionsOpener.current) runTask(task, optionsOpener.current);
-        }} />} close={() => {
-        setTool(null);
-        requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
-      }} />}
+        close={() => {
+          setTool(null);
+          requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
+        }} />}
       {visible && tool === "preset" && <ChatPresetEditor token={token} preset={session.preset} close={closePresetEditor}
         disabled={!ready || busy || remoteStreaming || savingPreset} apply={async saved => {
           onPresetSaved(saved);
@@ -1209,9 +1201,9 @@ function Workspace({ token }: { token: string }) {
           sectionAction={(project, section, label, chats) => <>
             <SectionConversations section={section} label={label} chats={chats} current={currentSession}
               locked={locked || running.includes(id) || remoteId === id} changeSection={changeCurrentSection}
-              runTask={(task, opener) => {
+              openFolderRead={opener => {
                 if (sidebar.current?.open) sidebar.current.close();
-                taskHandler.current?.(task, opener);
+                taskHandler.current?.("folder", opener);
               }}
               openSession={chat => select(chat.id)} openFiles={opener => openProjectPanel(opener, {projectId:project, sectionId:section})} />
             <SectionChatMenu token={token} project={project}

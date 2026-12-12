@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { panelCloseName, openSectionTask, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, openPanelPage, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -410,10 +410,10 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
   await page.reload();
   const checkpoint = page.locator(".checkpoint-editor:visible");
   await page.setViewportSize({width:1440,height:900});
-  const launcher = page.getByRole("button", {name:"섹션 설정",exact:true});
+  const launcher = page.getByRole("button", {name:"작업 패널 구간 요약",exact:true});
   const messages = page.locator(".conversation:visible .messages");
   const before = await messages.boundingBox();
-  await openConversationTask(page,"구간 요약");
+  await openPanelPage(page, "구간 요약");
   for (const [pending, batch] of [[9, 8], [1, 1]]) {
     await checkpoint.getByText(`미기록 완료 턴 ${pending}개 · 이번 초안에 오래된 순서로 ${batch}개 포함`, { exact: false }).waitFor();
     await checkpoint.getByRole("button", { name: /요약 초안 만들기/ }).click();
@@ -1897,7 +1897,7 @@ test(
     await writeFile(statusFile, originalStatus);
     await panel.getByRole("button", {name:panelCloseName}).click();
     const checkpointUI=page.locator(".checkpoint-editor:visible");
-    await openConversationTask(page,"구간 요약");
+    await openPanelPage(page, "구간 요약");
     const summaryPanel = page.getByRole("dialog",{name:"구간 요약",exact:true});
     await checkpointUI.getByText(/3,000자를 넘으면 앞뒤를 발췌/).waitFor();
     const draftResponse=page.waitForResponse(r=>r.url().endsWith("/checkpoint") && r.request().method()==="POST");
@@ -2081,7 +2081,7 @@ test(
     await attachStatusRevision("검토용 두 번째 판본");
     await panel.getByRole("button", {name:panelCloseName}).click();
     await writeFile(statusFile, "확인하지 않은 새 내용");
-    const launchReview = () => openConversationTask(page,"독립 검토");
+    const launchReview = () => openPanelPage(page, "독립 검토");
     const reviewPanel = page.getByRole("dialog", {name:"독립 검토"});
     const editor = reviewPanel.locator(".review-editor");
     await page.getByLabel("메시지", {exact:true}).fill("기존 초안");
@@ -2093,7 +2093,7 @@ test(
     await chooseRef.check();
     assert.ok(await reviewPanel.evaluate(el => el.matches(":modal") && el.clientWidth === innerWidth));
     await page.keyboard.press("Escape");
-    await page.getByRole("button",{name:"섹션 설정",exact:true}).and(page.locator(":focus")).waitFor();
+    await page.getByRole("button",{name:"작업 패널 독립 검토",exact:true}).and(page.locator(":focus")).waitFor();
     assert.equal(await page.getByLabel("메시지", {exact:true}).inputValue(), "기존 초안");
     await launchReview();
     await reviewPanel.getByRole("button", {name:"프로젝트 파일"}).click();
@@ -4683,10 +4683,10 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   const question = "선택한 줄의 결정을 알려줘";
   await draft.fill("선택한 줄의");
   const picker = page.getByRole("dialog", {name:"프로젝트 파일 발췌 첨부", exact:true});
-  await openConversationTask(page, "파일 줄 첨부");
+  await openComposerSource(page, "파일 줄 첨부");
   await picker.waitFor();
   await page.keyboard.press("Escape");
-  await button(page, "섹션 설정").and(page.locator(":focus")).waitFor();
+  await button(page, "자료 추가").and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(), "선택한 줄의");
   assert.equal(prompts.length, 1);
   async function attachAndSend() {
@@ -4707,12 +4707,11 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   }
   await measure("입력창 ＋에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
 
-  await draft.fill("기존 초안");
-  await measure("독립 검토 의견을 초안에 반영", {clicks:6, transitions:2}, async () => {
-    await openSectionTask(page, "독립 검토");
-    const review = page.getByRole("dialog", {name:"독립 검토", exact:true});
-    assert.equal(await review.getByRole("combobox").inputValue(), JSON.stringify(["mock", ""]));
-    await button(review, "마지막 답변 추가").click();
+  const review = page.getByRole("dialog", {name:"독립 검토", exact:true});
+  async function acceptReview() {
+    const before = prompts.length;
+    assert.equal(await review.getByRole("combobox", {name:"검토 모델", exact:true}).inputValue(), JSON.stringify(["mock", ""]));
+    assert.equal(await review.getByLabel("검토 모델에 보낼 내용").inputValue(), reply);
     await button(review, "승인하고 검토 요청").click();
     const excerpt = review.getByLabel("반영할 검토 내용");
     await excerpt.waitFor();
@@ -4725,6 +4724,13 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
     assert.equal(await draft.inputValue(), "기존 초안\n\n안내문을 확정하세요.");
     await page.keyboard.type("!");
     assert.equal(await draft.inputValue(), "기존 초안\n\n안내문을 확정하세요.!");
+    assert.equal(prompts.length, before);
+  }
+  await draft.fill("기존 초안");
+  await measure("파일 탭에서 독립 검토로 전환해 의견을 초안에 반영", {clicks:6, transitions:3}, async () => {
+    await openPanelPage(page, "독립 검토");
+    await button(review, "마지막 답변 추가").click();
+    await acceptReview();
     assert.equal(prompts.length, 2);
   });
 
@@ -4759,5 +4765,19 @@ test("핵심 과업의 클릭 수와 화면 전환 수를 측정한다", { timeo
   assert.deepEqual(await send.boundingBox(),initial);
   assert.deepEqual(await add.boundingBox(),pinned);
   await measure("375px 입력창 ＋에서 파일 줄을 첨부해 질문", {clicks:7, transitions:2}, attachAndSend);
+  await page.setViewportSize({width:900,height:800});
+  await draft.fill("기존 초안\n\n");
+  await measure("답변에서 바로 독립 검토한 문장을 초안에 반영", {clicks:6, transitions:2}, async () => {
+    const answer = page.getByRole("article").getByText(reply, {exact:true});
+    await answer.scrollIntoViewIfNeeded();
+    const box = await answer.boundingBox();
+    await page.mouse.move(box.x + 1, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, {steps:6});
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), reply);
+    await button(page, "문장 독립 검토").click();
+    await acceptReview();
+  });
   assert.deepEqual(pageErrors, []);
 });

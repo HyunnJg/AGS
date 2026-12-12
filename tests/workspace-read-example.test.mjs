@@ -9,7 +9,7 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openSectionTask, openConversationTask, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
 test("자료 모음에서 폴더 권한과 GitHub 고정본·일반 링크를 구분하고 대화로 돌아온다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
@@ -133,7 +133,7 @@ test("GitHub 문서 대조는 요청할 때만 읽고 재시작 뒤 최신본 �
   await page.reload();
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.fill("로컬 초안");
-  await openSectionTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   const button = name => page.getByRole("button",{name,exact:true});
   await button("최신본 대조").waitFor({timeout:5000});
   assert.deepEqual(calls,[]);
@@ -148,7 +148,7 @@ test("GitHub 문서 대조는 요청할 때만 읽고 재시작 뒤 최신본 �
   assert.ok((await dialog.getByRole("link",{name:/최신본/}).getAttribute("href")).includes(head));
   await stop(); await start(Number(new URL(base).port)); await page.reload();
   await page.setViewportSize({width:375,height:812});
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   current = "초안";
   await button("최신본 대조").click();
   await dialog.getByText("문서 내용 동일",{exact:true}).waitFor();
@@ -195,7 +195,7 @@ test("GitHub 대조에서 선택한 문장에 해당 버전과 원문 줄만 붙
   const preview=page.getByRole("dialog",{name:"발췌 미리보기",exact:true});
   const button=name=>page.getByRole("button",{name,exact:true});
   const open=async()=>{
-    await openConversationTask(page,"자료 모음");
+    await openComposerSource(page, "자료 모음");
     await button("최신본 대조").click();
     await dialog.getByText("문서 변경됨",{exact:true}).waitFor();
   };
@@ -293,7 +293,7 @@ test("GitHub CLI 계정으로 토큰 입력 없이 연결하고 재시작 후 �
   await page.reload();
   const btn=name=>page.getByRole("button",{name,exact:true});
   const dialog=page.getByRole("dialog",{name:"자료 모음",exact:true});
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   await btn("비공개 연결").waitFor();
   assert.deepEqual(requests,[]);
   await btn("비공개 연결").click();
@@ -305,7 +305,7 @@ test("GitHub CLI 계정으로 토큰 입력 없이 연결하고 재시작 후 �
   assert.deepEqual(requests,["GET","PUT"]);
   await stop();await start(Number(new URL(base).port));await page.reload();
   await page.setViewportSize({width:375,height:812});
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   await btn("최신본 대조").click();
   await dialog.getByText("고정본 전체 보기").click();
   await dialog.getByText("인증된 원문",{exact:true}).first().waitFor();
@@ -361,7 +361,7 @@ test("비공개 문서의 재시작·인증 거부·재연결·연결 해제 후
   await page.setViewportSize({width:375,height:812});
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.fill("비공개 대조 중인 초안");
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   const dialog = page.getByRole("dialog",{name:"자료 모음",exact:true});
   const button = name => dialog.getByRole("button",{name,exact:true});
   async function connect() {
@@ -377,7 +377,7 @@ test("비공개 문서의 재시작·인증 거부·재연결·연결 해제 후
   await connect();
   assert.equal(calls.length,1);
   await stop(); await start(Number(new URL(base).port)); await page.reload();
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   if (process.platform !== "win32") {
     await dialog.getByText("연결 해제됨",{exact:true}).waitFor();
     await connect();
@@ -426,7 +426,7 @@ test("자료 모음에서 같은 섹션의 링크만 다시 열고 확인한 발
   let calls = 0;
   page.on("request", request => { if (/\/(chat|cli-review)(\?|$)/.test(request.url())) calls++; });
   await enter(section.id);
-  await openSectionTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   await click("링크 추가");
   await dialog.getByLabel("링크 이름").fill("초안");
   await dialog.getByLabel("HTTPS 주소").fill("https://example.org/draft");
@@ -439,13 +439,13 @@ test("자료 모음에서 같은 섹션의 링크만 다시 열고 확인한 발
   await dialog.getByRole("link",{name:/교정 검토/}).waitFor();
   await stop(); await start(Number(new URL(base).port));
   await enter(other.id);
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   await dialog.getByText(/등록한 링크가 없습니다/).waitFor();
   assert.equal(await dialog.getByRole("link").count(),0);
   const id = await enter(section.id);
   await page.setViewportSize({width:375,height:812});
   await input.fill("기존 초안");
-  await openConversationTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   const link = dialog.getByRole("link",{name:/교정 검토/});
   await link.waitFor();
   assert.equal(await link.getAttribute("href"),source);
@@ -467,7 +467,7 @@ test("자료 모음에서 같은 섹션의 링크만 다시 열고 확인한 발
   await dialog.waitFor({state:"hidden"});
   assert.equal(await input.inputValue(),`기존 초안\n\n두 번째 안을 채택합니다.\n출처 · 교정 검토\n${source}`);
   assert.ok(await input.evaluate(el => el === document.activeElement));
-  await openSectionTask(page,"자료 모음");
+  await openComposerSource(page, "자료 모음");
   const previous = await input.inputValue();
   await click("발췌 가져오기");
   await dialog.getByLabel("선택한 발췌").fill("바뀐 출처로는 보내지 않을 문장");
@@ -539,6 +539,44 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
     if (width === 375) await closeSidebar(page);
   }
   assert.equal(await page.locator(".composer").getByRole("button", {name:/폴더 읽기|대화 작업/}).count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("섹션 설정과 섹션 관리는 대화 작업을 반복하지 않고 기존 초안을 보존한다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:1280, height:820});
+  const button = (name, root = page) => root.getByRole("button", {name, exact:true});
+  const panel = page.locator(".workspace-panel[open]");
+  await button("프로젝트 파일 바로가기").click();
+  await button("예제 프로젝트로 둘러보기", panel).click();
+  await startSectionChat(page);
+  if (await panel.isVisible()) await button("패널 닫기", panel).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("이어서 쓸 초안");
+  const label = await page.locator(".conversation:visible .section-shortcut").innerText();
+  const settings = page.getByRole("dialog", {name:"섹션 설정", exact:true});
+  const menu = page.getByRole("dialog", {name:label + " 섹션 대화", exact:true});
+  const repeated = /^(독립 검토|구간 요약|파일 줄 첨부|자료 모음)$/;
+  for (const width of [1280,375]) {
+    await page.setViewportSize({width, height:820});
+    await button("섹션 설정").click();
+    await button("컨텍스트 제어", settings).waitFor();
+    assert.equal(await settings.getByRole("button", {name:repeated}).count(), 0);
+    assert.equal(await button("폴더 읽기", settings).count(), 0);
+    assert.deepEqual(await settings.getByRole("group", {name:"섹션 설정 항목"}).getByRole("button").allTextContents(),
+      ["컨텍스트 제어", "내보내기", "외부 앱 공유"]);
+    await page.keyboard.press("Escape");
+    await button("섹션 설정").and(page.locator(":focus")).waitFor();
+    await reachSidebar(page);
+    await button(label + " 섹션 관리").click();
+    await button("섹션 파일 열기", menu).waitFor();
+    assert.equal(await menu.getByRole("button", {name:repeated}).count(), 0);
+    assert.ok(await button("폴더 읽기", menu).isVisible());
+    assert.ok(await button("현재 대화의 섹션 연결 해제", menu).isVisible());
+    await page.keyboard.press("Escape");
+    if (width === 375) await closeSidebar(page);
+    assert.equal(await draft.inputValue(), "이어서 쓸 초안");
+  }
   assert.deepEqual(pageErrors, []);
 });
 
@@ -912,7 +950,7 @@ for (const width of [390, 1280]) {
       await trigger.press("Enter");
     }
     await review.getByRole("button", {name:panelCloseName}).click();
-    await openSectionTask(page, "독립 검토");
+    await openPanelPage(page, "독립 검토");
     assert.equal(await objective.inputValue(), sentence);
     await review.getByRole("button", {name:"프로젝트 파일", exact:true}).click();
     const reviewTab = project.getByRole("button", {name:"독립 검토", exact:true});
@@ -949,7 +987,7 @@ test("검토 패널에서 작업실 권한을 켠 뒤 별도로 승인한 요청
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
   await draft.fill("원래 대화의 초안");
-  await openConversationTask(page, "독립 검토");
+  await openPanelPage(page, "독립 검토");
   const panel = page.getByRole("dialog", { name: "독립 검토", exact: true });
   const enable = panel.getByRole("button", { name: "독립 검토 요청 허용", exact: true });
   const message = panel.getByLabel("검토 모델에 보낼 내용");
@@ -1624,7 +1662,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
     const before = await messages.boundingBox();
     await tasks.focus();
     await tasks.press("Enter");
-    await choices.getByRole("button",{name:"독립 검토",exact:true}).waitFor();
+    await choices.getByRole("button",{name:"컨텍스트 제어",exact:true}).waitFor();
     await page.keyboard.press("F8");
     assert.ok(await choices.isVisible());
     assert.equal(await launcher("프로젝트 파일").getAttribute("aria-expanded"), "false");
@@ -1655,17 +1693,17 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   assert.ok(await tasks.evaluate(async button => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return document.activeElement === button;
-  }), "패널이 닫힌 직후 이동한 대화 작업 버튼에 포커스 유지");
+  }), "패널이 닫힌 직후 이동한 섹션 설정 버튼에 포커스 유지");
   await page.keyboard.press("Enter");
   await choices.waitFor();
   await page.keyboard.press("Escape");
-  await openConversationTask(page,"독립 검토");
+  await openPanelPage(page, "독립 검토");
   await panel("독립 검토").getByRole("button",{name:"프로젝트 파일"}).click();
   await panel("프로젝트 · 파일").getByRole("button",{name:panelCloseName}).click();
-  await tasks.and(page.locator(":focus")).waitFor();
+  await page.getByRole("button",{name:"독립 검토 바로가기",exact:true}).and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(),"검토 후 이어 쓸 초안");
   assert.deepEqual(submissions,[]);
-  await openConversationTask(page,"독립 검토");
+  await openPanelPage(page, "독립 검토");
   await choose("둘째 지식 탐색");
   assert.equal(await page.getByRole("dialog").count(),0);
   await launcher("프로젝트 파일").click();
@@ -3069,7 +3107,7 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   assert.equal((await send("POST",`/api/sessions/${separate.id}/extensions/${ranker.id}/memory-rank`,rankConsent)).status(),409);
   await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
   await page.reload();
-  await openConversationTask(page,"구간 요약");
+  await openPanelPage(page, "구간 요약");
   await page.getByRole("button",{name:"구간 요약 검색 비교"}).click();
   const dialog = page.getByRole("dialog",{name:"구간 요약 검색 비교"});
   await dialog.getByLabel("비교 질문").fill(query);
