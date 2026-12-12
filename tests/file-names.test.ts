@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { droppedFile, findFileNames, registerFolder } from "../apps/server/src/workspace-files.ts";
 
 test("파일명 검색과 드롭은 연결 폴더 안의 표시 가능한 경로만 다룬다", async t => {
-  const temp = await mkdtemp(join(tmpdir(), "ags-names-"));
+  // Windows CI can spell TEMP with an 8.3 alias. Use the same canonical parent as registerFolder.
+  const temp = await mkdtemp(join(await realpath(tmpdir()), "ags-names-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const base = join(temp, "작업");
   const outside = join(temp, "작업2");
