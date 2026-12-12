@@ -542,6 +542,65 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
   assert.deepEqual(pageErrors, []);
 });
 
+test("첨부 자료를 열고 줄을 추가하거나 빼도 ＋와 전송이 같은 줄에 남는다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  const resize = width => page.setViewportSize({width, height:860});
+  await resize(1280);
+  const button = (name, root = page) => root.getByRole("button", {name, exact:true});
+  const panel = page.locator(".workspace-panel[open]");
+  await button("프로젝트 파일 바로가기").click();
+  await button("예제 프로젝트로 둘러보기", panel).click();
+  await startSectionChat(page);
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("첨부한 줄에서 일정을 확인해 주세요.");
+  const composer = page.locator(".conversation:visible .composer");
+  const attachments = composer.getByRole("button", {name:/^첨부 자료/});
+  async function checkRow(width) {
+    await resize(width);
+    const add = await button("자료 추가", composer).boundingBox();
+    const send = await button("전송 ↑", composer).boundingBox();
+    const area = await composer.boundingBox();
+    assert.ok(add.x >= area.x && add.x + add.width < send.x && send.x + send.width <= area.x + area.width + 1);
+    assert.ok(Math.abs(add.y + add.height / 2 - send.y - send.height / 2) <= 1, `${width}px에서 전송이 다른 줄로 밀림`);
+  }
+  await button("첨부 자료 바로가기").click();
+  await button("파일에서 줄 고르기", panel).waitFor();
+  await checkRow(1280);
+  assert.equal(await attachments.count(), 0);
+  await button("파일에서 줄 고르기", panel).click();
+  await button("STATUS.md", panel).click();
+  await button("3줄 선택", panel).click();
+  await button("현재 대화에 첨부", panel).click();
+  await button("첨부 자료 1개", composer).waitFor();
+  assert.match(await attachments.innerText(), /STATUS\.md/);
+  assert.match(await attachments.innerText(), /3번째 줄/);
+  const summary = await attachments.boundingBox();
+  assert.ok(summary.y + summary.height <= (await draft.boundingBox()).y);
+  await button("4줄 선택", panel).click({modifiers:["Shift"]});
+  await button("현재 대화에 첨부", panel).click();
+  await button("첨부 자료 2개", composer).waitFor();
+  assert.match(await attachments.innerText(), /3–4줄/);
+  assert.equal((await attachments.boundingBox()).height, summary.height);
+  await button("패널 닫기", panel).click();
+  for (const width of [320,375,768,900,1280]) {
+    await checkRow(width);
+    assert.ok(await attachments.evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  await attachments.click();
+  await panel.locator("article").filter({hasText:"3–4줄"}).waitFor();
+  for (const width of [1000,1100,1200,1280,1366,1440,1536,1920]) await checkRow(width);
+  await button("첨부 빼기", panel).first().click();
+  await button("첨부 자료 1개", composer).waitFor();
+  await resize(1280);
+  await button("첨부 빼기", panel).click();
+  await attachments.waitFor({state:"hidden"});
+  await button("파일에서 줄 고르기", panel).waitFor();
+  await page.keyboard.press("Escape");
+  await panel.waitFor({state:"hidden"});
+  assert.equal(await draft.inputValue(), "첨부한 줄에서 일정을 확인해 주세요.");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존하고 좁은 화면에서 자리를 비운다", {timeout:60_000}, async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:1366,height:820});

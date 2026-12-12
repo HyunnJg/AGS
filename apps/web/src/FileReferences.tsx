@@ -13,6 +13,7 @@ import { CopyText } from "./CopyText.tsx";
 import { usePanelReadingPosition } from "./usePanelReadingPosition.ts";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 import { DocumentText, type DocumentReading } from "./DocumentText.tsx";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { RecordCompletion } from "./SectionResume.tsx";
 
 const changed = "ags-file-references";
@@ -290,6 +291,23 @@ export function useFileReferences(token: string, session: string | undefined) {
   return { refs, loaded, error, setError };
 }
 
+export function AttachmentSummary({ refs, expanded, panelId, toggle }: {
+  refs: FileReference[]; expanded: boolean; panelId: string; toggle: (button: HTMLButtonElement) => void;
+}) {
+  const latest = refs.at(-1);
+  if (!latest) return null;
+  const count = `첨부 자료 ${refs.length}개`;
+  const lines = latest.start === latest.end ? `${latest.start}번째 줄` : `${latest.start}–${latest.end}줄`;
+  const detail = `최근 첨부 · ${latest.path} · ${lines}${latest.paused ? " · 참조 꺼짐" : ""}`;
+  return <button type="button" className="attachment-chip" aria-label={count} aria-description={detail} title={detail}
+    aria-haspopup="dialog" aria-expanded={expanded} aria-controls={panelId} onClick={e => toggle(e.currentTarget)}>
+    <WorkspaceIcon name="attach" size={16} />
+    <span>{count}</span>
+    <bdi>{latest.path.split("/").pop()}</bdi>
+    <span>{lines}</span>
+  </button>;
+}
+
 export function AttachedReferences({ token, session, references, openFiles }: {
   token: string; session: string; references: ReturnType<typeof useFileReferences>;
   openFiles: () => void;
@@ -298,9 +316,11 @@ export function AttachedReferences({ token, session, references, openFiles }: {
   const { refs, error, setError } = references;
   const list = usePanelReadingPosition<HTMLDivElement>(session, "references", refs.length > 0);
   const [comparing, setComparing] = useState(false);
-  async function remove(id: string) {
+  async function remove(id: string, button: HTMLButtonElement) {
     try {
       await api(token, `${route}/${id}`, "DELETE");
+      // Keep keyboard control inside the panel when the focused row disappears.
+      if (document.activeElement === button) list.current?.focus({preventScroll:true});
       window.dispatchEvent(new CustomEvent(changed, { detail: session }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "첨부를 빼지 못했습니다.");
@@ -310,7 +330,7 @@ export function AttachedReferences({ token, session, references, openFiles }: {
     <>
       {error && <p role="alert">{error}</p>}
       {comparing && <EmbeddingComparison token={token} session={session} refs={refs} close={() => setComparing(false)} />}
-      <div className="attached-references" ref={list}>
+      <div className="attached-references" ref={list} tabIndex={-1}>
         {!refs.length && !error && references.loaded && <>
           <p>프로젝트 파일에서 필요한 줄을 골라 이 대화에 첨부하세요.</p>
           <button type="button" onClick={openFiles}>파일에서 줄 고르기</button>
@@ -331,7 +351,7 @@ export function AttachedReferences({ token, session, references, openFiles }: {
               )}
               <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={r.kind === "knowledge"} />
               {!r.paused && <CopyText label="첨부 위치 복사" text={referenceLocation(r).line} />}
-              <button type="button" onClick={() => void remove(r.id)}>
+              <button type="button" onClick={e => void remove(r.id, e.currentTarget)}>
                 첨부 빼기
               </button>
               <pre>{r.text}</pre>
