@@ -12,6 +12,19 @@ export type ExtensionArg = { key: string; label: string; description: string } &
 );
 
 export interface WorkspaceField { key: string; label: string }
+export const shortcutPlacements = {
+  hidden: "왼쪽 메뉴만", composer: "＋ 메뉴", rail: "오른쪽", both: "＋와 오른쪽",
+};
+export type WorkspaceShortcut = {placement: keyof typeof shortcutPlacements; label: string; order: number};
+
+export function isWorkspaceShortcut(value: unknown): value is WorkspaceShortcut {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3) return false;
+  return "placement" in value && typeof value.placement === "string" && Object.hasOwn(shortcutPlacements,value.placement)
+    && "label" in value && typeof value.label === "string" && !!value.label.trim() && value.label.length <= 64
+    && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value.label)
+    && "order" in value && typeof value.order === "number" && Number.isInteger(value.order) && value.order >= 0 && value.order <= 99;
+}
+
 export interface WorkspaceOutcome { target: ModelSelection; result: WorkspaceCallResult }
 export interface WorkspaceComparison { outcomes: WorkspaceOutcome[]; selected: number | null }
 export interface WorkspaceRecord { id: string; values: Record<string,string>; comparison?: WorkspaceComparison }

@@ -1,5 +1,6 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { WorkspaceRail } from "./WorkspaceRail.tsx";
+import { workspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import { desktop, restored, useDesktopResume } from "./desktop.ts";
 import { CopyText } from "./CopyText.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
@@ -171,6 +172,7 @@ function Conversation({
   dismissPanel,
   showProject,
   openProjectPanel,
+  pluginShortcuts,
   catalog,
   onCatalog,
   moveToSection,
@@ -196,6 +198,7 @@ function Conversation({
   dismissPanel: (target?: HTMLElement | null) => void;
   showProject: (page: ProjectPage) => void;
   openProjectPanel: (opener: HTMLElement, destination?: ProjectDestination, page?: ProjectPage) => void;
+  pluginShortcuts: ShortcutMenu;
   catalog: WorkspaceCatalog | undefined;
   onCatalog: (catalog: WorkspaceCatalog) => void;
   moveToSection: (opener: HTMLButtonElement) => void;
@@ -700,7 +703,7 @@ function Conversation({
           {draftUnsaved && <small role="alert">초안을 탭에 저장하지 못했습니다. 새로고침 전에 복사해 두세요.</small>}
           {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
-            <ComposerSources token={token} session={session} catalog={catalog} disabled={!ready || busy || remoteStreaming || savingPreset}
+            <ComposerSources token={token} session={session} catalog={catalog} plugins={pluginShortcuts} disabled={!ready || busy || remoteStreaming || savingPreset}
               openLocation={(file,opener) => setExcerpt({file,opener})}
               choose={(source, opener) => {
                 if (source === "web" || source === "attach") runTask(source, opener);
@@ -933,6 +936,24 @@ function Workspace({ token }: { token: string }) {
   const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
     ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords,modelCall:item.modelCall,modelsPath:item.workspaceModels,canInsertDraft:item.permissions.includes("draft:insert")}] : []);
   const workspace = workspaces.find(item => item.workspaceRecords === workspacePath);
+  const workspaceOpener = useRef<HTMLButtonElement>(null);
+  function openWorkspace(path:string, opener:HTMLButtonElement) {
+    if (!ready || locked || !workspaces.some(item => item.workspaceRecords === path)) return;
+    workspaceOpener.current = opener;
+    setWorkspacePath(path);
+  }
+  const shortcuts = (location: "composer" | "rail"): ShortcutMenu => ({
+    items:workspaceShortcuts(extensions.items,location), disabled:!ready || locked, open:openWorkspace,
+  });
+  useEffect(() => {
+    if (workspace) return;
+    if (workspacePath) setWorkspacePath("");
+    const opener = workspaceOpener.current;
+    if (!opener) return;
+    workspaceOpener.current = null;
+    const target = opener.checkVisibility() ? opener : panelLauncher.current;
+    target?.focus({preventScroll:true});
+  },[workspace,workspacePath]);
   const handoffEnabled = extensions.items.some(item=>item.enabled && item.available && item.slots.includes("handoff"));
   useEffect(() => {
     if (!handoffEnabled) setPanel(previous => previous.tool === "handoff" ? closedPanel : previous);
@@ -1223,7 +1244,7 @@ function Workspace({ token }: { token: string }) {
         {error && <p role="alert">{error}</p>}
         {workspaces.length > 0 && <section className="installed-workspaces" aria-label="작업실 목록">
           {workspaces.map(item => <button type="button" key={item.id} aria-haspopup="dialog" disabled={!ready || locked}
-            onClick={() => setWorkspacePath(item.workspaceRecords)}>{item.title}</button>)}
+            onClick={event => openWorkspace(item.workspaceRecords,event.currentTarget)}>{item.title}</button>)}
         </section>}
         <section className="sidebar-tools" aria-label="작업실 메뉴">
           <WorkListButton token={token} buttonRef={workListButton} disabled={!ready || locked} open={workListOpen} show={() => setWorkListOpen(true)}/>
@@ -1342,6 +1363,7 @@ function Workspace({ token }: { token: string }) {
             dismissPanel={dismissPanel}
             showProject={showProject}
             openProjectPanel={openProjectPanel}
+            pluginShortcuts={shortcuts("composer")}
             catalog={sidebarCatalog}
             onCatalog={setSidebarCatalog}
             moveToSection={opener => setMove({id:current.id, opener})}
@@ -1387,7 +1409,7 @@ function Workspace({ token }: { token: string }) {
           </button>
         </section>
       )}
-      {ready && <WorkspaceRail active={activePage} chat={!!currentSession} section={!!currentSession?.sectionId}
+      {ready && <WorkspaceRail active={activePage} chat={!!currentSession} section={!!currentSession?.sectionId} plugins={shortcuts("rail")}
         handoff={handoffEnabled} choose={(page, opener) => {
           if (page === "web") {
             taskHandler.current?.("web", opener);

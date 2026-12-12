@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isWorkspaceShortcut } from "../../../packages/contracts/src/extensions.ts";
 import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkflowRecoveryTask, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
@@ -218,7 +219,10 @@ export class LocalExtensions {
     if (this.directory && existsSync(path)) {
       try {
         const saved = JSON.parse(readFileSync(path, "utf8"));
-        if (saved.digest === digest || manifest.compatibleSettingsDigests?.includes(saved.digest))
+        // Older workspaces had no settings and could persist an empty object.
+        const legacy = manifest.fields && saved.values && typeof saved.values === "object" &&
+          !Array.isArray(saved.values) && Object.keys(saved.values).length === 0;
+        if (!legacy && (saved.digest === digest || manifest.compatibleSettingsDigests?.includes(saved.digest)))
           values = validatedValues(manifest.args, saved.values);
       } catch { throw new WorkspaceError(503, "extension_storage"); }
     }
@@ -232,6 +236,7 @@ export class LocalExtensions {
     if (!("digest" in body) || body.digest !== digest || !("revision" in body) || body.revision !== current.revision)
       throw new WorkspaceError(409, "extension_settings_changed");
     const values = validatedValues(manifest.args, body.values);
+    if (manifest.fields && !isWorkspaceShortcut(values)) throw new WorkspaceError(400,"extension_args");
     atomicWrite(current.path, JSON.stringify({digest, values}));
     return this.list();
   }
