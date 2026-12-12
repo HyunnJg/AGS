@@ -32,6 +32,7 @@ export function ComposerSources({ token, session, catalog, disabled, choose, ope
     }}>
       <WorkspaceIcon name={source} size={18} />
       {label}
+      {source === "web" && <span className="source-hint" aria-hidden="true">폴더 · GitHub · 웹</span>}
     </button>;
   }
   return <>
@@ -62,7 +63,7 @@ export function ComposerSources({ token, session, catalog, disabled, choose, ope
           {item("files","프로젝트 파일 열기")}
           {item("folder",project?.root ? "연결 폴더 변경" : "작업 폴더 연결")}
           {item("knowledge","지식 안내도")}
-          {item("web","웹 링크 · GitHub")}
+          {item("web","자료 모음")}
         </> : <>
           {item("folder","작업 폴더 연결")}
           {!!catalog?.sections.length && item("move","기존 섹션에 연결")}

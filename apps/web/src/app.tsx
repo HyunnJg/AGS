@@ -172,6 +172,7 @@ function Conversation({
   showProject,
   openProjectPanel,
   catalog,
+  onCatalog,
   moveToSection,
 }: {
   token: string;
@@ -196,6 +197,7 @@ function Conversation({
   showProject: (page: ProjectPage) => void;
   openProjectPanel: (opener: HTMLElement, destination?: ProjectDestination, page?: ProjectPage) => void;
   catalog: WorkspaceCatalog | undefined;
+  onCatalog: (catalog: WorkspaceCatalog) => void;
   moveToSection: (opener: HTMLButtonElement) => void;
   openModelSettings: () => void;
   favorites: ModelSelection[];
@@ -544,7 +546,17 @@ function Conversation({
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
-        <WebWorkspace key={session.sectionId} token={token} session={session}
+        <WebWorkspace key={session.sectionId} token={token} session={session} onCatalog={onCatalog}
+          openLocal={target => {
+            const opener = webOpener.current?.checkVisibility() ? webOpener.current : optionsOpener.current;
+            if (!opener || !session.projectId || !session.sectionId) return;
+            flushSync(() => setTool(null));
+            openProjectPanel(opener, {
+              projectId:session.projectId, sectionId:session.sectionId,
+              ...(target === "folder" && {action:"folder"}),
+              ...(catalog && {sourceCatalog:catalog}),
+            });
+          }}
           close={() => {
             setTool(null);
             requestAnimationFrame(() => {
@@ -1331,6 +1343,7 @@ function Workspace({ token }: { token: string }) {
             showProject={showProject}
             openProjectPanel={openProjectPanel}
             catalog={sidebarCatalog}
+            onCatalog={setSidebarCatalog}
             moveToSection={opener => setMove({id:current.id, opener})}
             text={drafts[current.id]?.text ?? ""}
             draftUnsaved={drafts[current.id]?.unsaved ?? false}

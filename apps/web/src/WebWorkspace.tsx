@@ -1,18 +1,82 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { newWebLinkInput, type WebLink } from "../../../packages/contracts/src/web-links.ts";
+import type { Project, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
 import { GitHubCompare } from "./GitHubCompare.tsx";
 import { GitHubConnection } from "./GitHubConnection.tsx";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 type Page = { kind: "edit"; link?: WebLink } | { kind: "delete" | "excerpt" | "preview" | "github"; link: WebLink };
 const accessLabels = { cli:"GitHub CLI", connected:"비공개 연결됨", temporary:"이번 실행만 연결됨", rejected:"재인증 필요", disconnected:"연결 해제됨" };
 const connected = (link: WebLink) => link.github === "cli" || link.github === "connected" || link.github === "temporary";
 
-export function WebWorkspace({ token, session, insert, close }: {
-  token: string; session: Session; insert: (text: string) => void; close: () => void;
+type OpenLocal = (target: "folder" | "files") => void;
+type FolderProps = {
+  token: string;
+  session: Session;
+  openLocal: OpenLocal;
+  onCatalog: (catalog: WorkspaceCatalog) => void;
+};
+
+function LinkOptions({link, github, choose}: {link: WebLink; github: boolean; choose: (page: Page) => void}) {
+  const id = useId();
+  const label = link.name + " 링크 옵션";
+  return <>
+    <button type="button" aria-label={label} title="링크 옵션" aria-haspopup="dialog"
+      className="link-more" popoverTarget={id}>⋯</button>
+    <dialog id={id} aria-label={label} className="link-options" popover="auto"
+      onToggle={event => {
+        if (event.currentTarget.matches(":popover-open")) event.currentTarget.querySelector("button")?.focus({preventScroll:true});
+      }}>
+      {github && <button type="button" onClick={() => choose({kind:"excerpt",link})}>발췌 가져오기</button>}
+      <button type="button" onClick={() => choose({kind:"edit",link})}>수정</button>
+      <button type="button" onClick={() => choose({kind:"delete",link})}>삭제</button>
+    </dialog>
+  </>;
+}
+
+function ProjectFolder({token, session, openLocal, onCatalog}: FolderProps) {
+  const [project,setProject] = useState<Project>();
+  const [error,setError] = useState(false);
+  const { projectId, sectionId } = session;
+  useEffect(() => {
+    const controller = new AbortController();
+    // Permissions can change in another window. Read only the catalog, never the directory.
+    api(token,"/api/projects","GET",undefined,controller.signal).then(r => r.json()).then((catalog: WorkspaceCatalog) => {
+      if (controller.signal.aborted) return;
+      const current = catalog.projects.find(item => item.id === projectId);
+      if (current && catalog.sections.some(item => item.id === sectionId && item.projectId === projectId)) {
+        setProject(current);
+        onCatalog(catalog);
+      } else setError(true);
+    }).catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  },[token,projectId,sectionId,onCatalog]);
+
+  return <section className="source-group" aria-label="작업 폴더">
+    <h3><WorkspaceIcon name="files" size={18} />작업 폴더</h3>
+    {error ? <p role="alert">작업 폴더 정보를 불러오지 못했습니다. 자료 모음을 다시 열어 주세요.</p>
+      : !project ? <output>폴더 연결 확인 중…</output>
+      : <div className="source-folder">
+        <div>
+          {project.root ? <>
+            <strong>{project.root}</strong>
+            <small>로컬 파일 · <span>{project.writable ? "승인 후 저장" : "읽기 전용"}</span></small>
+          </> : <span>연결된 작업 폴더가 없습니다.</span>}
+        </div>
+        <div className="web-actions">
+          {project.root && <button type="button" onClick={() => openLocal("files")}>프로젝트 파일 열기</button>}
+          <button type="button" onClick={() => openLocal("folder")}>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</button>
+        </div>
+      </div>}
+  </section>;
+}
+
+export function WebWorkspace({ token, session, insert, close, openLocal, onCatalog }: FolderProps & {
+  insert: (text: string) => void; close: () => void;
 }) {
   const path = `/api/projects/${session.projectId}/sections/${session.sectionId}/web-links`;
   const [links, setLinks] = useState<WebLink[]>();
@@ -83,13 +147,13 @@ export function WebWorkspace({ token, session, insert, close }: {
       }
       back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "웹 작업공간을 확인할 수 없습니다.");
+      setError(e instanceof Error ? e.message : "자료 모음을 확인할 수 없습니다.");
     } finally { setPending(false); }
   }
   if (comparison) {
     const cancel = () => { setCitation(""); setError(""); };
     return <>
-      <ChatDialog title="웹 작업공간" heading="GitHub 문서 대조" className="web-workspace comparing" close={close}>
+      <ChatDialog title="자료 모음" heading="GitHub 문서 대조" className="web-workspace comparing" close={close}>
         <div ref={active}><GitHubCompare token={token} path={path} {...comparison} back={back} preview={setCitation} /></div>
       </ChatDialog>
       {citation && <ChatDialog title="발췌 미리보기" className="web-workspace" pending={pending} close={cancel}>
@@ -104,36 +168,49 @@ export function WebWorkspace({ token, session, insert, close }: {
       </ChatDialog>}
     </>;
   }
-  return <ChatDialog title="웹 작업공간" className="web-workspace" pending={pending} close={close}>
+  const documents = links?.map(link => ({link,doc:githubDocument(link.url)}));
+  function group(label: string, github: boolean) {
+    const items = documents?.filter(({doc}) => !!doc === github);
+    if (!items?.length) return null;
+    return <section className="source-group" aria-label={label}>
+      <h3><WorkspaceIcon name={github ? "knowledge" : "web"} size={18} />{label}</h3>
+      <ul>{items.map(({link,doc}) => <li key={link.id}>
+        <div className="source-info">
+          <a href={link.url} target="_blank" rel="noopener noreferrer">
+            <strong>{link.name} <span aria-hidden="true">↗</span></strong>
+            <small>{doc ? `${doc.repository} / ${doc.path}${new URL(link.url).hash}` : link.url}</small>
+          </a>
+          {doc ? <div className="source-meta">
+            <span title={doc.commit}>고정본 · {doc.commit.slice(0,10)}</span>
+            <span className={link.github && !connected(link) ? "needs-access" : undefined}>
+              {link.github ? accessLabels[link.github] : "인증 없이 대조"}
+              {link.githubAccount && ` · @${link.githubAccount.login}`}
+            </span>
+          </div> : <small>브라우저에서 열기 · 버전 미고정</small>}
+        </div>
+        <div className="web-actions">
+          {doc && (!link.github || connected(link)) && <button type="button" title="GitHub에서 고정본과 기본 브랜치의 문서를 읽습니다"
+            onClick={() => setComparison({link, document:doc})}>최신본 대조</button>}
+          {doc && <button type="button" onClick={() => setPage({kind:"github",link})}>
+            {connected(link) ? "연결 관리" : "비공개 연결"}</button>}
+          {!doc && <button type="button" onClick={() => setPage({kind:"excerpt", link})}>발췌 가져오기</button>}
+          <LinkOptions link={link} github={!!doc} choose={setPage} />
+        </div>
+      </li>)}</ul>
+    </section>;
+  }
+  return <ChatDialog title="자료 모음" className="web-workspace" pending={pending} close={close}>
     <div ref={active}>
       <div className="web-heading">
         <strong>{session.sectionLabel}</strong>
         {!page && links && <button type="button" className="primary" onClick={() => setPage({kind:"edit"})}>링크 추가</button>}
       </div>
       {!page ? <>
-        <p>링크는 브라우저에서 열립니다. GitHub 문서는 대조 화면에서 바로 발췌할 수 있습니다.</p>
+        <ProjectFolder token={token} session={session} openLocal={openLocal} onCatalog={onCatalog} />
         {!links && !error && <output>링크를 불러오는 중…</output>}
-        {links?.length === 0 && <div className="web-empty">아직 등록한 링크가 없습니다. 기획 대화나 검토 페이지를 추가해 보세요.</div>}
-        <ul>{links?.map(link => {
-          const doc = githubDocument(link.url);
-          return <li key={link.id}>
-            <a href={link.url} target="_blank" rel="noopener noreferrer">
-              <strong>{link.name} <span aria-hidden="true">↗</span></strong>
-              <small>{doc ? `${doc.repository} / ${doc.path} · ${doc.commit.slice(0, 10)}` : link.url}</small>
-              {doc && link.github && <small className="github-status">{accessLabels[link.github]}
-                {link.githubAccount && ` · @${link.githubAccount.login}`}</small>}
-            </a>
-            <div className="web-actions">
-              {doc && (!link.github || connected(link)) && <button type="button" title="GitHub에서 고정본과 기본 브랜치의 문서를 읽습니다"
-                onClick={() => setComparison({link, document:doc})}>최신본 대조</button>}
-              {doc && <button type="button" onClick={() => setPage({kind:"github",link})}>
-                {connected(link) ? "연결 관리" : "비공개 연결"}</button>}
-              <button type="button" onClick={() => setPage({kind:"excerpt", link})}>발췌 가져오기</button>
-              <button type="button" onClick={() => setPage({kind:"edit", link})}>수정</button>
-              <button type="button" onClick={() => setPage({kind:"delete", link})}>삭제</button>
-            </div>
-          </li>;
-        })}</ul>
+        {links?.length === 0 && <div className="web-empty">아직 등록한 링크가 없습니다. 링크 추가에서 GitHub 고정 문서나 웹 페이지를 등록하세요.</div>}
+        {group("GitHub 문서",true)}
+        {group("웹 링크",false)}
       </> : page.kind === "github" ? <GitHubConnection token={token} path={path} link={page.link}
         back={back} pending={pending} setPending={setPending} /> : <form autoComplete="off" onSubmit={event => { event.preventDefault(); void submit(event.currentTarget); }}>
         <fieldset disabled={pending}>

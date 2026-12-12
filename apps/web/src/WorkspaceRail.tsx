@@ -11,7 +11,7 @@ export function WorkspaceRail({ active, chat, section, handoff, choose }: {
   choose: (page: Shortcut, opener: HTMLButtonElement) => void;
 }) {
   function shortcut(page: Shortcut) {
-    const label = page === "web" ? "웹 링크" : panelNames[page];
+    const label = page === "web" ? "자료 모음" : panelNames[page];
     return <button type="button" aria-label={`${label} 바로가기`}
       aria-pressed={page === "web" ? undefined : active === page}
       aria-haspopup={page === "web" ? "dialog" : undefined}

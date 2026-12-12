@@ -231,7 +231,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/folder-preview` | `{path}`로 서버의 폴더를 확인하고 정규화한 경로, 폴더 식별값, 제안 이름, 기존 연결을 `{path,key,name,matches:[{sectionId,label,writable}]}`로 반환한다. 프로젝트와 대화는 변경하지 않는다. |
 | `POST /api/projects/connect-folder` | 미소속 대화에서 `{sessionId,sectionRevision,path,key,writable,approved:true}`와 함께 새 프로젝트의 `name` 또는 기존 연결의 `sectionId` 중 하나만 보낸다. 기존 연결은 저장 권한이 일치해야 한다. 폴더 식별값, 중복, 대화 소속과 버전을 다시 확인하고 프로젝트·일반 섹션 생성과 대화 연결을 한 트랜잭션으로 처리한다. 성공 시 갱신된 대화를 반환한다. 폴더·권한이나 소속 충돌은 409다. 모델의 자동 조회를 허용하지 않는다. |
 | `POST /api/projects`, `POST /api/projects/{id}/sections` | `{name}`으로 생성하고 `{id}`를 반환한다. 프로젝트와 기본 ‘일반’ 섹션은 함께 생성한다. |
-| `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 웹 작업공간 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision,github?}`이다. 프로젝트와 섹션이 맞지 않으면 404다. |
+| `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 등록 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision,github?,githubAccount?}`이다. 자료 모음은 이 목록을 GitHub 고정 문서와 일반 웹 링크로 나눠 표시한다. 프로젝트와 섹션이 맞지 않으면 404다. |
 | `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
 | `PUT /api/projects/{id}/sections/{section}/web-links/{link}` | `{name,url,revision}`으로 수정하고 버전을 1 올린 항목을 반환한다. 수정·삭제 모두 섹션 안에서 해당 ID와 버전이 일치하지 않으면 409 `web_link_changed`다. |
 | `DELETE /api/projects/{id}/sections/{section}/web-links/{link}` | `{revision}`을 보내면 해당 링크를 삭제하고 `{removed:true}`를 반환한다. 외부 페이지를 조회하거나 원문을 바꾸지 않는다. |
