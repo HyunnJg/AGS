@@ -3,11 +3,13 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { LocationShortcuts } from "./ProjectShortcuts.tsx";
+import { WorkspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import type { FileStart } from "./ProjectWorkspace.tsx";
 
 type Source = "attach" | "files" | "folder" | "knowledge" | "web" | "move";
 
-export function ComposerSources({ token, session, catalog, disabled, choose, openLocation }: {
+export function ComposerSources({ token, session, catalog, disabled, choose, openLocation, plugins }: {
+  plugins: ShortcutMenu;
   token: string;
   openLocation: (file: FileStart, opener: HTMLButtonElement) => void;
   session: Session;
@@ -69,6 +71,11 @@ export function ComposerSources({ token, session, catalog, disabled, choose, ope
           {!!catalog?.sections.length && item("move","기존 섹션에 연결")}
           <small>폴더를 고르면 새 프로젝트를 만들거나 연결된 섹션을 선택할 수 있습니다.</small>
         </>}
+        {plugins.items.length > 0 && <WorkspaceShortcuts items={plugins.items} disabled={disabled || plugins.disabled}
+          choose={path => {
+            menu.current?.hidePopover();
+            if (trigger.current) plugins.open(path,trigger.current);
+          }} />}
       </>}
     </dialog>
   </>;

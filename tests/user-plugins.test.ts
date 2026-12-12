@@ -31,6 +31,45 @@ test("플러그인 선언은 지원하는 권한과 유효한 전역 설정만 �
   ]) assert.throws(() => inspectPlugin(source));
 });
 
+test("작업실 바로가기는 검증한 표시 정보만 저장하며 권한·티켓을 추가하지 않는다", t => {
+  const directory = mkdtempSync(join(tmpdir(),"ags-workspace-shortcut-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const legacy = JSON.parse(readFileSync(new URL("../examples/extensions/research-notes.ags.json",import.meta.url),"utf8"));
+  const shortcut = {placement:"both",label:"자료 조사",order:10};
+  const build = (value:unknown) => JSON.stringify({...legacy,shortcut:value});
+  for (const value of [null,{},[],{...shortcut,placement:"settings"},{...shortcut,label:" "},
+    {...shortcut,label:"조사\u202e노트"},{...shortcut,label:"a".repeat(65)},{...shortcut,order:-1},
+    {...shortcut,order:100},{...shortcut,order:0.5},{...shortcut,url:"https://example.org"}])
+    assert.throws(() => inspectPlugin(build(value)));
+  assert.throws(() => inspectPlugin(file([],{shortcut})));
+  const source = build(shortcut);
+  const {digest,manifest:{id,permissions}} = inspectPlugin(source);
+  assert.deepEqual(permissions,["plugin-storage:readwrite"]);
+  const store = new LocalExtensions(directory);
+  const entry = () => store.list().find(item => item.id === id);
+  store.install({source,digest,reviewed:true});
+  assert.deepEqual(entry()?.values,shortcut);
+  assert.equal(entry()?.workspaceRecords,undefined);
+  const updated = {placement:"rail",label:"탐색",order:0};
+  const revision = entry()?.revision;
+  assert.throws(() => store.saveArgs(id,{digest,revision,values:{...updated,label:"\n"}}),/extension_args/);
+  store.saveArgs(id,{digest,revision,values:updated});
+  assert.throws(() => store.saveArgs(id,{digest,revision,values:shortcut}),/extension_settings_changed/);
+  assert.equal(entry()?.workspaceRecords,undefined);
+  store.configure(id,{enabled:true,approved:true,digest});
+  const reopened = new LocalExtensions(directory).list().find(item => item.id === id);
+  assert.deepEqual(reopened?.values,updated);
+  assert.ok(reopened?.workspaceRecords);
+  assert.equal(reopened.workspaceModels,undefined);
+  store.remove(id,{digest});
+  const original = build(undefined);
+  const oldDigest = inspectPlugin(original).digest;
+  store.install({source:original,digest:oldDigest,reviewed:true});
+  assert.equal(entry()?.values.placement,"hidden");
+  writeFileSync(join(directory,`extension-${id}.settings.json`),JSON.stringify({digest:oldDigest,values:{}}));
+  assert.equal(entry()?.values.placement,"hidden");
+});
+
 test("작업실 기록은 승인한 패키지에만 저장되고 비활성화·재시작·삭제에 따라 접근이 바뀐다", t => {
   const directory = mkdtempSync(join(tmpdir(),"ags-workspace-package-"));
   t.after(() => rmSync(directory,{recursive:true,force:true}));

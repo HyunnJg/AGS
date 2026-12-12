@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ExtensionArg, ExtensionManifest, WorkflowPreview, WorkflowStepKind } from "../../../packages/contracts/src/extensions.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import { isWorkspaceShortcut, shortcutPlacements } from "../../../packages/contracts/src/extensions.ts";
 
 export const maxPluginBytes = 32_768;
 const idPattern = /^user-[a-z][a-z0-9-]{0,39}$/;
@@ -133,12 +134,27 @@ function inspectWorkflow(meta: Record<string, unknown>, source: string) {
   return {manifest, digest: createHash("sha256").update(source).digest("hex"), source};
 }
 
+// The host defines these settings. A package can suggest defaults but cannot supply a route or handler.
+function shortcutArgs(value: unknown, name: string): ExtensionArg[] {
+  const shortcut = value === undefined ? {placement:"hidden",label:name.replace(/[\p{Zl}\p{Zp}]/gu," "),order:50} : value;
+  if (!isWorkspaceShortcut(shortcut)) throw invalid();
+  return [
+    {key:"placement",label:"표시 위치",type:"select",default:shortcut.placement,
+      options:Object.entries(shortcutPlacements).map(([value,label]) => ({value,label})),
+      description:"왼쪽 목록은 유지됩니다. 작업실을 켜면 선택한 위치에도 표시됩니다."},
+    {key:"label",label:"표시 이름",type:"string",maxLength:64,default:shortcut.label.trim(),
+      description:"바로가기에 사용할 이름을 입력하세요. 작업실 이름은 그대로 유지됩니다."},
+    {key:"order",label:"표시 순서",type:"number",min:0,max:99,default:shortcut.order,
+      description:"0~99 중 작은 숫자부터 표시합니다."},
+  ];
+}
+
 function inspectPackage(source: string) {
   let parsed: unknown;
   try { parsed = JSON.parse(source); } catch { throw invalid(); }
   const meta = record(parsed);
   if (Array.isArray(meta.slots) && meta.slots.length === 1 && meta.slots[0] === "workflow") return inspectWorkflow(meta, source);
-  fields(meta,["format","id","name","version","description","slots","permissions","fields","modelCall"]);
+  fields(meta,["format","id","name","version","description","slots","permissions","fields","modelCall","shortcut"]);
   const id = label(meta.id,45);
   if (meta.format !== 1 || !idPattern.test(id) || !Array.isArray(meta.fields) || !meta.fields.length || meta.fields.length > 8) throw invalid();
   const requested = meta.permissions;
@@ -169,8 +185,10 @@ function inspectPackage(source: string) {
     if (!schema.some(f => f.key === inputField) || !schema.slice(1).some(f => f.key === outputField) || inputField === outputField) throw invalid();
     modelCall = {inputField,outputField,...(action.targetCount === 2 && {targetCount:2})};
   }
-  const manifest: ExtensionManifest = {id,name:label(meta.name,64),description:label(meta.description,320),version:label(meta.version,32),
-    fields:schema,inputLabel:"",runtime:"AGS",slots:["workspace"],permissions, ...(modelCall && {modelCall}),args:[],sourceDigest:digest};
+  const name = label(meta.name,64);
+  const manifest: ExtensionManifest = {id,name,description:label(meta.description,320),version:label(meta.version,32),
+    fields:schema,inputLabel:"",runtime:"AGS",slots:["workspace"],permissions, ...(modelCall && {modelCall}),
+    args:shortcutArgs(meta.shortcut,name),sourceDigest:digest};
   return {manifest,digest,source};
 }
 export function pluginFile(directory: string, id: string, workspace = false) {

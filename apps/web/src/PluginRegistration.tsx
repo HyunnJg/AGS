@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { ExtensionManifest, LocalExtension, WorkflowPreview, WorkflowStepKind } from "../../../packages/contracts/src/extensions.ts";
+import { isWorkspaceShortcut, shortcutPlacements } from "../../../packages/contracts/src/extensions.ts";
 import { api } from "./api.ts";
 
 const stepNames: Record<WorkflowStepKind, string> = {"trim-text": "앞뒤 공백 정리", "model-call": "등록 모델 호출"};
@@ -18,6 +19,11 @@ export function WorkflowDetails({workflow}: Pick<WorkflowPreview, "workflow">) {
 }
 
 type Preview = {manifest:ExtensionManifest; digest:string; source:string; fileName:string};
+function ShortcutPreview({manifest}: {manifest:ExtensionManifest}) {
+  const shortcut = Object.fromEntries(manifest.args.map(arg => [arg.key,arg.default]));
+  if (!isWorkspaceShortcut(shortcut) || shortcut.placement === "hidden") return null;
+  return <p>바로가기 · {shortcut.label} · {shortcutPlacements[shortcut.placement]} · 순서 {shortcut.order}</p>;
+}
 export function PluginRegistration({token,update}: {token:string; update:(items:LocalExtension[]) => void}) {
   const [preview,setPreview] = useState<Preview>();
   const [busy,setBusy] = useState(false);
@@ -61,13 +67,14 @@ export function PluginRegistration({token,update}: {token:string; update:(items:
       <h4>{preview.manifest.name} · {preview.manifest.version}</h4><p>{preview.manifest.description}</p>
       <p>{preview.fileName} · {preview.manifest.id}</p>
       {preview.manifest.workflow ? <WorkflowDetails workflow={preview.manifest.workflow}/> : preview.manifest.fields ? <><p>기능 · 왼쪽 메뉴 작업실</p><p>허용 범위 · 이 작업실의 기록 읽기·저장·삭제</p>
+        <ShortcutPreview manifest={preview.manifest} />
         {preview.manifest.modelCall && <p>모델 권한 · 등록 모델을 조회하고, {preview.manifest.modelCall.targetCount === 2 ? "모델 두 개와 공통 입력을 확인한 후 각각 한 번 호출합니다." : "모델과 입력을 확인한 후 한 번 호출합니다."}</p>}
         {preview.manifest.permissions.includes("draft:insert") && <p>초안 권한 · 채택한 답변을 확인한 뒤 현재 대화 초안 끝에 추가합니다.</p>}
         <p>기록 항목 · {preview.manifest.fields.map(field => field.label).join(", ")}</p></> : preview.manifest.slots.includes("panel") ? <>
         <p>기능 · 전용 도구 화면</p><p>허용 범위 · 도구에 직접 입력한 내용으로 문구를 제안합니다. 확인하면 현재 대화 초안 끝에 추가합니다.</p>
       </> : <><p>기능 · 답변 표시</p><p>허용 범위 · 켜면 열린 대화에서 완료된 답변의 표시문을 자동으로 읽습니다.</p>
       <p>파일은 이 PC에서 실행되며 표시문과 자신의 전역 설정값만 전달받습니다.</p></>}
-      {preview.manifest.args.length > 0 && <><p>전역 설정 {preview.manifest.args.length}개</p>
+      {!preview.manifest.fields && preview.manifest.args.length > 0 && <><p>전역 설정 {preview.manifest.args.length}개</p>
       {preview.manifest.args.map(arg => <p key={arg.key}>{arg.label} · {arg.description} · 기본값 {String(arg.default)}</p>)}</>}
       <details><summary>파일 내용과 SHA-256 확인</summary><code>{preview.digest}</code><pre>{preview.source}</pre></details>
       <button type="button" onClick={() => void register()}>확인하고 꺼진 상태로 등록</button>

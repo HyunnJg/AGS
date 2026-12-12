@@ -2,7 +2,8 @@
   "format": 1,
   "id": "user-model-comparison",
   "name": "모델 비교 작업실",
-  "version": "1.0",
+  "version": "1.1",
+  "shortcut": { "label": "모델 비교", "order": 10, "placement": "both" },
   "description": "같은 질문에 대한 두 모델의 답변을 비교하고, 채택한 답변과 선택 이유를 보관합니다.",
   "slots": [
     "workspace"

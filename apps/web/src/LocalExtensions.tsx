@@ -64,7 +64,7 @@ function ExtensionPreferences({item, token, update}: {
     } catch (e) { setError(e instanceof Error ? e.message : "설정을 저장하지 못했습니다."); }
     finally { setBusy(false); }
   }
-  return <details><summary>모든 대화에 적용할 설정</summary>
+  return <details><summary>{item.fields ? "작업실 바로가기 설정" : "모든 대화에 적용할 설정"}</summary>
     <form onSubmit={e => { e.preventDefault(); void save(); }}><fieldset disabled={busy}>
       <legend>{item.name} 설정</legend>
       {item.args.map(arg => <div key={arg.key}>
@@ -114,7 +114,7 @@ export function ExtensionManager({ token, catalog }: {
   }
   return <div className="developer-api">
     <PluginRegistration token={token} update={catalog.setItems} />
-    <p>작업실 패키지를 켜면 왼쪽 대화 목록에, 다른 확장은 설정 메뉴에 추가됩니다. 확장마다 실행 방식과 허용할 자료를 확인하세요.</p>
+    <p>작업실 패키지를 켜면 왼쪽 목록에 나타납니다. 작업실 바로가기 설정에서 ＋ 메뉴와 오른쪽에 표시할 이름과 순서를 정할 수 있습니다.</p>
     {catalog.items.map(item => <section key={item.id}>
       <h4>{item.title} · {item.workflow ? "순차 처리 패키지" : item.fields ? "작업실 패키지" : item.id.startsWith("user-") ? "사용자 JS" : item.runtime}</h4>
       <p>{item.description}</p>
