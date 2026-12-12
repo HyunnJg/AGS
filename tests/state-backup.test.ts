@@ -32,6 +32,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const db = new SessionStore(join(source, "sessions.sqlite"));
   const project = db.addProject("전시 준비");
   db.linkRoot(project, null, { path: dir, identity: "fixture" }, true);
+  db.recordFileActivity(project, "entries", "원고", null);
+  db.pinLocation(project, "file", "원고/확인.md", true);
   const sectionId = db.catalog().sections.find((section) => section.projectId === project)?.id;
   assert.ok(sectionId);
   const link = db.addWebLink(sectionId, { name: "교정", url: "https://example.org/review" });
@@ -144,6 +146,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     assert.deepEqual(reopened.customPresets(true), [{ id: profile.id, name: profile.name, archived: true }]);
     assert.equal(reopened.promptSettings().responseLanguage, "en");
     assert.equal(reopened.project(project)?.writeGrant, null);
+    assert.deepEqual(reopened.shortcuts(project),{favorites:[{kind:"file",path:"원고/확인.md"}],recentFolders:["원고"]});
     assert.equal(reopened.get(session.id)?.sectionId, sectionId);
     assert.deepEqual(reopened.webLinks(sectionId), [{...link,github:"disconnected"}]);
     assert.equal(reopened.recentCheckpoints(sectionId)[0]?.path, "saved.md");
@@ -190,8 +193,10 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const v25 = payload.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,25]');
-  const preAccess = payload.replace(/^\["table","github_link_access",.*\n(?:\["row",.*\n)*/m, "");
+  const preLocations = payload.replace(/^\["table","project_locations",.*\n(?:\["row",.*\n)*/m, "");
+  const v26 = preLocations.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,26]');
+  const v25 = preLocations.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,25]');
+  const preAccess = preLocations.replace(/^\["table","github_link_access",.*\n(?:\["row",.*\n)*/m, "");
   const v24 = preAccess.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,24]');
   const preLinks = preAccess.replace(/^\["table","section_web_links",.*\n(?:\["row",.*\n)*/m, "");
   const v23 = preLinks.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,23]');
@@ -245,7 +250,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -254,7 +259,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     const legacy = new SessionStore(join(legacyDir, "sessions.sqlite"));
     try {
       assert.equal(legacy.get(session.id)?.preset, version >= 7 ? profile.id : "general");
-      assert.deepEqual(legacy.webLinks(sectionId), version === 25 ? [{...link,github:"disconnected"}] : version === 24 ? [link] : []);
+      assert.deepEqual(legacy.shortcuts(project),{favorites:[],recentFolders:[]});
+      assert.deepEqual(legacy.webLinks(sectionId), version >= 25 ? [{...link,github:"disconnected"}] : version === 24 ? [link] : []);
       assert.deepEqual(legacy.projectChatPresets(project).map(p => ({ ...p })), version >= 14 ? [savedPreset] : []);
       assert.equal(legacy.review(session.id, partialId)?.finishReason, version >= 15 ? "output_limit" : null);
       assert.equal(legacy.review(session.id, partialId)?.reply, "부분 본문");

@@ -6,6 +6,7 @@ import { documentLocation, readDocumentPosition, type DocumentLocation } from ".
 import { SectionStateSource } from "./SectionMemory.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { RecentAttachments } from "./RecentProjectLocations.tsx";
+import { LocationShortcuts } from "./ProjectShortcuts.tsx";
 import type { RestorePreset } from "./TemplateChatStart.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
@@ -68,7 +69,7 @@ type View = {
   resume?: boolean;
 };
 const top: View = { path: "", folder: true, position: 0 };
-export type FileStart = { projectId: string; root: string; rootKey: string; path: string };
+export type FileStart = { projectId: string; root: string; rootKey: string; path: string; folder?: boolean };
 function FileBrowser({
   initialFile,
   token,
@@ -90,7 +91,7 @@ function FileBrowser({
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(initialFile ? {path:initialFile.path, position:1, folder:false}
+  const [view, setView] = useState<View>(initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : 1, folder:!!initialFile.folder}
     : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
   const [trail, setTrail] = useState<View[]>([]);
   const [saved, setSaved] = useState("");
@@ -121,7 +122,7 @@ function FileBrowser({
   useEffect(() => {
     if (!active) return;
     let current = true;
-    const base = { root: project.root, path: view.path };
+    const base = { root: project.root, path: view.path, rootKey:initialFile?.rootKey ?? project.rootKey };
     async function load() {
       if (view.folder) {
         const dir = await (await api(token, `/api/projects/${project.id}/entries`, "POST", { ...base, offset: view.position })).json();
@@ -132,7 +133,7 @@ function FileBrowser({
       if (!current) return;
       let position = view.resume ? readDocumentPosition(location) : undefined;
       const read = async (start: number, version?: string): Promise<FilePage> => {
-        const response = await api(token, `/api/projects/${project.id}/file`, "POST", { ...base, start, version, rootKey:initialFile?.rootKey });
+        const response = await api(token, `/api/projects/${project.id}/file`, "POST", { ...base, start, version });
         return response.json();
       };
       let file: FilePage;
@@ -165,7 +166,7 @@ function FileBrowser({
     return () => {
       current = false;
     };
-  }, [active, project.id, token, view, project.root, rescan, session, section.id, knowledge, initialFile?.rootKey]);
+  }, [active, project.id, token, view, project.root, project.rootKey, rescan, session, section.id, knowledge, initialFile?.rootKey]);
   const result = data?.view === view ? data : undefined;
   // Keep an open write proposal while the same file's reading position loads for another conversation.
   const editResult = data?.view.path === view.path && data.view.folder === view.folder ? data : undefined;
@@ -229,6 +230,10 @@ function FileBrowser({
       </header>
       {!knowledge && (
         <>
+          {project.rootKey && <LocationShortcuts key={JSON.stringify([project.rootKey,view.path,view.folder])}
+            token={token} project={project}
+            current={result && !result.error ? {path:view.path,kind:view.folder ? "folder" : "file"} : undefined}
+            choose={item => enter(item.path,item.kind === "folder",1)} />}
           {!onAttached && <SectionStateSource
             key={section.id}
             token={token}
@@ -616,7 +621,7 @@ export function ProjectExcerptPicker({ token, session, close, initialFile }: {
         {catalog.projects.length > 0 && <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={setSelected} />}
         <ProjectCreation first={!catalog.projects.length} token={token} refresh={refresh} />
       </>}
-      {catalog && initialFile && (project?.id !== initialFile.projectId || project.root !== initialFile.root)
+      {catalog && initialFile && (project?.id !== initialFile.projectId || project.root !== initialFile.root || project.rootKey !== initialFile.rootKey)
         ? <p role="alert">연결 폴더가 바뀌었습니다. 닫고 다시 검색하세요.</p>
         : catalog && project && (project.root
         ? section && <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project} current={session}

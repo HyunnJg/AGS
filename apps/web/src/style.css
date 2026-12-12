@@ -805,6 +805,34 @@ header h2 {
 .project-body p[role=alert] { color: var(--danger); }
 .file-browser { border-top: 1px solid var(--border-control); margin-top: var(--space-4); }
 .file-browser header { justify-content: space-between; align-items: center; overflow-wrap: anywhere; }
+.shortcut-controls, .shortcut-row { display: flex; align-items: center; gap: var(--space-1); }
+.shortcut-controls { justify-content: space-between; flex-wrap: wrap; }
+.location-shortcuts button, .recent-roots button {
+  min-height: 38px; font-size: .875rem; text-align: start; padding: var(--space-1) var(--space-2);
+  display: flex; align-items: center; gap: var(--space-1); background: transparent; border: 0;
+}
+.shortcut-controls button:first-child { color: var(--text-muted); }
+.shortcut-controls button[aria-pressed="true"], .shortcut-row .shortcut-remove {
+  color: var(--accent-text); background: var(--accent-tint);
+}
+.shortcut-controls button[aria-pressed] span, .shortcut-remove { font-size: 1.1rem; }
+.shortcut-row button:first-child { flex: 1; min-width: 0; gap: var(--space-2); overflow-wrap: anywhere; }
+.shortcut-row svg { flex: none; }
+.shortcut-row .shortcut-remove { justify-content: center; min-width: 38px; }
+.shortcut-list, .recent-roots[open] {
+  max-height: 34dvh; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: var(--radius-control); background: var(--surface-sidebar); padding: var(--space-2);
+}
+.shortcut-list small, .recent-roots small {
+  display: block; color: var(--text-muted); font-size: .8125rem; padding: var(--space-1) var(--space-2);
+}
+.recent-roots button { width: 100%; display: block; overflow-wrap: anywhere; }
+.recent-roots small { padding-inline: 0; }
+.location-shortcuts button:hover, .recent-roots button:hover { background: var(--surface-hover); }
+.composer-sources .shortcut-list { max-height: none; background: transparent; padding: 0; }
+@media (max-width: 767px) {
+  .location-shortcuts button, .shortcut-row .shortcut-remove { min-height: 44px; min-width: 44px; }
+}
 .file-browser ul { list-style: none; padding: 0; max-height: 32dvh; overflow: auto; }
 .file-browser li button { text-align: left; width: 100%; border: 0; background: transparent; overflow-wrap: anywhere; }
 .file-browser li button:hover { background: var(--surface-hover); }

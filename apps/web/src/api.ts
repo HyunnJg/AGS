@@ -120,6 +120,8 @@ const workspaceMessages: Record<string, string> = {
   file_too_large: "1 MiB를 넘는 파일은 미리볼 수 없습니다.",
   not_text: "UTF-8 텍스트 파일만 미리볼 수 있습니다.",
   folder_changed: "연결 폴더가 바뀌었습니다. 작업공간을 다시 열어 주세요.",
+  invalid_shortcut: "이 위치는 즐겨찾기에 추가할 수 없습니다.",
+  shortcut_limit: "프로젝트당 20개까지 등록할 수 있습니다. 기존 항목을 해제하고 다시 시도하세요.",
   resume_changed: "섹션 기억이나 마지막 승인 요약이 바뀌었습니다. 다시 열어 확인하세요.",
   invalid_completion: "완료한 일과 근거로 선택한 줄을 확인하세요.",
   file_changed: "읽는 동안 파일이 변경됐습니다. 다시 열어 주세요.",

@@ -688,7 +688,8 @@ function Conversation({
           {draftUnsaved && <small role="alert">초안을 탭에 저장하지 못했습니다. 새로고침 전에 복사해 두세요.</small>}
           {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
-            <ComposerSources session={session} catalog={catalog} disabled={!ready || busy || remoteStreaming || savingPreset}
+            <ComposerSources token={token} session={session} catalog={catalog} disabled={!ready || busy || remoteStreaming || savingPreset}
+              openLocation={(file,opener) => setExcerpt({file,opener})}
               choose={(source, opener) => {
                 if (source === "web" || source === "attach") runTask(source, opener);
                 else if (source === "move") moveToSection(opener);
