@@ -113,6 +113,8 @@ const workspaceMessages: Record<string, string> = {
   workspace_not_empty: "이미 프로젝트가 있습니다. 작업공간을 다시 열어 목록을 확인하세요.",
   example_unavailable: "예제 복사본을 만들지 못했습니다. 동봉된 예제와 작업실 저장 폴더의 쓰기 권한을 확인하세요.",
   invalid_folder: "서버 PC에 있는 작업 폴더의 절대 경로를 입력하세요.",
+  session_section_changed: "대화 소속이 이미 변경됐습니다. 새로고침해 현재 섹션을 확인하세요.",
+  session_busy: "응답이 끝난 뒤 대화를 연결하세요.",
   outside_workspace: "이 경로는 열 수 없습니다. 실제 작업 폴더와 접근 권한을 확인하세요.",
   path_unavailable: "경로를 찾을 수 없습니다. 폴더 연결과 파일 위치를 확인하세요.",
   file_too_large: "1 MiB를 넘는 파일은 미리볼 수 없습니다.",
@@ -288,7 +290,7 @@ export async function api(
     throw new Error(`요청을 완료하지 못했습니다 (HTTP ${res.status}).`);
   }
   if (method === "PUT" || method === "PATCH" || method === "DELETE" ||
-      (method === "POST" && /\/(attach|checkpoint|state-source|approve|presets|resume)$/.test(path))) {
+      (method === "POST" && /\/(attach|checkpoint|state-source|approve|presets|resume|connect-folder)$/.test(path))) {
     window.dispatchEvent(new Event("ags-context-changed"));
   }
   return res;

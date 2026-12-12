@@ -12,6 +12,7 @@ import { SessionRow } from "./SessionRow.tsx";
 import { ConversationSidebar } from "./ConversationSidebar.tsx";
 import { MoveSession } from "./MoveSession.tsx";
 import { ComposerSources } from "./ComposerSources.tsx";
+import { FolderStart } from "./FolderStart.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { SectionConversations } from "./SectionConversations.tsx";
 import { SectionChatMenu } from "./SectionChatMenu.tsx";
@@ -453,6 +454,7 @@ function Conversation({
     requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
   }
   const [excerptOpener, setExcerptOpener] = useState<HTMLButtonElement | null>(null);
+  const [folderOpener, setFolderOpener] = useState<HTMLButtonElement | null>(null);
   const focusAfterExcerpt = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (excerptOpener) return;
@@ -608,6 +610,16 @@ function Conversation({
           <div ref={end} />
         </div>
       </div>
+      {visible && folderOpener && <FolderStart token={token} session={session} picker={!!catalog?.folderPicker}
+        close={() => {
+          setFolderOpener(null);
+          requestAnimationFrame(() => folderOpener.focus({preventScroll:true}));
+        }} linked={linked => {
+          setFolderOpener(null);
+          update({id:linked.id, ...sectionFields(session, linked)});
+          if (linked.projectId && linked.sectionId)
+            openProjectPanel(folderOpener, {projectId:linked.projectId, sectionId:linked.sectionId});
+        }} />}
       {visible && excerptOpener && <ProjectExcerptPicker token={token} session={session} close={attached => {
         focusAfterExcerpt.current = attached ? composerInput.current : excerptOpener;
         setExcerptOpener(null);
@@ -656,8 +668,11 @@ function Conversation({
               choose={(source, opener) => {
                 if (source === "web" || source === "attach") runTask(source, opener);
                 else if (source === "move") moveToSection(opener);
-                else if (source === "folder") openProjectPanel(opener, session.projectId && session.sectionId
-                  ? { projectId: session.projectId, sectionId: session.sectionId, action: "folder" } : { action: "create" });
+                else if (source === "folder") {
+                  if (session.projectId && session.sectionId)
+                    openProjectPanel(opener, { projectId: session.projectId, sectionId: session.sectionId, action: "folder" });
+                  else setFolderOpener(opener);
+                }
                 else openProjectPanel(opener, undefined, source);
               }} />
             <div className="composer-tools">

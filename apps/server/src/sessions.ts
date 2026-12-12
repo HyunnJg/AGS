@@ -5,7 +5,7 @@ import type { CallKind, CallLog, CallSummary } from "../../../packages/contracts
 import type { ArrivedReview, Review, ReviewHistoryItem } from "../../../packages/contracts/src/reviews.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { FileActivity, FileAction, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
-import type { Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import type { FolderTarget, Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { webLinkInput, type WebLink, type WebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { WorkspaceError, sourceRootKey, type RegisteredRoot } from "./workspace-files.ts";
 import type { DisplaySettings, DisplayRule } from "../../../packages/contracts/src/display.ts";
@@ -433,19 +433,53 @@ export class SessionStore {
   hasProjects() {
     return !!this.db.prepare("SELECT 1 FROM projects LIMIT 1").get();
   }
-  addProject(name: string, firstExampleRoot?: RegisteredRoot) {
+  private insertProject(name: string, root?: RegisteredRoot, writable = false) {
     const id = randomUUID();
+    this.db.prepare("INSERT INTO projects(id,name,root,identity,writeGrant) VALUES(?,?,?,?,?)")
+      .run(id, name, root?.path ?? null, root?.identity ?? null, root && writable ? randomUUID() : null);
+    return { id, sectionId: this.addSection(id, "일반") };
+  }
+  addProject(name: string, firstExampleRoot?: RegisteredRoot) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       if (firstExampleRoot && this.hasProjects()) throw new WorkspaceError(409, "workspace_not_empty");
-      this.db.prepare("INSERT INTO projects(id,name,root,identity) VALUES(?,?,?,?)")
-        .run(id, name, firstExampleRoot?.path ?? null, firstExampleRoot?.identity ?? null);
-      this.addSection(id, "일반");
+      const { id } = this.insertProject(name, firstExampleRoot);
       this.db.exec("COMMIT");
       return id;
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
+    }
+  }
+  folderMatches(root: RegisteredRoot) {
+    const rows = this.db.prepare(`SELECT s.id, p.name || ' / ' || s.name AS label, p.root, p.identity,
+      p.writeGrant IS NOT NULL AS writable FROM projects p JOIN sections s ON s.projectId=p.id
+      WHERE p.root=? OR p.identity=? ORDER BY p.rowid,s.rowid`).all(root.path, root.identity);
+    if (rows.some(row => row.root !== root.path || row.identity !== root.identity))
+      throw new WorkspaceError(409, "folder_changed");
+    return rows.map(row => ({ sectionId: String(row.id), label: String(row.label), writable: !!row.writable }));
+  }
+  startFolder(session: string, revision: number, root: RegisteredRoot, target: FolderTarget) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.requireSession(session);
+      const matches = this.folderMatches(root);
+      let section: string;
+      if ("sectionId" in target) {
+        if (!matches.some(m => m.sectionId === target.sectionId && m.writable === target.writable))
+          throw new WorkspaceError(409, "folder_changed");
+        section = target.sectionId;
+      } else {
+        if (matches.length) throw new WorkspaceError(409, "folder_changed");
+        section = this.insertProject(target.name, root, target.writable).sectionId;
+      }
+      const linked = this.changeSessionSection(session, section, null, revision);
+      if (!linked) throw new WorkspaceError(404, "unknown_session");
+      this.db.exec("COMMIT");
+      return linked;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
     }
   }
   addSection(projectId: string, name: string) {

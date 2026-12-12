@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { createExampleProject } from "./example-project.ts";
 import { stateText } from "./section-state.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
@@ -30,6 +31,30 @@ export async function workspaceApi(
   json: Json,
   allow: (methods: string) => void,
 ) {
+  if (path === "/api/projects/folder-preview" || path === "/api/projects/connect-folder") {
+    if (req.method !== "POST") return allow("POST");
+    const body = await readBody(req);
+    if (!body || typeof body !== "object" || !("path" in body) || typeof body.path !== "string" || body.path.length > 4096)
+      throw new WorkspaceError(400, "invalid_folder");
+    const root = await registerFolder(body.path, privateDir).catch(error => {
+      if (error instanceof WorkspaceError) throw error;
+      throw new WorkspaceError(404, "path_unavailable");
+    });
+    const key = sourceRootKey(root);
+    if (path === "/api/projects/folder-preview")
+      return json({ path: root.path, key, name: basename(root.path), matches: store.folderMatches(root) });
+    if (!("approved" in body) || body.approved !== true || !("sessionId" in body) || typeof body.sessionId !== "string" ||
+        !("sectionRevision" in body) || typeof body.sectionRevision !== "number" || !Number.isSafeInteger(body.sectionRevision) ||
+        body.sectionRevision < 0 || !("writable" in body) || typeof body.writable !== "boolean" ||
+        ("name" in body) === ("sectionId" in body)) throw new WorkspaceError(400, "invalid_workspace_request");
+    if (!("key" in body) || body.key !== key) throw new WorkspaceError(409, "folder_changed");
+    const target = "name" in body && typeof body.name === "string" && body.name.trim() && body.name.length <= 100
+      ? { name: body.name.trim(), writable: body.writable }
+      : "sectionId" in body && typeof body.sectionId === "string" && body.sectionId
+        ? { sectionId: body.sectionId, writable: body.writable } : null;
+    if (!target) throw new WorkspaceError(400, "invalid_workspace_request");
+    return json(store.startFolder(body.sessionId, body.sectionRevision, root, target));
+  }
   if (path === "/api/projects/example") {
     if (req.method !== "POST") return allow("POST");
     const body = await readBody(req);

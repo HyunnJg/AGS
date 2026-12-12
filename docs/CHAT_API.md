@@ -224,7 +224,9 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 |---|---|
 | `GET /api/projects` | 프로젝트와 섹션 목록. 프로젝트에는 연결한 서버 폴더의 절대 경로 또는 null을 포함한다. Windows 데스크톱 실행 시 `folderPicker: true`를 포함한다. |
 | `POST /api/projects/example` | 빈 작업공간에서 `{}`를 보내면 동봉된 전시 예제 문서를 작업실 데이터 폴더 옆의 새 `ags-example-*` 폴더에 복사한다. 읽기 전용 프로젝트와 일반 섹션을 함께 생성하고 201과 `{id}`를 반환한다. 이미 프로젝트가 있으면 409, 복사할 수 없으면 503이다. |
-| `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 null이다. 실제 연결은 기존 root 요청으로 확인한다. |
+| `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 path는 null이다. 폴더를 등록하지 않는다. |
+| `POST /api/projects/folder-preview` | `{path}`로 서버의 폴더를 확인하고 정규화한 경로, 폴더 식별값, 제안 이름, 기존 연결을 `{path,key,name,matches:[{sectionId,label,writable}]}`로 반환한다. 프로젝트와 대화는 변경하지 않는다. |
+| `POST /api/projects/connect-folder` | 미소속 대화에서 `{sessionId,sectionRevision,path,key,writable,approved:true}`와 함께 새 프로젝트의 `name` 또는 기존 연결의 `sectionId` 중 하나만 보낸다. 기존 연결은 저장 권한이 일치해야 한다. 폴더 식별값, 중복, 대화 소속과 버전을 다시 확인하고 프로젝트·일반 섹션 생성과 대화 연결을 한 트랜잭션으로 처리한다. 성공 시 갱신된 대화를 반환한다. 폴더·권한이나 소속 충돌은 409다. 모델의 자동 조회를 허용하지 않는다. |
 | `POST /api/projects`, `POST /api/projects/{id}/sections` | `{name}`으로 생성하고 `{id}`를 반환한다. 프로젝트와 기본 ‘일반’ 섹션은 함께 생성한다. |
 | `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 웹 작업공간 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision,github?}`이다. 프로젝트와 섹션이 맞지 않으면 404다. |
 | `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
