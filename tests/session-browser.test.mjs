@@ -4510,7 +4510,7 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
     assert.ok(box.y+box.height <= (await add.boundingBox()).y+1);
   };
   await open();
-  assert.equal(await button("웹 링크 · GitHub",menu).count(),0);
+  assert.equal(await button("자료 모음",menu).count(),0);
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:/^작업 패널 /}).click();
   await panel.getByRole("heading",{name:"내 폴더 연결"}).waitFor();
@@ -4566,8 +4566,8 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
   await knowledge.getByRole("button",{name:panelCloseName}).click();
   await page.setViewportSize({width:375,height:812});
   await open();
-  await button("웹 링크 · GitHub",menu).click();
-  const web=page.getByRole("dialog",{name:"웹 작업공간",exact:true});
+  await button("자료 모음",menu).click();
+  const web=page.getByRole("dialog",{name:"자료 모음",exact:true});
   await web.getByText(label,{exact:true}).waitFor();
   await button("링크 추가",web).click();
   await web.getByLabel("HTTPS 주소").waitFor();
