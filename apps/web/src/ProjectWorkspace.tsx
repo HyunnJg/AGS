@@ -711,7 +711,7 @@ export function ProjectWorkspace({
       alive = false;
     };
   }, [token, current?.id, current?.projectId, current?.sectionId, onCatalog]);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!destination?.projectId) return;
     // Only refresh an already open file panel on explicit navigation from the source list.
     if (destination.sourceCatalog) setCatalog(destination.sourceCatalog);
