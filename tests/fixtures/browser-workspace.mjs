@@ -59,10 +59,12 @@ export async function openComposerSource(page, name) {
 export async function openPanelPage(page, name) {
   const shortcut = page.getByRole("button", {name:name + " 바로가기", exact:true});
   if (await shortcut.isVisible()) {
-    await shortcut.click();
+    if (await shortcut.getAttribute("aria-pressed") !== "true") await shortcut.click();
     return;
   }
-  await page.getByRole("button", {name:/^작업 패널 /}).click();
+  if (!await page.locator(".workspace-panel[open]").isVisible()) {
+    await page.getByRole("button", {name:/^작업 패널 /}).click();
+  }
   const tab = page.getByRole("group", {name:"작업 패널 전환"}).getByRole("button", {name, exact:true});
   if (await tab.getAttribute("aria-current") !== "page") await tab.click();
 }

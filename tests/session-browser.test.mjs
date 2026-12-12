@@ -1508,12 +1508,7 @@ test(
     const notes = Array.from({ length: 82 }, (_, i) => `근거 ${i + 1}`).join("\n");
     await writeFile(join(folder, "INDEX.md"), notes);
     await writeFile(join(folder, "tags.txt"), "TokenLookup");
-    async function openWorkspace() {
-      await page.getByRole("button", { name: /^작업 패널 / }).click();
-      const fileTab = page.getByRole("dialog").getByRole("button", { name: "프로젝트 파일", exact: true });
-      await fileTab.waitFor();
-      if (await fileTab.getAttribute("aria-current") !== "page") await fileTab.click();
-    }
+    const openWorkspace = () => openPanelPage(page, "프로젝트 파일");
     await openWorkspace();
     const projectName = `역사 자료 ${"긴이름".repeat(25)}`;
     await page.getByLabel("프로젝트 이름").fill(projectName);
@@ -1636,7 +1631,7 @@ test(
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fileCitation);
     assert.equal(await sourceStatus.getByLabel("복사할 첨부 위치").count(), 0);
     assert.ok((await previewRefs()).messages.some(m => m.content.endsWith("근거 1\n근거 2")));
-    await page.getByRole("dialog", {name:"첨부 자료", exact:true}).getByRole("button", {name:"프로젝트 파일"}).click();
+    await openWorkspace();
     assert.equal(await panel.getByLabel("첨부 시작 줄").inputValue(), "2");
     assert.equal(await panel.getByLabel("첨부 끝 줄").inputValue(), "3");
     await panel.getByRole("button", { name: "현재 대화에 첨부" }).click();
@@ -1657,16 +1652,20 @@ test(
     await page.getByText(original, { exact: true }).waitFor();
     await crumb.getByText("사료 검토", {exact:true}).waitFor();
     assert.equal(await page.getByText("첨부 자료 1개", { exact: true }).count(), 0);
+    const badge = page.getByRole("button",{name:"첨부 자료 바로가기",exact:true}).locator(".reference-count");
+    assert.equal(await badge.count(), 0);
     await page
       .getByRole("navigation", { name: "대화 목록" })
       .getByRole("button", { name: "연표 확인", exact: true })
       .click();
     await page.getByText("첨부 자료 1개", { exact: true }).click();
+    assert.equal(await badge.innerText(), "1");
     await page.getByRole("button", { name: "첨부 빼기" }).click();
     await page.getByText("첨부 자료 1개", { exact: true }).waitFor({ state: "hidden" });
+    await badge.waitFor({state:"hidden"});
     assert.deepEqual(await refs(), []);
     assert.ok(!(await previewRefs()).messages.some((m) => m.content.includes("첨부 파일")));
-    await page.getByRole("dialog", {name:"첨부 자료", exact:true}).getByRole("button", {name:"프로젝트 파일"}).click();
+    await openWorkspace();
     const projectActivity = panel.getByRole("button", { name: "프로젝트 활동 보기", exact: true });
     const activityRecords = page.getByRole("dialog", { name: "기록", exact: true });
     await projectActivity.click();
@@ -2110,10 +2109,10 @@ test(
     assert.equal(await editor.getByLabel("검토 모델에 보낼 내용").inputValue(), "안내문 표현을 검토해 주세요.");
     assert.ok(await chooseRef.isChecked());
     await reviewPanel.getByRole("button", {name:"대화와 나란히 보기"}).click();
-    await reviewPanel.getByRole("button", {name:"프로젝트 파일"}).click();
+    await openWorkspace();
     const fileBounds = await panel.boundingBox();
     assert.equal(fileBounds.x, reviewBounds.x);
-    await panel.getByRole("button", {name:"독립 검토"}).click();
+    await launchReview();
     assert.equal(await page.getByRole("dialog").count(), 1);
     assert.ok(await chooseRef.isChecked());
     assert.deepEqual(await (await page.request.get(`${freshPath}/review/history`, {headers})).json(), []);

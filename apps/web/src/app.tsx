@@ -898,14 +898,18 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, page);
     setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
-  function focusActiveTab() {
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.workspace-panel[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
+  function focusPanel() {
+    requestAnimationFrame(() => {
+      const dialog = document.querySelector<HTMLDialogElement>(".workspace-panel[open]");
+      const target = dialog?.matches(":modal") ? '.panel-pages [aria-current="page"]' : "header h2";
+      dialog?.querySelector<HTMLElement>(target)?.focus({preventScroll:true});
+    });
   }
   function openProjectPanel(opener: HTMLElement, destination?: ProjectDestination, page: ProjectPage = "files") {
     panelOpener.current = opener;
     showProject(page, destination ?? (currentSession?.projectId && currentSession.sectionId
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
-    if (!destination?.action) focusActiveTab();
+    if (!destination?.action) focusPanel();
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [settings, setSettings] = useState(false);
@@ -1144,6 +1148,7 @@ function Workspace({ token }: { token: string }) {
     } finally { setLocked(false); }
   }
   const panelPage = activePage ?? resumePage;
+  const referenceCount = referenceSummary?.session === id ? referenceSummary.count : undefined;
   const sidebarButton = <button ref={sidebarLauncher} type="button" className="sidebar-toggle"
     aria-label="대화 목록 열기" aria-haspopup="dialog" aria-controls="conversation-sidebar"
     onClick={() => sidebar.current?.showModal()}><span aria-hidden="true">☰</span></button>;
@@ -1275,7 +1280,7 @@ function Workspace({ token }: { token: string }) {
         }} />}
       {panel.projectPage && (
         <ProjectWorkspace
-          referenceCount={referenceSummary?.session === id ? referenceSummary.count : undefined}
+          referenceCount={referenceCount}
           onCatalog={setSidebarCatalog}
           destination={panel.destination}
           open={!panel.tool && !panel.collapsed}
@@ -1398,7 +1403,7 @@ function Workspace({ token }: { token: string }) {
         </section>
       )}
       {ready && <WorkspaceRail active={activePage} chat={!!currentSession} section={!!currentSession?.sectionId} plugins={shortcuts("rail")}
-        handoff={handoffEnabled} choose={(page, opener) => {
+        handoff={handoffEnabled} referenceCount={referenceCount} choose={(page, opener) => {
           if (page === "web") {
             taskHandler.current?.("web", opener);
             return;
@@ -1409,11 +1414,12 @@ function Workspace({ token }: { token: string }) {
             setPanel({ ...closedPanel, projectPage: panel.projectPage, destination: panel.destination, collapsed: true });
             return;
           }
+          // Switching pages keeps the original return target, just like the modal tabs.
           if (isProjectPage(page)) {
-            panelOpener.current = opener;
+            if (!activePage) panelOpener.current = opener;
             showProject(page);
-          } else openTool(page, opener);
-          focusActiveTab();
+          } else openTool(page, activePage ? undefined : opener);
+          focusPanel();
         }} />}
     </main>
   );
