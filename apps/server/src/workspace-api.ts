@@ -4,7 +4,7 @@ import { stateText } from "./section-state.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
-import { maxReferenceChars, type FileCandidates } from "../../../packages/contracts/src/workspace.ts";
+import { canBookmark, maxReferenceChars, type FileCandidates } from "../../../packages/contracts/src/workspace.ts";
 import { newWebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { compareGitHubDocument, githubHead } from "./github-document.ts";
 import { githubDocument } from "../../../packages/contracts/src/github-document.ts";
@@ -17,6 +17,7 @@ import {
   droppedFile,
   findFileNames,
   listEntries,
+  locate,
   readLines,
   sourceRootKey,
   registerFolder,
@@ -33,6 +34,8 @@ export async function workspaceApi(
   json: Json,
   allow: (methods: string) => void,
 ) {
+  if (path === "/api/projects/recent-folders")
+    return req.method === "GET" ? json(store.recentRoots()) : allow("GET");
   if (path === "/api/projects/folder-preview" || path === "/api/projects/connect-folder") {
     if (req.method !== "POST") return allow("POST");
     const body = await readBody(req);
@@ -148,7 +151,7 @@ export async function workspaceApi(
     return json(store.addProjectChatPreset(project, body.name.trim(), body, body.preset), 201);
   }
   const route =
-    /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|file-names|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
+    /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|file-names|shortcuts|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
       path,
     );
   if (!route) throw new WorkspaceError(404, "unknown_route");
@@ -157,7 +160,12 @@ export async function workspaceApi(
   const project = id ? store.project(id) : undefined;
   if (id && !project) throw new WorkspaceError(404, "unknown_project");
   if (action === "activity" && id) return req.method === "GET" ? json(store.fileActivity(id)) : allow("GET");
-  const method = action === "root" ? "PUT" : "POST";
+  if (action === "shortcuts" && id && project && req.method === "GET") {
+    if (!project.root || !project.identity) throw new WorkspaceError(409, "no_workspace_folder");
+    return json({rootKey:sourceRootKey({path:project.root,identity:project.identity}), ...store.shortcuts(id)});
+  }
+  const method = action === "root" || action === "shortcuts" ? "PUT" : "POST";
+  if (action === "shortcuts" && req.method !== method) return allow("GET, PUT");
   if (req.method !== method) return allow(id ? method : "GET, POST");
   const body = await readBody(req, action === "propose" ? 6 * 1024 * 1024 + 8192 : undefined);
   if (!body || typeof body !== "object") throw new WorkspaceError(400, "invalid_workspace_request");
@@ -207,6 +215,22 @@ export async function workspaceApi(
     }
     if (!("path" in body) || typeof body.path !== "string" || body.path.length > 4096)
       throw new WorkspaceError(400, "invalid_path");
+    if (action === "shortcuts") {
+      if (!("rootKey" in body) || body.rootKey !== sourceRootKey(root)) throw new WorkspaceError(409,"folder_changed");
+      if (!("kind" in body) || (body.kind !== "file" && body.kind !== "folder") ||
+          !("pinned" in body) || typeof body.pinned !== "boolean" || !canBookmark({kind:body.kind,path:body.path}))
+        throw new WorkspaceError(400,"invalid_shortcut");
+      // Removing a missing target must still work.
+      if (body.pinned) {
+        const {stat} = await locate(root,body.path);
+        if (body.kind === "folder" ? !stat.isDirectory() : !stat.isFile())
+          throw new WorkspaceError(409,"path_unavailable");
+        if (stat.isFile() && stat.nlink !== 1n) throw new WorkspaceError(403,"hardlink_not_supported");
+        checkActive();
+      }
+      store.pinLocation(id,body.kind,body.path,body.pinned);
+      return json({rootKey:body.rootKey, ...store.shortcuts(id)});
+    }
     if (action === "edit" || action === "propose" || action === "approve")
       return json(
         await workspaceWrite(
@@ -310,7 +334,7 @@ export async function workspaceApi(
     const count = action === "file" && "count" in body ? body.count : 80;
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > 80)
       throw new WorkspaceError(400, "invalid_range");
-    if (action === "file" && "rootKey" in body && body.rootKey !== sourceRootKey(root))
+    if ("rootKey" in body && body.rootKey !== sourceRootKey(root))
       throw new WorkspaceError(409, "folder_changed");
     const context = "context" in body ? body.context : false;
     if (typeof context !== "boolean" || (context && (action !== "file" || !version)))

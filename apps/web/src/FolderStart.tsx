@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
-import type { FolderPreview, FolderTarget } from "../../../packages/contracts/src/workspace.ts";
+import type { FolderPreview, FolderTarget, RecentRoot } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
@@ -21,6 +21,15 @@ export function FolderStart({ token, session, picker, close, linked, drop }: {
   linked: (session: Session) => void;
 }) {
   const [path, setPath] = useState(drop?.path ?? "");
+  const [recent, setRecent] = useState<RecentRoot[]>([]);
+  useEffect(() => {
+    if (drop) return;
+    const controller = new AbortController();
+    api(token,"/api/projects/recent-folders","GET",undefined,controller.signal)
+      .then(r => r.json()).then(rows => { if (!controller.signal.aborted) setRecent(rows); })
+      .catch(() => {}); // An optional shortcut must not block manual entry.
+    return () => controller.abort();
+  }, [token,drop]);
   const [revision] = useState(session.sectionRevision ?? 0);
   const [preview, setPreview] = useState<FolderPreview>();
   const [name, setName] = useState("");
@@ -37,14 +46,17 @@ export function FolderStart({ token, session, picker, close, linked, drop }: {
     else field.current?.focus();
   }, [preview]);
   const match = preview?.matches.find(m => m.sectionId === section);
-  async function check(browse: boolean) {
+  async function check(browse: boolean, recentRoot?: string) {
     const controller = new AbortController();
     request.current = controller;
     setPending("select");
     setError("");
     try {
       let selected = path.trim().replace(/^"(.*)"$/, "$1");
-      if (browse) {
+      if (recentRoot) {
+        selected = recentRoot;
+        setPath(selected);
+      } else if (browse) {
         const response = await api(token, "/api/projects/pick-folder", "POST", undefined, controller.signal);
         const result: { path: string | null } = await response.json();
         if (!result.path) return;
@@ -53,6 +65,7 @@ export function FolderStart({ token, session, picker, close, linked, drop }: {
       }
       const response = await api(token, "/api/projects/folder-preview", "POST", {path:selected}, controller.signal);
       const data: FolderPreview = await response.json();
+      if (recentRoot && !data.matches.length) throw new Error("기존 연결이 바뀌었습니다. 폴더를 다시 확인하세요.");
       setName(data.name.slice(0,100));
       setWritable(false);
       setSection(data.matches[0]?.sectionId ?? "");
@@ -92,6 +105,11 @@ export function FolderStart({ token, session, picker, close, linked, drop }: {
           placeholder="서버 PC의 폴더 경로" onChange={e => { setPath(e.target.value); setError(""); }} />
       </label>
       {pending && <output>폴더를 확인하는 중…</output>}
+      {recent.length > 0 && <details className="recent-roots">
+        <summary>최근 작업 폴더</summary>
+        {recent.map(row => <button type="button" key={row.root} disabled={!!pending}
+          onClick={() => void check(false,row.root)}>{row.name}<small>{row.root}</small></button>)}
+      </details>}
       <footer><button type="button" onClick={close}>취소</button>
         <button className="primary" type="submit" disabled={!!pending || !path.trim()}>폴더 확인</button>
       </footer>

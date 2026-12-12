@@ -222,7 +222,10 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 
 | 요청 | 동작 |
 |---|---|
-| `GET /api/projects` | 프로젝트와 섹션 목록. 프로젝트에는 연결한 서버 폴더의 절대 경로 또는 null을 포함한다. Windows 데스크톱 실행 시 `folderPicker: true`를 포함한다. |
+| `GET /api/projects` | 프로젝트와 섹션 목록. 프로젝트에는 연결한 서버 폴더의 절대 경로 또는 null을 포함한다. 연결된 프로젝트에는 물리적 폴더 식별값 `rootKey`도 포함한다. Windows 데스크톱 실행 시 `folderPicker: true`를 포함한다. |
+| `GET /api/projects/recent-folders` | 현재 연결 중인 작업 폴더를 마지막 목록 조회 성공순으로 최대 5개 반환한다. 각 항목은 `{name,root}`이며 전체 경로가 같은 항목은 한 번만 표시한다. 선택 후에는 기존 폴더 미리보기와 승인 절차를 거친다. |
+| `GET /api/projects/{id}/shortcuts` | `{rootKey,favorites:[{kind,path}],recentFolders:string[]}`를 반환한다. 즐겨찾기는 최근 등록순이고 최근 하위 폴더는 성공한 탐색순으로 중복과 즐겨찾기를 제외해 최대 5개까지 반환한다. 목록을 읽을 때 파일을 열지 않는다. |
+| `PUT /api/projects/{id}/shortcuts` | `{rootKey,kind,path,pinned}`로 등록 또는 해제하고 갱신된 목록을 반환한다. kind는 `folder` 또는 `file`, path는 비어 있지 않은 상대 경로, pinned는 불리언이다. 추가 시 경로 범위와 종류를 확인한다. 숨김 항목·제외 폴더는 등록하지 않는다. 사라진 항목도 해제할 수 있다. 연결 불일치 또는 프로젝트당 20개 초과 시 409다. |
 | `POST /api/projects/example` | 빈 작업공간에서 `{}`를 보내면 동봉된 전시 예제 문서를 작업실 데이터 폴더 옆의 새 `ags-example-*` 폴더에 복사한다. 읽기 전용 프로젝트와 일반 섹션을 함께 생성하고 201과 `{id}`를 반환한다. 이미 프로젝트가 있으면 409, 복사할 수 없으면 503이다. |
 | `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 path는 null이다. 폴더를 등록하지 않는다. |
 | `POST /api/projects/folder-preview` | `{path}`로 서버의 폴더를 확인하고 정규화한 경로, 폴더 식별값, 제안 이름, 기존 연결을 `{path,key,name,matches:[{sectionId,label,writable}]}`로 반환한다. 프로젝트와 대화는 변경하지 않는다. |
@@ -237,7 +240,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `DELETE /api/projects/{id}/sections/{section}/web-links/{link}/github` | `{revision,approved:true}`로 로컬 연결을 해제한다. 등록·교체·해제 모두 버전을 올리고 갱신한 링크를 반환한다. 키 원문과 암호문은 반환하지 않는다. |
 | `POST /api/projects/{id}/sections/{section}/web-links/{link}/compare` | 사용자가 대조를 누를 때 `{revision,approved:true}`를 보낸다. 서버가 해당 섹션에 저장한 GitHub 문서 링크만 읽는다. 응답은 `{pinned,latest}`이며 각각 `{commit,blob,text}`다. 조회 전후 링크 버전이 다르면 409로 거부한다. |
 | `PUT /api/projects/{id}/root` | `{path,previous,writable?}`로 로컬 폴더를 연결한다. writable의 기본값은 false이고 매 연결마다 기존 수정안은 만료된다. path가 null이면 연결을 해제하고, 기존 경로가 previous와 다르면 409를 반환한다. |
-| `POST /api/projects/{id}/entries` | `{path,offset?}`으로 목록을 최대 100개와 다음 offset으로 반환한다. path는 등록 폴더 기준이며 빈 문자열은 최상위다. |
+| `POST /api/projects/{id}/entries` | `{path,offset?,root?,rootKey?}`로 목록을 최대 100개와 다음 offset으로 반환한다. path는 등록 폴더 기준이며 빈 문자열은 최상위다. 요청에 포함한 root 또는 rootKey가 현재 연결과 다르면 409다. |
 | `POST /api/projects/{id}/attach` | `{session,root,path,version,start,end}`로 사용자가 확인한 줄 범위를 대화에 첨부한다. file 응답의 version이 현재 텍스트와 달라지면 409다. 최대 80줄·6,000자이고 화면에서 잘린 줄은 제외해야 한다. 같은 대화·프로젝트·경로·버전·범위의 재요청은 같은 id를 반환한다. |
 | `GET /api/sessions/{id}/references` | 해당 대화에 저장한 발췌 목록과 본문을 반환한다. 대화마다 8개까지 저장한다. |
 | `DELETE /api/sessions/{id}/references/{refId}` | 해당 대화에서 발췌를 빼고 남은 목록을 반환한다. |

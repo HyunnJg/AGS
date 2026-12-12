@@ -1,8 +1,18 @@
 export interface Project {
+  rootKey?: string;
   writable: boolean;
   id: string;
   name: string;
   root: string | null;
+}
+export type ProjectLocation = { kind: "file" | "folder"; path: string };
+export type ProjectShortcuts = { favorites: ProjectLocation[]; recentFolders: string[] };
+export type RecentRoot = { name: string; root: string };
+export const maxProjectShortcuts = 20;
+export function canBookmark({ kind, path }: ProjectLocation) {
+  const parts = path.split("/");
+  return path.length <= 4096 && parts.every((part, i) => !!part && !part.startsWith(".") &&
+    ((kind === "file" && i === parts.length - 1) || !["node_modules", "dist"].includes(part.toLowerCase())));
 }
 export interface Section {
   stateKey: string | null;

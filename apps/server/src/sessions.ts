@@ -5,7 +5,8 @@ import type { CallKind, CallLog, CallSummary } from "../../../packages/contracts
 import type { ArrivedReview, Review, ReviewHistoryItem } from "../../../packages/contracts/src/reviews.ts";
 import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { FileActivity, FileAction, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
-import type { FolderTarget, Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { canBookmark, maxProjectShortcuts, type ProjectLocation, type ProjectShortcuts, type RecentRoot,
+  type FolderTarget, type Section, type WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { webLinkInput, type WebLink, type WebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { WorkspaceError, sourceRootKey, type RegisteredRoot } from "./workspace-files.ts";
 import type { DisplaySettings, DisplayRule } from "../../../packages/contracts/src/display.ts";
@@ -35,7 +36,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
-export const sessionSchemaVersion = 26;
+export const sessionSchemaVersion = 27;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -316,6 +317,17 @@ export class SessionStore {
           END;
           PRAGMA user_version=26`);
       }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 26) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS project_locations(
+          project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK(kind IN ('file','folder','recent')),
+          path TEXT NOT NULL, PRIMARY KEY(project,kind,path));
+          CREATE TRIGGER IF NOT EXISTS clear_project_locations AFTER UPDATE OF root,identity ON projects
+          WHEN NEW.root IS NOT OLD.root OR NEW.identity IS NOT OLD.identity BEGIN
+            DELETE FROM project_locations WHERE project=NEW.id;
+          END;
+          PRAGMA user_version=27`);
+      }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
       this.db.exec("UPDATE workflow_history SET status=CASE status WHEN 'awaiting' THEN 'paused' ELSE 'interrupted' END WHERE status IN ('awaiting','running')");
@@ -402,6 +414,40 @@ export class SessionStore {
     this.db
       .prepare("INSERT INTO file_activity(project,time,action,path,start,end,error) VALUES(?,?,?,?,?,?,?)")
       .run(project, Date.now(), action, path, start, end, error);
+    if (action === "entries" && !error && path !== null && (!path || canBookmark({kind:"folder",path}))) {
+      // Keep a bounded visit order separate from the audit log, which also includes model calls.
+      this.db.prepare("INSERT OR REPLACE INTO project_locations VALUES(?,'recent',?)").run(project,path);
+      this.db.prepare(`DELETE FROM project_locations WHERE rowid IN (
+        SELECT rowid FROM project_locations WHERE project=? AND kind='recent' ORDER BY rowid DESC LIMIT -1 OFFSET ?
+      )`).run(project,maxProjectShortcuts + 6);
+    }
+  }
+  recentRoots(): RecentRoot[] {
+    return this.db.prepare(`SELECT p.name,p.root FROM project_locations l JOIN projects p ON p.id=l.project
+      WHERE l.kind='recent' AND p.root IS NOT NULL GROUP BY p.root ORDER BY MAX(l.rowid) DESC LIMIT 5`)
+      .all().map(row => ({name:String(row.name),root:String(row.root)}));
+  }
+  shortcuts(project: string): ProjectShortcuts {
+    const rows = this.db.prepare(`SELECT kind,path FROM project_locations WHERE project=? ORDER BY rowid DESC`).all(project);
+    const favorites: ProjectLocation[] = [];
+    const recent: string[] = [];
+    for (const {kind,path} of rows) {
+      if (typeof path !== "string" || !path) continue;
+      if (kind === "recent") recent.push(path);
+      if (kind === "file" || kind === "folder") favorites.push({kind,path});
+    }
+    const pinned = new Set(favorites.filter(item => item.kind === "folder").map(item => item.path));
+    return {favorites, recentFolders:recent.filter(path => !pinned.has(path)).slice(0,5)};
+  }
+  pinLocation(project: string, kind: ProjectLocation["kind"], path: string, pinned: boolean) {
+    if (!pinned) {
+      this.db.prepare("DELETE FROM project_locations WHERE project=? AND kind=? AND path=?").run(project,kind,path);
+      return;
+    }
+    const { favorites } = this.shortcuts(project);
+    if (favorites.some(item => item.kind === kind && item.path === path)) return;
+    if (favorites.length >= maxProjectShortcuts) throw new WorkspaceError(409,"shortcut_limit");
+    this.db.prepare("INSERT INTO project_locations VALUES(?,?,?)").run(project,kind,path);
   }
   fileActivity(project: string): FileActivity[] {
     return this.db
@@ -414,12 +460,13 @@ export class SessionStore {
   catalog(): WorkspaceCatalog {
     return {
       projects: this.db
-        .prepare("SELECT id,name,root, writeGrant IS NOT NULL AS writable FROM projects ORDER BY rowid")
+        .prepare("SELECT id,name,root,identity, writeGrant IS NOT NULL AS writable FROM projects ORDER BY rowid")
         .all()
         .map((row) => ({
           id: String(row.id),
           name: String(row.name),
           root: row.root as string | null,
+          ...(row.root && row.identity ? {rootKey:sourceRootKey({path:String(row.root),identity:String(row.identity)})} : {}),
           writable: !!row.writable,
         })),
       sections: this.db
