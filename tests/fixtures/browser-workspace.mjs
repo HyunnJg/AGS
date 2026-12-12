@@ -57,8 +57,11 @@ export async function openComposerSource(page, name) {
 }
 
 export async function openPanelPage(page, name) {
-  const shortcut = page.getByRole("button", {name:name + " 바로가기", exact:true});
-  if (await shortcut.isVisible()) {
+  // After reload, wait for the workspace to mount before checking which navigation is visible.
+  const rail = page.locator(".workspace-rail");
+  await rail.waitFor({state:"attached"});
+  if (await rail.isVisible()) {
+    const shortcut = rail.getByRole("button", {name:name + " 바로가기", exact:true});
     if (await shortcut.getAttribute("aria-pressed") !== "true") await shortcut.click();
     return;
   }
