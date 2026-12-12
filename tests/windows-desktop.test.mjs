@@ -253,8 +253,8 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     shell.openExternal = async url => { globalThis.browserLaunch.resolve(url); };
   });
   const button = name => moved.getByRole("button", {name, exact:true});
-  await button("섹션 설정").click();
-  await button("자료 모음").click();
+  await button("자료 추가").click();
+  await moved.getByRole("dialog",{name:"자료 추가",exact:true}).getByRole("button",{name:"자료 모음",exact:true}).click();
   await button("링크 추가").click();
   await moved.getByLabel("링크 이름").fill("웹 검토");
   await moved.getByLabel("HTTPS 주소").fill("https://example.org/work#review");

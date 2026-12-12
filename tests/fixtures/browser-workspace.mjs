@@ -51,21 +51,29 @@ export async function projectAction(page, action, projectName) {
   await page.getByRole("dialog", {name, exact:true}).getByRole("button", {name:action, exact:true}).click();
 }
 
-export async function openConversationTask(page, task) {
-  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
-  await page.getByRole("dialog", {name:"섹션 설정", exact:true}).getByRole("button", {name:task, exact:true}).click();
+export async function openComposerSource(page, name) {
+  await page.getByRole("button", {name:"자료 추가", exact:true}).click();
+  await page.getByRole("dialog", {name:"자료 추가", exact:true}).getByRole("button", {name, exact:true}).click();
 }
 
-export async function openSectionTask(page, task) {
-  const label = await page.locator(".conversation:visible .section-shortcut").innerText();
-  await reachSidebar(page);
-  await page.getByRole("button", {name:label + " 섹션 관리", exact:true}).click();
-  await page.getByRole("dialog", {name:label + " 섹션 대화", exact:true}).getByRole("button", {name:task, exact:true}).click();
+export async function openPanelPage(page, name) {
+  const shortcut = page.getByRole("button", {name:name + " 바로가기", exact:true});
+  if (await shortcut.isVisible()) {
+    await shortcut.click();
+    return;
+  }
+  await page.getByRole("button", {name:/^작업 패널 /}).click();
+  const tab = page.getByRole("group", {name:"작업 패널 전환"}).getByRole("button", {name, exact:true});
+  if (await tab.getAttribute("aria-current") !== "page") await tab.click();
 }
 
 export async function openFolderReadOptions(page) {
   const options = page.getByRole("dialog", {name:"이번 전송의 폴더 읽기"});
-  if (!await options.isVisible()) await openSectionTask(page, "폴더 읽기");
+  if (await options.isVisible()) return;
+  const label = await page.locator(".conversation:visible .section-shortcut").innerText();
+  await reachSidebar(page);
+  await page.getByRole("button", {name:label + " 섹션 관리", exact:true}).click();
+  await page.getByRole("dialog", {name:label + " 섹션 대화", exact:true}).getByRole("button", {name:"폴더 읽기", exact:true}).click();
   await options.waitFor();
 }
 
