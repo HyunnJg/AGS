@@ -633,7 +633,7 @@ export function ProjectExcerptPicker({ token, session, close, initialFile }: {
 
 export type ProjectPage = "files" | "knowledge";
 export type ProjectDestination =
-  | { projectId: string; sectionId?: string; action?: ProjectAction; drop?: FolderDrop }
+  | { projectId: string; sectionId?: string; action?: ProjectAction; drop?: FolderDrop; sourceCatalog?: WorkspaceCatalog }
   | { action: "create"; projectId?: never; sectionId?: never };
 
 export function ProjectWorkspace({
@@ -713,6 +713,8 @@ export function ProjectWorkspace({
   }, [token, current?.id, current?.projectId, current?.sectionId, onCatalog]);
   useEffect(() => {
     if (!destination?.projectId) return;
+    // Only refresh an already open file panel on explicit navigation from the source list.
+    if (destination.sourceCatalog) setCatalog(destination.sourceCatalog);
     setProject(destination.projectId);
     if (destination.sectionId) setSection(destination.sectionId);
     sessionStorage.setItem("ags-project", destination.projectId);
@@ -732,6 +734,7 @@ export function ProjectWorkspace({
   useLayoutEffect(() => {
     if (!open || tab !== "files" || !catalog || !destination?.action || focused.current === destination) return;
     if (destination.action !== "create" && project?.id !== destination.projectId) return;
+    if (destination.projectId && destination.sourceCatalog && catalog !== destination.sourceCatalog) return;
     const form = layout.current?.querySelector<HTMLElement>(`[data-project-action="${destination.action}"]`);
     if (!form) return;
     if (form instanceof HTMLDetailsElement) form.open = true;
@@ -751,7 +754,7 @@ export function ProjectWorkspace({
     if (id !== project?.id) choose(id);
   }
   const drop = destination?.projectId === project?.id && destination?.action === "folder" ? destination.drop : undefined;
-  const folderConnection = project && <FolderConnection key={JSON.stringify([project.root,drop])} project={project} token={token} drop={drop}
+  const folderConnection = project && <FolderConnection key={JSON.stringify([project.root,project.rootKey,project.writable,drop])} project={project} token={token} drop={drop}
     pickerEnabled={Boolean(catalog?.folderPicker)} refresh={async id => {
       await refresh(id);
       if (drop) showProject("files");
