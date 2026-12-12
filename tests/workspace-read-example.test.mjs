@@ -448,6 +448,117 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
   assert.deepEqual(pageErrors, []);
 });
 
+test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존하고 좁은 화면에서 자리를 비운다", {timeout:60_000}, async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:1366,height:820});
+  const headers = {authorization:`Bearer ${token}`};
+  assert.ok((await page.request.put(`${base}/api/settings/collaboration`,{headers,data:{enabled:true}})).ok());
+  const rail = page.getByRole("group",{name:"작업 바로가기"});
+  const shortcut = name => rail.getByRole("button",{name:`${name} 바로가기`,exact:true});
+  const files = shortcut("프로젝트 파일");
+  const review = shortcut("독립 검토");
+  const web = shortcut("웹 링크");
+  const panel = page.locator(".workspace-panel[open]");
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await page.getByRole("button",{name:"첫 대화 시작"}).waitFor();
+  assert.equal(await files.count(),1);
+  assert.equal(await review.count(),0);
+  await files.hover();
+  assert.equal(await files.getByText("프로젝트 파일",{exact:true}).isVisible(),true);
+  await files.click();
+  await panel.getByRole("button",{name:"예제 프로젝트로 둘러보기"}).click();
+  await startSectionChat(page);
+  await draft.fill("대화에 남긴 초안");
+  const label = await page.locator(".conversation:visible .section-shortcut").innerText();
+  const sends = [];
+  page.on("request",r => {
+    if (r.method() !== "GET" && /\/(chat|review|checkpoint|compare|workspace-read|root)$/.test(r.url())) sends.push(r.url());
+  });
+  assert.equal(await shortcut("인수인계 노트").count(),0);
+  const selected = async name => {
+    await panel.and(page.getByRole("dialog",{name,exact:true})).waitFor();
+    assert.equal(await panel.count(),1);
+    assert.equal(await rail.locator('[aria-pressed="true"]').count(),1);
+  };
+  await selected("프로젝트 · 파일");
+  await panel.getByRole("button",{name:"STATUS.md",exact:true}).click();
+  const line = panel.getByRole("button",{name:"3줄 선택",exact:true});
+  await line.click();
+  const reloads = [];
+  page.on("request", r => {
+    if (r.url().endsWith("/file") && r.postDataJSON()?.path === "STATUS.md") reloads.push(r.url());
+  });
+  await review.click();
+  await selected("독립 검토");
+  const request = panel.getByLabel("검토 모델에 보낼 내용");
+  await request.fill("결정의 근거를 확인할 것");
+  await web.click();
+  const workspace = page.getByRole("dialog",{name:"웹 작업공간"});
+  await workspace.getByText(label,{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await web.and(page.locator(":focus")).waitFor();
+  await web.press("Enter");
+  await workspace.waitFor();
+  await page.setViewportSize({width:375,height:812});
+  await workspace.getByRole("button",{name:"링크 추가"}).click();
+  await page.keyboard.press("Escape");
+  await panel.and(page.locator(":modal")).waitFor();
+  await page.setViewportSize({width:1366,height:820});
+  await panel.and(page.locator(":not(:modal)")).waitFor();
+  assert.equal(await request.inputValue(),"결정의 근거를 확인할 것");
+  for (const name of ["첨부 자료","지식 안내도","구간 요약","독립 검토"]) {
+    await shortcut(name).click();
+    await selected(name);
+    assert.equal(await shortcut(name).getAttribute("aria-pressed"),"true");
+  }
+  assert.equal(await request.inputValue(),"결정의 근거를 확인할 것");
+  await files.click();
+  await selected("프로젝트 · 파일");
+  await panel.getByText("3줄 · 범위 직접 입력",{exact:true}).waitFor();
+  await files.click();
+  await panel.waitFor({state:"hidden"});
+  await files.and(page.locator(":focus")).waitFor();
+  assert.equal(await files.getAttribute("aria-pressed"),"false");
+  await files.press("Enter");
+  await line.waitFor();
+  await panel.getByText("3줄 · 범위 직접 입력",{exact:true}).waitFor();
+  assert.deepEqual(reloads,[], "탭 전환이나 접기만으로 발췌 대상 버전을 교체하지 않는다");
+  await page.keyboard.press("Escape");
+  await files.and(page.locator(":focus")).waitFor();
+  await review.press("Enter");
+  await selected("독립 검토");
+  await page.keyboard.press("F8");
+  await review.and(page.locator(":focus")).waitFor();
+  await draft.press("F8");
+  await selected("독립 검토");
+  assert.equal(await request.inputValue(),"결정의 근거를 확인할 것");
+  for (const width of [1366,1000,999,375]) {
+    await page.setViewportSize({width,height:812});
+    await panel.and(page.locator(width < 1000 ? ":modal" : ":not(:modal)")).waitFor();
+    assert.equal(await rail.isVisible(),width >= 1000);
+    if (width >= 1000) {
+      const bounds = await rail.boundingBox();
+      const dock = await panel.boundingBox();
+      assert.ok(bounds.x >= dock.x + dock.width - 1 && bounds.x + bounds.width <= width + 1);
+    }
+  }
+  await page.keyboard.press("F8");
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"대화에 남긴 초안");
+  await page.setViewportSize({width:1366,height:820});
+  await files.click();
+  await files.click();
+  await page.getByRole("button",{name:"＋ 새 대화",exact:true}).click();
+  await page.locator(".conversation:visible .section-shortcut").waitFor({state:"hidden"});
+  assert.equal(await web.count(),0);
+  assert.equal(await shortcut("구간 요약").count(),0);
+  await files.click();
+  await panel.getByRole("button",{name:"STATUS.md",exact:true}).waitFor();
+  assert.equal(await line.count(),0);
+  assert.deepEqual(sends,[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("작업 패널의 닫기 문구가 열린 상태에서도 화면 폭에 맞게 바뀐다", async t => {
   const {page, pageErrors} = await openBrowserWorkspace(t);
   await page.getByRole("button", {name:"첫 대화 시작"}).click();

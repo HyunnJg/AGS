@@ -1,4 +1,5 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
+import { WorkspaceRail } from "./WorkspaceRail.tsx";
 import { desktop, restored, useDesktopResume } from "./desktop.ts";
 import { CopyText } from "./CopyText.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
@@ -122,7 +123,14 @@ function Login({ enter }: { enter: (token: string) => void }) {
   );
 }
 
-const closedPanel: { projectPage: ProjectPage | null; tool: ConversationTool | null; side: boolean; destination?: ProjectDestination | undefined; reviewId?: string | undefined } = {
+const closedPanel: {
+  projectPage: ProjectPage | null;
+  tool: ConversationTool | null;
+  side: boolean;
+  collapsed?: boolean;
+  destination?: ProjectDestination | undefined;
+  reviewId?: string | undefined;
+} = {
   projectPage: null, tool: null, side: true,
 };
 
@@ -523,7 +531,11 @@ function Conversation({
         <WebWorkspace key={session.sectionId} token={token} session={session}
           close={() => {
             setTool(null);
-            requestAnimationFrame(() => webOpener.current?.focus({preventScroll:true}));
+            requestAnimationFrame(() => {
+              if (document.querySelector(".workspace-panel:modal")) return;
+              const target = webOpener.current?.checkVisibility() ? webOpener.current : optionsOpener.current;
+              target?.focus({preventScroll:true});
+            });
           }} insert={value => {
             const next = text ? `${text}\n\n${value}` : value;
             reviewInsertion.current = { draft: next, end: next.length };
@@ -814,7 +826,7 @@ function Workspace({ token }: { token: string }) {
   }
   const [panel, setPanel] = useState(closedPanel);
   const panelLauncher = useRef<HTMLButtonElement>(null);
-  const activePage = panel.tool ?? panel.projectPage;
+  const activePage = panel.tool ?? (panel.collapsed ? null : panel.projectPage);
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
   const panelOpener = useRef<HTMLElement | null>(null);
@@ -839,12 +851,14 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, page);
     setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
+  function focusActiveTab() {
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.workspace-panel[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
+  }
   function openProjectPanel(opener: HTMLButtonElement, destination?: ProjectDestination, page: ProjectPage = "files") {
     panelOpener.current = opener;
     showProject(page, destination ?? (currentSession?.projectId && currentSession.sectionId
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
-    if (destination?.action) return;
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#project-workspace[open] .panel-pages [aria-current="page"]')?.focus({preventScroll:true}));
+    if (!destination?.action) focusActiveTab();
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [settings, setSettings] = useState(false);
@@ -964,7 +978,7 @@ function Workspace({ token }: { token: string }) {
     }
     setSearchHit(hit ? { ...hit } : undefined);
     if (!keepSearch) setSessionQuery("");
-    setPanel(previous => previous.tool || previous.projectPage === "knowledge" ? closedPanel : { ...previous, destination: undefined });
+    setPanel(previous => previous.collapsed || previous.tool || previous.projectPage === "knowledge" ? closedPanel : { ...previous, destination: undefined });
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
@@ -1076,7 +1090,7 @@ function Workspace({ token }: { token: string }) {
     <span className="panel-glyph" aria-hidden="true"/>
   </button>;
   return (
-    <main className={panel.side && (panel.tool || panel.projectPage) ? "layout with-workspace" : "layout"} data-wide-chat={wideChat}>
+    <main className={panel.side && activePage ? "layout with-workspace" : "layout"} data-wide-chat={wideChat}>
       <ConversationSidebar drawer={sidebar}>
         <div className="brand">
           <Mark />
@@ -1199,7 +1213,7 @@ function Workspace({ token }: { token: string }) {
           referenceCount={referenceSummary?.session === id ? referenceSummary.count : undefined}
           onCatalog={setSidebarCatalog}
           destination={panel.destination}
-          open={!panel.tool}
+          open={!panel.tool && !panel.collapsed}
           tab={panel.projectPage}
           showProject={showProject}
           openActivity={project => setRecords({project})}
@@ -1316,6 +1330,24 @@ function Workspace({ token }: { token: string }) {
           </button>
         </section>
       )}
+      {ready && <WorkspaceRail active={activePage} chat={!!currentSession} section={!!currentSession?.sectionId}
+        handoff={handoffEnabled} choose={(page, opener) => {
+          if (page === "web") {
+            taskHandler.current?.("web", opener);
+            return;
+          }
+          if (page === activePage) {
+            // Keep the file and its selection mounted until the conversation changes.
+            focusAfterDismiss.current = opener;
+            setPanel({ ...closedPanel, projectPage: panel.projectPage, destination: panel.destination, collapsed: true });
+            return;
+          }
+          if (isProjectPage(page)) {
+            panelOpener.current = opener;
+            showProject(page);
+          } else openTool(page, opener);
+          focusActiveTab();
+        }} />}
     </main>
   );
 }

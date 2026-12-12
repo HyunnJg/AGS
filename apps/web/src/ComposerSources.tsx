@@ -1,16 +1,9 @@
 import { useId, useRef } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
-const icons = {
-  attach: "M20 11 11 20a6 6 0 0 1-8-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l9-9",
-  files: "M3 18V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2M3 19h16l3-8H6z",
-  folder: "M2 18V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2M12 10v7m-3.5-3.5h7",
-  knowledge: "M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14",
-  web: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
-  move: "M4 4v10a3 3 0 0 0 3 3h13m-5-5 5 5-5 5",
-};
-type Source = keyof typeof icons;
+type Source = "attach" | "files" | "folder" | "knowledge" | "web" | "move";
 
 export function ComposerSources({ session, catalog, disabled, choose }: {
   session: Session;
@@ -27,8 +20,7 @@ export function ComposerSources({ session, catalog, disabled, choose }: {
       menu.current?.hidePopover();
       if (trigger.current) choose(source, trigger.current);
     }}>
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={icons[source]} /></svg>
+      <WorkspaceIcon name={source} size={18} />
       {label}
     </button>;
   }
