@@ -304,6 +304,34 @@ header h2 {
   padding: var(--space-3) var(--space-4);
   box-shadow: var(--shadow-composer);
 }
+.composer form { position: relative; }
+.composer form[data-file-drag]::after {
+  content: "파일 또는 폴더 하나를 놓아 확인";
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: var(--accent-tint); color: var(--accent-text); border: 2px dashed var(--accent-border);
+  border-radius: inherit; pointer-events: none;
+}
+.file-suggestions {
+  position: absolute; inset-inline: 0; bottom: calc(100% + var(--space-2)); z-index: 3;
+  max-height: min(40dvh, 22rem); overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--space-2); background: var(--surface); border: 1px solid var(--border-control);
+  border-radius: 14px; box-shadow: var(--shadow-dialog); overflow-wrap: anywhere;
+}
+.file-suggestions-heading, .file-suggestions button { display: flex; align-items: center; gap: var(--space-2); }
+.file-suggestions-heading { justify-content: space-between; padding-left: var(--space-2); }
+.file-suggestions button { min-height: 40px; border: 0; background: transparent; }
+.file-suggestions-heading button { justify-content: center; min-width: 40px; font-size: 1.25rem; }
+.file-suggestions :is(small, output) {
+  display: block; margin: 0 var(--space-2) var(--space-1); font-size: .875rem; color: var(--text-muted);
+}
+.file-suggestions [role="option"] { width: 100%; text-align: start; overflow-wrap: anywhere; }
+.file-suggestions svg { flex: none; }
+.file-suggestions button:hover { background: var(--surface-hover); }
+.file-suggestions [aria-selected="true"] { background: var(--accent-tint); color: var(--accent-text); }
+.folder-drop-notice { overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .file-suggestions button { min-height: 44px; }
+}
 .composer textarea {
   width: 100%;
   resize: vertical;
@@ -1369,6 +1397,13 @@ header h2 {
 .embedding-compare { overflow-wrap: anywhere; }
 
 .chat-dialog.excerpt-picker, .chat-dialog:has(.embedding-compare) { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
+@media (max-width: 480px) {
+  .chat-dialog.excerpt-picker { padding: var(--space-3); }
+  .excerpt-picker .dialog-top { margin-bottom: var(--space-2); }
+  .excerpt-picker .dialog-top h2 { font-size: 1.125rem; word-break: keep-all; }
+  .excerpt-picker .dialog-top button { flex: none; min-height: 44px; }
+  .excerpt-picker .project-body { padding: 0; }
+}
 .comparison-results { display: grid; gap: var(--space-4); margin-top: var(--space-5); }
 .comparison-results section { min-width: 0; border-top: 1px solid var(--border-control); }
 .embedding-compare .comparison-results li { margin-block: var(--space-3); }

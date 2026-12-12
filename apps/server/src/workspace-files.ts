@@ -255,6 +255,55 @@ function skipSearchEntry(e: unknown) {
   );
 }
 
+// Name completion never opens a file. Resolve the selected path again when reading its lines.
+export async function findFileNames(root: RegisteredRoot, query: string, exact: boolean, checkActive: () => void) {
+  const needle = query.normalize("NFC").toLowerCase();
+  const paths: string[] = [];
+  const folders = [""];
+  let remaining = 1500;
+  let limited = false;
+  for (const [i, folder] of folders.entries()) {
+    checkActive();
+    if (!remaining || i >= 96) return { paths, limited: true };
+    let page: Awaited<ReturnType<typeof searchDirectory>>;
+    try {
+      page = await searchDirectory(root, folder, remaining, checkActive);
+    } catch (e) {
+      if (!i || !skipSearchEntry(e)) throw e;
+      limited = true;
+      continue;
+    }
+    remaining -= page.seen;
+    limited ||= page.limited;
+    for (const { name, directory } of page.entries) {
+      if (name.startsWith(".")) continue;
+      const path = folder ? folder + "/" + name : name;
+      if (path.length > 4096) continue;
+      if (directory) {
+        folders.push(path);
+        continue;
+      }
+      if (exact ? name.normalize("NFC").toLowerCase() !== needle : !path.normalize("NFC").toLowerCase().includes(needle)) continue;
+      if (paths.length === 12) return { paths, limited: true };
+      paths.push(path);
+    }
+  }
+  return { paths, limited };
+}
+
+export async function droppedFile(root: RegisteredRoot, absolute: string) {
+  if (process.platform === "win32" && !/^[a-z]:[/\\]/i.test(absolute)) deny();
+  if (absolute.split(/[/\\]/).includes("..")) deny();
+  if (!isAbsolute(absolute) || /^[/\\]{2}/.test(absolute) || !sameOrBelow(root.path, absolute)) deny();
+  const parts = relative(root.path, absolute).split(sep);
+  if (parts.some((name, i) => name.startsWith(".") || (i < parts.length - 1 && excluded.has(name.toLowerCase())))) deny();
+  const path = parts.join("/");
+  const node = await locate(root, path);
+  if (!node.stat.isFile()) deny();
+  if (node.stat.nlink !== 1n) throw new WorkspaceError(403, "hardlink_not_supported");
+  return path;
+}
+
 export async function searchWorkspace(
   root: RegisteredRoot,
   scope: string,

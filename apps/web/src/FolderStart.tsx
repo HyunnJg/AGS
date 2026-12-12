@@ -5,14 +5,22 @@ import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
-export function FolderStart({ token, session, picker, close, linked }: {
+export type FolderDrop = { name: string; path: string };
+
+export function FolderDropNotice({ drop }: { drop: FolderDrop }) {
+  return <p className="folder-drop-notice">놓은 폴더 · {drop.name}
+    {!drop.path && " — 브라우저에서는 전체 경로를 알 수 없습니다. 같은 폴더를 선택하거나 경로를 입력하세요."}</p>;
+}
+
+export function FolderStart({ token, session, picker, close, linked, drop }: {
+  drop?: FolderDrop;
   token: string;
   session: Session;
   picker: boolean;
   close: () => void;
   linked: (session: Session) => void;
 }) {
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState(drop?.path ?? "");
   const [revision] = useState(session.sectionRevision ?? 0);
   const [preview, setPreview] = useState<FolderPreview>();
   const [name, setName] = useState("");
@@ -75,6 +83,7 @@ export function FolderStart({ token, session, picker, close, linked }: {
   return <ChatDialog title="작업 폴더 연결" className="folder-start" close={close} pending={pending === "save"}>
     {!preview ? <form onSubmit={event => { event.preventDefault(); void check(false); }}>
       <p>‘{session.title}’에서 사용할 폴더를 고르세요. 다음 화면에서 연결 범위를 확인합니다.</p>
+      {drop && <FolderDropNotice drop={drop} />}
       {picker && <button type="button" className="folder-browse" disabled={!!pending} onClick={() => void check(true)}>
         <WorkspaceIcon name="folder" size={22} />폴더 찾아보기…
       </button>}

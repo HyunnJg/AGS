@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -20,6 +20,56 @@ async function api(page, method, path, data) {
 
 const message = page => page.getByRole("textbox", { name: "메시지", exact: true });
 const active = page => page.evaluate(() => sessionStorage.getItem("ags-session"));
+
+async function checkDrop(page, temp) {
+  const cdp = await page.context().newCDPSession(page);
+  const input = message(page);
+  const folder = join(temp,"자료 폴더");
+  await mkdir(folder);
+  const file = join(folder,"원고.md");
+  await writeFile(file,"확인할 줄\n미리보기");
+  await writeFile(join(temp,"원고.md"),"범위 밖");
+  const button = name => page.getByRole("button",{name,exact:true});
+  const drop = async path => {
+    const box = await input.boundingBox();
+    const data = {items:[], files:[path], dragOperationsMask:1};
+    for (const type of ["dragEnter","dragOver","drop"]) {
+      await cdp.send("Input.dispatchDragEvent",{type,x:box.x+20,y:box.y+12,data});
+    }
+  };
+  await input.fill("드롭 테스트 초안");
+  assert.equal(await page.evaluate(() => window.agsDesktop.droppedPath()),"");
+  await drop(folder);
+  const dialog = page.getByRole("dialog",{name:"작업 폴더 연결"});
+  assert.equal(await dialog.getByLabel("작업 폴더 절대 경로").inputValue(),folder);
+  await button("폴더 확인").click();
+  assert.equal(await dialog.getByLabel("프로젝트 이름").inputValue(),"자료 폴더");
+  await page.keyboard.press("Escape");
+  assert.equal(await input.inputValue(),"드롭 테스트 초안");
+  await drop(folder);
+  await button("폴더 확인").click();
+  await button("만들고 대화 연결").click();
+  const panel = page.getByRole("dialog",{name:"프로젝트 · 파일"});
+  await panel.getByRole("button",{name:"원고.md",exact:true}).waitFor();
+  await panel.getByRole("button",{name:/패널 닫기|대화로 돌아가기/}).click();
+  await drop(join(temp,"원고.md"));
+  await page.getByText(/이 경로는 열 수 없습니다/).waitFor();
+  await drop(file);
+  await page.getByRole("option",{name:"원고.md"}).click();
+  const preview = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
+  await preview.getByText("확인할 줄",{exact:true}).first().waitFor();
+  await page.keyboard.press("Escape");
+  const other = join(temp,"다른 자료");
+  await mkdir(other);
+  await drop(other);
+  assert.equal(await panel.getByLabel("작업 폴더 절대 경로").inputValue(),other);
+  assert.equal(await panel.getByLabel("승인형 저장 허용").isChecked(),false);
+  await panel.getByRole("button",{name:/패널 닫기|대화로 돌아가기/}).click();
+  assert.equal((await api(page,"GET","/api/projects")).projects.find(p=>p.name==="자료 폴더").root,folder);
+  assert.equal(await input.inputValue(),"드롭 테스트 초안");
+  assert.equal(await page.evaluate(() => window.agsDesktop.droppedPath()),"");
+  await cdp.detach();
+}
 
 // The hosted runner owns its clipboard. Local runs must not replace a user's copied data.
 async function checkClipboard(desktop, page) {
@@ -237,6 +287,11 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await message(deleted).inputValue(), "첫 대화만의 메모");
   await deleted.getByRole("button", { name: "＋ 새 대화", exact: true }).click();
   await deleted.getByText("무엇부터 시작할까요?", { exact: true }).waitFor();
+  await checkDrop(deleted,await realpath(temp));
+  const beforeCopy = await active(deleted);
+  await deleted.getByRole("button", {name:"＋ 새 대화",exact:true}).click();
+  await deleted.waitForFunction(id => sessionStorage.getItem("ags-session") !== id, beforeCopy);
+  await deleted.getByText("무엇부터 시작할까요?", {exact:true}).waitFor();
   await checkClipboard(desktop, deleted);
   await close(deleted);
 });
