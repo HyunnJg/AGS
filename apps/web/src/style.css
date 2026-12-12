@@ -304,7 +304,7 @@ header h2 {
   padding: var(--space-3) var(--space-4);
   box-shadow: var(--shadow-composer);
 }
-.composer form { position: relative; }
+.composer form { position: relative; container: composer / inline-size; }
 .composer form[data-file-drag]::after {
   content: "파일 또는 폴더 하나를 놓아 확인";
   position: absolute; inset: 0; display: grid; place-items: center;
@@ -343,6 +343,8 @@ header h2 {
 }
 .send-composition {
   display: block;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   max-width: 100%;
   margin-bottom: var(--space-1);
   padding: var(--space-1) var(--space-1-5);
@@ -923,10 +925,17 @@ header h2 {
 .partial-reply summary, .reference-version summary[data-status="changed"] { color: var(--warning); }
 .partial-reply p, .reference-version p { margin: var(--space-1) 0 0; }
 .attached-references article button { margin: var(--space-1-5) var(--space-1-5) var(--space-1-5) 0; }
-.composer .actions { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-1-5) var(--space-1); }
-.composer-tools { display: contents; --chip-height: 2rem; }
-.composer .actions > button, .composer-tools > .attachment-chip { padding-inline: var(--space-2); }
-.composer .actions > button:last-child { margin-inline-start: auto; }
+.composer .actions { gap: var(--space-1); }
+.composer .actions > button { flex: none; padding-inline: var(--space-2); white-space: nowrap; }
+.composer-tools {
+  --chip-height: 2rem;
+  display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  padding: var(--space-1); scroll-padding-inline: var(--space-1);
+}
+@container composer (width < 31rem) {
+  .composer-tools .chip-label { display: none; }
+}
 .composer .actions > .add-source {
   display: grid; place-items: center; flex: none; padding: 0; width: 2rem; height: 2rem; border-radius: 50%;
 }
@@ -1007,16 +1016,11 @@ header h2 {
   .sidebar-close { margin-inline-start: auto; }
   .conversation > header { gap: var(--space-2); }
   .conversation { grid-template-columns: minmax(0, 1fr); }
-  .composer .actions { flex-wrap: nowrap; }
-  .composer-tools {
-    --chip-height: 44px;
-    display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0;
-    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
-    padding: var(--space-1); scroll-padding-inline: var(--space-1);
-  }
+  .composer-tools { --chip-height: 44px; }
   .composer-tools > :is(button, .composer-preset), .composer .actions > button {
     flex: none; min-height: 44px; white-space: nowrap;
   }
+  .composer .attachment-chip { min-height: 44px; }
 }
 .context-limit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .context-limit-heading small { overflow-wrap: anywhere; }
@@ -1043,7 +1047,14 @@ header h2 {
 .folder-read-options header, .context-budget-help header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .folder-read-options label { display: flex; align-items: baseline; gap: var(--space-2); padding-block: var(--space-1-5); }
 .folder-read-options p, .context-budget-help p { font-size: .88rem; overflow-wrap: anywhere; margin: var(--space-2) 0 0; }
-.composer .attachment-chip[aria-expanded="true"] { background: var(--accent-tint); color: var(--accent-text); }
+.attachment-chip {
+  display: flex; align-items: center; gap: var(--space-1-5); max-width: 100%;
+  margin-bottom: var(--space-1-5); padding: var(--space-1) var(--space-2);
+  font-size: .875rem; white-space: nowrap; color: var(--accent-text); background: var(--accent-tint);
+}
+.attachment-chip svg { flex: none; }
+.attachment-chip bdi { overflow: hidden; text-overflow: ellipsis; border-inline-start: 1px solid var(--accent-border); padding-inline-start: var(--space-1-5); }
+.attachment-chip:is(:hover, [aria-expanded="true"]) { border-color: var(--accent-text); }
 .attached-references pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .file-write { margin: var(--space-2) 0; }
 .file-write fieldset { padding:var(--space-2); min-width:0; border:1px solid var(--border-control); }
@@ -1396,13 +1407,17 @@ header h2 {
   display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; min-width: 0;
   margin: 0; padding: 0; border: 0;
 }
+@media (min-width: 768px) {
+  .composer-preset { flex: none; max-width: 60%; }
+}
 .composer-tools .composer-chip {
   position: relative; display: inline-flex; align-items: center; gap: var(--space-1);
   min-width: 0; min-height: var(--chip-height); padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface-subtle);
   color: var(--text); font-size: .875rem; line-height: 1.4; white-space: nowrap;
 }
-.composer-chip.quick-model { max-width: min(72%, 24rem); }
+.composer-tools .quick-model { min-width: 5rem; max-width: min(72%, 24rem); }
+.composer-preset label.composer-chip { min-width: 5rem; }
 .composer-preset button { flex: none; }
 .composer-chip .chip-label { color: var(--text-muted); }
 .composer-chip .chip-value { overflow: hidden; text-overflow: ellipsis; }

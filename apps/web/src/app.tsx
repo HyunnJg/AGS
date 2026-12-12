@@ -34,7 +34,7 @@ import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { ResumeWelcome } from "./SectionResume.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
-import { AttachedReferences, useFileReferences } from "./FileReferences.tsx";
+import { AttachedReferences, AttachmentSummary, useFileReferences } from "./FileReferences.tsx";
 import { type FileStart, type ProjectDestination, type ProjectPage, ProjectExcerptPicker, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
@@ -683,6 +683,8 @@ function Conversation({
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         <form onSubmit={send} {...files.form}>
           {files.menu}
+          <AttachmentSummary refs={references.refs} expanded={referencesOpen} panelId={panelId}
+            toggle={opener => referencesOpen ? dismissPanel() : openTool("references", opener)} />
           <textarea
             ref={composerInput}
             {...files.inputProps}
@@ -721,12 +723,6 @@ function Conversation({
               <ComposerPreset value={session.preset} customPresets={customPresets} editButton={presetEditButton}
                 disabled={!ready || busy || remoteStreaming || savingPreset}
                 change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
-              {(references.refs.length > 0 || referencesOpen) && <button type="button" className="attachment-chip"
-                aria-haspopup="dialog" aria-expanded={referencesOpen}
-                aria-controls={panelId} onClick={e => referencesOpen ? dismissPanel() : openTool("references", e.currentTarget)}>
-                첨부 자료 {references.refs.length}개
-              </button>}
-
             </div>
             {busy ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>

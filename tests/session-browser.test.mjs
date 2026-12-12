@@ -3919,6 +3919,11 @@ test("입력창의 이번 전송 구성에서 저장한 예산과 현재 초안�
 test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다른 대화는 목록에서 바로 관리한다", { timeout: 60_000 }, async t => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { Authorization: `Bearer ${token}` };
+  const modelName = "fixture-long-model-name-for-composer-layout-2026";
+  const connection = await page.request.put(base + "/api/settings/connections/openai", {
+    headers, data: {revision:0, baseUrl:"", defaultModel:modelName, key:"fixture-only"},
+  });
+  assert.ok(connection.ok(), await connection.text());
   const oldResponse = await page.request.post(base + "/api/sessions", { headers });
   assert.ok(oldResponse.ok(), await oldResponse.text());
   const old = await oldResponse.json();
@@ -3947,6 +3952,9 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   await edit.and(page.locator(":focus")).waitFor();
   assert.equal(await picker.locator("option:checked").textContent(), name);
   const modelButton = composer.getByRole("button", {name:"등록 모델 선택"});
+  await modelButton.click();
+  await page.locator(`[data-provider="openai"][data-model="${modelName}"]`).click();
+  await modelButton.getByText(modelName, {exact:true}).waitFor();
   const presetChip = controls.locator("label");
   for (const width of [320, 375, 768, 1440]) {
     await page.setViewportSize({width,height:850});
@@ -3956,6 +3964,9 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
     assert.ok(send.x >= area.x && send.x + send.width <= area.x + area.width);
     const visibleTools = width < 768 ? await composer.locator(".composer-tools").boundingBox() : area;
     const model = await modelButton.boundingBox();
+    for (const control of [modelButton, presetChip]) {
+      assert.ok(await control.locator(".chip-value").evaluate(el => el.clientWidth > 0), `${width}px에서 선택한 이름이 가려짐`);
+    }
     for (const chip of [modelButton, presetChip, edit]) {
       await chip.scrollIntoViewIfNeeded();
       const box = await chip.boundingBox();
