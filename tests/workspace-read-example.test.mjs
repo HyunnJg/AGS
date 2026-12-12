@@ -660,7 +660,11 @@ test("작업 전환은 나란히 볼 때 오른쪽에만, 전체 화면과 좁�
   const review = panel.getByRole("heading",{name:"독립 검토",exact:true});
   await review.and(page.locator(":focus")).waitFor();
   await page.keyboard.press("Tab");
-  await button(panel,"넓게 보기").and(page.locator(":focus")).press("Enter");
+  assert.ok(await button(panel,"넓게 보기").evaluate(async button => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return document.activeElement === button;
+  }), "패널을 연 직후 Tab으로 이동한 포커스 유지");
+  await page.keyboard.press("Enter");
   await panel.and(page.locator(":modal")).waitFor();
   assert.equal(await rail.isVisible(),false);
   assert.equal(await button(tabs,"구간 요약").count(),0);

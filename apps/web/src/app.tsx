@@ -877,7 +877,16 @@ function Workspace({ token }: { token: string }) {
   const remembered = useMemo(() => activePage ?? lastPanelPage(id), [activePage, id]);
   const closePanel = () => setPanel(closedPanel);
   const panelOpener = useRef<HTMLElement | null>(null);
+  const focusAfterOpen = useRef(false);
   const focusAfterDismiss = useRef<HTMLElement | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    // The child dialog is open now. Waiting another frame can undo the user's first Tab.
+    if (!focusAfterOpen.current) return;
+    focusAfterOpen.current = false;
+    const dialog = document.getElementById(panel.tool ? `conversation-panel-${id}` : "project-workspace");
+    const target = dialog?.matches(":modal") ? '.panel-pages [aria-current="page"]' : "header h2";
+    dialog?.querySelector<HTMLElement>(target)?.focus({preventScroll:true});
+  });
   useLayoutEffect(() => {
     const target = focusAfterDismiss.current;
     focusAfterDismiss.current = undefined;
@@ -898,18 +907,11 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, page);
     setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
-  function focusPanel() {
-    requestAnimationFrame(() => {
-      const dialog = document.querySelector<HTMLDialogElement>(".workspace-panel[open]");
-      const target = dialog?.matches(":modal") ? '.panel-pages [aria-current="page"]' : "header h2";
-      dialog?.querySelector<HTMLElement>(target)?.focus({preventScroll:true});
-    });
-  }
   function openProjectPanel(opener: HTMLElement, destination?: ProjectDestination, page: ProjectPage = "files") {
     panelOpener.current = opener;
+    focusAfterOpen.current = !destination?.action;
     showProject(page, destination ?? (currentSession?.projectId && currentSession.sectionId
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
-    if (!destination?.action) focusPanel();
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [settings, setSettings] = useState(false);
@@ -1415,11 +1417,11 @@ function Workspace({ token }: { token: string }) {
             return;
           }
           // Switching pages keeps the original return target, just like the modal tabs.
+          focusAfterOpen.current = true;
           if (isProjectPage(page)) {
             if (!activePage) panelOpener.current = opener;
             showProject(page);
           } else openTool(page, activePage ? undefined : opener);
-          focusPanel();
         }} />}
     </main>
   );
