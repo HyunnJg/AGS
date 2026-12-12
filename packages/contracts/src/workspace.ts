@@ -17,6 +17,13 @@ export interface WorkspaceCatalog {
   projects: Project[];
   sections: Section[];
 }
+export interface FolderPreview {
+  path: string;
+  key: string;
+  name: string;
+  matches: { sectionId: string; label: string; writable: boolean }[];
+}
+export type FolderTarget = { writable: boolean } & ({ name: string } | { sectionId: string });
 export interface DirectoryPage {
   entries: { name: string; kind: "folder" | "file" }[];
   next: number | null;

@@ -44,7 +44,7 @@ export function ComposerSources({ session, catalog, disabled, choose }: {
       </> : <>
         {item("folder","작업 폴더 연결")}
         {!!catalog?.sections.length && item("move","기존 섹션에 연결")}
-        <small>폴더 연결은 새 프로젝트에서 시작합니다. 대화를 섹션에 연결하면 파일과 웹 링크를 열 수 있습니다.</small>
+        <small>폴더를 고르면 새 프로젝트를 만들거나 연결된 섹션을 선택할 수 있습니다.</small>
       </>}
     </dialog>
   </>;

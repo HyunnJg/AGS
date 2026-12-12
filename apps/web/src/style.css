@@ -1122,6 +1122,23 @@ header h2 {
 .manage-session:hover, .session-link:hover { background: var(--surface-hover); }
 .chat-dialog { color: inherit; width: min(520px, calc(100vw - 32px)); max-height: 78dvh; overflow: auto; border: 1px solid var(--border-control); border-radius: 16px; padding: var(--space-5); background: var(--surface); box-shadow: var(--shadow-dialog); }
 .chat-dialog::backdrop { background: var(--backdrop); }
+.folder-start form, .folder-confirm { display:grid; gap:var(--space-4); }
+.folder-start p { margin:0; overflow-wrap:anywhere; }
+.folder-start [role="alert"] { margin-top:var(--space-3); }
+.folder-start label { display:grid; gap:var(--space-1); min-width:0; }
+.folder-start :is(input:not([type="checkbox"]), select) {
+  width:100%; min-width:0; padding:var(--space-3); border:1px solid var(--border-control); border-radius:var(--radius-control);
+}
+.folder-start button { min-height:44px; }
+.folder-start :is(.folder-write-option, .folder-browse, .folder-path) { display:flex; align-items:center; gap:var(--space-2); }
+.folder-write-option { min-height:44px; cursor:pointer; }
+.folder-start .folder-write-option input { width:1.125rem; height:1.125rem; margin:0; flex:none; }
+.folder-browse { justify-content:center; color:var(--accent-text); background:var(--accent-tint); }
+.folder-path { color:var(--accent-text); overflow-wrap:anywhere; }
+.folder-path svg { flex:none; }
+.folder-scope { display:grid; gap:var(--space-2); padding:var(--space-3); background:var(--surface-sidebar); border-radius:var(--radius-control); }
+.folder-scope p + p { font-size:.875rem; color:var(--text-muted); }
+.folder-start footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:var(--space-2); }
 .chat-dialog.work-list { width: min(760px, calc(100vw - 24px)); max-height: 90dvh; overflow-wrap: anywhere; }
 .work-list pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-list button { min-height: 44px; }
