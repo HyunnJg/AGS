@@ -36,7 +36,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
-export const sessionSchemaVersion = 27;
+export const sessionSchemaVersion = 28;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -327,6 +327,15 @@ export class SessionStore {
             DELETE FROM project_locations WHERE project=NEW.id;
           END;
           PRAGMA user_version=27`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 27) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS media_origins(
+          kind TEXT NOT NULL CHECK(kind IN ('image','video')), jobId TEXT NOT NULL,
+          sessionId TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+          sectionId TEXT REFERENCES sections(id) ON DELETE SET NULL,
+          projectId TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          PRIMARY KEY(kind,jobId));
+          PRAGMA user_version=28`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");

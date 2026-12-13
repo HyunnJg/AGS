@@ -81,6 +81,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const imageRow = imageDb.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)");
   imageRow.run(imageId,"fixture","gpt-image-2","완료된 그림",1,"completed",png);
+  imageDb.prepare("INSERT INTO media_origins(kind,jobId,sessionId,sectionId,projectId) VALUES('image',?,?,?,?)")
+    .run(imageId,session.id,sectionId,project);
   imageRow.run(interruptedId,"pending","gpt-image-2","중단된 그림",2,"running",null);
   const videoId = randomUUID();
   const padding = Buffer.alloc(500_000);
@@ -124,6 +126,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.deepEqual(reopened.completions("saved.md").map(row => ({ ...row })), [completion]);
   assert.deepEqual(readFileSync(join(target,"videos",videoId+".mp4")),clip);
   assert.deepEqual(reopened.images.result(imageId), Buffer.from(png,"base64"));
+  const savedImage = reopened.images.list().find(row => row.id === imageId);
+  assert.deepEqual([savedImage?.projectId,savedImage?.sectionId,savedImage?.sessionId],[project,sectionId,session.id]);
   assert.equal(reopened.images.list().find(row => row.id === interruptedId)?.status,"interrupted");
   assert.deepEqual(reopened.developerKeys.list(), []);
   assert.deepEqual(reopened.handoffNote(session.id),handoff);
@@ -193,7 +197,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const preLocations = payload.replace(/^\["table","project_locations",.*\n(?:\["row",.*\n)*/m, "");
+  const preOrigins = payload.replace(/^\["table","media_origins",.*\n(?:\["row",.*\n)*/m, "");
+  const v27 = preOrigins.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,27]');
+  const preLocations = preOrigins.replace(/^\["table","project_locations",.*\n(?:\["row",.*\n)*/m, "");
   const v26 = preLocations.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,26]');
   const v25 = preLocations.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,25]');
   const preAccess = preLocations.replace(/^\["table","github_link_access",.*\n(?:\["row",.*\n)*/m, "");
@@ -250,7 +256,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -259,7 +265,11 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     const legacy = new SessionStore(join(legacyDir, "sessions.sqlite"));
     try {
       assert.equal(legacy.get(session.id)?.preset, version >= 7 ? profile.id : "general");
-      assert.deepEqual(legacy.shortcuts(project),{favorites:[],recentFolders:[]});
+      assert.deepEqual(legacy.shortcuts(project),version >= 27 ? {favorites:[{kind:"file",path:"원고/확인.md"}],recentFolders:["원고"]} : {favorites:[],recentFolders:[]});
+      if (version === 27) {
+        assert.equal(legacy.images.list().find(row => row.id === imageId)?.sessionId,null);
+        assert.deepEqual(legacy.images.result(imageId), Buffer.from(png,"base64"));
+      }
       assert.deepEqual(legacy.webLinks(sectionId), version >= 25 ? [{...link,github:"disconnected"}] : version === 24 ? [link] : []);
       assert.deepEqual(legacy.projectChatPresets(project).map(p => ({ ...p })), version >= 14 ? [savedPreset] : []);
       assert.equal(legacy.review(session.id, partialId)?.finishReason, version >= 15 ? "output_limit" : null);

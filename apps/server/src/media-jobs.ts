@@ -10,17 +10,21 @@ import { WorkspaceError } from "./workspace-files.ts";
 export class MediaJobs {
   private active: { id: string; controller: AbortController } | undefined;
   private readonly db: DatabaseSync;
+  private readonly kind: MediaKind;
   private readonly table: "image_jobs" | "video_jobs";
   private readonly directory: string;
   constructor(db: DatabaseSync, kind: MediaKind, directory: string) {
     this.db = db;
+    this.kind = kind;
     this.table = kind === "image" ? "image_jobs" : "video_jobs";
     this.directory = directory;
   }
 
   list(): MediaJob[] {
     // If a terminal write failed (for example, disk full), do not keep reporting a live request.
-    return (this.db.prepare(`SELECT id,model,title,created,status FROM ${this.table} ORDER BY rowid DESC`).all() as unknown as MediaJob[])
+    return (this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId
+      FROM ${this.table} j LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
+      ORDER BY j.rowid DESC`).all(this.kind) as unknown as MediaJob[])
       .map(job => job.status === "running" && job.id !== this.active?.id ? { ...job, status: "interrupted" } : job);
   }
   result(id: string) {
@@ -60,8 +64,22 @@ export class MediaJobs {
       run = signal => generate(model as ImageModel, preview, signal);
     }
     const controller = new AbortController();
-    this.db.prepare(`INSERT INTO ${this.table}(id,fingerprint,model,title,created,status) VALUES(?,?,?,?,?,'running')`)
-      .run(id, fingerprint, model, prompt.trim().slice(0, 120), Date.now());
+    // Snapshot membership at acceptance. Later moves and duplicate requests must not relabel this job.
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare(`INSERT INTO ${this.table}(id,fingerprint,model,title,created,status) VALUES(?,?,?,?,?,'running')`)
+        .run(id, fingerprint, model, prompt.trim().slice(0, 120), Date.now());
+      if (session) {
+        const added = this.db.prepare(`INSERT INTO media_origins(kind,jobId,sessionId,sectionId,projectId)
+          SELECT ?,?,s.id,s.sectionId,c.projectId FROM sessions s
+          LEFT JOIN sections c ON c.id=s.sectionId WHERE s.id=?`).run(this.kind,id,session);
+        if (!added.changes) throw new WorkspaceError(404,"unknown_session");
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
     this.active = { id, controller };
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
     void run(signal).then(result => {

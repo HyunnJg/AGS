@@ -34,6 +34,9 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
 }
 export interface MediaJob {
   id: string;
+  sessionId: string | null;
+  sectionId: string | null;
+  projectId: string | null;
   model: MediaModel;
   title: string;
   created: number;

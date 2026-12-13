@@ -60,6 +60,7 @@ import { RecordsCenter, type RecordsTarget } from "./RecordsCenter.tsx";
 import { WorkList, WorkListButton } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
+import { draftKeys, mediaDraftKey } from "./media-draft.ts";
 import type { MediaKind } from "../../../packages/contracts/src/media.ts";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
@@ -757,7 +758,10 @@ type ChatDraft = { text: string; unsaved: boolean };
 
 function restoreDrafts(sessions: Session[]) {
   const drafts: Record<string, ChatDraft> = {};
-  const ids = new Set(sessions.map(s => s.id));
+  const ids = new Set(sessions.flatMap(s => draftKeys(s.id)));
+  // The sidebar also opens the studios before the first chat exists.
+  ids.add(mediaDraftKey("image", ""));
+  ids.add(mediaDraftKey("video", ""));
   if (desktop) {
     for (const [id, text] of restored?.drafts ?? []) {
       if (ids.has(id) && text) drafts[id] = { text, unsaved: false };
@@ -766,10 +770,10 @@ function restoreDrafts(sessions: Session[]) {
   }
   try {
     for (const key of Object.keys(sessionStorage)) {
-      if (key.startsWith("ags-draft:") && !ids.has(key.slice("ags-draft:".length))) sessionStorage.removeItem(key);
-    }
-    for (const { id } of sessions) {
-      const text = sessionStorage.getItem(`ags-draft:${id}`);
+      if (!key.startsWith("ags-draft:")) continue;
+      const id = key.slice("ags-draft:".length);
+      if (!ids.has(id)) { sessionStorage.removeItem(key); continue; }
+      const text = sessionStorage.getItem(key);
       if (text) drafts[id] = { text, unsaved: false };
     }
   } catch { /* Keep the workspace usable if the browser refuses a draft read. */ }
@@ -980,6 +984,7 @@ function Workspace({ token }: { token: string }) {
     };
   }, [token, settings]);
   const currentSession = sessions.find((s) => s.id === id);
+  const mediaKey = mediaKind && mediaDraftKey(mediaKind, currentSession?.id ?? "");
   useEffect(() => {
     if (panel.tool === "checkpoint" && !currentSession?.sectionId) setPanel(closedPanel);
   }, [panel.tool, currentSession?.sectionId]);
@@ -1067,11 +1072,14 @@ function Workspace({ token }: { token: string }) {
     forgetPanelPage(deleted);
     forgetReadingPositions(deleted);
     forgetDocumentPositions(deleted);
-    try { sessionStorage.removeItem(`ags-draft:${deleted}`); } catch { /* Storage may be unavailable. */ }
+    const keys = draftKeys(deleted);
+    try {
+      for (const key of keys) sessionStorage.removeItem(`ags-draft:${key}`);
+    } catch { /* Storage may be unavailable. */ }
     setSessions(prev => prev.filter(s => s.id !== deleted));
     setDrafts(prev => {
       const next = { ...prev };
-      delete next[deleted];
+      for (const key of keys) delete next[key];
       return next;
     });
   }, []);
@@ -1247,7 +1255,10 @@ function Workspace({ token }: { token: string }) {
         setPanel({projectPage:null, tool:"review", side:panel.side, reviewId:item.id});
         setWorkListOpen(false);
       }}/>}
-      {mediaKind && <MediaStudio key={mediaKind} kind={mediaKind} token={token} session={currentSession?.id ?? ""} onOptions={setOptions} close={() => setMediaKind(undefined)} />}
+      {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={setMediaKind} token={token}
+        current={currentSession} sessions={sessions} catalog={sidebarCatalog} onOptions={setOptions}
+        saved={drafts[mediaKey]?.text ?? ""} unsaved={!!drafts[mediaKey]?.unsaved}
+        save={value => saveDraft(mediaKey, value)} close={() => setMediaKind(undefined)} />}
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
         canInsertDraft={workspace.canInsertDraft}
         destination={currentSession && !running.includes(id) && remoteId !== id ? currentSession : undefined}
