@@ -4,15 +4,16 @@ import { boundedJson } from "./bounded-json.ts";
 
 const origin = "https://generativelanguage.googleapis.com";
 const base = origin + "/v1beta/";
-export async function generateVideo(key: string, prompt: string, signal: AbortSignal): Promise<Response> {
+export async function generateVideo(key: string, prompt: string, signal: AbortSignal, sourcePng?: string): Promise<Response> {
   const headers = { "x-goog-api-key": key };
   async function json(path: string, init?: RequestInit) {
     const response = await fetch(base + path, { headers, signal, redirect: "error", ...init });
     if (!response.ok) { await response.body?.cancel(); throw new Error("video_provider_failed"); }
     return boundedJson(response, 1024 * 1024);
   }
+  const input = sourcePng ? [{type:"image",mime_type:"image/png",data:sourcePng},{type:"text",text:prompt}] : prompt;
   const interaction = await json("interactions", { method: "POST", headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify({ model: videoModels[0], input: prompt,
+    body: JSON.stringify({ model: videoModels[0], input,
       response_format: { type: "video", delivery: "uri", duration: "4s", aspect_ratio: "16:9", resolution: "720p" } }) });
   const outputs = Array.isArray(interaction.steps) ? interaction.steps
     .filter((step: {type?: string}) => step.type === "model_output")

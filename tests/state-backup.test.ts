@@ -94,6 +94,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   imageDb.prepare("INSERT INTO media_details(kind,jobId,settings,favorite,adopted) VALUES('image',?,?,1,1)")
     .run(imageId,JSON.stringify({model:"gpt-image-2",prompt:"원래 입력한 전체 설명",format:"PNG 1장 · 1024 × 1024",references:[]}));
   imageDb.prepare("INSERT INTO media_reviews VALUES(?,?,?,?)").run(partialId,"image",imageId,"a".repeat(64));
+  const referenceImage = {id:imageId,sha256:createHash("sha256").update(Buffer.from(png,"base64")).digest("hex")};
+  imageDb.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES('video',?,?)")
+    .run(videoId,JSON.stringify({model:"gemini-omni-1.2-flash",prompt:"움직임",format:"MP4 4초 · 720p · 16:9",references:[],referenceImage}));
   imageDb.close();
   const original = `${randomUUID()}.bak`;
   mkdirSync(join(source, "backups"));
@@ -134,6 +137,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.equal(savedImage?.favorite,true);
   assert.equal(savedImage?.adopted,true);
   assert.equal(reopened.images.settings(imageId).prompt,"원래 입력한 전체 설명");
+  assert.deepEqual(reopened.videos.settings(videoId).referenceImage,referenceImage);
   assert.equal(reopened.images.list().find(row => row.id === interruptedId)?.status,"interrupted");
   assert.deepEqual(reopened.developerKeys.list(), []);
   assert.deepEqual(reopened.handoffNote(session.id),handoff);

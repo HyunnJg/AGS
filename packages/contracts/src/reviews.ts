@@ -1,6 +1,6 @@
 import type { FileReference } from "./workspace.ts";
 import type { Turn } from "./sessions.ts";
-import type { MediaJob, MediaKind } from "./media.ts";
+import type { MediaKind } from "./media.ts";
 import type { ModelSelection } from "./providers.ts";
 
 export interface ReviewMedia {
@@ -8,12 +8,8 @@ export interface ReviewMedia {
   id: string;
   sha256: string;
 }
-export const reviewMediaLimit = 12 * 1024 * 1024;
 export function supportsReviewMedia(target: ModelSelection) {
   return target.provider === "gemini" && ["gemini-3.5-flash","gemini-3-flash-preview"].includes(target.model);
-}
-export function inMediaScope(job: Pick<MediaJob,"sessionId"|"sectionId">, chat: {id:string; sectionId?:string | null}) {
-  return job.sectionId ? job.sectionId === chat.sectionId : !chat.sectionId && job.sessionId === chat.id;
 }
 export function isReviewMedia(value: unknown): value is ReviewMedia {
   const m = value as Partial<ReviewMedia> | null;

@@ -97,13 +97,13 @@ export async function runReview(
   if (window && messages.reduce((size, m) => size + messageCost(m.content), reviewOutputTokens) > window)
     throw new WorkspaceError(422, "review_budget");
   signal.throwIfAborted();
-  let input: ReturnType<SessionStore["images"]["reviewInput"]> | undefined;
+  let input: ReturnType<SessionStore["images"]["checkedInput"]> | undefined;
   if (media) {
     const chat = db.requireSession(requester);
     const choices = [...registeredModels(providers.options,db.favorites()),chat];
     if (!choices.some(c => c.provider === target.provider && c.model === target.model))
       throw new WorkspaceError(400,"review_target_unavailable");
-    input = (media.kind === "image" ? db.images : db.videos).reviewInput(chat,media);
+    input = (media.kind === "image" ? db.images : db.videos).checkedInput(chat,media,"review_media_unavailable");
   }
   db.startReview(requester, id, target, message, selectionKey,media);
   const capture = db.startCall("review", target, requester);

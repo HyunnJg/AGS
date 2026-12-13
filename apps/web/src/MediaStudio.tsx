@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { mediaFormats, mediaTypes, mediaPrompt, maxMediaPrompt, type MediaModel, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { inMediaScope, mediaInputLimit, mediaFormats, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
+  type ReferenceImage, type MediaModel, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { FileReference, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
@@ -11,11 +12,13 @@ import { emptyMediaDraft, readMediaDraft, type MediaDraft } from "./media-draft.
 import { MediaAsset, type AssetFingerprint } from "./MediaAsset.tsx";
 import { MediaReviews } from "./MediaReviews.tsx";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
+import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
 import { MediaActions } from "./MediaActions.tsx";
 import { MediaHistory, createdAt, statusText, initialView, type StudioView } from "./MediaHistory.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 type StudioProps = {
+  attachImage: (kind:MediaKind, image:ReferenceImage) => boolean;
   reviewMedia: (media:ReviewMedia) => void;
   kind: MediaKind;
   token: string;
@@ -62,11 +65,16 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
       <span>{current ? [current.sectionLabel,current.title].filter(Boolean).join(" / ") : "대화 없이 작성"}</span>
     </div>
     <StudioPanel key={`${kind}:${current?.id ?? ""}`} {...props} pending={pending} setPending={setPending}
+      attachImage={(target,source)=>{
+        if (!props.attachImage(target,source)) return false;
+        setViews(all=>({...all,[target]:{...all[target],pane:"draft",comparing:false}}));
+        return true;
+      }}
       view={views[kind]} change={change} positions={positions} />
   </ChatDialog>;
 }
 
-function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change, positions, reviewMedia}: StudioProps & {
+function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change, positions, reviewMedia, attachImage}: StudioProps & {
   view: StudioView;
   change: (patch: Partial<StudioView>) => void;
   positions: {current: Record<MediaKind,number>};
@@ -87,14 +95,26 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [setup, setSetup] = useState(false);
   const [refs, setRefs] = useState<FileReference[]>([]);
   const [preview, setPreview] = useState<MediaRequest>();
+  useLayoutEffect(()=>{
+    const area = draftArea.current;
+    if (!area || !preview) return;
+    area.scrollTop = 0;
+    area.querySelector("h3")?.focus({preventScroll:true});
+  },[preview]);
   const [stopError, setStopError] = useState("");
   const lock = useRef(false);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
   const [asset,setAsset] = useState<AssetFingerprint>();
+  const [verifiedImage,setVerifiedImage] = useState("");
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState(false);
   const [generation, refresh] = useState(0);
   const result = jobs.find(job => job.id === opened);
+  const source = draft.referenceImage;
+  const retired = model === "gpt-image-1-mini";
+  const blocked = retired || (!!source && (!supportsReferenceImage(kind,model) || verifiedImage !== source.id+source.sha256));
+  const canAttach = !!asset?.sha256 && asset.id === opened && asset.size <= mediaInputLimit && !pending;
+  const [attachError,setAttachError] = useState<{id:string;message:string}>();
   const pair = comparing ? picks.flatMap(id => jobs.filter(j => j.id === id)) : [];
   const comparingPair = pair.length === 2;
   const busy = jobs.some(job => job.status === "running");
@@ -132,10 +152,25 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     save(JSON.stringify(next));
   }
   function prepare() {
-    if (!connection?.hasKey || review || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
+    if (!connection?.hasKey || review || blocked || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
     setError("");
+    setVerifiedImage("");
     setPreview({ id: crypto.randomUUID(), model, prompt, preview: outgoing, revision: connection.revision,
-      session, references: chosen.map(ref => ref.id) });
+      session, references: chosen.map(ref => ref.id), approvedImage:source });
+  }
+  function attach(target:MediaKind) {
+    if (!asset || !canAttach) return;
+    setAttachError(undefined);
+    try {
+      if (!attachImage(target,{id:asset.id,sha256:asset.sha256})) return;
+      setPreview(undefined); setClearing(false); setSetup(false); setError("");
+      requestAnimationFrame(()=>{
+        const area = document.querySelector<HTMLElement>(".image-studio .studio-draft");
+        if (!area) return;
+        area.scrollTop = 0;
+        area.querySelector<HTMLElement>("textarea:enabled,button:enabled")?.focus({preventScroll:true});
+      });
+    } catch (e) { setAttachError({id:asset.id,message:e instanceof Error ? e.message : "초안을 확인하세요."}); }
   }
   async function mark(field: MediaMark) {
     if (!result) return;
@@ -144,7 +179,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     refresh(n=>n+1);
   }
   async function submit(request: MediaRequest) {
-    if (lock.current) return;
+    if (lock.current || blocked) return;
     lock.current = true; setPending(true); setError("");
     try {
       await api(token, path, "POST", request);
@@ -174,16 +209,19 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     </div>}
     <div className="image-columns" data-pane={pane} data-compare={comparingPair || undefined}>
       <section ref={draftArea} className="studio-draft" aria-label={`${label} 초안`}>
-        <h3>새 {label} 초안</h3>
+        <h3 tabIndex={-1}>{preview ? providerName+"로 보낼 내용" : "새 "+label+" 초안"}</h3>
         <p>{format}</p>
         {preview ? <section className="image-preview">
-          <h4>{providerName}로 보낼 내용</h4>
           <p>{preview.model} · 발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
+          {preview.approvedImage && <ReferenceImagePreview key={preview.id} source={preview.approvedImage}
+            current={current} token={token} verified={setVerifiedImage}/>}
           <pre>{preview.preview}</pre>
           <p>확인하면 유료 생성 요청을 한 번 보냅니다.</p>
-          <small>완료되면 입력한 프롬프트와 설정을 이 작업실에 저장합니다. 발췌는 ID만 남깁니다.</small>
-          <button type="button" disabled={pending} onClick={() => { setPreview(undefined); setError(""); }}>다시 편집</button>
-          <button type="button" className="primary" disabled={pending || busy} onClick={() => void submit(preview)}>확인하고 {label} 생성</button>
+          <div className="media-row-actions">
+            <button type="button" disabled={pending} onClick={() => { setPreview(undefined); setError(""); }}>다시 편집</button>
+            <button type="button" className="primary" disabled={pending || busy || blocked} onClick={() => void submit(preview)}>확인하고 {label} 생성</button>
+          </div>
+          <small>완료 후 프롬프트와 설정을 저장합니다. 발췌와 참조 이미지는 식별 정보만 남깁니다.</small>
         </section> : <>
           <button type="button" className="studio-connect" disabled={pending || !connection} aria-expanded={setup}
             onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : connection.needsKey ? " · 키 재입력 필요" : " · 키 미등록")}</button>
@@ -202,7 +240,12 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
           </div>}
           <fieldset className="studio-fields" disabled={!connection || pending || !restored || review}>
             <label>{label} 모델<select aria-label={`${label} 모델`} value={model} onChange={e => edit({model:e.target.value as MediaModel})}>
+              {retired && <option value={model} disabled>{model} · 지원 종료</option>}
               {models.map(m => <option key={m}>{m}</option>)}</select></label>
+            {retired && <p role="alert">이 모델의 지원이 종료됐습니다. 문구를 유지한 채 새 모델을 선택하세요.</p>}
+            {source && <ReferenceImagePreview key={source.id+source.sha256+(current?.sectionId ?? "")}
+              token={token} current={current} source={source} verified={setVerifiedImage}
+              remove={()=>edit({referenceImage:undefined})}/>}
             <label>프롬프트<textarea aria-label={`${label} 프롬프트`} rows={6} maxLength={maxMediaPrompt} value={prompt}
               placeholder={kind === "image" ? "그릴 장면과 구도를 설명하세요." : "장면과 움직임을 설명하세요."}
               onChange={e => edit({prompt:e.target.value})} /></label>
@@ -220,7 +263,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             <button type="button" onClick={() => { save(""); setClearing(false); }}>지우기 확인</button>
           </div>}
           {outgoing.length > maxMediaPrompt && <p role="alert">프롬프트와 발췌를 합해 8,000자 이내로 줄이세요.</p>}
-          <button type="button" className="primary" disabled={!connection?.hasKey || review || pending || busy || clearing || !prompt.trim() || outgoing.length > maxMediaPrompt}
+          <button type="button" className="primary" disabled={!connection?.hasKey || review || blocked || pending || busy || clearing || !prompt.trim() || outgoing.length > maxMediaPrompt}
             onClick={prepare}>보낼 내용 확인</button>
           <small>{desktop ? "앱을 정상 종료하면 이 PC에서 초안을 복원합니다." : "같은 탭에서 작업실을 다시 열거나 새로고침해도 초안이 남습니다."} 생성 요청이 접수되면 이 초안을 비웁니다.</small>
           {unsaved && <p role="alert">초안을 저장하지 못했습니다. 새로고침 전에 복사하세요.</p>}
@@ -258,7 +301,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         {result?.status === "completed" && <MediaActions key={result.id} kind={kind} token={token} job={result}
           session={session} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
           reuse={settings=>{
-            edit(settings);
+            edit({...settings,referenceImage:settings.referenceImage});
             setPreview(undefined); setError(""); setSetup(false);
             change({comparing:false,pane:"draft"});
             requestAnimationFrame(() => {
@@ -268,6 +311,14 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               area.querySelector<HTMLElement>(".studio-review button, textarea:enabled")?.focus({preventScroll:true});
             });
           }} />}
+        {kind === "image" && result?.status === "completed" && !comparingPair && current && inMediaScope(result,current) &&
+          <div className="media-row-actions">
+            <button type="button" disabled={!canAttach || !supportsReferenceImage(kind,model)} onClick={()=>attach("image")}>참조 이미지로 사용</button>
+            <button type="button" disabled={!canAttach} onClick={()=>attach("video")}>영상으로 만들기</button>
+            {attachError?.id === opened && <p role="alert">{attachError.message}</p>}
+            <small>{asset?.id === opened && asset.size > mediaInputLimit ? "12 MiB 이하의 PNG만 참조할 수 있습니다." :
+              "이 PNG만 초안에 추가합니다. 생성 전에 대상과 내용을 확인하세요."}</small>
+          </div>}
         {result?.status === "completed" && !comparingPair &&
           <MediaReviews key={`reviews-${result.id}`} kind={kind} job={result} current={current} token={token} pending={pending}
             asset={asset?.id === result.id ? asset : undefined} review={reviewMedia} />}

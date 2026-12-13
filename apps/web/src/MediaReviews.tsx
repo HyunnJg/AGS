@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { mediaTypes, type MediaJob, type MediaKind } from "../../../packages/contracts/src/media.ts";
-import { inMediaScope, reviewMediaLimit, type ReviewMedia, type ReviewEvidence } from "../../../packages/contracts/src/reviews.ts";
+import { inMediaScope, mediaInputLimit, mediaTypes, type MediaJob, type MediaKind } from "../../../packages/contracts/src/media.ts";
+import type { ReviewMedia, ReviewEvidence } from "../../../packages/contracts/src/reviews.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { AssetFingerprint } from "./MediaAsset.tsx";
 import { api } from "./api.ts";
@@ -23,12 +23,12 @@ export function MediaReviews({job,kind,token,current,asset,review,pending}: {
   const allowed = current && inMediaScope(job,current);
   return <div className="media-reviews">
     {allowed ? <>
-      <button type="button" disabled={pending || !asset || asset.size > reviewMediaLimit} onClick={()=>{
+      <button type="button" disabled={pending || !asset?.sha256 || asset.size > mediaInputLimit} onClick={()=>{
         if (!asset) return;
         try { review({kind,id:job.id,sha256:asset.sha256}); }
         catch (e) { setError(e instanceof Error ? e.message : "검토 중인 요청을 확인하세요."); }
       }}>원본 독립 검토</button>
-      <small>{asset && asset.size > reviewMediaLimit ? "12 MiB 이하만 검토할 수 있습니다." : "검토 모델과 보낼 원본을 먼저 확인합니다."}</small>
+      <small>{asset && asset.size > mediaInputLimit ? "12 MiB 이하만 검토할 수 있습니다." : "검토 모델과 보낼 원본을 먼저 확인합니다."}</small>
     </> : <small>원본 독립 검토는 제작 당시의 섹션에서 여세요. 섹션 없이 만든 경우에는 원래 대화에서만 가능합니다.</small>}
     {error && <p role="alert">{error}</p>}
     {items.length > 0 && <details>

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { mediaTypes, type MediaJob, type MediaKind } from "../../../packages/contracts/src/media.ts";
+import { mediaInputLimit, mediaTypes, type MediaJob, type MediaKind } from "../../../packages/contracts/src/media.ts";
 import { api } from "./api.ts";
-import { reviewMediaLimit } from "../../../packages/contracts/src/reviews.ts";
 
 export interface AssetFingerprint {
   id: string;
@@ -16,6 +15,7 @@ export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }:
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
+  const imageDigest = useRef<AssetFingerprint | null>(null);
   useEffect(() => {
     const video = player.current;
     if (!video || !url || failed) return;
@@ -32,9 +32,13 @@ export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }:
     api(token, `${path}/${job.id}/result`, "GET", undefined, controller.signal)
       .then(r => r.blob()).then(async blob => {
         if (fingerprint && !controller.signal.aborted) {
-          const hash = blob.size <= reviewMediaLimit && await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+          const hash = blob.size <= mediaInputLimit && await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
           const sha256 = hash ? Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("") : "";
-          if (!controller.signal.aborted) fingerprint({id:job.id,sha256,size:blob.size});
+          if (!controller.signal.aborted) {
+            const digest = {id:job.id,sha256,size:blob.size};
+            if (kind === "image") imageDigest.current = digest;
+            else fingerprint(digest);
+          }
         }
         if (!controller.signal.aborted) {
           objectUrl = URL.createObjectURL(blob);
@@ -42,14 +46,15 @@ export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }:
         }
       }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [job.id, path, token, fingerprint]);
+  }, [job.id, path, token, kind, fingerprint]);
   if (thumbnail && kind === "image") return failed ? <small>미리보기 없음</small> :
     url ? <img src={url} alt="" onError={() => setFailed(true)} /> : null;
   if (failed) return <p role="alert">{label} 결과를 열지 못했습니다.</p>;
   if (!url) return <output>{label} 결과를 여는 중…</output>;
   if (kind === "video") return <video ref={player} className="generated-image" src={url} aria-label={job.title}
     controls playsInline muted={thumbnail} autoPlay={thumbnail} onError={() => setFailed(true)} />;
-  return <img className="generated-image" src={url} alt={job.title} onError={() => setFailed(true)} />;
+  return <img className="generated-image" src={url} alt={job.title} onError={() => setFailed(true)}
+    onLoad={()=>{if (imageDigest.current) fingerprint?.(imageDigest.current);}} />;
 }
 
 // Only visible rows fetch local images. A video is fetched on explicit preview, one clip at a time.

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { mediaFormats, mediaPrompt, type MediaSettings, type MediaJob, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
+import { inMediaScope, isReferenceImage, mediaInputLimit, mediaFormats, mediaPrompt, type ReferenceImage,
+  type MediaSettings, type MediaJob, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
 import { closeSync, createReadStream, readSync } from "node:fs";
-import { inMediaScope, reviewMediaLimit, type ReviewEvidence, type ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
+import type { ReviewEvidence, ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { discardVideo, openVideo, saveVideo } from "./video-files.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
@@ -38,19 +39,19 @@ export class MediaJobs {
       WHERE m.kind=? AND m.jobId=? AND t.status='completed' ORDER BY m.rowid DESC`)
       .all(this.kind,id) as unknown as ReviewEvidence[];
   }
-  // Keep scope, byte verification and review reservation in the same synchronous turn.
-  reviewInput(chat: Session, media: ReviewMedia) {
+  // Keep scope, byte verification and request reservation in the same synchronous turn.
+  checkedInput(chat: Session, media: ReviewMedia, errorCode: "review_media_unavailable" | "media_image_unavailable") {
     const {id,sha256} = media;
     const origin = this.db.prepare("SELECT sessionId,sectionId FROM media_origins WHERE kind=? AND jobId=?")
       .get(this.kind,id) as unknown as Pick<MediaJob,"sessionId"|"sectionId"> | undefined;
-    if (!origin || !inMediaScope(origin,chat)) throw new WorkspaceError(409,"review_media_unavailable");
+    if (media.kind !== this.kind || !origin || !inMediaScope(origin,chat)) throw new WorkspaceError(409,errorCode);
     const image = this.kind === "image";
     let bytes: Buffer;
     try {
       if (image) bytes = this.result(id);
       else {
         const size = this.db.prepare("SELECT bytes FROM video_jobs WHERE id=? AND status='completed'").get(id)?.bytes;
-        if (typeof size !== "number" || size > reviewMediaLimit) throw new Error();
+        if (typeof size !== "number" || size > mediaInputLimit) throw new Error();
         const fd = openVideo(this.directory,id,size);
         try {
           bytes = Buffer.alloc(size);
@@ -61,17 +62,19 @@ export class MediaJobs {
           }
         } finally { closeSync(fd); }
       }
-    } catch { throw new WorkspaceError(409,"review_media_unavailable"); }
-    if (!bytes.length || bytes.length > reviewMediaLimit || createHash("sha256").update(bytes).digest("hex") !== sha256)
-      throw new WorkspaceError(409,"review_media_unavailable");
+    } catch { throw new WorkspaceError(409,errorCode); }
+    if (!bytes.length || bytes.length > mediaInputLimit || createHash("sha256").update(bytes).digest("hex") !== sha256)
+      throw new WorkspaceError(409,errorCode);
     return {mimeType:image ? "image/png" as const : "video/mp4" as const, data:bytes.toString("base64")};
   }
   settings(id: string): MediaSettings {
     const raw = this.db.prepare(`SELECT d.settings FROM media_details d JOIN ${this.table} j ON j.id=d.jobId
       WHERE d.kind=? AND d.jobId=? AND j.status='completed'`).get(this.kind,id)?.settings;
     if (typeof raw !== "string") throw new WorkspaceError(404,"media_settings_unavailable");
-    const {model,format,prompt,references} = JSON.parse(raw);
-    return {model,format,prompt,references};
+    const {model,format,prompt,references,referenceImage} = JSON.parse(raw);
+    if (referenceImage !== undefined && !isReferenceImage(referenceImage))
+      throw new WorkspaceError(409,"media_image_unavailable");
+    return {model,format,prompt,references,...(referenceImage && {referenceImage})};
   }
   select(id: string, input: unknown) {
     if (!input || typeof input !== "object" || Object.keys(input).length !== 1)
@@ -110,9 +113,13 @@ export class MediaJobs {
       return { size, stream: createReadStream("", { fd: openVideo(this.directory,id,size) }) };
     } catch { throw new WorkspaceError(404, "video_unavailable"); }
   }
-  start(request: MediaRequest, refs: FileReference[], connections: Connections, timeout: number) {
-    const { id, model, revision, prompt, session, references, preview } = request;
-    const fingerprint = createHash("sha256").update(JSON.stringify([model, revision, prompt, session, references, preview])).digest("hex");
+  start(request: MediaRequest, refs: FileReference[], connections: Connections, timeout: number,
+    resolveImage: (image:ReferenceImage) => string) {
+    const { id, model, revision, prompt, session, references, preview, approvedImage } = request;
+    // Preserve fingerprints for earlier text-only requests.
+    const parts = [model, revision, prompt, session, references, preview];
+    if (approvedImage) parts.push(approvedImage.id,approvedImage.sha256);
+    const fingerprint = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     const isVideo = this.table === "video_jobs";
     const existing = this.db.prepare(`SELECT fingerprint FROM ${this.table} WHERE id=?`).get(id);
     if (existing) {
@@ -126,13 +133,14 @@ export class MediaJobs {
       return ref.text;
     });
     if (mediaPrompt(prompt, excerpts) !== preview) throw new WorkspaceError(409, isVideo ? "video_reference_changed" : "image_reference_changed");
+    const png = approvedImage && resolveImage(approvedImage);
     let run: (signal: AbortSignal) => Promise<number | string>;
     if (isVideo) {
       const generate = connections.videoGenerator(revision);
-      run = async signal => saveVideo(this.directory, id, await generate(preview, signal), signal);
+      run = async signal => saveVideo(this.directory, id, await generate(preview, signal, png), signal);
     } else {
       const generate = connections.imageGenerator(revision);
-      run = signal => generate(model as ImageModel, preview, signal);
+      run = signal => generate(model as ImageModel, preview, signal, png);
     }
     const controller = new AbortController();
     // Snapshot membership at acceptance. Later moves and duplicate requests must not relabel this job.
@@ -155,7 +163,8 @@ export class MediaJobs {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
     void run(signal).then(result => {
       // Retain the typed prompt only for completed results, never the assembled preview or credentials.
-      if (!controller.signal.aborted) this.complete(id,result,{model,prompt,references,format:mediaFormats[this.kind]});
+      if (!controller.signal.aborted) this.complete(id,result,{model,prompt,references,format:mediaFormats[this.kind],
+        referenceImage:approvedImage});
     }).catch(() => {
       if (isVideo) discardVideo(this.directory,id);
       if (!controller.signal.aborted) this.db.prepare(`UPDATE ${this.table} SET status='failed' WHERE id=?`).run(id);
