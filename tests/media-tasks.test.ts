@@ -28,6 +28,8 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   start(original);
   start({...original,aspectRatio:"1:1"});
   start({...original,options:{quality:"auto"}});
+  start({...original,options:{quality:"auto",size:"1024x1024"}});
+  assert.throws(()=>start({...original,options:{quality:"auto",size:"2048x2048"}}),/image_request_changed/);
   assert.throws(()=>start({...original,options:{quality:"low"}}),/image_request_changed/);
   assert.throws(()=>start({...original,aspectRatio:"3:2"}),/image_request_changed/);
   assert.throws(()=>db.images.settings(original.id),/media_settings_unavailable/);
@@ -41,6 +43,7 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   const retry = {...original,id:randomUUID(),approvedRetryOf:original.id};
   assert.throws(()=>start({...retry,replacesModel:"gpt-image-1-mini"}),/media_retry_changed/);
   assert.throws(()=>start({...retry,aspectRatio:"2:3"}),/media_retry_changed/);
+  assert.throws(()=>start({...retry,options:{quality:"auto",size:"2048x2048"}}),/media_retry_changed/);
   assert.throws(()=>start({...retry,options:{quality:"medium"}}),/media_retry_changed/);
   assert.ok(isMediaRequest(retry,"image"));
   assert.equal(isMediaRequest({...retry,approvedRetryOf:"not-an-id"},"image"),false);

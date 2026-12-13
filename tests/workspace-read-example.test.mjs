@@ -3952,6 +3952,7 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   await button("전시 기획 원본").click(); await button("미디어 작업실").click();
   await studio.getByRole("radio",{name:"가로 3:2"}).check({timeout:3000});
   await studio.getByLabel("이미지 품질").selectOption("xhigh");
+  await studio.getByLabel("이미지 해상도").selectOption("3072x2048");
   await input.fill(prompt); await button("보낼 내용 확인").click();
   const first = post();
   await button("확인하고 이미지 생성").click();
@@ -3979,7 +3980,7 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   await tasks.getByRole("button",{name:/이미지 · 중단됨/}).click();
   await button("재실행 검토").click();
   await studio.getByText(prompt,{exact:true}).waitFor();
-  assert.match(await studio.locator(".studio-draft").innerText(),/1536 × 1024/);
+  assert.match(await studio.locator(".image-preview").innerText(),/3072 × 2048/);
   assert.match(await studio.locator(".image-preview").innerText(),/품질 매우 높음/);
   assert.equal(calls.length,1);
   await button("재실행 취소").click();
@@ -3989,9 +3990,11 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   const body = (await retry).postDataJSON();
   assert.equal(body.approvedRetryOf,original.id);
   assert.equal(body.aspectRatio,"3:2");
-  assert.deepEqual(body.options,{quality:"xhigh"});
-  assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),options:{quality:"high"}})).status(),409);
-  assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),aspectRatio:"2:3"})).status(),409);
+  assert.deepEqual(body.options,{quality:"xhigh",size:"3072x2048"});
+  for (const options of [{quality:"high",size:"3072x2048"},{quality:"xhigh"}])
+    assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),options})).status(),409);
+  assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),aspectRatio:"2:3",
+    options:{quality:"xhigh",size:"2048x3072"}})).status(),409);
   assert.notEqual(body.id,original.id);
   assert.equal(body.prompt,prompt);
   assert.equal(body.session,session.id);
@@ -4012,6 +4015,7 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   assert.equal(await input.inputValue(),"다음 작업 문구");
   assert.ok(await studio.getByRole("radio",{name:"정사각 1:1"}).isChecked());
   assert.equal(await studio.getByLabel("이미지 품질").inputValue(),"auto");
+  assert.equal(await studio.getByLabel("이미지 해상도").inputValue(),"1024x1024");
   await button("미디어 작업실 닫기").click(); await reachSidebar(page);
   assert.equal(await button("작업 목록").locator(".task-count").count(),0);
   await button("작업 목록").click();
@@ -4205,6 +4209,7 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   await button("다시 편집").click();
   await ratio("가로 3:2").check();
   await page.getByLabel("이미지 품질").selectOption("max");
+  await page.getByLabel("이미지 해상도").selectOption("3072x2048");
   await button("참조 이미지 빼기").click();
   assert.equal(await draft.getByRole("img").count(),0);
   await button("이어 만들기").click();
@@ -4219,14 +4224,17 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.equal(JSON.stringify(image).includes(png),false);
   await page.getByRole("img",{name:"하늘을 맑게",exact:true}).waitFor();
   assert.deepEqual(calls,[{fields:["image","model","n","output_format","prompt","quality","size"],model:"gpt-image-2.6-flare",
-    size:"1536x1024",quality:"max",prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
+    size:"3072x2048",quality:"max",prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
   assert.equal((await send("POST","/api/images",{...image,model:"gpt-image-2"})).status(),400);
-  assert.equal((await send("POST","/api/images",{...image,options:{quality:"high"}})).status(),409);
+  assert.equal((await send("POST","/api/images",{...image,options:{...image.options,quality:"high"}})).status(),409);
+  assert.equal((await send("POST","/api/images",{...image,options:{quality:"max"}})).status(),409);
   await button("이 섹션 채택작").click();
-  assert.match(await page.getByRole("list",{name:"생성 기록"}).innerText(),/3:2 · 품질 최대/);
+  assert.match(await page.getByRole("list",{name:"생성 기록"}).innerText(),/3:2 · 크게 · 최대/);
+  assert.match(await button("결과 열기 · 하늘을 맑게").getAttribute("aria-description"),/3072×2048/);
   assert.deepEqual((await json("GET","/api/images/"+image.id+"/settings")).referenceImage,reference);
   assert.equal((await send("POST","/api/images",image)).status(),202);
-  assert.equal((await send("POST","/api/images",{...image,aspectRatio:"2:3"})).status(),409);
+  assert.equal((await send("POST","/api/images",{...image,aspectRatio:"2:3"})).status(),400);
+  assert.equal((await send("POST","/api/images",{...image,aspectRatio:"2:3",options:{quality:"max",size:"2048x3072"}})).status(),409);
   assert.equal((await send("POST","/api/images",{...image,aspectRatio:"16:9"})).status(),400);
   const changed = {...reference,sha256:"0".repeat(64)};
   assert.equal((await send("POST","/api/images",{...image,approvedImage:changed})).status(),409);
@@ -4373,7 +4381,11 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("이미지 초안에 추가").click();
   assert.ok(await page.locator(".image-studio").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"바다가 보이는 창.");
+  const resolution = page.getByLabel("이미지 해상도");
+  assert.equal(await resolution.inputValue(),"1024x1024");
+  await resolution.selectOption("2048x2048");
   await page.getByRole("radio",{name:"세로 2:3"}).check({timeout:3000});
+  assert.equal(await resolution.inputValue(),"2048x3072");
   const quality = page.getByLabel("이미지 품질");
   const model = page.getByLabel("이미지 모델",{exact:true});
   await quality.selectOption("max");
@@ -4382,8 +4394,12 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   assert.equal(await quality.inputValue(),"auto");
   await page.getByText(/품질을 자동으로 변경/).waitFor();
   await quality.selectOption("high");
+  assert.equal(await resolution.inputValue(),"2048x3072");
+  await page.setViewportSize({width:320,height:740});
+  assert.ok(await resolution.evaluate(el=>el.closest(".studio-draft").scrollWidth<=el.closest(".studio-draft").clientWidth+1));
   await button("보낼 내용 확인").click();
-  assert.match(await page.locator(".studio-draft").innerText(),/1024 × 1536/);
+  assert.match(await page.locator(".image-preview").innerText(),/2048 × 3072/);
+  assert.match(await page.locator(".image-preview").innerText(),/12 MiB/);
   assert.match(await page.locator(".image-preview").innerText(),/품질 높음/);
   assert.equal(calls.length,0);
   await button("확인하고 이미지 생성").click();
@@ -4404,7 +4420,7 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
     assert.ok(fit,"결과 작업 한 줄과 이미지 영역 "+width);
     await button("생성 정보").click();
     const info = page.getByRole("dialog",{name:"생성 정보",exact:true});
-    await info.getByText(/1024 × 1536.*품질 높음/).waitFor();
+    await info.getByText(/2048 × 3072.*품질 높음/).waitFor();
     assert.match(await info.innerText(),/gpt-image-2/);
     assert.ok(await info.evaluate(el=>{
       const r=el.getBoundingClientRect();
@@ -4416,7 +4432,7 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   assert.equal(calls.length,1);
   await button("원본 독립 검토").click();
   await page.getByText(/PNG 원본/).waitFor();
-  assert.equal(calls[0].size,"1024x1536");
+  assert.equal(calls[0].size,"2048x3072");
   assert.equal(calls[0].quality,"high");
   assert.equal(await page.getByRole("dialog",{name:"독립 검토",exact:true}).getAttribute("data-expanded"),"true");
   const approve = button("승인하고 검토 요청");
@@ -4472,6 +4488,12 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("생성 정보").click();
   await page.getByText("검토 근거 1건",{exact:true}).click();
   await page.getByText("여백이 충분합니다.",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await button("이어 만들기").click();
+  await button("설정 불러오기").click();
+  await button("초안에 적용").click();
+  assert.equal(await resolution.inputValue(),"2048x3072");
+  assert.equal(await quality.inputValue(),"high");
   assert.equal(calls.length,2);
   assert.deepEqual(pageErrors,[]);
 });
@@ -5022,6 +5044,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"");
   await page.getByLabel("이미지 프롬프트").fill("다음 시안");
   await page.getByLabel("이미지 품질").selectOption("medium");
+  await page.getByLabel("이미지 해상도").selectOption("2048x2048");
   finish.resolve();
   await page.getByRole("button",{name:/^결과 열기 · /}).click();
   const image = page.getByRole("img",{name:"잔잔한 호수"});
@@ -5042,6 +5065,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   await button("취소").click();
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"다음 시안");
   assert.equal(await page.getByLabel("이미지 품질").inputValue(),"medium");
+  assert.equal(await page.getByLabel("이미지 해상도").inputValue(),"2048x2048");
   await button("보낼 내용 확인").click();
   await page.getByText("다음 시안",{exact:true}).waitFor();
   // A pre-options record has no quality field. Applying it must clear the draft choice.
@@ -5052,6 +5076,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   await button("설정 불러오기").click();
   await button("초안 교체").click();
   assert.equal(await page.getByLabel("이미지 품질").inputValue(),"auto");
+  assert.equal(await page.getByLabel("이미지 해상도").inputValue(),"1024x1024");
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),prompt);
   assert.equal(await page.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
   assert.ok(await page.getByRole("checkbox",{name:/1–1줄/}).isChecked());

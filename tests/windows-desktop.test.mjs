@@ -254,6 +254,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await resumed.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
   await resumed.getByRole("radio",{name:"가로 3:2"}).check();
   await resumed.getByLabel("이미지 품질").selectOption("medium");
+  await resumed.getByLabel("이미지 해상도").selectOption("3072x2048");
   await resumed.getByLabel("이미지 프롬프트").fill("전시 포스터 초안");
   await resumed.getByRole("tab",{name:"영상",exact:true}).click();
   await resumed.getByRole("radio",{name:"세로 9:16"}).check();
@@ -280,6 +281,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await moved.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
   assert.ok(await moved.getByRole("radio",{name:"가로 3:2"}).isChecked());
   assert.equal(await moved.getByLabel("이미지 품질").inputValue(),"medium");
+  assert.equal(await moved.getByLabel("이미지 해상도").inputValue(),"3072x2048");
   await moved.getByRole("tab",{name:"영상",exact:true}).click();
   assert.ok(await moved.getByRole("radio",{name:"세로 9:16"}).isChecked());
   assert.equal(await moved.getByLabel("영상 길이").inputValue(),"12");
