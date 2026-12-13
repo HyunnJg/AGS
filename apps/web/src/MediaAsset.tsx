@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { mediaTypes, type MediaJob, type MediaKind } from "../../../packages/contracts/src/media.ts";
 import { api } from "./api.ts";
+import { reviewMediaLimit } from "../../../packages/contracts/src/reviews.ts";
 
-export function MediaAsset({ token, job, kind, thumbnail = false }: { token: string; job: MediaJob; kind: MediaKind; thumbnail?: boolean }) {
+export interface AssetFingerprint {
+  id: string;
+  sha256: string;
+  size: number;
+}
+export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }: {
+  token: string; job: Pick<MediaJob,"id"|"title">; kind: MediaKind; thumbnail?: boolean;
+  fingerprint?: ((value:AssetFingerprint) => void) | undefined;
+}) {
   const { path, label } = mediaTypes[kind];
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
@@ -21,14 +30,19 @@ export function MediaAsset({ token, job, kind, thumbnail = false }: { token: str
     const controller = new AbortController();
     let objectUrl = "";
     api(token, `${path}/${job.id}/result`, "GET", undefined, controller.signal)
-      .then(r => r.blob()).then(blob => {
+      .then(r => r.blob()).then(async blob => {
+        if (fingerprint && !controller.signal.aborted) {
+          const hash = blob.size <= reviewMediaLimit && await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+          const sha256 = hash ? Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("") : "";
+          if (!controller.signal.aborted) fingerprint({id:job.id,sha256,size:blob.size});
+        }
         if (!controller.signal.aborted) {
           objectUrl = URL.createObjectURL(blob);
           setUrl(objectUrl);
         }
       }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [job.id, path, token]);
+  }, [job.id, path, token, fingerprint]);
   if (thumbnail && kind === "image") return failed ? <small>미리보기 없음</small> :
     url ? <img src={url} alt="" onError={() => setFailed(true)} /> : null;
   if (failed) return <p role="alert">{label} 결과를 열지 못했습니다.</p>;

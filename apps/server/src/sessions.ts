@@ -36,7 +36,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
-export const sessionSchemaVersion = 29;
+export const sessionSchemaVersion = 30;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -344,6 +344,13 @@ export class SessionStore {
           adopted INTEGER NOT NULL DEFAULT 0 CHECK(adopted IN (0,1)),
           PRIMARY KEY(kind,jobId));
           PRAGMA user_version=29`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 29) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS media_reviews(
+          reviewId TEXT PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK(kind IN ('image','video')),jobId TEXT NOT NULL,sha256 TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS media_review_job ON media_reviews(kind,jobId);
+          PRAGMA user_version=30`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -662,7 +669,10 @@ export class SessionStore {
     const row = this.db.prepare(`SELECT t.id,t.session_id AS reviewer,t.message,t.reply,t.status,t.finishReason,t.provider,t.model,r.acknowledged
       FROM reviews r JOIN turns t ON r.id=t.id WHERE r.requester=? AND (? IS NULL OR r.id=?)
       ORDER BY r.rowid DESC LIMIT 1`).get(requester,id ?? null,id ?? null) as unknown as (Omit<Review,"acknowledged"> & {acknowledged:number}) | undefined;
-    return row && {...row, acknowledged: !!row.acknowledged};
+    if (!row) return;
+    const media = this.db.prepare("SELECT kind,jobId AS id,sha256 FROM media_reviews WHERE reviewId=?")
+      .get(row.id) as unknown as Review["media"];
+    return {...row, acknowledged: !!row.acknowledged, ...(media && {media:{...media}})};
   }
   arrivedReviews() {
     return this.db.prepare(`SELECT r.id,r.requester,s.title AS sessionTitle,
@@ -683,7 +693,7 @@ export class SessionStore {
   reviewSelectionKey(id: string) {
     return this.db.prepare("SELECT selectionKey FROM reviews WHERE id=?").get(id)?.selectionKey ?? null;
   }
-  startReview(requester: string, id: string, target: ModelSelection, message: string, selectionKey: string | null = null) {
+  startReview(requester: string, id: string, target: ModelSelection, message: string, selectionKey: string | null = null, media?: Review["media"]) {
     if (this.db.prepare("SELECT 1 FROM turns WHERE id=?").get(id)) throw new WorkspaceError(409, "review_id_conflict");
     if (this.review(requester)?.status === "streaming") throw new WorkspaceError(409, "review_busy");
     this.db.exec("BEGIN");
@@ -693,6 +703,8 @@ export class SessionStore {
       this.db.prepare(`INSERT INTO turns(id,session_id,message,status,preset,provider,model)
         VALUES(?,?,?,'streaming','general',?,?)`).run(id,reviewer.id,message,target.provider,target.model);
       this.db.prepare("INSERT INTO reviews(id,requester,selectionKey,acknowledged) VALUES(?,?,?,0)").run(id,requester,selectionKey);
+      if (media) this.db.prepare("INSERT INTO media_reviews(reviewId,kind,jobId,sha256) VALUES(?,?,?,?)")
+        .run(id,media.kind,media.id,media.sha256);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");

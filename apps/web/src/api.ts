@@ -72,6 +72,8 @@ const workspaceMessages: Record<string, string> = {
   invalid_review: "보낼 내용과 검토 모델을 확인하세요.",
   review_budget: "검토 내용이 대상 모델의 입력 예산을 넘습니다. 내용을 줄여 주세요.",
   review_busy: "이 대화에서 요청한 검토가 진행 중입니다.",
+  review_media_unsupported: "원본을 검토할 수 있는 Gemini 모델을 선택하세요.",
+  review_media_unavailable: "원본이나 대화 범위가 바뀌었습니다. 작업실에서 다시 확인하세요.",
   review_id_conflict: "요청 내용이 변경됐습니다. 새 검토를 요청하세요.",
   review_cancelled: "검토가 중단됐거나 제한 시간을 넘었습니다.",
   review_disabled: "독립 검토 요청이 꺼져 있습니다. 검토 패널에서 허용한 뒤 다시 요청하세요.",

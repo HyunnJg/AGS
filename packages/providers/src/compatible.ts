@@ -141,6 +141,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
     capture?: CallCapture,
     folderResult?: FolderFollowup,
     onOutputLimit?: () => void,
+    media?: {mimeType:"image/png" | "video/mp4"; data:string},
   ) {
     const { url, key } = endpoint(selection.provider);
     protect(capture);
@@ -149,6 +150,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
       const { provider, model } = selection;
       if (!isModelSelection(selection)) throw new ProviderError("provider_failed");
       if (folderResult && provider !== folderResult.provider) throw new ProviderError("provider_failed");
+      if (media && (provider !== "gemini" || folderResult)) throw new ProviderError("provider_failed");
       let path = "chat/completions";
       let payload: Record<string, unknown>;
       let reply: typeof compatibleReply = compatibleReply;
@@ -160,7 +162,7 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
         reply = anthropicReply;
       } else if (provider === "gemini") {
         path = `models/${model}:streamGenerateContent?alt=sse`;
-        const initial = geminiPayload(messages, outputBudget);
+        const initial = geminiPayload(messages, outputBudget, media);
         payload = folderResult?.provider === "gemini"
           ? { ...initial, ...geminiFolderConfig(folderResult.tool, "NONE"), contents: [...initial.contents, ...folderResult.contents] }
           : initial;
@@ -198,9 +200,10 @@ export function configureProviders(env: NodeJS.ProcessEnv, send: typeof fetch = 
         !response.body ||
         !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")
       ) {
-        throw await responseError(provider, response, capture);
+        // An upstream error can echo the inline file. Keep only metadata for media responses.
+        throw await responseError(provider, response, media ? undefined : capture);
       }
-      const events = eventData(response.body, onActivity, capture);
+      const events = eventData(response.body, onActivity, media ? undefined : capture);
       yield* reply(events, capture, !!folderResult, onOutputLimit);
     } catch (error) {
       signal.throwIfAborted();

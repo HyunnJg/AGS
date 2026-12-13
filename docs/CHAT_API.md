@@ -463,6 +463,8 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 - `GET /api/images/{id}/result`는 완료된 작업의 인증된 `image/png` 결과다. 작업실 닫기는 요청을 취소하지 않는다. 서버 재시작 시 미완료 작업은 중단 상태로 남으며 자동 재전송하지 않는다.
 - `PATCH /api/{images|videos}/{id}/selection`은 완료된 결과 하나에 `{"favorite":true}` 또는 `{"adopted":true}`처럼 한 항목만 지정한다. false로 해제한다. 두 표시를 독립적으로 저장하고 `{favorite,adopted}`를 반환한다. 형식 오류는 400, 완료 기록이 없으면 404다. 비교 후보는 저장하지 않는다.
 - `GET /api/{images|videos}/{id}/settings`는 DB 29부터 완료 시 함께 보관한 `{model,format,prompt,references}`를 반환한다. 사용자가 입력한 프롬프트와 발췌 ID만 포함하고 발췌 본문, 키, 승인과 연결 버전은 포함하지 않는다. 과거 기록 등 설정이 없으면 404다. 사본 저장에는 기존 인증된 결과 조회를 사용한다. 서버에 저장 대상 경로를 보내지 않는다.
+- `POST /api/sessions/{id}/review`에 선택적으로 `media: {kind, id, sha256}`를 지정한다. 종류는 `image` 또는 `video`, 작업 ID는 UUID, 해시는 미리 본 원본의 SHA-256 소문자 64자리다. Gemini의 등록 모델 또는 현재 대화 모델 중 `gemini-3.5-flash`, `gemini-3-flash-preview`만 허용한다. 완료한 PNG 또는 MP4 한 개(최대 12 MiB)를 서버에서 읽어 승인한 문구와 함께 inlineData로 보낸다. 형식·대상 오류는 400, 다른 섹션·원본 누락·크기 초과·해시 불일치는 409다. 섹션이 없으면 원래 무소속 대화만 허용한다. 재시도 비교에 종류·ID·해시를 포함하고 검토 조회에 같은 media를 반환한다. 호출 로그의 요청 본문에 파일 데이터는 남기지 않는다.
+- `GET /api/{images|videos}/{id}/reviews`는 완료된 근거를 최신순으로 반환한다. 각 항목은 `{id,provider,model,message,reply,finishReason,sha256}`이며 연결된 검토가 없으면 빈 배열이다. DB 30의 media_reviews에서 검토 삭제 시 연결을 해제한다.
 
 ### 음성 합성
 

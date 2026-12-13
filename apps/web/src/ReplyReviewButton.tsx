@@ -8,7 +8,7 @@ function selectedReply(button: HTMLButtonElement) {
   return selection.toString().trim();
 }
 
-export function ReplyReviewButton({ open }: { open: (excerpt: string, opener: HTMLButtonElement) => void }) {
+export function ReplyExcerptButton({ label, open }: { label:string; open: (excerpt: string, opener: HTMLButtonElement) => void }) {
   const pointerSelection = useRef("");
   return <button type="button" aria-haspopup="dialog"
     onPointerDown={event => { pointerSelection.current = selectedReply(event.currentTarget); }}
@@ -17,5 +17,5 @@ export function ReplyReviewButton({ open }: { open: (excerpt: string, opener: HT
       const excerpt = (event.detail > 0 && pointerSelection.current) || selectedReply(event.currentTarget);
       pointerSelection.current = "";
       open(excerpt, event.currentTarget);
-    }}>문장 독립 검토</button>;
+    }}>{label}</button>;
 }

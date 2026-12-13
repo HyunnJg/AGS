@@ -93,6 +93,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   imageDb.prepare("INSERT INTO video_jobs VALUES(?,?,?,?,?,?,?)").run(videoId,"fixture","gemini-omni-1.2-flash","영상",3,"completed",clip.length);
   imageDb.prepare("INSERT INTO media_details(kind,jobId,settings,favorite,adopted) VALUES('image',?,?,1,1)")
     .run(imageId,JSON.stringify({model:"gpt-image-2",prompt:"원래 입력한 전체 설명",format:"PNG 1장 · 1024 × 1024",references:[]}));
+  imageDb.prepare("INSERT INTO media_reviews VALUES(?,?,?,?)").run(partialId,"image",imageId,"a".repeat(64));
   imageDb.close();
   const original = `${randomUUID()}.bak`;
   mkdirSync(join(source, "backups"));
@@ -137,6 +138,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.deepEqual(reopened.developerKeys.list(), []);
   assert.deepEqual(reopened.handoffNote(session.id),handoff);
   assert.throws(() => reopened.developerKeys.excerpts(`Bearer ${developerKey.secret}`), /invalid_developer_key/);
+  assert.equal(reopened.review(session.id, partialId)?.media?.id,imageId);
+  assert.equal(reopened.images.reviews(imageId)[0]?.reply,"부분 본문");
   assert.equal(reopened.review(session.id, partialId)?.finishReason, "output_limit");
   assert.ok(reopened.arrivedReviews().some(item => item.id === partialId));
   assert.equal(reopened.reviewHistory(session.id)[0]?.finishReason, "output_limit");
@@ -202,7 +205,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const preDetails = payload.replace(/^\["table","media_details",.*\n(?:\["row",.*\n)*/m, "");
+  const preMediaReviews = payload.replace(/^\["table","media_reviews",.*\n(?:\["row",.*\n)*/m, "");
+  const v29 = preMediaReviews.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,29]');
+  const preDetails = preMediaReviews.replace(/^\["table","media_details",.*\n(?:\["row",.*\n)*/m, "");
   const v28 = preDetails.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,28]');
   const preOrigins = preDetails.replace(/^\["table","media_origins",.*\n(?:\["row",.*\n)*/m, "");
   const v27 = preOrigins.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,27]');
@@ -263,7 +268,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28], [29, v29]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);

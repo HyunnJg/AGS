@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mediaFormats, mediaPrompt, type MediaSettings, type MediaJob, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream, readSync } from "node:fs";
+import { inMediaScope, reviewMediaLimit, type ReviewEvidence, type ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
+import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { discardVideo, openVideo, saveVideo } from "./video-files.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { Connections } from "./connections.ts";
@@ -29,6 +31,40 @@ export class MediaJobs {
       ORDER BY j.rowid DESC`).all(this.kind,this.kind) as unknown as MediaJob[])
       .map(job => ({ ...job, favorite:!!job.favorite, adopted:!!job.adopted, hasSettings:!!job.hasSettings,
         status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status }));
+  }
+  reviews(id: string) {
+    return this.db.prepare(`SELECT t.id,t.model,t.provider,t.message,t.reply,t.finishReason,m.sha256
+      FROM media_reviews m JOIN turns t ON t.id=m.reviewId
+      WHERE m.kind=? AND m.jobId=? AND t.status='completed' ORDER BY m.rowid DESC`)
+      .all(this.kind,id) as unknown as ReviewEvidence[];
+  }
+  // Keep scope, byte verification and review reservation in the same synchronous turn.
+  reviewInput(chat: Session, media: ReviewMedia) {
+    const {id,sha256} = media;
+    const origin = this.db.prepare("SELECT sessionId,sectionId FROM media_origins WHERE kind=? AND jobId=?")
+      .get(this.kind,id) as unknown as Pick<MediaJob,"sessionId"|"sectionId"> | undefined;
+    if (!origin || !inMediaScope(origin,chat)) throw new WorkspaceError(409,"review_media_unavailable");
+    const image = this.kind === "image";
+    let bytes: Buffer;
+    try {
+      if (image) bytes = this.result(id);
+      else {
+        const size = this.db.prepare("SELECT bytes FROM video_jobs WHERE id=? AND status='completed'").get(id)?.bytes;
+        if (typeof size !== "number" || size > reviewMediaLimit) throw new Error();
+        const fd = openVideo(this.directory,id,size);
+        try {
+          bytes = Buffer.alloc(size);
+          for (let offset=0; offset<size;) {
+            const n = readSync(fd,bytes,offset,size-offset,offset);
+            if (!n) throw new Error();
+            offset += n;
+          }
+        } finally { closeSync(fd); }
+      }
+    } catch { throw new WorkspaceError(409,"review_media_unavailable"); }
+    if (!bytes.length || bytes.length > reviewMediaLimit || createHash("sha256").update(bytes).digest("hex") !== sha256)
+      throw new WorkspaceError(409,"review_media_unavailable");
+    return {mimeType:image ? "image/png" as const : "video/mp4" as const, data:bytes.toString("base64")};
   }
   settings(id: string): MediaSettings {
     const raw = this.db.prepare(`SELECT d.settings FROM media_details d JOIN ${this.table} j ON j.id=d.jobId

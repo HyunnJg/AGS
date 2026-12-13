@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +8,60 @@ import test from "node:test";
 import { configureProviders } from "../packages/providers/src/compatible.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 import { runReview } from "../apps/server/src/reviews.ts";
+
+test("MP4 검토는 미리 본 원본만 전달하고 권한·모델·파일 변경과 중복을 확인한다", async t => {
+  const dir = mkdtempSync(join(tmpdir(),"ags-video-review-"));
+  const path = join(dir,"state.sqlite");
+  const seed = new SessionStore(path);
+  const chat = seed.create();
+  seed.close();
+  const id = randomUUID();
+  const clip = readFileSync(new URL("./fixtures/indigo.mp4",import.meta.url));
+  const sha256 = createHash("sha256").update(clip).digest("hex");
+  const file = join(dir,"videos",id+".mp4");
+  mkdirSync(join(dir,"videos"));
+  const raw = new DatabaseSync(path);
+  raw.prepare("INSERT INTO video_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture","gemini-omni-1.2-flash","비공개 기획",1,"completed",clip.length);
+  raw.prepare("INSERT INTO media_origins(kind,jobId,sessionId) VALUES('video',?,?)").run(id,chat.id);
+  raw.close();
+  const db = new SessionStore(path);
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  const target = {provider:"gemini",model:"gemini-3.5-flash"};
+  const media = {kind:"video",id,sha256};
+  const body = {id:randomUUID(),approved:true,message:"화면 전환 확인",target,media};
+  const calls:unknown[] = [];
+  const provider = configureProviders({AGS_GEMINI_API_KEY:"fixture",AGS_GEMINI_MODEL:target.model},async (_,init)=>{
+    calls.push(JSON.parse(String(init?.body)));
+    return new Response('data: {"candidates":[{"content":{"parts":[{"text":"검토 완료"}]},"finishReason":"STOP"}]}\n\n',
+      {headers:{"content-type":"text/event-stream"}});
+  });
+  const run = (input:unknown) => runReview(db,chat.id,input,provider,new AbortController().signal);
+  await assert.rejects(run(body),/review_disabled/);
+  db.setCollaborationEnabled(true);
+  await assert.rejects(run({...body,approved:false}),/invalid_review/);
+  await assert.rejects(run({...body,media:{...media,path:file}}),/review_media_unsupported/);
+  await assert.rejects(run({...body,target:{...target,model:"gemini-3-flash-preview"}}),/review_target_unavailable/);
+  await assert.rejects(run(body),/review_media_unavailable/);
+  const changed = Buffer.from(clip);
+  changed.writeUInt8(changed.readUInt8(changed.length-1)^1,changed.length-1);
+  writeFileSync(file,changed);
+  await assert.rejects(run(body),/review_media_unavailable/);
+  assert.equal(calls.length,0);
+  writeFileSync(file,clip);
+  const result = await run(body);
+  assert.ok(result);
+  assert.deepEqual(result.media,media);
+  assert.deepEqual(await run(body),result);
+  assert.equal(calls.length,1);
+  assert.deepEqual((calls[0] as {contents:unknown}).contents,[{role:"user",parts:[
+    {text:body.message},{inlineData:{mimeType:"video/mp4",data:clip.toString("base64")}},
+  ]}]);
+  assert.equal(JSON.stringify(calls).includes("비공개 기획"),false);
+  assert.equal(JSON.stringify(db.callDetails()).includes(clip.toString("base64").slice(0,80)),false);
+  assert.equal(db.videos.reviews(id)[0]?.reply,"검토 완료");
+  db.deleteSession(result.reviewer,db.prepareDeletion(result.reviewer).confirmation);
+  assert.deepEqual(db.videos.reviews(id),[]);
+});
 
 test("독립 검토는 승인한 내용만 한 번 보내며 실패·취소·재시작 후에도 원래 대화를 보존한다", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ags-review-"));

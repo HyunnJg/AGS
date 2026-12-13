@@ -1703,6 +1703,17 @@ header h2 {
 .media-actions { display: grid; gap: var(--space-3); padding-block-end: var(--space-2); }
 .media-actions form input { display: block; width: 100%; margin-block: var(--space-2); }
 .media-actions form small { display: block; }
+.production-excerpt, .production-excerpt label, .review-media, .media-reviews {
+  display: grid; min-width: 0; gap: var(--space-2);
+}
+.production-excerpt { padding: var(--space-4); gap: var(--space-4); }
+.production-excerpt :is(select,textarea) { width: 100%; min-width: 0; }
+.review-media .generated-image { max-height: 28dvh; }
+.media-reviews summary { cursor: pointer; color: var(--accent-text); }
+.media-reviews section { padding-block: var(--space-2); border-top: 1px solid var(--border); }
+.media-reviews :is(p,pre) { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.media-reviews pre { color: var(--text-muted); }
+.media-reviews button { justify-self: start; }
 .media-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-3); }
 .media-pair > div { display: flex; flex-direction: column; gap: var(--space-2); }
 .media-pair small span::before { content: " · "; }
