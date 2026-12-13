@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,7 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   assert.equal(db.images.list()[0]?.status,"interrupted");
   assert.deepEqual(db.images.settings(original.id),{model:"gpt-image-2",format:"PNG 1장 · 1024 × 1024",prompt,references:[],referenceImage:approvedImage});
   const retry = {...original,id:randomUUID(),approvedRetryOf:original.id};
+  assert.throws(()=>start({...retry,replacesModel:"gpt-image-1-mini"}),/media_retry_changed/);
   assert.throws(()=>start({...retry,aspectRatio:"2:3"}),/media_retry_changed/);
   assert.throws(()=>start({...retry,options:{quality:"medium"}}),/media_retry_changed/);
   assert.ok(isMediaRequest(retry,"image"));
@@ -54,6 +56,47 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   db.changeSessionSection(chat.id,null,section,0);
   assert.throws(()=>start({...retry,id:randomUUID()}),/media_retry_changed/);
   assert.equal(calls,2);
+});
+
+test("지원 종료 모델을 명시한 재실행만 원래 입력으로 새 모델에 보내며 재승인을 재사용하지 않는다",async t=>{
+  const dir = mkdtempSync(join(tmpdir(),"ags-replace-model-"));
+  const path = join(dir,"sessions.sqlite");
+  new SessionStore(path).close();
+  const retired = "gpt-image-1-mini";
+  const id = randomUUID();
+  const prompt = "유리 온실의 새벽";
+  const settings = {model:retired,prompt,format:"PNG 1장 · 1024 × 1024",references:[]};
+  const fixture = new DatabaseSync(path);
+  try {
+    fixture.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture",retired,prompt,1,"interrupted",null);
+    fixture.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES('image',?,?)").run(id,JSON.stringify(settings));
+  } finally {fixture.close();}
+  const db = new SessionStore(path);
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  const connections = new Connections(dir,{});
+  const calls:string[] = [];
+  t.mock.method(connections,"imageGenerator",()=>async (model:string)=>{ calls.push(model); return "AQ=="; });
+  const start = (body:MediaRequest)=>db.images.start(body,[],connections,5000,()=>"");
+  const request:MediaRequest = {id:randomUUID(),session:"",revision:2,model:"gpt-image-2",prompt,preview:prompt,references:[],approvedRetryOf:id};
+  const retry:MediaRequest = {...request,replacesModel:retired};
+  assert.ok(isMediaRequest(retry,"image"));
+  assert.equal(isMediaRequest({...retry,approvedRetryOf:undefined},"image"),false);
+  for (const replacesModel of [null,"gpt-image-2","unknown",true])
+    assert.equal(isMediaRequest({...retry,replacesModel},"image"),false);
+  assert.equal(isMediaRequest({...retry,model:"gemini-omni-1.2-flash"},"video"),false);
+  assert.throws(()=>start(request),/media_retry_changed/);
+  assert.throws(()=>start({...retry,options:{quality:"medium"}}),/media_retry_changed/);
+  assert.throws(()=>start({...retry,aspectRatio:"3:2"}),/media_retry_changed/);
+  assert.throws(()=>start({...retry,prompt:"다른 문구",preview:"다른 문구"}),/media_retry_changed/);
+  assert.deepEqual(calls,[]);
+  start(retry);
+  await new Promise(resolve=>setImmediate(resolve));
+  start(retry);
+  assert.throws(()=>start(request),/image_request_changed/);
+  assert.throws(()=>start({...retry,model:"gpt-image-2.6-flare"}),/image_request_changed/);
+  assert.deepEqual(calls,["gpt-image-2"]);
+  assert.deepEqual(db.images.settings(id),settings);
+  assert.deepEqual(db.images.settings(retry.id),{...settings,model:retry.model});
 });
 
 test("세로 영상은 재시작 뒤에도 같은 비율로만 재실행하고 목록에 문구 전체를 싣지 않는다",async t=>{

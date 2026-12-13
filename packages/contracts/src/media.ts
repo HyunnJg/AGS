@@ -6,6 +6,10 @@ export const mediaTypes = {
   video: { models: videoModels, provider: "gemini", path: "/api/videos", label: "영상" },
 } as const;
 export type MediaKind = keyof typeof mediaTypes;
+const retiredImageModel = "gpt-image-1-mini";
+export function isRetiredMediaModel(kind:MediaKind, model:unknown):model is typeof retiredImageModel {
+  return kind === "image" && model === retiredImageModel;
+}
 export const mediaInputLimit = 12 * 1024 * 1024;
 export function inMediaScope(job: Pick<MediaJob,"sessionId"|"sectionId">, chat: {id:string; sectionId?:string | null}) {
   return job.sectionId ? job.sectionId === chat.sectionId : !chat.sectionId && job.sessionId === chat.id;
@@ -71,7 +75,7 @@ export function mediaOutput(kind:MediaKind, input:{model?:unknown;aspectRatio?:u
 }
 export interface MediaSettings {
   // Keep retired choices readable without approving a replacement model.
-  model: MediaModel | "gpt-image-1-mini";
+  model: MediaModel | typeof retiredImageModel;
   format: string;
   aspectRatio?: AspectRatio | undefined;
   options?: MediaOptions | undefined;
@@ -104,6 +108,7 @@ export interface MediaRequest {
   options?: MediaOptions | undefined;
   approvedImage?: ReferenceImage | undefined;
   approvedRetryOf?: string;
+  replacesModel?: typeof retiredImageModel;
   id: string;
   model: MediaModel;
   revision: number;
@@ -120,6 +125,7 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
     "size" in raw || "quality" in raw || "duration" in raw || "durationSeconds" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
   if ("approvedRetryOf" in raw && (typeof r.approvedRetryOf !== "string" ||
     !uuid.test(r.approvedRetryOf) || r.approvedRetryOf === r.id)) return false;
+  if ("replacesModel" in raw && (!r.approvedRetryOf || !isRetiredMediaModel(kind,r.replacesModel))) return false;
   if ("referenceImage" in raw || ("approvedImage" in raw &&
     (!r.session || !isReferenceImage(r.approvedImage) || !supportsReferenceImage(kind,r.model ?? "")))) return false;
   return typeof r.id === "string" && uuid.test(r.id) && mediaTypes[kind].models.some(m => m === r.model) &&

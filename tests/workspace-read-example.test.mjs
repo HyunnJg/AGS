@@ -4024,6 +4024,98 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("지원 종료 이미지 모델은 직접 교체하고 재승인해야 하며 이전 기록과 편집 중인 초안은 유지한다", {timeout:60_000},async t=>{
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const calls = [];
+  const fixture = createServer(async (req,res)=>{
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(chunks).toString()));
+    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(()=>{fixture.closeAllConnections(); fixture.close();});
+  const {page,base,token,pageErrors,dir,stop,start} = await openBrowserWorkspace(t,fixture.address().port,"",true);
+  const headers = {authorization:"Bearer "+token};
+  const imageUrl = base+"/api/images";
+  const retired = "gpt-image-1-mini";
+  const original = crypto.randomUUID();
+  const prompt = "과거 작업의 온전한 문구";
+  const settings = {model:retired,prompt,format:"PNG 1장 · 1024 × 1024",references:[]};
+  await stop();
+  const db = new DatabaseSync(join(dir,"sessions.sqlite"));
+  try {
+    for (const [title,status] of [["교체할 작업","failed"],["이전 완성작","completed"],["설정 없는 기록","failed"]]) {
+      const id = title==="교체할 작업" ? original : crypto.randomUUID();
+      db.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture",retired,title,Date.now(),status,status==="completed"?png:null);
+      if (title!=="설정 없는 기록")
+        db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES('image',?,?)").run(id,JSON.stringify(settings));
+    }
+  } finally {db.close();}
+  await start(Number(new URL(base).port));
+  await page.reload();
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const studio = page.getByRole("dialog",{name:"미디어 작업실"});
+  const job = title=>studio.getByRole("listitem").filter({hasText:title});
+  const choice = studio.getByLabel("교체 모델",{exact:true});
+  const input = studio.getByLabel("이미지 프롬프트");
+  await button("미디어 작업실").click();
+  await job("설정 없는 기록").getByRole("button",{name:"작업 열기"}).click();
+  await studio.getByText(/저장된 설정이 없어/).waitFor();
+  assert.equal(await choice.count(),0);
+  await button("결과 열기").click(); await button("설정 불러오기").click();
+  await studio.getByText(/지원이 종료된 모델입니다/).waitFor();
+  await button("초안에 적용").click();
+  assert.equal(await input.inputValue(),prompt);
+  assert.equal(await studio.getByLabel("이미지 모델",{exact:true}).inputValue(),retired);
+  assert.ok(await button("보낼 내용 확인").isDisabled());
+  await studio.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
+  await input.fill("다른 초안");
+  await button("보낼 내용 확인").click(); await button("다시 편집").click();
+  await job("교체할 작업").getByRole("button",{name:"작업 열기"}).click();
+  assert.equal(await choice.inputValue(),"");
+  assert.ok(await button("재실행 검토").isDisabled());
+  await choice.selectOption("gpt-image-2");
+  await button("재실행 검토").click();
+  const preview = studio.locator(".image-preview");
+  await preview.getByText(prompt,{exact:true}).waitFor();
+  assert.match(await preview.innerText(),/gpt-image-1-mini.*→.*gpt-image-2/);
+  await button("재실행 취소").click();
+  assert.equal(await input.inputValue(),"다른 초안");
+  await page.setViewportSize({width:320,height:740});
+  await choice.selectOption("gpt-image-2.6-flare");
+  assert.ok(await button("재실행 검토").evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+  await button("재실행 검토").click();
+  await preview.getByText(prompt,{exact:true}).waitFor();
+  assert.match(await preview.innerText(),/gpt-image-1-mini.*→.*gpt-image-2\.6-flare/);
+  assert.ok(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(calls.length,0);
+  const post = page.waitForRequest(r=>r.method()==="POST" && r.url()===imageUrl);
+  await button("확인하고 이미지 재실행").click();
+  const body = (await post).postDataJSON();
+  assert.equal(body.approvedRetryOf,original);
+  assert.equal(body.replacesModel,retired);
+  assert.notEqual(body.id,original);
+  await studio.locator(".studio-result img").waitFor();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].model,"gpt-image-2.6-flare");
+  assert.equal(calls[0].prompt,prompt);
+  assert.ok(!("replacesModel" in calls[0]));
+  for (const [patch,status] of [[{approvedRetryOf:undefined},400],[{replacesModel:"gpt-image-2"},400],
+    [{replacesModel:undefined},409],[{model:"gpt-image-1-mini"},400],[{options:{quality:"high"}},409]]) {
+    const data = {...body,id:crypto.randomUUID(),...patch};
+    assert.equal((await page.request.post(imageUrl,{headers,data})).status(),status);
+  }
+  assert.equal(calls.length,1);
+  const read = async id=>(await page.request.get(imageUrl+"/"+id+"/settings",{headers})).json();
+  assert.deepEqual(await read(original),settings);
+  assert.deepEqual(await read(body.id),{...settings,model:calls[0].model});
+  await button("초안").click();
+  assert.equal(await input.inputValue(),"다른 초안");
+  assert.equal(await studio.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보내고 같은 섹션에서 설정을 복원한다", {timeout:75_000}, async t => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const bytes = Buffer.from(png,"base64");

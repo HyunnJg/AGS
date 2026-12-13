@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { inMediaScope, isReferenceImage, mediaInputLimit, mediaOutput, mediaOutputs, mediaPrompt, type ReferenceImage,
+import { imageModels, inMediaScope, isReferenceImage, isRetiredMediaModel, mediaInputLimit, mediaOutput, mediaOutputs, mediaPrompt, type ReferenceImage,
   type MediaSettings, type MediaJob, type MediaTask, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
 import { closeSync, createReadStream, readSync } from "node:fs";
 import type { ReviewEvidence, ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
@@ -110,7 +110,7 @@ export class MediaJobs {
   }
   private checkRetry(id:string, request:MediaRequest) {
     // A deleted conversation leaves an origin row with a null session. It cannot become a standalone retry.
-    const eligible = this.db.prepare(`SELECT 1 FROM ${this.table} j
+    const eligible = this.db.prepare(`SELECT j.model FROM ${this.table} j
       LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
       LEFT JOIN sessions s ON s.id=o.sessionId
       WHERE j.id=? AND j.status IN ('failed','interrupted')
@@ -120,8 +120,11 @@ export class MediaJobs {
     const saved = this.settings(id);
     const output = mediaOutput(this.kind,request);
     const previous = mediaOutput(this.kind,saved);
+    const modelMatches = isRetiredMediaModel(this.kind,saved.model)
+      ? request.replacesModel === saved.model && imageModels.some(model=>model === request.model)
+      : request.replacesModel === undefined && request.model === saved.model;
     if (!output || !previous || output.aspectRatio !== previous.aspectRatio || output.key !== previous.key || saved.format !== output.format ||
-        request.model !== saved.model || request.prompt !== saved.prompt ||
+        eligible.model !== saved.model || !modelMatches || request.prompt !== saved.prompt ||
         JSON.stringify(request.references) !== JSON.stringify(saved.references) ||
         request.approvedImage?.id !== saved.referenceImage?.id || request.approvedImage?.sha256 !== saved.referenceImage?.sha256)
       throw new WorkspaceError(409,"media_retry_changed");
@@ -147,6 +150,7 @@ export class MediaJobs {
     const parts = [model, revision, prompt, session, references, preview];
     if (approvedImage) parts.push(approvedImage.id,approvedImage.sha256);
     if (request.approvedRetryOf) parts.push(request.approvedRetryOf);
+    if (request.replacesModel) parts.push(`replacesModel=${request.replacesModel}`);
     if (output.aspectRatio !== mediaOutputs[this.kind][0].aspectRatio) parts.push(`aspectRatio=${output.aspectRatio}`);
     if (output.key) parts.push(output.key);
     const fingerprint = createHash("sha256").update(JSON.stringify(parts)).digest("hex");

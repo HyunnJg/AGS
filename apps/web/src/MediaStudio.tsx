@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { inMediaScope, mediaInputLimit, mediaOutput, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
+import { inMediaScope, isRetiredMediaModel, mediaInputLimit, mediaOutput, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
   type ReferenceImage, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
@@ -114,8 +114,10 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [historyError, setHistoryError] = useState(false);
   const [generation, refresh] = useState(0);
   const result = jobs.find(job => job.id === opened);
+  const retryable = result?.status === "failed" || result?.status === "interrupted";
+  const retiredResult = retryable && isRetiredMediaModel(kind,result.model);
   const source = draft.referenceImage;
-  const retired = model === "gpt-image-1-mini";
+  const retired = isRetiredMediaModel(kind,model);
   const retry = preview?.approvedRetryOf;
   function change(patch:Partial<StudioView>) {
     // A retry preview belongs to one result. Leaving it must not arm another job.
@@ -235,7 +237,11 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         {preview ? <section className="image-preview">
           {approval && <strong>{approval.label}{kind === "image" && ` ${approval.aspectRatio}`} · {approval.summary}</strong>}
           {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
-          <p>{preview.model} · 발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
+          {preview.replacesModel && <div className="studio-review studio-model-change">
+            <small>지원 종료 모델 교체</small>
+            <p>{preview.replacesModel} <strong>→ {preview.model}</strong></p>
+          </div>}
+          <p>{!preview.replacesModel && `${preview.model} · `}발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
           {preview.approvedImage && <ReferenceImagePreview key={preview.id} source={preview.approvedImage}
             current={current} token={token} verified={setVerifiedImage}/>}
           <pre>{preview.preview}</pre>
@@ -312,18 +318,18 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             </div>)}</div>
           <strong>선택한 {picks[0] === opened ? "A" : "B"}에 적용</strong>
         </> : <>
-        <h3>결과 미리보기</h3>
-        <div className="studio-canvas">
+        <h3>{retiredResult ? statusText[result.status]+" · 모델 지원 종료" : "결과 미리보기"}</h3>
+        {!retiredResult && <div className="studio-canvas">
           {result?.status === "completed" ? <MediaAsset kind={kind} key={result.id} token={token} job={result} fingerprint={setAsset} />
             : result?.status === "failed" ? <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>
             : result ? <output>{statusText[result.status]}</output>
             : <div><WorkspaceIcon name={kind} size={44} /><p>생성 기록에서 결과를 열면<br />여기에 표시됩니다.</p></div>}
-        </div>
+        </div>}
         {result && <div className="studio-caption"><strong>{result.title}</strong>
           {result.aspectRatio && <small>요청 규격 · {mediaOutput(kind,result)?.summary}</small>}
           <small>{result.model} · {createdAt(result)}</small></div>}
         </>}
-        {result && (result.status === "failed" || result.status === "interrupted") && !comparingPair &&
+        {retryable && !comparingPair &&
           <MediaRetry key={result.id} kind={kind} token={token} job={result} current={current}
             connection={connection} refs={refs} disabled={pending || busy || !!retry}
             prepare={request=>{
