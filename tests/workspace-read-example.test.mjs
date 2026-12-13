@@ -4159,12 +4159,16 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.match(await draft.innerText(),/MP4 4초 · 720p · 16:9/);
   assert.equal(calls.length,2);
   await confirmVideo.click();
-  await page.waitForFunction(()=>document.querySelector("video")?.videoWidth === 32);
+  // The previous player can still be ready while the new request is being accepted.
+  await page.locator(".studio-caption").getByText(/16:9/).waitFor();
+  await page.waitForFunction(()=>document.querySelector(".studio-result video")?.videoWidth === 32);
   assert.equal(calls[2].response_format.aspect_ratio,"16:9");
   assert.deepEqual(calls[2].input,calls[1].input);
   await page.locator(".studio-panes").getByRole("button",{name:"기록",exact:true}).click();
-  await button("비교 담기").first().click();
-  await button("비교 담기").first().click();
+  const history = page.getByRole("list",{name:"생성 기록"});
+  for (const aspect of ["16:9","9:16"]) {
+    await history.getByRole("listitem").filter({hasText:`완료 · ${aspect}`}).getByRole("button",{name:"비교 담기"}).click();
+  }
   await button("두 결과 비교").click();
   const pair = page.locator(".media-pair");
   assert.match(await pair.innerText(),/16:9[\s\S]*9:16/);
