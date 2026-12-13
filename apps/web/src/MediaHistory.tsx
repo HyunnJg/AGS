@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import type { GalleryNavigation } from "./MediaNavigation.tsx";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { outputLabel, type MediaJob, type MediaKind, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { ImageThumbnail, MediaAsset } from "./MediaAsset.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
@@ -12,45 +13,15 @@ export interface StudioView {
   filter: string;
   mark: MediaMark | "";
   picks: string[];
+  selecting: boolean;
   comparing: boolean;
   opened: string;
   pane: "draft" | "result" | "history";
 }
-export const initialView: StudioView = {filter:"",mark:"",picks:[],comparing:false,opened:"",pane:"draft"};
+export const initialView: StudioView = {filter:"",mark:"",picks:[],selecting:false,comparing:false,opened:"",pane:"draft"};
 
-export function MediaHistory({jobs, sessions, catalog, view, change, token, kind, positions, retry, failed, section}: {
-  section:string | null | undefined;
-  jobs: MediaJob[];
-  sessions: Session[];
-  catalog?: WorkspaceCatalog;
-  view: StudioView;
-  change: (patch: Partial<StudioView>) => void;
-  token: string;
-  kind: MediaKind;
-  positions: {current:Record<MediaKind,number>};
-  retry: () => void;
-  failed: boolean;
-}) {
-  const {filter,mark,picks,opened,pane} = view;
-  const adoptedHere = !!section && filter === "section:"+section && mark === "adopted";
-  const [clip,setClip] = useState("");
-  const list = useRef<HTMLUListElement>(null);
-  const loaded = jobs.length > 0;
-  useLayoutEffect(() => {
-    if (loaded && list.current && (pane === "history" || list.current.clientHeight)) {
-      list.current.scrollTop = positions.current[kind];
-    }
-  }, [loaded,kind,positions,pane]);
-  function narrow(patch: Partial<StudioView>) {
-    positions.current[kind] = 0;
-    if (list.current) list.current.scrollTop = 0;
-    setClip("");
-    change(patch);
-  }
-  function open(id: string, comparing = false) {
-    setClip("");
-    change({opened:id, comparing, pane:"result"});
-  }
+export function galleryRows(jobs:MediaJob[],sessions:Session[],catalog:WorkspaceCatalog | undefined,
+  filter:string,mark:StudioView["mark"]) {
   const projects = new Map(catalog?.projects.map(p => [p.id, p.name]));
   const sections = new Map(catalog?.sections.map(s => [s.id, s.name]));
   const titles = new Map(sessions.map(s => [s.id, s.title]));
@@ -78,61 +49,108 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
     if (names.has(name)) duplicates.add(name);
     names.add(name);
   }
+  return {scopes,duplicates,visible};
+}
+
+export function MediaHistory({jobs,rows,view,change,token,kind,nav,retry,failed,section}: {
+  section:string | null | undefined;
+  jobs:MediaJob[];
+  rows:ReturnType<typeof galleryRows>;
+  view:StudioView;
+  change:(patch:Partial<StudioView>)=>void;
+  token:string;
+  kind:MediaKind;
+  nav:GalleryNavigation;
+  retry:()=>void;
+  failed:boolean;
+}) {
+  const {filter,mark,picks,opened,selecting} = view;
+  const {scopes,duplicates,visible} = rows;
+  const adoptedHere = !!section && filter === "section:"+section && mark === "adopted";
+  function narrow(patch:Partial<StudioView>) {
+    nav.reset();
+    change(patch);
+  }
+  function toggle(id:string) {
+    change({comparing:false,picks:picks.includes(id) ? picks.filter(p=>p!==id) : [...picks,id]});
+  }
   return <>
-    <h3>생성 기록 <small>{visible.length}건</small></h3>
+    <div className="studio-meter">
+      <h3>생성 기록 <small>{visible.length}건</small></h3>
+      {(selecting || jobs.some(job=>job.status==="completed")) && <button type="button" aria-pressed={selecting}
+        onClick={()=>{
+          nav.setClip("");
+          change({selecting:!selecting,comparing:false,picks:[]});
+        }}>{selecting ? "선택 종료" : "비교 선택"}</button>}
+    </div>
     {section && (adoptedHere || jobs.some(job=>job.adopted && job.sectionId === section)) &&
       <button type="button" aria-pressed={adoptedHere}
         onClick={()=>narrow(adoptedHere
           ? {filter:"",mark:""} : {filter:"section:"+section,mark:"adopted"})}>이 섹션 채택작</button>}
-    <select aria-label="기록 범위" value={filter} onChange={e => narrow({filter:e.target.value})}>
-      <option value="">전체 기록</option>
-      {Array.from(scopes, ([id,name]) =>
-        <option key={id} value={id}>{duplicates.has(name) ? `${name} · ${id.split(":")[1]?.slice(0,6)}` : name}</option>)}
-    </select>
     <div className="media-filters">
+      <select aria-label="기록 범위" value={filter} onChange={e => narrow({filter:e.target.value})}>
+        <option value="">전체 기록</option>
+        {Array.from(scopes, ([id,name]) =>
+          <option key={id} value={id}>{duplicates.has(name) ? `${name} · ${id.split(":")[1]?.slice(0,6)}` : name}</option>)}
+      </select>
       <select aria-label="선별 상태" value={mark} onChange={e => narrow({mark:e.target.value as StudioView["mark"]})}>
         <option value="">모든 상태</option>
         <option value="favorite">즐겨찾기</option>
         <option value="adopted">최종 채택</option>
       </select>
-      {picks.length > 0 && <button type="button" onClick={() => change({picks:[],comparing:false})}>비교 비우기</button>}
     </div>
-    {picks.length === 1 && <small>비교할 결과를 하나 더 담으세요.</small>}
-    {loaded && picks.length === 2 && <button type="button" className="primary" onClick={() => picks[0] && open(picks[0],true)}>두 결과 비교</button>}
+    {selecting && <div className="gallery-selection">
+      {["A","B"].map((name,i)=>{
+        const picked = jobs.find(job=>job.id===picks[i]);
+        return picked ? <button type="button" key={name} aria-label={`비교 ${name} 해제 · ${picked.title}`}
+          title={picked.title} onClick={()=>toggle(picked.id)}>
+          <b>{name}</b><span>{picked.title}</span>×
+        </button> : <span key={name}>{name} 선택</span>;
+      })}
+      <button type="button" className="primary" disabled={picks.length!==2 || !jobs.length}
+        onClick={()=>picks[0] && nav.open(picks[0],true)}>두 결과 비교</button>
+    </div>}
     {failed && <p role="alert">생성 기록을 읽지 못했습니다. <button type="button" onClick={retry}>다시 읽기</button></p>}
     {!visible.length && !failed && <p>생성 기록이 없습니다.</p>}
-    <ul className="image-jobs" ref={list} aria-label="생성 기록" onScroll={e => {
-      if (e.currentTarget.clientHeight) positions.current[kind] = e.currentTarget.scrollTop;
-    }}>{visible.map(({job,location}) => {
-      const index = picks.indexOf(job.id);
-      return (
-      <li key={job.id} aria-current={job.id === opened || undefined}>
-        <div className="media-summary">
-          {job.status === "completed" && kind === "image" && <ImageThumbnail job={job} token={token} />}
-          <div>
-            <small>{createdAt(job)}</small>
+    <ul className="image-jobs" data-kind={kind} ref={nav.list} aria-label="생성 기록"
+      onScroll={nav.remember} onFocus={nav.remember}>
+      {visible.map(({job,location})=>{
+        const complete = job.status === "completed";
+        const index = picks.indexOf(job.id);
+        const selected = index >= 0;
+        const action = selecting && complete ? selected ? "비교에서 빼기" : "비교 담기" : complete ? "결과 열기" : "작업 열기";
+        const spec = [job.aspectRatio,job.options && outputLabel(job.options)].filter(Boolean).join(" · ");
+        const detail = [job.model,statusText[job.status],spec].filter(Boolean).join(" · ");
+        const flags = [job.favorite && "즐겨찾기",job.adopted && "최종 채택"].filter(Boolean).join(" · ");
+        const time = createdAt(job);
+        return <li key={job.id} data-id={job.id} aria-current={job.id === opened || undefined}>
+          <button className="gallery-card" type="button" aria-label={action+" · "+job.title}
+            aria-description={[flags,location,detail,time].filter(Boolean).join(" · ")}
+            title={[job.title,location,detail,time].join("\n")}
+            disabled={selecting && (!complete || (!selected && picks.length===2))}
+            aria-pressed={selecting && complete ? selected : undefined}
+            onClick={()=>selecting ? toggle(job.id) : nav.open(job.id)}>
+            <span className="gallery-frame">
+              {complete && kind==="image" ? <ImageThumbnail job={job} token={token}/> :
+                <WorkspaceIcon name={kind} size={25}/>}
+              {flags && <span className="gallery-flags" data-favorite={job.favorite} title={flags}>
+                {job.favorite && <WorkspaceIcon name="star" size={14}/>}
+                {job.adopted && <WorkspaceIcon name="check" size={16}/>}
+              </span>}
+              {selecting && complete && <span className="gallery-pick">{selected ? (index===0 ? "A" : "B") : "+"}</span>}
+            </span>
             <strong>{job.title}</strong>
-            {(job.favorite || job.adopted) && <span>{[job.favorite && "★ 즐겨찾기",job.adopted && "✓ 최종 채택"].filter(Boolean).join(" · ")}</span>}
-          </div>
-        </div>
-        <small>{location}</small>
-        <small>{job.model} · {statusText[job.status]}{job.aspectRatio && ` · ${job.aspectRatio}`}
-          {job.options && ` · ${outputLabel(job.options)}`}</small>
-        {job.status !== "completed" && <button type="button" aria-description={job.title} onClick={() => open(job.id)}>작업 열기</button>}
-        {job.status === "completed" && <>
-          {kind === "video" && clip === job.id && <MediaAsset token={token} kind={kind} job={job} thumbnail />}
-          <div className="media-row-actions">
-            <button type="button" aria-description={job.title} onClick={() => open(job.id)}>결과 열기</button>
-            <button type="button" aria-description={job.title} disabled={index < 0 && picks.length >= 2}
-              aria-pressed={index >= 0} onClick={() => change({comparing:false,
-                picks:index < 0 ? [...picks,job.id] : picks.filter(id=>id!==job.id)})}>
-              {index < 0 ? "비교 담기" : `비교 ${index === 0 ? "A" : "B"} 해제`}
+            <small data-status={job.status}>{kind==="video" ? detail : complete ? spec || time : statusText[job.status]}</small>
+          </button>
+          {kind==="video" && complete && !selecting && <>
+            {nav.clip===job.id && <MediaAsset token={token} kind={kind} job={job} thumbnail/>}
+            <button type="button" className="gallery-play" aria-description={job.title}
+              onClick={()=>nav.setClip(nav.clip===job.id ? "" : job.id)}>
+              {nav.clip===job.id ? "미리보기 닫기" : "영상 미리보기"}
             </button>
-            {kind === "video" && <button type="button" aria-description={job.title}
-              onClick={() => setClip(clip === job.id ? "" : job.id)}>{clip === job.id ? "미리보기 닫기" : "영상 미리보기"}</button>}
-          </div>
-        </>}
-      </li>);
-    })}</ul>
+          </>}
+        </li>;
+      })}
+    </ul>
   </>;
 }

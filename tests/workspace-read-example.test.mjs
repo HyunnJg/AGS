@@ -3838,7 +3838,7 @@ test("미디어 작업실에서 영상을 확인 후 한 번 생성하고 수신
   assert.equal((await page.request.post(base+"/api/videos",{headers,data:body})).status(),202);
   await button("미디어 작업실 닫기").click();
   await button("미디어 작업실").click();
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   const player = page.locator("video");
   const loaded = async () => {
     await page.waitForFunction(() => document.querySelector("video")?.videoWidth === 32);
@@ -3864,7 +3864,7 @@ test("미디어 작업실에서 영상을 확인 후 한 번 생성하고 수신
   const studio = page.getByRole("dialog",{name:"미디어 작업실"});
   await studio.getByRole("button",{name:"기록",exact:true}).click();
   await studio.getByLabel("기록 범위").selectOption({label:"소속 정보 없음"});
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   await loaded();
   assert.ok(await player.isVisible());
   assert.ok(await studio.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -4060,10 +4060,10 @@ test("지원 종료 이미지 모델은 직접 교체하고 재승인해야 하�
   const choice = studio.getByLabel("교체 모델",{exact:true});
   const input = studio.getByLabel("이미지 프롬프트");
   await button("미디어 작업실").click();
-  await job("설정 없는 기록").getByRole("button",{name:"작업 열기"}).click();
+  await job("설정 없는 기록").getByRole("button",{name:/^작업 열기 · /}).click();
   await studio.getByText(/저장된 설정이 없어/).waitFor();
   assert.equal(await choice.count(),0);
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   await button("이어 만들기").click(); await button("설정 불러오기").click();
   await studio.getByText(/지원이 종료된 모델입니다/).waitFor();
   await button("초안에 적용").click();
@@ -4073,7 +4073,7 @@ test("지원 종료 이미지 모델은 직접 교체하고 재승인해야 하�
   await studio.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
   await input.fill("다른 초안");
   await button("보낼 내용 확인").click(); await button("다시 편집").click();
-  await job("교체할 작업").getByRole("button",{name:"작업 열기"}).click();
+  await job("교체할 작업").getByRole("button",{name:/^작업 열기 · /}).click();
   assert.equal(await choice.inputValue(),"");
   assert.ok(await button("재실행 검토").isDisabled());
   await choice.selectOption("gpt-image-2");
@@ -4186,7 +4186,7 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   await tab("이미지").click();
   await page.getByLabel("이미지 프롬프트").fill("하늘을 맑게");
   await button("이 섹션 채택작").click();
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   assert.equal(await button("설정 불러오기").count(),0);
   assert.equal(await button("참조 이미지로 사용").count(),0);
   await button("이어 만들기").focus();
@@ -4305,8 +4305,9 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   const history = page.getByRole("list",{name:"생성 기록"});
   await history.getByText(/9:16 · 15초 · 1080p \(확대\)/).waitFor({timeout:4000});
   await history.getByText(/16:9 · 3초 · 360p/).waitFor({timeout:4000});
+  await button("비교 선택").click();
   for (const aspect of ["16:9","9:16"]) {
-    await history.getByRole("listitem").filter({hasText:`완료 · ${aspect}`}).getByRole("button",{name:"비교 담기"}).click();
+    await history.getByRole("listitem").filter({hasText:`완료 · ${aspect}`}).getByRole("button",{name:/^비교 담기 · /}).click();
   }
   await button("두 결과 비교").click();
   const pair = page.locator(".media-pair");
@@ -4428,7 +4429,7 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await openSidebar(page);
   await button("미디어 작업실").click();
   await page.locator(".studio-panes").getByRole("button",{name:"기록",exact:true}).click();
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   page.once("dialog",dialog=>dialog.accept());
   await button("원본 독립 검토").click();
   await approve.and(page.locator(":enabled")).waitFor();
@@ -4466,12 +4467,116 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("이 섹션 채택작").click();
   assert.equal(await page.getByLabel("선별 상태").inputValue(),"adopted");
   assert.equal(await page.getByLabel("기록 범위").inputValue(),"section:"+sectionId);
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   assert.equal(await button("최종 채택").getAttribute("aria-pressed"),"true");
   await button("생성 정보").click();
   await page.getByText("검토 근거 1건",{exact:true}).click();
   await page.getByText("여백이 충분합니다.",{exact:true}).waitFor();
   assert.equal(calls.length,2);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("미디어 갤러리는 보이는 순서로 이동하고 새 기록이 와도 선택과 초점·목록 위치를 지킨다", {timeout:45_000}, async t => {
+  const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:"Bearer "+token};
+  const {id:project} = await (await page.request.post(base+"/api/projects",{headers,data:{name:"달력"}})).json();
+  await stop();
+  const db = new DatabaseSync(join(dir,"sessions.sqlite"));
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  try {
+    for (let i=0; i<=60; i++) {
+      const id = crypto.randomUUID();
+      const status = i===1 ? "failed" : i===2 ? "interrupted" : "completed";
+      db.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture","gpt-image-2","달력 "+i,i,status,status==="completed" ? png : null);
+      if (i%3 === 0) db.prepare("INSERT INTO media_origins(kind,jobId,projectId) VALUES('image',?,?)").run(id,project);
+    }
+  } finally { db.close(); }
+  await start(Number(new URL(base).port)); await page.reload();
+  const button = name => page.getByRole("button",{name,exact:true});
+  const list = page.getByRole("list",{name:"생성 기록"});
+  const result = page.getByRole("region",{name:"결과 미리보기"});
+  const card = i => list.getByRole("listitem").filter({has:page.getByText("달력 "+i,{exact:true})});
+  const shown = i => result.getByRole("img",{name:"달력 "+i,exact:true}).waitFor({timeout:4000});
+  const filter = page.getByLabel("기록 범위");
+  // Hold back a new row until the reader has scrolled away from the front.
+  let loading = true;
+  await page.route(base+"/api/images",async route=>{
+    const response = await route.fetch();
+    const rows = await response.json();
+    if (loading) { rows.shift(); rows[0].status = "running"; }
+    await route.fulfill({response,json:rows});
+  });
+  await button("미디어 작업실").click();
+  await card(58).waitFor();
+  assert.equal(await list.getByRole("button",{name:/비교 담기/}).count(),0);
+  await card(58).locator("img").click();
+  await shown(58);
+  assert.equal(await card(0).locator("img").count(),0);
+  await filter.selectOption({label:"프로젝트 · 달력"});
+  await shown(58);
+  await result.getByText("필터 밖").waitFor();
+  assert.ok(await button("다음 결과").isDisabled());
+  await card(18).getByText("달력 18",{exact:true}).click();
+  await shown(18);
+  await page.keyboard.press("ArrowRight");
+  await shown(15);
+  const focused = button("결과 열기 · 달력 15");
+  await focused.and(page.locator(":focus")).waitFor({timeout:3000});
+  const topInGallery = el=>el.getBoundingClientRect().top-el.closest("ul").getBoundingClientRect().top;
+  const before = await focused.evaluate(topInGallery);
+  loading = false;
+  await card(60).waitFor({timeout:5000});
+  await shown(15);
+  assert.ok(await focused.evaluate(el=>el===document.activeElement));
+  assert.ok(Math.abs(await focused.evaluate(topInGallery)-before)<1.5);
+  await focused.dispatchEvent("keydown",{key:"ArrowRight",isComposing:true,bubbles:true});
+  await page.keyboard.press("Shift+ArrowRight");
+  await shown(15);
+  await button("이전 결과").click();
+  await shown(18);
+  await page.keyboard.press("ArrowLeft");
+  await shown(21);
+  await button("다음 결과").click();
+  await shown(18);
+  await button("생성 정보").click();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await shown(18);
+  const prompt = page.getByLabel("이미지 프롬프트");
+  await prompt.fill("이어 쓰는 초안");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await prompt.evaluate(el=>el.selectionStart),"이어 쓰는 초안".length-1);
+  await shown(18);
+  await filter.selectOption({label:"전체 기록"});
+  await card(2).getByText("달력 2",{exact:true}).click();
+  await result.getByText("달력 2",{exact:true}).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await result.getByText("달력 1",{exact:true}).waitFor();
+  await button("다음 결과").click();
+  await shown(0);
+  assert.ok(await button("다음 결과").isDisabled());
+  await page.setViewportSize({width:320,height:680});
+  const studio = page.getByRole("dialog",{name:"미디어 작업실"});
+  await studio.getByRole("button",{name:"기록",exact:true}).click();
+  assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await card(8).getByText("달력 8",{exact:true}).click();
+  await shown(8);
+  await page.keyboard.press("ArrowLeft");
+  await shown(9);
+  await button("다음 결과").click();
+  await shown(8);
+  assert.ok(await result.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  for (let i=0; i<12; i++) await page.keyboard.press("ArrowLeft");
+  await shown(20);
+  await studio.getByRole("button",{name:"기록",exact:true}).click();
+  assert.ok(await card(20).evaluate(el=>{
+    const row = el.getBoundingClientRect(), bounds = el.parentElement.getBoundingClientRect();
+    return row.top>=bounds.top-1 && row.bottom<=bounds.bottom+1;
+  }),"기록으로 돌아왔을 때 결과에서 이동한 카드가 보인다");
+  assert.equal(await card(1).getByText("생성 실패",{exact:true}).count(),1);
+  assert.equal(await card(2).getByText("중단됨",{exact:true}).count(),1);
+  await studio.getByRole("button",{name:"초안",exact:true}).click();
+  assert.equal(await prompt.inputValue(),"이어 쓰는 초안");
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -4500,9 +4605,16 @@ test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭
   await filter.selectOption({label:"프로젝트 · 전시"});
   assert.equal(await list.getByRole("listitem").count(),1);
   await list.locator("img").first().evaluate(img=>img.decode());
-  await button("비교 담기").click();
+  assert.equal(await list.getByRole("button",{name:/비교 담기/}).count(),0);
+  await button("비교 선택").click();
+  await button("비교 담기 · 시안 0").click();
   await filter.selectOption({label:"프로젝트 · 도서"});
-  await item(5).getByRole("button",{name:"비교 담기"}).click();
+  await button("비교 담기 · 시안 5").click();
+  await button("비교 A 해제 · 시안 0").waitFor();
+  await button("비교 B 해제 · 시안 5").waitFor();
+  await button("비교 B 해제 · 시안 5").click();
+  assert.ok(await button("두 결과 비교").isDisabled());
+  await button("비교 담기 · 시안 5").click();
   const scroll = await list.evaluate(el => el.scrollTop);
   assert.ok(scroll > 0);
   await button("두 결과 비교").click();
@@ -4588,7 +4700,7 @@ test("같은 대화의 저장된 영상은 원본 12 MiB까지 독립 검토를 
   await button("미디어 작업실").click();
   await page.getByRole("tab",{name:"영상",exact:true}).click();
   for (const mib of [12,13]) {
-    await page.getByRole("listitem").filter({hasText:"영상 "+mib}).getByRole("button",{name:"결과 열기"}).click();
+    await page.getByRole("listitem").filter({hasText:"영상 "+mib}).getByRole("button",{name:/^결과 열기 · /}).click();
     if (mib === 12) await button("생성 정보").click();
     await page.getByText(mib === 12 ? /원본 12 MiB.*독립 검토 가능/ : /원본 13 MiB.*독립 검토 불가/).waitFor({timeout:5000});
     if (mib === 13) assert.equal(await page.getByRole("dialog",{name:"생성 정보"}).count(),0);
@@ -4618,10 +4730,14 @@ test("영상 원본 저장과 미리보기는 취소·오류·파일 누락 시 
   await start(Number(new URL(base).port)); await page.reload();
   await button("미디어 작업실").click();
   await page.getByRole("tab",{name:"영상",exact:true}).click();
+  await button("영상 미리보기").first().waitFor();
+  assert.equal(await page.locator("video").count(),0);
   await button("영상 미리보기").first().click();
   await page.waitForFunction(()=>document.querySelector(".image-jobs video")?.videoWidth===32);
-  await button("비교 담기").first().click();
-  await button("비교 담기").first().click();
+  await button("비교 선택").click();
+  assert.equal(await page.locator(".image-jobs video").count(),0);
+  await page.getByRole("button",{name:/^비교 담기 · /}).first().click();
+  await page.getByRole("button",{name:/^비교 담기 · /}).first().click();
   await button("두 결과 비교").click();
   await page.waitForFunction(()=>document.querySelectorAll("video").length === 2 &&
     Array.from(document.querySelectorAll("video")).every(el=>el.videoWidth===32));
@@ -4656,7 +4772,7 @@ test("영상 원본 저장과 미리보기는 취소·오류·파일 누락 시 
   assert.equal(downloads.length,1);
   await button("미디어 작업실 닫기").click();
   await button("미디어 작업실").click();
-  await button("결과 열기").first().click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).first().click();
   await page.getByText("영상 결과를 열지 못했습니다.").waitFor();
   const jobs = await (await page.request.get(base+"/api/videos",{headers})).json();
   assert.deepEqual(jobs.map(j=>j.id),[id,otherId]);
@@ -4741,7 +4857,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   await page.getByLabel("이미지 프롬프트").fill("다음 시안");
   await page.getByLabel("이미지 품질").selectOption("medium");
   finish.resolve();
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   const image = page.getByRole("img",{name:"잔잔한 호수"});
   await image.evaluate(el => el.decode());
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"다음 시안");
@@ -4794,7 +4910,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   assert.doesNotMatch(JSON.stringify(jobs),/제목 밖의 문장|private upstream detail|image-fixture|보낼 색상|비공개파일명/);
   assert.equal((await page.request.get(base+`/api/images/${request.id}/result`)).status(),401);
   await stop(); await start(Number(new URL(base).port)); await page.reload();
-  await button("미디어 작업실").click(); await button("결과 열기").click();
+  await button("미디어 작업실").click(); await page.getByRole("button",{name:/^결과 열기 · /}).click();
   await image.evaluate(el => el.decode());
   const filter = page.getByRole("combobox",{name:"기록 범위"});
   for (const label of ["프로젝트 · 그림","섹션 · 그림 / 일반","대화 · 이미지 테스트 대화"]) {
@@ -4805,7 +4921,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   await button("＋ 새 대화").click();
   await page.waitForFunction(() => document.querySelectorAll(".session-row").length === 2);
   await button("미디어 작업실").click();
-  await button("결과 열기").click();
+  await page.getByRole("button",{name:/^결과 열기 · /}).click();
   await button("이어 만들기").click();
   await button("설정 불러오기").click();
   await page.getByText(/다른 대화의 발췌/).waitFor();

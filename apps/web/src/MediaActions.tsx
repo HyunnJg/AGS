@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { inMediaScope, mediaInputLimit, mediaTypes, type MediaJob, type MediaKind, type MediaMark, type MediaSettings,
   type ReferenceImage } from "../../../packages/contracts/src/media.ts";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
@@ -15,7 +15,8 @@ function validName(name: string) {
     !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) && new TextEncoder().encode(name).length <= 240;
 }
 
-export function MediaActions({kind,token,job,comparison,current,saved,canReuse,pending,mark,reuse,attach,canReference,review}: {
+export function MediaActions({kind,token,job,comparison,current,saved,canReuse,pending,mark,reuse,attach,canReference,review,pager}: {
+  pager: ReactNode;
   kind: MediaKind;
   token: string;
   job: MediaJob;
@@ -79,6 +80,7 @@ export function MediaActions({kind,token,job,comparison,current,saved,canReuse,p
   }
   return <>
     <div className="media-result-heading">
+      {pager}
       {comparison ? <strong>선택한 {comparison}에 적용</strong> : <h3 title={job.title}>{job.title}</h3>}
       {(["favorite","adopted"] as const).map(field=>{
         const favorite = field === "favorite";
