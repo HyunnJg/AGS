@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { MediaJob, MediaKind, MediaMark } from "../../../packages/contracts/src/media.ts";
+import { outputLabel, type MediaJob, type MediaKind, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { ImageThumbnail, MediaAsset } from "./MediaAsset.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
@@ -116,7 +116,8 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
           </div>
         </div>
         <small>{location}</small>
-        <small>{job.model} · {statusText[job.status]}{job.aspectRatio && ` · ${job.aspectRatio}`}</small>
+        <small>{job.model} · {statusText[job.status]}{job.aspectRatio && ` · ${job.aspectRatio}`}
+          {job.options && ` · ${outputLabel(job.options)}`}</small>
         {job.status !== "completed" && <button type="button" aria-description={job.title} onClick={() => open(job.id)}>작업 열기</button>}
         {job.status === "completed" && <>
           {kind === "video" && clip === job.id && <MediaAsset token={token} kind={kind} job={job} thumbnail />}

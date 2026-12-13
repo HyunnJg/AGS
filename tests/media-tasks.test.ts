@@ -26,6 +26,8 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   const start = (body:MediaRequest)=>db.images.start(body,[],connections,5000,()=>"AQ==");
   start(original);
   start({...original,aspectRatio:"1:1"});
+  start({...original,options:{quality:"auto"}});
+  assert.throws(()=>start({...original,options:{quality:"low"}}),/image_request_changed/);
   assert.throws(()=>start({...original,aspectRatio:"3:2"}),/image_request_changed/);
   assert.throws(()=>db.images.settings(original.id),/media_settings_unavailable/);
   db.images.stop(original.id);
@@ -37,6 +39,7 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   assert.deepEqual(db.images.settings(original.id),{model:"gpt-image-2",format:"PNG 1장 · 1024 × 1024",prompt,references:[],referenceImage:approvedImage});
   const retry = {...original,id:randomUUID(),approvedRetryOf:original.id};
   assert.throws(()=>start({...retry,aspectRatio:"2:3"}),/media_retry_changed/);
+  assert.throws(()=>start({...retry,options:{quality:"medium"}}),/media_retry_changed/);
   assert.ok(isMediaRequest(retry,"image"));
   assert.equal(isMediaRequest({...retry,approvedRetryOf:"not-an-id"},"image"),false);
   assert.equal(isMediaRequest({...retry,id:original.id},"image"),false);
@@ -68,6 +71,7 @@ test("세로 영상은 재시작 뒤에도 같은 비율로만 재실행하고 �
   await new Promise(resolve=>setImmediate(resolve));
   db.close(); db = new SessionStore(path);
   start(original);
+  start({...original,options:{durationSeconds:4,resolution:"720p"}});
   assert.throws(()=>start({...original,aspectRatio:"16:9"}),/video_request_changed/);
   const jobs = db.videos.list();
   assert.equal(jobs[0]?.status,"failed");
@@ -77,6 +81,32 @@ test("세로 영상은 재시작 뒤에도 같은 비율로만 재실행하고 �
   assert.equal(db.videos.settings(original.id).aspectRatio,"9:16");
   const retry = {...original,approvedRetryOf:original.id,id:randomUUID()};
   assert.throws(()=>start({...retry,aspectRatio:"16:9"}),/media_retry_changed/);
+  start(retry);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(generator.mock.callCount(),2);
+});
+
+test("영상의 길이와 해상도를 각각 요청 ID와 재실행 승인에 묶고 재시작해도 복원한다",async t=>{
+  const dir = mkdtempSync(join(tmpdir(),"ags-video-output-"));
+  const path = join(dir,"sessions.sqlite");
+  let db = new SessionStore(path);
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  const connections = new Connections(dir,{});
+  const generator = t.mock.method(connections,"videoGenerator",()=>async ()=>{throw new Error("offline");});
+  const original:MediaRequest = {id:randomUUID(),session:"",revision:2,model:"gemini-omni-1.2-flash",
+    prompt:"밤하늘",preview:"밤하늘",references:[],aspectRatio:"9:16",options:{durationSeconds:15,resolution:"4k"}};
+  const start = (body:MediaRequest)=>db.videos.start(body,[],connections,5000,()=>"");
+  start(original);
+  await new Promise(resolve=>setImmediate(resolve));
+  db.close(); db = new SessionStore(path);
+  const retry = {...original,approvedRetryOf:original.id,id:randomUUID()};
+  for (const options of [{durationSeconds:4,resolution:"4k"},{durationSeconds:15,resolution:"720p"},undefined] as const) {
+    assert.throws(()=>start({...original,options}),/video_request_changed/);
+    assert.throws(()=>start({...retry,options}),/media_retry_changed/);
+  }
+  assert.deepEqual(db.videos.list()[0]?.options,original.options);
+  assert.deepEqual(db.videos.settings(original.id).options,original.options);
+  start({...original,options:{resolution:"4k",durationSeconds:15}});
   start(retry);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(generator.mock.callCount(),2);

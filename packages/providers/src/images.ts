@@ -1,8 +1,9 @@
-import type { ImageModel, ImageSize } from "../../contracts/src/media.ts";
+import type { ImageModel, ImageQuality, ImageSize } from "../../contracts/src/media.ts";
 import { boundedJson } from "./bounded-json.ts";
 
-export async function generateImage(key: string, model: ImageModel, size:ImageSize, prompt: string, signal: AbortSignal, sourcePng?: string): Promise<string> {
-  const fields = {model,prompt,size,n:1,output_format:"png"};
+export async function generateImage(key: string, model: ImageModel, size:ImageSize, quality:ImageQuality,
+  prompt: string, signal: AbortSignal, sourcePng?: string): Promise<string> {
+  const fields = {model,prompt,size,n:1,output_format:"png",...(quality !== "auto" && {quality})};
   const headers = new Headers({Authorization:`Bearer ${key}`});
   let body: string | FormData;
   if (sourcePng) {

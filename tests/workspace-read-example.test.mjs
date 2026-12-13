@@ -3895,6 +3895,8 @@ test("열린 작업 목록에서 영상 실패를 확인하고 연결 변경 뒤
   await button("미디어 작업실").click();
   await page.getByRole("tab",{name:"영상",exact:true}).click();
   await page.getByLabel("영상 프롬프트").fill("바람에 펄럭이는 깃발");
+  await page.getByLabel("영상 길이").selectOption("11");
+  await page.getByLabel("영상 해상도").selectOption("4k");
   await button("보낼 내용 확인").click(); await button("확인하고 영상 생성").click();
   await page.getByRole("tab",{name:"이미지",exact:true}).click();
   await button("미디어 작업실 닫기").click(); await button("작업 목록").click();
@@ -3905,6 +3907,7 @@ test("열린 작업 목록에서 영상 실패를 확인하고 연결 변경 뒤
   await button("재실행 검토").click();
   const studio = page.getByRole("dialog",{name:"미디어 작업실"});
   await studio.locator(".image-preview").getByText("바람에 펄럭이는 깃발").waitFor();
+  assert.match(await studio.locator(".image-preview").innerText(),/11초 · 4K \(확대\) · 16:9/);
   await register(revision);
   await button("확인하고 영상 재실행").click();
   await studio.getByText(/공급자 연결이 바뀌었습니다/).waitFor();
@@ -3948,6 +3951,7 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   await page.reload();
   await button("전시 기획 원본").click(); await button("미디어 작업실").click();
   await studio.getByRole("radio",{name:"가로 3:2"}).check({timeout:3000});
+  await studio.getByLabel("이미지 품질").selectOption("xhigh");
   await input.fill(prompt); await button("보낼 내용 확인").click();
   const first = post();
   await button("확인하고 이미지 생성").click();
@@ -3976,6 +3980,7 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   await button("재실행 검토").click();
   await studio.getByText(prompt,{exact:true}).waitFor();
   assert.match(await studio.locator(".studio-draft").innerText(),/1536 × 1024/);
+  assert.match(await studio.locator(".image-preview").innerText(),/품질 매우 높음/);
   assert.equal(calls.length,1);
   await button("재실행 취소").click();
   await button("재실행 검토").click();
@@ -3984,6 +3989,8 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   const body = (await retry).postDataJSON();
   assert.equal(body.approvedRetryOf,original.id);
   assert.equal(body.aspectRatio,"3:2");
+  assert.deepEqual(body.options,{quality:"xhigh"});
+  assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),options:{quality:"high"}})).status(),409);
   assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),aspectRatio:"2:3"})).status(),409);
   assert.notEqual(body.id,original.id);
   assert.equal(body.prompt,prompt);
@@ -4004,6 +4011,7 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   await studio.getByRole("button",{name:"초안",exact:true}).click();
   assert.equal(await input.inputValue(),"다음 작업 문구");
   assert.ok(await studio.getByRole("radio",{name:"정사각 1:1"}).isChecked());
+  assert.equal(await studio.getByLabel("이미지 품질").inputValue(),"auto");
   await button("미디어 작업실 닫기").click(); await reachSidebar(page);
   assert.equal(await button("작업 목록").locator(".task-count").count(),0);
   await button("작업 목록").click();
@@ -4029,7 +4037,7 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
       const form = await new Response(body,{headers:{"content-type":req.headers["content-type"]}}).formData();
       const source = form.get("image");
       calls.push({fields:[...form.keys()].sort(),model:form.get("model"),prompt:form.get("prompt"),size:form.get("size"),
-        type:source?.type,name:source?.name,data:source && Buffer.from(await source.arrayBuffer())});
+        quality:form.get("quality"),type:source?.type,name:source?.name,data:source && Buffer.from(await source.arrayBuffer())});
       res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
     } else if (req.url === "/gemini/v1beta/interactions") {
       calls.push(JSON.parse(body));
@@ -4076,6 +4084,12 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   await page.getByLabel("영상 프롬프트").fill("파도가 밀려온다");
   const ratio = name=>page.getByRole("radio",{name,exact:true});
   await ratio("세로 9:16").check({timeout:3000});
+  const seconds = page.getByLabel("영상 길이");
+  const resolution = page.getByLabel("영상 해상도");
+  assert.equal(await seconds.inputValue({timeout:3000}),"4");
+  assert.equal(await resolution.inputValue(),"720p");
+  await seconds.selectOption("15");
+  await resolution.selectOption("1080p");
   await tab("이미지").click();
   await page.getByLabel("이미지 프롬프트").fill("하늘을 맑게");
   await button("이 섹션 채택작").click();
@@ -4088,6 +4102,7 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   await preview.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
   await button("다시 편집").click();
   await ratio("가로 3:2").check();
+  await page.getByLabel("이미지 품질").selectOption("max");
   await button("참조 이미지 빼기").click();
   assert.equal(await draft.getByRole("img").count(),0);
   await button("참조 이미지로 사용").click();
@@ -4100,8 +4115,12 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.deepEqual(image.approvedImage,reference);
   assert.equal(JSON.stringify(image).includes(png),false);
   await page.getByRole("img",{name:"하늘을 맑게",exact:true}).waitFor();
-  assert.deepEqual(calls,[{fields:["image","model","n","output_format","prompt","size"],model:"gpt-image-2.6-flare",
-    size:"1536x1024",prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
+  assert.deepEqual(calls,[{fields:["image","model","n","output_format","prompt","quality","size"],model:"gpt-image-2.6-flare",
+    size:"1536x1024",quality:"max",prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
+  assert.equal((await send("POST","/api/images",{...image,model:"gpt-image-2"})).status(),400);
+  assert.equal((await send("POST","/api/images",{...image,options:{quality:"high"}})).status(),409);
+  await button("이 섹션 채택작").click();
+  assert.match(await page.getByRole("list",{name:"생성 기록"}).innerText(),/3:2 · 품질 최대/);
   assert.deepEqual((await json("GET","/api/images/"+image.id+"/settings")).referenceImage,reference);
   assert.equal((await send("POST","/api/images",image)).status(),202);
   assert.equal((await send("POST","/api/images",{...image,aspectRatio:"2:3"})).status(),409);
@@ -4127,7 +4146,7 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.equal(await button("확인하고 영상 생성").count(),0);
   assert.ok(await ratio("세로 9:16").isChecked());
   await button("보낼 내용 확인").click();
-  assert.match(await draft.innerText(),/MP4 4초 · 720p · 9:16/);
+  assert.match(await draft.innerText(),/MP4 15초 · 1080p \(확대\) · 9:16/);
   assert.match(await draft.innerText(),/64 MiB.*12 MiB/);
   assert.ok(await draft.evaluate(el=>el.scrollWidth <= el.clientWidth+1));
   await preview.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
@@ -4143,6 +4162,10 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.deepEqual(calls[1].input,[{type:"image",mime_type:"image/png",data:png},{type:"text",text:"파도가 밀려온다"}]);
   await page.getByText(/원본 .*독립 검토 가능/).waitFor({timeout:3000});
   assert.equal(calls[1].response_format.aspect_ratio,"9:16");
+  assert.equal(calls[1].response_format.duration,"15s");
+  assert.equal(calls[1].response_format.resolution,"1080p");
+  assert.equal((await send("POST","/api/videos",{...video,options:{durationSeconds:16,resolution:"720p"}})).status(),400);
+  assert.equal((await send("POST","/api/videos",{...video,options:{durationSeconds:15,resolution:"720p"}})).status(),409);
   assert.equal((await send("POST","/api/videos",{...video,aspectRatio:"16:9"})).status(),409);
   assert.equal((await send("POST","/api/videos",{...video,aspectRatio:"2:3"})).status(),400);
   assert.equal((await send("POST","/api/videos",video)).status(),202);
@@ -4155,28 +4178,36 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.equal(await page.getByLabel("영상 프롬프트").inputValue(),"파도가 밀려온다");
   assert.ok(await ratio("세로 9:16").isChecked());
   await ratio("가로 16:9").check();
+  await seconds.selectOption("3");
+  await resolution.selectOption("360p");
   await button("보낼 내용 확인").click();
-  assert.match(await draft.innerText(),/MP4 4초 · 720p · 16:9/);
+  assert.match(await draft.innerText(),/MP4 3초 · 360p · 16:9/);
   assert.equal(calls.length,2);
   await confirmVideo.click();
   // The previous player can still be ready while the new request is being accepted.
   await page.locator(".studio-caption").getByText(/16:9/).waitFor();
   await page.waitForFunction(()=>document.querySelector(".studio-result video")?.videoWidth === 32);
   assert.equal(calls[2].response_format.aspect_ratio,"16:9");
+  assert.equal(calls[2].response_format.duration,"3s");
+  assert.equal(calls[2].response_format.resolution,"360p");
   assert.deepEqual(calls[2].input,calls[1].input);
   await page.locator(".studio-panes").getByRole("button",{name:"기록",exact:true}).click();
   const history = page.getByRole("list",{name:"생성 기록"});
+  await history.getByText(/9:16 · 15초 · 1080p \(확대\)/).waitFor({timeout:4000});
+  await history.getByText(/16:9 · 3초 · 360p/).waitFor({timeout:4000});
   for (const aspect of ["16:9","9:16"]) {
     await history.getByRole("listitem").filter({hasText:`완료 · ${aspect}`}).getByRole("button",{name:"비교 담기"}).click();
   }
   await button("두 결과 비교").click();
   const pair = page.locator(".media-pair");
-  assert.match(await pair.innerText(),/16:9[\s\S]*9:16/);
+  assert.match(await pair.innerText(),/3초 · 360p · 16:9[\s\S]*15초 · 1080p \(확대\) · 9:16/);
   assert.ok(await pair.evaluate(el=>el.scrollWidth <= el.clientWidth+1));
   await button("B 선택").click();
   await button("설정 불러오기").click();
   await button("초안에 적용").click();
   assert.ok(await ratio("세로 9:16").isChecked());
+  assert.equal(await seconds.inputValue(),"15");
+  assert.equal(await resolution.inputValue(),"1080p");
   await draft.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
   await button("보낼 내용 확인").and(page.locator(":enabled")).waitFor();
   await page.route(base+"/api/images/"+image.id+"/result",route=>route.fulfill({
@@ -4231,13 +4262,23 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   assert.ok(await page.locator(".image-studio").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"바다가 보이는 창.");
   await page.getByRole("radio",{name:"세로 2:3"}).check({timeout:3000});
+  const quality = page.getByLabel("이미지 품질");
+  const model = page.getByLabel("이미지 모델",{exact:true});
+  await quality.selectOption("max");
+  await model.selectOption("gpt-image-2");
+  assert.deepEqual(await quality.locator("option").evaluateAll(rows=>rows.map(row=>row.value)),["auto","low","medium","high"]);
+  assert.equal(await quality.inputValue(),"auto");
+  await page.getByText(/품질을 자동으로 변경/).waitFor();
+  await quality.selectOption("high");
   await button("보낼 내용 확인").click();
   assert.match(await page.locator(".studio-draft").innerText(),/1024 × 1536/);
+  assert.match(await page.locator(".image-preview").innerText(),/품질 높음/);
   assert.equal(calls.length,0);
   await button("확인하고 이미지 생성").click();
   await button("원본 독립 검토").click();
   await page.getByText(/PNG 원본/).waitFor();
   assert.equal(calls[0].size,"1024x1536");
+  assert.equal(calls[0].quality,"high");
   assert.equal(await page.getByRole("dialog",{name:"독립 검토",exact:true}).getAttribute("data-expanded"),"true");
   const approve = button("승인하고 검토 요청");
   assert.ok(await approve.isDisabled());
@@ -4555,6 +4596,7 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   await page.getByText(/작업실을 닫아도 계속/).waitFor();
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"");
   await page.getByLabel("이미지 프롬프트").fill("다음 시안");
+  await page.getByLabel("이미지 품질").selectOption("medium");
   finish.resolve();
   await button("결과 열기").click();
   const image = page.getByRole("img",{name:"잔잔한 호수"});
@@ -4573,10 +4615,16 @@ test("미디어 작업실에서 이미지 생성에 확인한 발췌만 보내�
   await button("설정 불러오기").click();
   await button("취소").click();
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"다음 시안");
+  assert.equal(await page.getByLabel("이미지 품질").inputValue(),"medium");
   await button("보낼 내용 확인").click();
   await page.getByText("다음 시안",{exact:true}).waitFor();
+  // A pre-options record has no quality field. Applying it must clear the draft choice.
+  const legacy = {...settings};
+  delete legacy.options;
+  await page.route(base+settingsPath,route=>route.fulfill({json:legacy}),{times:1});
   await button("설정 불러오기").click();
   await button("초안 교체").click();
+  assert.equal(await page.getByLabel("이미지 품질").inputValue(),"auto");
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),prompt);
   assert.equal(await page.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
   assert.ok(await page.getByRole("checkbox",{name:/1–1줄/}).isChecked());

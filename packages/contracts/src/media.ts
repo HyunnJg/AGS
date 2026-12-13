@@ -14,26 +14,67 @@ export function inMediaScope(job: Pick<MediaJob,"sessionId"|"sectionId">, chat: 
 function imageOutput<R extends string, S extends string>(label:string, aspectRatio:R, size:S) {
   return {label,aspectRatio,size,format:`PNG 1장 · ${size.replace("x"," × ")}`};
 }
-function videoOutput<R extends string>(label:string, aspectRatio:R) {
-  return {label,aspectRatio,format:`MP4 4초 · 720p · ${aspectRatio}`};
-}
 export const mediaOutputs = {
   image: [imageOutput("정사각","1:1","1024x1024"), imageOutput("가로","3:2","1536x1024"), imageOutput("세로","2:3","1024x1536")],
-  video: [videoOutput("가로","16:9"), videoOutput("세로","9:16")],
+  video: [{label:"가로",aspectRatio:"16:9"}, {label:"세로",aspectRatio:"9:16"}],
 } as const;
 export type ImageSize = typeof mediaOutputs.image[number]["size"];
 export type VideoRatio = typeof mediaOutputs.video[number]["aspectRatio"];
 type AspectRatio = typeof mediaOutputs[MediaKind][number]["aspectRatio"];
-export const mediaFormats = {image:mediaOutputs.image[0].format,video:mediaOutputs.video[0].format};
-export function mediaOutput(kind:MediaKind, aspectRatio:unknown) {
-  const outputs = mediaOutputs[kind];
-  return aspectRatio === undefined ? outputs[0] : outputs.find(item=>item.aspectRatio === aspectRatio);
+const commonQuality = ["auto","low","medium","high"] as const;
+const flareQuality = [...commonQuality,"xhigh","max"] as const;
+export type ImageQuality = typeof flareQuality[number];
+export const qualityNames = {auto:"자동",low:"낮음",medium:"보통",high:"높음",xhigh:"매우 높음",max:"최대"};
+export function imageQualities(model:string):readonly ImageQuality[] {
+  return model === "gpt-image-2.6-flare" ? flareQuality : commonQuality;
+}
+// AGS sends text or one PNG. First/last frame interpolation has a different duration limit.
+export const videoDurations = Array.from({length:13},(_,i)=>i+3);
+export const videoResolutions = ["360p","720p","1080p","4k"] as const;
+export const resolutionNames = {"360p":"360p","720p":"720p","1080p":"1080p (확대)","4k":"4K (확대)"};
+export interface VideoOptions {
+  durationSeconds:number;
+  resolution:typeof videoResolutions[number];
+}
+export type MediaOptions = {quality:ImageQuality} | VideoOptions;
+const defaultVideo:VideoOptions = {durationSeconds:4,resolution:"720p"};
+export function outputLabel(options:MediaOptions) {
+  return "quality" in options ? `품질 ${qualityNames[options.quality]}` :
+    `${options.durationSeconds}초 · ${resolutionNames[options.resolution]}`;
+}
+function videoFormat(options:VideoOptions, ratio:VideoRatio) {
+  return `MP4 ${outputLabel(options)} · ${ratio}`;
+}
+export const mediaFormats = {image:mediaOutputs.image[0].format,video:videoFormat(defaultVideo,mediaOutputs.video[0].aspectRatio)};
+
+// Normalize incoming JSON before it reaches a provider, a fingerprint or a saved job.
+export function mediaOutput(kind:MediaKind, input:{model?:unknown;aspectRatio?:unknown;options?:unknown}) {
+  const {model,aspectRatio,options} = input;
+  if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) return;
+  if (kind === "image") {
+    const ratio = aspectRatio === undefined ? mediaOutputs.image[0] : mediaOutputs.image.find(item=>item.aspectRatio === aspectRatio);
+    if (!ratio || typeof model !== "string" || (options && (Object.keys(options).length !== 1 || !("quality" in options)))) return;
+    const quality = options ? imageQualities(model).find(q=>q === options.quality) : "auto";
+    if (!quality) return;
+    const summary = `${ratio.format} · ${outputLabel({quality})}`;
+    return {...ratio,summary,format:quality === "auto" ? ratio.format : summary,options:{quality},
+      key:quality === "auto" ? "" : `quality=${quality}`};
+  }
+  const ratio = aspectRatio === undefined ? mediaOutputs.video[0] : mediaOutputs.video.find(item=>item.aspectRatio === aspectRatio);
+  if (!ratio || (options && (Object.keys(options).length !== 2 || !("durationSeconds" in options) || !("resolution" in options)))) return;
+  const durationSeconds = options ? videoDurations.find(n=>n === options.durationSeconds) : defaultVideo.durationSeconds;
+  const resolution = options ? videoResolutions.find(r=>r === options.resolution) : defaultVideo.resolution;
+  if (!durationSeconds || !resolution) return;
+  const format = videoFormat({durationSeconds,resolution},ratio.aspectRatio);
+  return {...ratio,format,summary:format,options:{durationSeconds,resolution},
+    key:durationSeconds === defaultVideo.durationSeconds && resolution === defaultVideo.resolution ? "" : `video=${durationSeconds}s/${resolution}`};
 }
 export interface MediaSettings {
   // Keep retired choices readable without approving a replacement model.
   model: MediaModel | "gpt-image-1-mini";
   format: string;
   aspectRatio?: AspectRatio | undefined;
+  options?: MediaOptions | undefined;
   prompt: string;
   references: string[];
   referenceImage?: ReferenceImage | undefined;
@@ -60,6 +101,7 @@ export function mediaPrompt(prompt: string, excerpts: string[]) {
 
 export interface MediaRequest {
   aspectRatio?: AspectRatio | undefined;
+  options?: MediaOptions | undefined;
   approvedImage?: ReferenceImage | undefined;
   approvedRetryOf?: string;
   id: string;
@@ -73,9 +115,9 @@ export interface MediaRequest {
 export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaRequest {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Partial<MediaRequest>;
-  const output = mediaOutput(kind,r.aspectRatio);
+  const output = mediaOutput(kind,r);
   if (!output || ("format" in raw && raw.format !== output.format) ||
-    "size" in raw || "quality" in raw || "duration" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
+    "size" in raw || "quality" in raw || "duration" in raw || "durationSeconds" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
   if ("approvedRetryOf" in raw && (typeof r.approvedRetryOf !== "string" ||
     !uuid.test(r.approvedRetryOf) || r.approvedRetryOf === r.id)) return false;
   if ("referenceImage" in raw || ("approvedImage" in raw &&
@@ -90,6 +132,7 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
 export interface MediaJob {
   id: string;
   aspectRatio?: AspectRatio;
+  options?: MediaOptions;
   favorite: boolean;
   adopted: boolean;
   hasSettings: boolean;

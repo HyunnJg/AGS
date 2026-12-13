@@ -19,14 +19,16 @@ export function emptyMediaDraft(kind: MediaKind): MediaDraft {
 export function readMediaDraft(kind: MediaKind, text: string): MediaDraft | undefined {
   if (!text) return emptyMediaDraft(kind);
   try {
-    const {prompt, model, format, aspectRatio, revision, references, referenceImage} = JSON.parse(text);
+    const {prompt, model, format, aspectRatio, options, revision, references, referenceImage} = JSON.parse(text);
+    const output = mediaOutput(kind,{model,aspectRatio,options});
     const retired = kind === "image" && model === "gpt-image-1-mini";
-    if (typeof prompt !== "string" || prompt.length > maxMediaPrompt || typeof format !== "string" || !mediaOutput(kind,aspectRatio) ||
+    if (typeof prompt !== "string" || prompt.length > maxMediaPrompt || typeof format !== "string" || !output ||
         (!retired && !mediaTypes[kind].models.some(m => m === model)) ||
         (referenceImage !== undefined && !isReferenceImage(referenceImage)) ||
         (revision !== null && !Number.isSafeInteger(revision)) ||
         !Array.isArray(references) || references.length > maxReferences || new Set(references).size !== references.length ||
         !references.every(id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id))) return;
-    return {prompt, model, format, revision, references,...(aspectRatio && {aspectRatio}),...(referenceImage && {referenceImage})};
+    return {prompt, model, format, revision, references,...(aspectRatio && {aspectRatio}),
+      ...(options && {options:output.options}),...(referenceImage && {referenceImage})};
   } catch { return; }
 }

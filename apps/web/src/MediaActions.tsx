@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { mediaTypes, type MediaJob, type MediaKind, type MediaMark, type MediaSettings } from "../../../packages/contracts/src/media.ts";
+import { mediaOutput, mediaTypes, type MediaJob, type MediaKind, type MediaMark, type MediaSettings } from "../../../packages/contracts/src/media.ts";
 import { api } from "./api.ts";
 import { downloadBlob } from "./download.ts";
 import { readMediaDraft } from "./media-draft.ts";
@@ -90,7 +90,7 @@ export function MediaActions({kind,token,job,session,saved,canReuse,pending,mark
       <button type="submit" className="primary" disabled={locked || !validName(base)}>파일 저장</button>
     </form> : settings ? <div ref={confirmation} tabIndex={-1} className="image-preview studio-review">
       <strong>{saved ? "작성 중인 초안을 바꿀까요?" : "이 설정을 새 초안에 넣을까요?"}</strong>
-      <small>{settings.model} · {settings.format}</small>
+      <small>{settings.model} · {mediaOutput(kind,settings)?.summary ?? settings.format}</small>
       <pre>{settings.prompt}</pre>
       {settings.referenceImage && <p>참조 이미지 1장 · 적용 후 원본과 현재 섹션을 다시 확인합니다.</p>}
       {settings.references.length > 0 && <p>{same ? "발췌 "+settings.references.length+"개를 현재 대화에서 다시 확인합니다." : "다른 대화의 발췌는 가져오지 않습니다."}</p>}

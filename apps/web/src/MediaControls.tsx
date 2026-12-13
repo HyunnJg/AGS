@@ -1,0 +1,59 @@
+import { useState } from "react";
+import { imageQualities, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
+  type ImageQuality, type MediaKind, type MediaModel, type MediaOptions, type VideoOptions } from "../../../packages/contracts/src/media.ts";
+import type { MediaDraft } from "./media-draft.ts";
+
+export function MediaControls({kind, draft, options, edit}:{
+  kind:MediaKind; draft:MediaDraft; options:MediaOptions; edit:(patch:Partial<MediaDraft>)=>void;
+}) {
+  const {model} = draft;
+  const {label,models} = mediaTypes[kind];
+  const retired = model === "gpt-image-1-mini";
+  const [resetQuality,setResetQuality] = useState(false);
+  function changeModel(next:MediaModel) {
+    const reset = "quality" in options && !imageQualities(next).includes(options.quality);
+    setResetQuality(reset);
+    edit(reset ? {model:next,options:{quality:"auto"}} : {model:next});
+  }
+  return <>
+    <div className="studio-options">
+      <label className="studio-model">{label} 모델<select aria-label={`${label} 모델`} value={model} onChange={e=>changeModel(e.target.value as MediaModel)}>
+        {retired && <option value={model} disabled>{model} · 지원 종료</option>}
+        {models.map(m=><option key={m}>{m}</option>)}</select></label>
+      {"quality" in options && !retired && <label>이미지 품질<select aria-label="이미지 품질" value={options.quality}
+        onChange={e=>{
+          setResetQuality(false);
+          edit({options:{quality:e.target.value as ImageQuality}});
+        }}>
+        {imageQualities(model).map(q=><option key={q} value={q}>{qualityNames[q]}</option>)}
+      </select></label>}
+    </div>
+    {retired && <p role="alert">이 모델의 지원이 종료됐습니다. 문구를 유지한 채 새 모델을 선택하세요.</p>}
+    {resetQuality && "quality" in options && options.quality === "auto" &&
+      <output><small>이 모델은 이전 품질을 지원하지 않아 품질을 자동으로 변경했습니다. 생성 전에 확인하세요.</small></output>}
+    <fieldset>
+      <legend>{label} 비율</legend>
+      <div className="studio-ratios">
+        {mediaOutputs[kind].map(option=>
+          <label key={option.aspectRatio} data-ratio={option.aspectRatio}>
+            <input type="radio" name="media-ratio" value={option.aspectRatio}
+              aria-label={`${option.label} ${option.aspectRatio}`}
+              checked={(draft.aspectRatio ?? mediaOutputs[kind][0].aspectRatio) === option.aspectRatio}
+              onChange={()=>edit({aspectRatio:option.aspectRatio})} />
+            {option.label} <span>{option.aspectRatio}</span>
+          </label>)}
+      </div>
+      {kind === "image" && <small>{draft.format}</small>}
+    </fieldset>
+    {"resolution" in options && <div className="studio-options">
+      <label>영상 길이<select aria-label="영상 길이" value={options.durationSeconds}
+        onChange={e=>edit({options:{...options,durationSeconds:Number(e.target.value)}})}>
+        {videoDurations.map(n=><option key={n} value={n}>{n}초</option>)}
+      </select></label>
+      <label className="studio-resolution">영상 해상도<select aria-label="영상 해상도" value={options.resolution}
+        onChange={e=>edit({options:{...options,resolution:e.target.value as VideoOptions["resolution"]}})}>
+        {videoResolutions.map(r=><option key={r} value={r}>{resolutionNames[r]}</option>)}
+      </select></label>
+    </div>}
+  </>;
+}
