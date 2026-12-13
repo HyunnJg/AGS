@@ -4,6 +4,8 @@ import { providerNames, type ModelSelection } from "../../../packages/contracts/
 import {
   reviewInputLimit,
   reviewMessage,
+  type ReviewMedia,
+  supportsReviewMedia,
   type ReviewHistoryItem,
   reviewOutputTokens,
   type Review,
@@ -14,10 +16,12 @@ import { api } from "./api.ts";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
+import { MediaAsset, type AssetFingerprint } from "./MediaAsset.tsx";
 
 export interface ReviewDraftHandle {
-  prepare: (text: string, turnId?: string) => boolean;
+  prepare: (text: string, turnId?: string, media?:ReviewMedia) => boolean;
 }
+type ShowMedia = (media:ReviewMedia) => void;
 
 const states = {
   streaming: "검토 중",
@@ -28,6 +32,7 @@ const states = {
 };
 
 function ReviewResult({
+  showMedia,
   token,
   review,
   requester,
@@ -36,6 +41,7 @@ function ReviewResult({
 }: {
   token: string;
   review: Review;
+  showMedia: ShowMedia;
   requester: string;
   project: Project | undefined;
   insert: (value: string) => void;
@@ -60,6 +66,7 @@ function ReviewResult({
         {providerNames[review.provider]} {review.model}{review.finishReason !== "output_limit" && ` · ${turnStatusLabel(review, states)}`}
       </small>
       {review.finishReason === "output_limit" && <PartialReplyStatus />}
+      {review.media && <button type="button" onClick={() => {if (review.media) showMedia(review.media);}}>검토한 결과 열기</button>}
       <details>
         <summary>보낸 요청</summary>
         <pre>{review.message}</pre>
@@ -111,12 +118,13 @@ function ReviewResult({
 }
 
 type SavedReviewProps = {
+  showMedia: ShowMedia;
   token: string; requester: string; id: string;
   project: Project | undefined;
   insert: (value: string) => void;
 };
 
-function SavedReview({token, requester, id, project, insert}: SavedReviewProps) {
+function SavedReview({token, requester, id, project, insert, showMedia}: SavedReviewProps) {
   const path = `/api/sessions/${requester}/review/${id}`;
   const [result, setResult] = useState<Review>();
   const [error, setError] = useState(false);
@@ -134,7 +142,7 @@ function SavedReview({token, requester, id, project, insert}: SavedReviewProps) 
       });
     return () => controller.abort();
   }, [token, path, error]);
-  if (result) return <ReviewResult token={token} requester={requester} review={result} project={project} insert={insert} />;
+  if (result) return <ReviewResult token={token} requester={requester} review={result} project={project} insert={insert} showMedia={showMedia} />;
   if (error) return <div role="alert">
     검토 결과를 읽지 못했습니다.{" "}
     <button type="button" onClick={() => setError(false)}>다시 읽기</button>
@@ -204,6 +212,7 @@ function ReplyExcerpt({ turns, draft, references, insert }: {
 }
 
 export function ReviewEditor({
+  showMedia,
   handoffRef,
   reviewId,
   open,
@@ -224,6 +233,7 @@ export function ReviewEditor({
   open: boolean;
   reviewId?: string | undefined;
   handoffRef: Ref<ReviewDraftHandle>;
+  showMedia: ShowMedia;
   onCreated: (id: string, open?: boolean) => void;
 }) {
   const route = `/api/sessions/${session.id}/review`;
@@ -248,6 +258,9 @@ export function ReviewEditor({
   const [review, setReview] = useState<Review | null>(null);
   const [history, setHistory] = useState<ReviewHistoryItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [media,setMedia] = useState<ReviewMedia>();
+  const [verified,setVerified] = useState<AssetFingerprint>();
+  const [mediaAttempt,setMediaAttempt] = useState(0);
   const selected = selectedIds.flatMap((id) => references.filter((r) => r.id === id && !r.paused));
   const missing = selected.length !== selectedIds.length;
   const preview = reviewMessage(message, selected);
@@ -311,7 +324,10 @@ export function ReviewEditor({
       window.removeEventListener("focus", settings);
     };
   }, [open, token, latest, session.sectionId, busy, reviewId]);
-  const available = choices.some((c) => JSON.stringify([c.provider, c.model]) === selection);
+  const target = choices.find((c) => JSON.stringify([c.provider, c.model]) === selection);
+  const available = !!target;
+  const supported = target && supportsReviewMedia(target);
+  const mediaBlocked = media && (!supported || verified?.id !== media.id || verified.sha256 !== media.sha256);
   useEffect(() => {
     if (open && enabled && focusAfterEnable.current) modelPicker.current?.focus({ preventScroll: true });
     focusAfterEnable.current = false;
@@ -332,9 +348,9 @@ export function ReviewEditor({
     }
   }
   async function send() {
-    if (!enabled || !available || controller.current || missing || preview.length > reviewInputLimit) return;
+    if (!enabled || !available || mediaBlocked || controller.current || missing || preview.length > reviewInputLimit) return;
     const [provider, model] = JSON.parse(selection);
-    const key = JSON.stringify([selection, message.trim(), selectedIds]);
+    const key = JSON.stringify([selection, message.trim(), selectedIds,media]);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
     const c = new AbortController();
     controller.current = c;
@@ -352,11 +368,13 @@ export function ReviewEditor({
             message,
             approved: true,
             referenceIds: selectedIds,
+            media,
           },
           c.signal,
         )
       ).json();
       setReview(result);
+      if (media) { setMedia(undefined); setMessage(""); }
       setSelectedIds([]);
       onCreated(result.reviewer);
       attempt.current = null;
@@ -374,13 +392,18 @@ export function ReviewEditor({
     }
   }
   const pending = busy || review?.status === "streaming";
-  useImperativeHandle(handoffRef,()=>({prepare(text:string, turnId?:string) {
+  useImperativeHandle(handoffRef,()=>({prepare(text:string, turnId?:string, attachment?:ReviewMedia) {
     if (turnId && turnId === sourceId && !text) return true;
     if (pending) throw new Error("진행 중인 독립 검토가 끝나면 전달할 수 있습니다.");
-    if ((message.trim() || selectedIds.length) && !window.confirm(turnId
+    if ((message.trim() || selectedIds.length || media) && !window.confirm(attachment
+      ? "현재 검토 초안과 선택한 첨부를 이 원본 검토로 교체할까요?" : turnId
       ? "현재 검토 초안과 선택한 첨부를 이 답변의 발췌로 교체할까요?"
       : "현재 검토 초안과 선택한 첨부를 인수인계 항목으로 교체할까요?")) return false;
     const oversized = !!turnId && text.length > reviewInputLimit;
+    setMedia(attachment);
+    setVerified(undefined);
+    // A second handoff of the same job also needs a fresh preview and digest.
+    if (attachment) setMediaAttempt(n=>n+1);
     setSourceId(turnId);
     setExcerptOpen(oversized);
     setMessage(oversized ? "" : text);
@@ -392,7 +415,7 @@ export function ReviewEditor({
   const insertResult = (value: string) => insert(value, !!sourceTurn);
   if (open && reviewId) return <div className="review-editor">
     <h3 tabIndex={-1} ref={resultHeading}>도착한 검토 결과 · {session.title}</h3>
-    <SavedReview key={reviewId} token={token} requester={session.id} id={reviewId}
+    <SavedReview key={reviewId} token={token} requester={session.id} id={reviewId} showMedia={showMedia}
       project={project?.id === session.projectId ? project : undefined} insert={value => insert(value, false)}/>
   </div>;
   return (
@@ -438,11 +461,19 @@ export function ReviewEditor({
                 key={JSON.stringify([c.provider, c.model])}
                 value={JSON.stringify([c.provider, c.model])}
               >
-                {providerNames[c.provider]} {c.model}
+                {providerNames[c.provider]} {c.model}{media && (supportsReviewMedia(c) ? " · 원본 지원" : " · 원본 미지원")}
               </option>
             ))}
           </select>
         </label>
+        {media && <div className="review-media">
+          <strong>{media.kind === "image" ? "PNG" : "MP4"} 원본 1개 · {target && providerNames[target.provider]} {target?.model}</strong>
+          <MediaAsset key={`${media.kind}:${media.id}:${mediaAttempt}`} token={token}
+            job={{id:media.id,title:"검토할 원본"}} kind={media.kind} fingerprint={setVerified} />
+          {!supported && <small>원본 검토는 Gemini 3.5 Flash 또는 3 Flash Preview를 선택하세요.</small>}
+          {verified && verified.sha256 !== media.sha256 && <p role="alert">원본이 변경됐습니다. 작업실에서 다시 선택하세요.</p>}
+          <button type="button" onClick={()=>setMedia(undefined)}>원본 빼기</button>
+        </div>}
         <label>
           검토 모델에 보낼 내용
           <textarea
@@ -503,13 +534,16 @@ export function ReviewEditor({
         {preview.length > reviewInputLimit && (
           <small>자료를 빼거나 요청을 줄여 8,000자 이내로 맞춰 주세요.</small>
         )}
+        {media && supported && target && <strong>
+          {providerNames[target.provider]} · {target.model}에 {media.kind === "image" ? "PNG" : "MP4(소리 포함)"} 1개와 작성한 요청{selected.length ? `, 발췌 ${selected.length}개를` : "을"} 보냅니다.
+        </strong>}
         <small>
-          작성한 요청과 선택한 발췌만 독립 대화에 한 번 보냅니다. 최대 출력 {reviewOutputTokens.toLocaleString("ko-KR")}토큰 (사고 토큰 포함)
+          {!media && "작성한 요청과 선택한 발췌만 독립 대화에 한 번 보냅니다. "}최대 출력 {reviewOutputTokens.toLocaleString("ko-KR")}토큰 (사고 토큰 포함)
           {selection !== JSON.stringify(["mock", ""]) ? " · API 사용료가 발생할 수 있습니다." : ""}
         </small>
         <button
           type="button"
-          disabled={!available || !message.trim() || missing || preview.length > reviewInputLimit}
+          disabled={!available || !message.trim() || missing || mediaBlocked || preview.length > reviewInputLimit}
           onClick={() => void send()}
         >
           승인하고 검토 요청
@@ -546,7 +580,7 @@ export function ReviewEditor({
                   {turnStatusLabel(item, states)} · 대화 열기
                 </button>
                 {item.status === "completed" && item.id !== review?.id && (
-                  <PastReview token={token} requester={session.id} id={item.id} project={project} insert={insertResult} />
+                  <PastReview token={token} requester={session.id} id={item.id} project={project} insert={insertResult} showMedia={showMedia} />
                 )}
               </li>
             ))}
@@ -555,6 +589,7 @@ export function ReviewEditor({
       )}
       {review && (
         <ReviewResult
+          showMedia={showMedia}
           key={review.id + review.status}
           token={token}
           requester={session.id}

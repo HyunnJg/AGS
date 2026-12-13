@@ -8,12 +8,15 @@ import { ChatDialog } from "./ChatDialog.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
 import { desktop } from "./desktop.ts";
 import { emptyMediaDraft, readMediaDraft, type MediaDraft } from "./media-draft.ts";
-import { MediaAsset } from "./MediaAsset.tsx";
+import { MediaAsset, type AssetFingerprint } from "./MediaAsset.tsx";
+import { MediaReviews } from "./MediaReviews.tsx";
+import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { MediaActions } from "./MediaActions.tsx";
 import { MediaHistory, createdAt, statusText, initialView, type StudioView } from "./MediaHistory.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 type StudioProps = {
+  reviewMedia: (media:ReviewMedia) => void;
   kind: MediaKind;
   token: string;
   current?: Session;
@@ -25,13 +28,18 @@ type StudioProps = {
   onOptions: (items: ProviderOption[]) => void;
 };
 
-export function MediaStudio({changeKind, close, ...props}: StudioProps & {
+export function MediaStudio({changeKind, close, initialResult, ...props}: StudioProps & {
+  initialResult: string | undefined;
   changeKind: (kind: MediaKind) => void;
   close: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const {kind, current} = props;
-  const [views,setViews] = useState({image:initialView, video:initialView});
+  const [views,setViews] = useState(() => {
+    const start = {image:initialView, video:initialView};
+    if (initialResult) start[kind] = {...initialView,opened:initialResult,pane:"result"};
+    return start;
+  });
   const positions = useRef({image:0,video:0});
   function change(patch: Partial<StudioView>) {
     setViews(all => ({...all, [kind]:{...all[kind],...patch}}));
@@ -58,7 +66,7 @@ export function MediaStudio({changeKind, close, ...props}: StudioProps & {
   </ChatDialog>;
 }
 
-function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change, positions}: StudioProps & {
+function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change, positions, reviewMedia}: StudioProps & {
   view: StudioView;
   change: (patch: Partial<StudioView>) => void;
   positions: {current: Record<MediaKind,number>};
@@ -82,6 +90,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [stopError, setStopError] = useState("");
   const lock = useRef(false);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
+  const [asset,setAsset] = useState<AssetFingerprint>();
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState(false);
   const [generation, refresh] = useState(0);
@@ -238,7 +247,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         </> : <>
         <h3>결과 미리보기</h3>
         <div className="studio-canvas">
-          {result?.status === "completed" ? <MediaAsset kind={kind} key={result.id} token={token} job={result} />
+          {result?.status === "completed" ? <MediaAsset kind={kind} key={result.id} token={token} job={result} fingerprint={setAsset} />
             : result?.status === "failed" ? <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>
             : result ? <output>{statusText[result.status]}</output>
             : <div><WorkspaceIcon name={kind} size={44} /><p>생성 기록에서 결과를 열면<br />여기에 표시됩니다.</p></div>}
@@ -259,10 +268,13 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               area.querySelector<HTMLElement>(".studio-review button, textarea:enabled")?.focus({preventScroll:true});
             });
           }} />}
+        {result?.status === "completed" && !comparingPair &&
+          <MediaReviews key={`reviews-${result.id}`} kind={kind} job={result} current={current} token={token} pending={pending}
+            asset={asset?.id === result.id ? asset : undefined} review={reviewMedia} />}
       </section>
       <section className="studio-history" aria-label="생성 기록">
         {stopError && <p role="alert">{stopError}</p>}
-        <MediaHistory jobs={jobs} sessions={sessions} catalog={catalog} token={token} kind={kind}
+        <MediaHistory jobs={jobs} sessions={sessions} catalog={catalog} token={token} kind={kind} section={current?.sectionId}
           view={view} change={change} positions={positions}
           stop={kind === "video" ? stop : undefined} retry={() => refresh(v => v + 1)} failed={historyError} />
       </section>

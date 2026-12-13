@@ -5,9 +5,9 @@ import type { FolderTool } from "../../contracts/src/providers.ts";
 import { folderArguments, type FolderArguments } from "./folder-arguments.ts";
 import type { Message } from "../../contracts/src/context.ts";
 
-export function geminiPayload(messages: Message[], outputBudget?: number | null) {
+export function geminiPayload(messages: Message[], outputBudget?: number | null, media?: {mimeType:string;data:string}) {
   const system = [];
-  const contents: { role: "user" | "model"; parts: { text: string }[] }[] = [];
+  const contents: { role: "user" | "model"; parts: ({text:string} | {inlineData:{mimeType:string;data:string}})[] }[] = [];
   for (const message of messages) {
     const part = { text: message.content };
     if (message.role === "system") {
@@ -18,6 +18,11 @@ export function geminiPayload(messages: Message[], outputBudget?: number | null)
     const last = contents.at(-1);
     if (last?.role === role) last.parts.push(part);
     else contents.push({ role, parts: [part] });
+  }
+  if (media) {
+    const last = contents.at(-1);
+    if (last?.role !== "user") throw new ProviderError("provider_failed");
+    last.parts.push({inlineData:media});
   }
   return {
     ...(system.length && { systemInstruction: { parts: system } }),

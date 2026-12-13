@@ -28,7 +28,8 @@ import { ConversationOptions } from "./ConversationOptions.tsx";
 import { WebWorkspace } from "./WebWorkspace.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
-import { ReplyReviewButton } from "./ReplyReviewButton.tsx";
+import { ReplyExcerptButton } from "./ReplyReviewButton.tsx";
+import { ProductionExcerpt } from "./ProductionExcerpt.tsx";
 import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { ResumeWelcome } from "./SectionResume.tsx";
@@ -60,8 +61,9 @@ import { RecordsCenter, type RecordsTarget } from "./RecordsCenter.tsx";
 import { WorkList, WorkListButton } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
-import { draftKeys, mediaDraftKey } from "./media-draft.ts";
-import type { MediaKind } from "../../../packages/contracts/src/media.ts";
+import { draftKeys, mediaDraftKey, readMediaDraft } from "./media-draft.ts";
+import { maxMediaPrompt, type MediaKind } from "../../../packages/contracts/src/media.ts";
+import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import "./style.css";
@@ -141,6 +143,9 @@ type WebLauncher = (opener: HTMLButtonElement) => void;
 
 function Conversation({
   webLauncher,
+  mediaReview,
+  makeMedia,
+  showMedia,
   onReferenceCount,
   handoffEnabled, newHandoffChat,
   token,
@@ -179,6 +184,9 @@ function Conversation({
 }: {
   token: string;
   webLauncher: Ref<WebLauncher> | null;
+  mediaReview: Ref<ReviewDraftHandle> | null;
+  makeMedia: (kind:MediaKind,excerpt:string) => boolean;
+  showMedia: (media:ReviewMedia) => void;
   onReferenceCount: (summary: {session: string; count: number | undefined}) => void;
   replyActions: LocalExtension[];
   handoffEnabled:boolean;
@@ -490,16 +498,19 @@ function Conversation({
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
+  useImperativeHandle(mediaReview, () => ({prepare: (...args) => reviewDraft.current?.prepare(...args) ?? false}));
+  const [production,setProduction] = useState<{reply:string; excerpt:string}>();
   const actionItem = replyActions.find(item => item.id === action?.extension);
   function turnActions(t: Turn) {
     if (t.status !== "completed" || !t.reply.trim()) return null;
     return <>
-      {visible && <ReplyReviewButton open={(excerpt, opener) => {
+      {visible && <ReplyExcerptButton label="문장 독립 검토" open={(excerpt, opener) => {
         try {
           if (reviewDraft.current?.prepare(excerpt, t.id)) openTool("review", opener);
         } catch (e) { setError(problem(e)); }
       }} />}
       <button type="button" aria-haspopup="dialog" onClick={() => setSpeechTurn(t.id)}>답변 읽어주기</button>
+      {visible && <ReplyExcerptButton label="미디어 제작" open={excerpt => setProduction({reply:t.reply,excerpt})} />}
       {replyActions.map(item =>
         <button key={item.id} type="button" aria-haspopup="dialog"
           onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
@@ -559,6 +570,7 @@ function Conversation({
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
+      {visible && production && <ProductionExcerpt {...production} close={() => setProduction(undefined)} add={makeMedia} />}
       {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>
         <ChatModelPicker options={options} saved={choices} current={session}
           disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
@@ -734,7 +746,7 @@ function Conversation({
         openFiles={() => showProject("files")} />}
       {session.sectionId && <CheckpointEditor key={session.sectionRevision} open={checkpointOpen} token={token} session={session}
         references={references.refs} lastCompleted={turns.findLast(t => t.status === "completed")?.id} />}
-      <ReviewEditor handoffRef={reviewDraft} open={reviewOpen} reviewId={reviewId} token={token} session={session} choices={reviewChoices}
+      <ReviewEditor handoffRef={reviewDraft} showMedia={showMedia} open={reviewOpen} reviewId={reviewId} token={token} session={session} choices={reviewChoices}
         references={references.refs} turns={turns} onCreated={onReviewer}
         insert={(value, atCursor) => {
           const input = composerInput.current;
@@ -900,6 +912,19 @@ function Workspace({ token }: { token: string }) {
       ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
+  const [mediaResult,setMediaResult] = useState<string>();
+  const mediaReview = useRef<ReviewDraftHandle>(null);
+  function makeMedia(kind: MediaKind, excerpt: string) {
+    const key = mediaDraftKey(kind,id);
+    const draft = readMediaDraft(kind,drafts[key]?.text ?? "");
+    if (!draft) throw new Error("기존 초안을 읽지 못했습니다. 작업실에서 초안을 확인하세요.");
+    const prompt = draft.prompt ? draft.prompt+"\n\n"+excerpt : excerpt;
+    if (prompt.length > maxMediaPrompt) throw new Error("기존 초안과 합쳐 8,000자 이내로 줄여 주세요.");
+    if (draft.prompt && !window.confirm("기존 제작 초안 끝에 선택한 내용을 추가할까요?")) return false;
+    saveDraft(key,JSON.stringify({...draft,prompt}));
+    setMediaKind(kind);
+    return true;
+  }
   const [settings, setSettings] = useState(false);
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
@@ -1256,9 +1281,15 @@ function Workspace({ token }: { token: string }) {
         setWorkListOpen(false);
       }}/>}
       {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={setMediaKind} token={token}
+        initialResult={mediaResult} reviewMedia={media => {
+          if (!mediaReview.current?.prepare("이 결과의 장점과 수정할 점을 근거와 함께 알려 주세요.",undefined,media)) return;
+          setMediaKind(undefined); setMediaResult(undefined);
+          openTool("review");
+          if (window.matchMedia("(width < 768px)").matches) setPanel(previous=>({...previous,side:false}));
+        }}
         current={currentSession} sessions={sessions} catalog={sidebarCatalog} onOptions={setOptions}
         saved={drafts[mediaKey]?.text ?? ""} unsaved={!!drafts[mediaKey]?.unsaved}
-        save={value => saveDraft(mediaKey, value)} close={() => setMediaKind(undefined)} />}
+        save={value => saveDraft(mediaKey, value)} close={() => {setMediaKind(undefined); setMediaResult(undefined);}} />}
       {workspace?.fields && <InstalledWorkspace key={workspacePath} name={workspace.title} fields={workspace.fields} path={workspacePath} modelCall={workspace.modelCall} modelsPath={workspace.modelsPath}
         canInsertDraft={workspace.canInsertDraft}
         destination={currentSession && !running.includes(id) && remoteId !== id ? currentSession : undefined}
@@ -1321,6 +1352,9 @@ function Workspace({ token }: { token: string }) {
         mounted.map((current) => (
           <Conversation
             webLauncher={current.id === id ? webLauncher : null}
+            mediaReview={current.id === id ? mediaReview : null}
+            showMedia={media => {setMediaKind(media.kind); setMediaResult(media.id);}}
+            makeMedia={makeMedia}
             onReferenceCount={setReferenceSummary}
             key={current.id}
             replyActions={replyActions}

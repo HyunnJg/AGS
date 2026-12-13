@@ -18,7 +18,8 @@ export interface StudioView {
 }
 export const initialView: StudioView = {filter:"",mark:"",picks:[],comparing:false,opened:"",pane:"draft"};
 
-export function MediaHistory({jobs, sessions, catalog, view, change, token, kind, positions, stop, retry, failed}: {
+export function MediaHistory({jobs, sessions, catalog, view, change, token, kind, positions, stop, retry, failed, section}: {
+  section:string | null | undefined;
   jobs: MediaJob[];
   sessions: Session[];
   catalog?: WorkspaceCatalog;
@@ -32,6 +33,7 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
   failed: boolean;
 }) {
   const {filter,mark,picks,opened,pane} = view;
+  const adoptedHere = !!section && filter === "section:"+section && mark === "adopted";
   const [clip,setClip] = useState("");
   const list = useRef<HTMLUListElement>(null);
   const loaded = jobs.length > 0;
@@ -79,6 +81,10 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
   }
   return <>
     <h3>생성 기록 <small>{visible.length}건</small></h3>
+    {section && (adoptedHere || jobs.some(job=>job.adopted && job.sectionId === section)) &&
+      <button type="button" aria-pressed={adoptedHere}
+        onClick={()=>narrow(adoptedHere
+          ? {filter:"",mark:""} : {filter:"section:"+section,mark:"adopted"})}>이 섹션 채택작</button>}
     <select aria-label="기록 범위" value={filter} onChange={e => narrow({filter:e.target.value})}>
       <option value="">전체 기록</option>
       {Array.from(scopes, ([id,name]) =>

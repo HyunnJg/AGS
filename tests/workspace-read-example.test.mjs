@@ -1687,9 +1687,9 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
       await shortcut.click();
       await focusTarget.and(page.locator(":focus")).waitFor();
       assert.equal(await panel.evaluate(el => el.matches(":modal")), false);
+      await panel.getByRole("button", { name: "전시.md", exact: true }).waitFor();
       assert.equal(await crumb.getAttribute("data-project"), owner.id);
       assert.equal(await crumb.getAttribute("data-section"), section.id);
-      await panel.getByRole("button", { name: "전시.md", exact: true }).waitFor();
     }
     await page.keyboard.press("Escape");
     await shortcut.and(page.locator(":focus")).waitFor();
@@ -3664,6 +3664,108 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   assert.deepEqual(pageErrors,[]);
 });
 
+test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 근거를 새 대화에서 다시 연다", {timeout:60_000}, async t => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const calls = [];
+  const fixture = createServer(async (req,res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(chunks)));
+    if (req.url === "/openai/v1/images/generations")
+      return res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
+    if (req.url === "/gemini/v1beta/models/gemini-3.5-flash:streamGenerateContent?alt=sse")
+      return res.writeHead(200,{"content-type":"text/event-stream"}).end('data: {"candidates":[{"content":{"parts":[{"text":"여백이 충분합니다."}]},"finishReason":"STOP"}]}\n\n');
+    res.writeHead(404).end();
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(() => fixture.close());
+  const {page,base,token,stop,start,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const send = (method,path,data) => page.request.fetch(base+path,{headers,method,data});
+  async function json(method,path,data) {
+    const r = await send(method,path,data); assert.ok(r.ok(),path+" "+r.status()); return r.json();
+  }
+  for (const [provider,defaultModel] of [["openai","fixture"],["gemini","gemini-3.5-flash"]])
+    await json("PUT","/api/settings/connections/"+provider,{revision:0,defaultModel,key:"fixture",baseUrl:""});
+  await json("PUT","/api/settings/collaboration",{enabled:true});
+  const project = await json("POST","/api/projects",{name:"시안"});
+  const sectionId = (await json("GET","/api/projects")).sections.find(s => s.projectId === project.id).id;
+  const mock = {provider:"mock",model:""};
+  const chat = await json("POST","/api/sessions",{sectionId,...mock});
+  const route = "/api/sessions/"+chat.id;
+  const title = "내부 메모. 바다가 보이는 창.";
+  await send("POST",route+"/chat",{message:title});
+  const button = name => page.getByRole("button",{name,exact:true});
+  await page.reload();
+  await button(title).click();
+  await page.setViewportSize({width:390,height:810});
+  await page.getByRole("textbox",{name:"메시지",exact:true}).fill("보존할 초안");
+  await button("미디어 제작").click();
+  await page.getByLabel("제작할 문장").selectOption("1");
+  await button("이미지 초안에 추가").click();
+  assert.ok(await page.locator(".image-studio").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"바다가 보이는 창.");
+  await button("보낼 내용 확인").click();
+  assert.equal(calls.length,0);
+  await button("확인하고 이미지 생성").click();
+  await button("원본 독립 검토").click();
+  await page.getByText(/PNG 원본/).waitFor();
+  assert.equal(await page.getByRole("dialog",{name:"독립 검토",exact:true}).getAttribute("data-expanded"),"true");
+  const approve = button("승인하고 검토 요청");
+  assert.ok(await approve.isDisabled());
+  await page.getByRole("combobox",{name:"검토 모델",exact:true}).selectOption(JSON.stringify(["gemini","gemini-3.5-flash"]));
+  await approve.and(page.locator(":enabled")).waitFor();
+  const originalPreview = page.getByRole("img",{name:"검토할 원본",exact:true});
+  const previousUrl = await originalPreview.getAttribute("src");
+  await button("대화로 돌아가기").click();
+  await openSidebar(page);
+  await button("이미지 작업실").click();
+  await page.locator(".studio-panes").getByRole("button",{name:"기록",exact:true}).click();
+  await button("결과 열기").click();
+  page.once("dialog",dialog=>dialog.accept());
+  await button("원본 독립 검토").click();
+  await approve.and(page.locator(":enabled")).waitFor();
+  assert.notEqual(await originalPreview.getAttribute("src"),previousUrl);
+  await page.getByLabel("검토 모델에 보낼 내용").fill("여백을 검토하세요.");
+  await page.getByText("Google Gemini · gemini-3.5-flash에 PNG 1개와 작성한 요청을 보냅니다.",{exact:true}).waitFor();
+  assert.equal(calls.length,1);
+  const posted = page.waitForRequest(r=>r.url().endsWith(route+"/review") && r.method()==="POST");
+  await approve.click();
+  const body = (await posted).postDataJSON();
+  await button("검토한 결과 열기").waitFor();
+  assert.deepEqual(calls[1].contents,[{role:"user",parts:[{text:"여백을 검토하세요."},{inlineData:{mimeType:"image/png",data:png}}]}]);
+  assert.equal(JSON.stringify(calls).includes("내부 메모"),false);
+  assert.equal(JSON.stringify(body).includes(png),false);
+  assert.equal((await json("POST",route+"/review",body)).id,body.id);
+  const changed = {...body,media:{...body.media,sha256:"0".repeat(64)}};
+  assert.equal((await send("POST",route+"/review",changed)).status(),409);
+  assert.equal((await send("POST",route+"/review",{...changed,id:crypto.randomUUID()})).status(),409);
+  assert.equal((await send("POST",route+"/review",{...body,id:crypto.randomUUID(),target:{provider:"openai",model:"fixture"}})).status(),400);
+  const other = await json("POST","/api/sessions",mock);
+  assert.equal((await send("POST","/api/sessions/"+other.id+"/review",{...body,id:crypto.randomUUID()})).status(),409);
+  await button("검토한 결과 열기").click();
+  await button("최종 채택").click();
+  await button("최종 채택").and(page.locator('[aria-pressed="true"]')).waitFor();
+  await button("이미지 작업실 닫기").click();
+  await button("대화로 돌아가기").click();
+  await page.setViewportSize({width:1320,height:850});
+  assert.equal(await page.getByRole("textbox",{name:"메시지",exact:true}).inputValue(),"보존할 초안");
+  await stop(); await start(Number(new URL(base).port));
+  const next = await json("POST","/api/sessions",{sectionId,...mock});
+  await send("POST","/api/sessions/"+next.id+"/chat",{message:"후속 기획"});
+  await page.reload(); await button("후속 기획").click();
+  await button("이미지 작업실").click();
+  await button("이 섹션 채택작").click();
+  assert.equal(await page.getByLabel("선별 상태").inputValue(),"adopted");
+  assert.equal(await page.getByLabel("기록 범위").inputValue(),"section:"+sectionId);
+  await button("결과 열기").click();
+  assert.equal(await button("최종 채택").getAttribute("aria-pressed"),"true");
+  await page.getByText("검토 근거 1건",{exact:true}).click();
+  await page.getByText("여백이 충분합니다.",{exact:true}).waitFor();
+  assert.equal(calls.length,2);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭을 오갈 때만 유지한다", {timeout:60_000}, async t => {
   const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};
@@ -3720,6 +3822,7 @@ test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭
   assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth));
   await button("비교 닫기").click();
   await page.getByText(/저장된 설정이 없습니다/).waitFor();
+  assert.equal(await result.getByRole("button",{name:"최종 채택",exact:true}).count(),1);
   assert.equal(await button("설정 불러오기").count(),0);
   await button("다른 이름으로 저장").click();
   const name = page.getByLabel("파일 이름",{exact:true});
