@@ -15,8 +15,23 @@ function validName(name: string) {
     !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) && new TextEncoder().encode(name).length <= 240;
 }
 
-export function MediaActions({kind,token,job,comparison,current,saved,canReuse,pending,mark,reuse,attach,canReference,review,pager}: {
+export function MediaMarks({job,locked,mark}: {
+  job:MediaJob; locked:boolean; mark:(field:MediaMark)=>void;
+}) {
+  return (["favorite","adopted"] as const).map(field=>{
+    const favorite = field === "favorite";
+    const label = favorite ? "즐겨찾기" : "최종 채택";
+    return <button key={field} type="button" disabled={locked} aria-pressed={job[field]} aria-label={label}
+      className={favorite ? "media-star" : "media-pick"} title={label} onClick={()=>mark(field)}>
+      <WorkspaceIcon name={favorite ? "star" : "check"} size={favorite ? 20 : 17}/>
+      {!favorite && label}
+    </button>;
+  });
+}
+
+export function MediaActions({kind,token,job,comparison,current,saved,canReuse,pending,mark,reuse,attach,canReference,review,pager,expand}: {
   pager: ReactNode;
+  expand: ReactNode;
   kind: MediaKind;
   token: string;
   job: MediaJob;
@@ -82,19 +97,12 @@ export function MediaActions({kind,token,job,comparison,current,saved,canReuse,p
     <div className="media-result-heading">
       {pager}
       {comparison ? <strong>선택한 {comparison}에 적용</strong> : <h3 title={job.title}>{job.title}</h3>}
-      {(["favorite","adopted"] as const).map(field=>{
-        const favorite = field === "favorite";
-        const label = favorite ? "즐겨찾기" : "최종 채택";
-        return <button key={field} type="button" disabled={locked} aria-pressed={job[field]} aria-label={label}
-          className={favorite ? "media-star" : "media-pick"} title={label}
-          onClick={()=>void run(()=>mark(field),"표시를 저장하지 못했습니다. 다시 시도하세요.")}>
-          <WorkspaceIcon name={favorite ? "star" : "check"} size={favorite ? 20 : 17}/>
-          {!favorite && label}
-        </button>;
-      })}
+      <MediaMarks job={job} locked={locked}
+        mark={field=>void run(()=>mark(field),"표시를 저장하지 못했습니다. 다시 시도하세요.")}/>
     </div>
     {!comparison && <div className="studio-canvas">
       <MediaAsset kind={kind} token={token} job={job} fingerprint={setAsset}/>
+      {expand}
     </div>}
     <fieldset className="media-toolbar" aria-label="결과 작업">
       <div className="media-save">

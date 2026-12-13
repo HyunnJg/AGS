@@ -1,4 +1,7 @@
 const icons = {
+  expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+  close: "M6 6l12 12M6 18 18 6",
+  pair: "M3 4h7v16H3zM14 4h7v16h-7z",
   left: "m15 6-6 6 6 6",
   right: "m9 6 6 6-6 6",
   save: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
