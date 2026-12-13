@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRetiredMediaModel, mediaOutput, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
   type ReferenceImage, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
@@ -15,7 +15,8 @@ import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
 import { MediaActions } from "./MediaActions.tsx";
 import { MediaControls } from "./MediaControls.tsx";
 import { MediaRetry } from "./MediaRetry.tsx";
-import { MediaHistory, createdAt, statusText, initialView, type StudioView } from "./MediaHistory.tsx";
+import { MediaHistory, createdAt, statusText, initialView, galleryRows, type StudioView } from "./MediaHistory.tsx";
+import { useGalleryNavigation, type GalleryPositions } from "./MediaNavigation.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 type StudioProps = {
@@ -44,7 +45,7 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
     if (initialResult) start[kind] = {...initialView,opened:initialResult,pane:"result"};
     return start;
   });
-  const positions = useRef({image:0,video:0});
+  const positions = useRef<GalleryPositions>({});
   function change(patch: Partial<StudioView>) {
     setViews(all => ({...all, [kind]:{...all[kind],...patch}}));
   }
@@ -78,7 +79,7 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
 function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change:updateView, positions, reviewMedia, attachImage}: StudioProps & {
   view: StudioView;
   change: (patch: Partial<StudioView>) => void;
-  positions: {current: Record<MediaKind,number>};
+  positions: {current: GalleryPositions};
   pending: boolean; setPending: (value: boolean) => void;
 }) {
   const session = current?.id ?? "";
@@ -124,6 +125,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     }
     updateView(patch);
   }
+  const rows = useMemo(()=>galleryRows(jobs,sessions,catalog,view.filter,view.mark),
+    [jobs,sessions,catalog,view.filter,view.mark]);
+  const nav = useGalleryNavigation(kind,rows.visible,view,change,positions);
   const checking = preview ? preview.approvedImage : source;
   const blocked = (!preview && retired) || (!!checking &&
     (!supportsReferenceImage(kind,preview?.model ?? model) || verifiedImage !== checking.id+checking.sha256));
@@ -212,7 +216,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     finally { lock.current = false; setPending(false); }
     refresh(n => n + 1);
   }
-  return <div role="tabpanel" id="studio-panel" aria-labelledby={`studio-${kind}`}>
+  return <div role="tabpanel" id="studio-panel" aria-labelledby={`studio-${kind}`} onKeyDown={nav.keyDown}>
     <div className="studio-panes">
       {([["draft","초안"], ["result","결과"], ["history","기록"]] as const).map(([item,name]) =>
         <button type="button" key={item} aria-pressed={pane === item} onClick={() => change({pane:item,comparing:item !== "draft" && comparing})}>{name}</button>)}
@@ -291,7 +295,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         </>}
         {error && <p role="alert">{error}</p>}
       </section>
-      <section className="studio-result" aria-label="결과 미리보기">
+      <section className="studio-result" aria-label="결과 미리보기" tabIndex={-1} ref={nav.result}>
         {comparingPair ? <>
           <div className="studio-meter"><h3>두 결과 비교</h3>
             <button type="button" onClick={() => change({comparing:false})}>비교 닫기</button>
@@ -309,7 +313,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               <small>{job.model}<span>{createdAt(job)}</span></small>
             </div>)}</div>
         </> : result?.status === "completed" ? null : <>
-        <h3>{retiredResult ? statusText[result.status]+" · 모델 지원 종료" : "결과 미리보기"}</h3>
+        <div className="media-result-heading">{result && nav.pager}
+          <h3>{retiredResult ? statusText[result.status]+" · 모델 지원 종료" : "결과 미리보기"}</h3>
+        </div>
         {!retiredResult && <div className="studio-canvas">
           {result?.status === "failed" ? <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>
             : result ? <output>{statusText[result.status]}</output>
@@ -328,6 +334,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               change({pane:"draft",comparing:false});
             }}/>}
         {result?.status === "completed" && <MediaActions key={result.id+":"+comparingPair} kind={kind} token={token} job={result}
+          pager={nav.pager}
           comparison={comparingPair ? (picks[0] === opened ? "A" : "B") : undefined}
           current={current} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
           attach={attach} canReference={supportsReferenceImage(kind,model)} review={reviewMedia}
@@ -344,8 +351,8 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
           }} />}
       </section>
       <section className="studio-history" aria-label="생성 기록">
-        <MediaHistory jobs={jobs} sessions={sessions} catalog={catalog} token={token} kind={kind} section={current?.sectionId}
-          view={view} change={change} positions={positions}
+        <MediaHistory jobs={jobs} rows={rows} token={token} kind={kind} section={current?.sectionId}
+          view={view} change={change} nav={nav}
           retry={() => refresh(v => v + 1)} failed={historyError} />
       </section>
     </div>
