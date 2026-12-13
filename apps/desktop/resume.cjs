@@ -11,7 +11,8 @@ function snapshot(value) {
       ![theme, palette, width].every(v => v === null || typeof v === "string")) {
     throw new Error("Invalid desktop resume data");
   }
-  return { version: 1, session, drafts, theme, palette, width };
+  const rail = typeof value.rail === "string" && value.rail.length <= 512 ? value.rail : null;
+  return { version: 1, session, drafts, theme, palette, width, rail };
 }
 
 function attachResume(web, trusted) {

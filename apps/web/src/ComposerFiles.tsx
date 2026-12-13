@@ -9,6 +9,11 @@ import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 export type Mention = { draft: string; start: number; end: number };
 type Lookup = { query: string; mention?: Mention; droppedPath?: string };
 
+export async function fileCandidates(token:string, projectId:string,
+  body:{root:string; query:string; exact:boolean} | {root:string; droppedPath:string}, signal:AbortSignal):Promise<FileCandidates> {
+  return (await api(token,`/api/projects/${projectId}/file-names`,"POST",body,signal)).json();
+}
+
 function mentionAt(input: HTMLTextAreaElement): Lookup | undefined {
   const { value: draft, selectionStart: end, selectionEnd } = input;
   if (selectionEnd !== end || (end < draft.length && !/\s/.test(draft[end]))) return;
@@ -59,8 +64,7 @@ export function useComposerFiles({ token, input, project, enabled, openFolder, o
       try {
         const body = lookup.droppedPath ? {root, droppedPath:lookup.droppedPath}
           : {root, query:lookup.query, exact:!lookup.mention};
-        const response = await api(token, "/api/projects/" + projectId + "/file-names", "POST", body, signal);
-        const files: FileCandidates = await response.json();
+        const files = await fileCandidates(token,projectId,body,signal);
         if (!signal.aborted) setAnswer({lookup, files});
       } catch (e) {
         if (!signal.aborted) setAnswer({lookup, error:e instanceof Error ? e.message : "파일을 찾지 못했습니다."});
