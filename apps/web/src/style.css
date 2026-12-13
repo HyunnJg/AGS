@@ -1718,6 +1718,9 @@ header h2 {
 .studio-meter { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1); }
 .studio-meter button { flex: none; border: 0; padding: var(--space-1); color: var(--text-muted); }
 .studio-review { padding: var(--space-3); border-radius: var(--radius-control); background: var(--accent-tint); }
+.studio-model-change { display: grid; gap: var(--space-1); word-break: keep-all; }
+.studio-model-change strong { display: inline-block; }
+.image-preview > strong { word-break: keep-all; text-wrap: balance; }
 .studio-review button { margin: var(--space-2) var(--space-1) 0 0; }
 .image-preview pre { margin: 0; white-space: pre-wrap; font: inherit; max-height: 40dvh; overflow: auto; background: var(--surface-subtle); padding: var(--space-3); border-radius: var(--radius-control); }
 .studio-result { background: var(--surface-sidebar); border-inline: 1px solid var(--border); }

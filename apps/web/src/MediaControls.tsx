@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { imageQualities, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
+import { imageQualities, isRetiredMediaModel, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
   type ImageQuality, type MediaKind, type MediaModel, type MediaOptions, type VideoOptions } from "../../../packages/contracts/src/media.ts";
 import type { MediaDraft } from "./media-draft.ts";
 
@@ -8,7 +8,7 @@ export function MediaControls({kind, draft, options, edit}:{
 }) {
   const {model} = draft;
   const {label,models} = mediaTypes[kind];
-  const retired = model === "gpt-image-1-mini";
+  const retired = isRetiredMediaModel(kind,model);
   const [resetQuality,setResetQuality] = useState(false);
   function changeModel(next:MediaModel) {
     const reset = "quality" in options && !imageQualities(next).includes(options.quality);

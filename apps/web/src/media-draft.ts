@@ -1,4 +1,4 @@
-import { isReferenceImage, maxMediaPrompt, mediaFormats, mediaOutput, mediaTypes, type MediaKind, type MediaSettings } from "../../../packages/contracts/src/media.ts";
+import { isReferenceImage, isRetiredMediaModel, maxMediaPrompt, mediaFormats, mediaOutput, mediaTypes, type MediaKind, type MediaSettings } from "../../../packages/contracts/src/media.ts";
 import { maxReferences } from "../../../packages/contracts/src/workspace.ts";
 
 export const mediaDraftKey = (kind: MediaKind, session: string) => `media:${kind}:${session}`;
@@ -21,7 +21,7 @@ export function readMediaDraft(kind: MediaKind, text: string): MediaDraft | unde
   try {
     const {prompt, model, format, aspectRatio, options, revision, references, referenceImage} = JSON.parse(text);
     const output = mediaOutput(kind,{model,aspectRatio,options});
-    const retired = kind === "image" && model === "gpt-image-1-mini";
+    const retired = isRetiredMediaModel(kind,model);
     if (typeof prompt !== "string" || prompt.length > maxMediaPrompt || typeof format !== "string" || !output ||
         (!retired && !mediaTypes[kind].models.some(m => m === model)) ||
         (referenceImage !== undefined && !isReferenceImage(referenceImage)) ||
