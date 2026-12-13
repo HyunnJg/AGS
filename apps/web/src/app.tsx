@@ -66,7 +66,7 @@ import { WorkList, WorkListButton } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
 import { draftKeys, mediaDraftKey, readMediaDraft } from "./media-draft.ts";
-import { maxMediaPrompt, supportsReferenceImage, type MediaKind, type ReferenceImage } from "../../../packages/contracts/src/media.ts";
+import { maxMediaPrompt, mediaOutput, supportsReferenceImage, type MediaJob, type MediaKind, type ReferenceImage } from "../../../packages/contracts/src/media.ts";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
@@ -951,13 +951,22 @@ function Workspace({ token }: { token: string }) {
     const target = opener.checkVisibility() ? opener : sidebarLauncher.current;
     target?.focus({preventScroll:true});
   },[mediaKind]);
-  function attachImage(kind:MediaKind, referenceImage:ReferenceImage) {
+  function attachImage(kind:MediaKind, referenceImage:ReferenceImage, sourceRatio?:MediaJob["aspectRatio"]) {
     const key = mediaDraftKey(kind,id);
-    const draft = readMediaDraft(kind,drafts[key]?.text ?? "");
+    const saved = drafts[key]?.text ?? "";
+    const draft = readMediaDraft(kind,saved);
     if (!draft) throw new Error("작성 중인 초안을 읽지 못했습니다. 먼저 초안을 확인하세요.");
     if (!supportsReferenceImage(kind,draft.model)) throw new Error("참조 이미지를 지원하는 모델을 먼저 선택하세요.");
     if (draft.referenceImage && (draft.referenceImage.id !== referenceImage.id || draft.referenceImage.sha256 !== referenceImage.sha256) &&
         !window.confirm("초안의 기존 참조 이미지를 교체할까요? 문구와 발췌 선택은 유지됩니다.")) return false;
+    // A saved draft can encode an intentional default even without an explicit ratio.
+    if (kind==="video" && !saved && sourceRatio) {
+      const video = mediaOutput("video",{aspectRatio:sourceRatio});
+      if (video) {
+        draft.aspectRatio = video.aspectRatio;
+        draft.format = video.format;
+      }
+    }
     saveDraft(key,JSON.stringify({...draft,referenceImage}));
     setMediaKind(kind);
     return true;

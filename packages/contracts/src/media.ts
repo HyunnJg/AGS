@@ -21,15 +21,24 @@ function pngFormat(size:string) {
 function imageOutput<R extends string, S extends string>(label:string, aspectRatio:R, size:S) {
   return {label,aspectRatio,size,format:pngFormat(size)};
 }
+const originalRatios = [
+  imageOutput("정사각","1:1","1024x1024"), imageOutput("가로","3:2","1536x1024"), imageOutput("세로","2:3","1024x1536"),
+] as const;
 export const mediaOutputs = {
-  image: [imageOutput("정사각","1:1","1024x1024"), imageOutput("가로","3:2","1536x1024"), imageOutput("세로","2:3","1024x1536")],
+  image: [...originalRatios, imageOutput("가로","16:9","1536x864"), imageOutput("세로","9:16","864x1536")],
   video: [{label:"가로",aspectRatio:"16:9"}, {label:"세로",aspectRatio:"9:16"}],
 } as const;
 type ImageRatio = typeof mediaOutputs.image[number]["aspectRatio"];
-const largeSizes = {"1:1":"2048x2048","3:2":"3072x2048","2:3":"2048x3072"} as const satisfies Record<ImageRatio,string>;
+const largeSizes = {
+  "1:1":"2048x2048","3:2":"3072x2048","2:3":"2048x3072","16:9":"3072x1728","9:16":"1728x3072",
+} as const satisfies Record<ImageRatio,string>;
 export type ImageSize = typeof mediaOutputs.image[number]["size"] | typeof largeSizes[ImageRatio];
+export function imageRatios(model:string) {
+  return isRetiredMediaModel("image",model) ? originalRatios : mediaOutputs.image;
+}
 export function imageSizes(model:string,aspectRatio?:string):readonly ImageSize[] {
-  const ratio = aspectRatio === undefined ? mediaOutputs.image[0] : mediaOutputs.image.find(r=>r.aspectRatio===aspectRatio);
+  const ratios = imageRatios(model);
+  const ratio = aspectRatio === undefined ? ratios[0] : ratios.find(r=>r.aspectRatio===aspectRatio);
   if (!ratio) return [];
   if (model==="gpt-image-2.6-flare" || model==="gpt-image-2") return [ratio.size,largeSizes[ratio.aspectRatio]];
   return isRetiredMediaModel("image",model) ? [ratio.size] : [];
@@ -76,9 +85,9 @@ export function mediaOutput(kind:MediaKind, input:{model?:unknown;aspectRatio?:u
     if (!quality || !size) return;
     // Keep saved settings and fingerprints identical for omitted and explicit default sizes.
     const large = size!==ratio.size;
-    const summary = `${pngFormat(size)} · ${outputLabel({quality})}`;
+    const detail = `${pngFormat(size)} · ${outputLabel({quality})}`;
     const key = [quality !== "auto" && `quality=${quality}`,large && `size=${size}`].filter(Boolean).join("/");
-    return {...ratio,size,summary,format:quality === "auto" ? pngFormat(size) : summary,
+    return {...ratio,size,summary:`${ratio.aspectRatio} · ${detail}`,format:quality === "auto" ? pngFormat(size) : detail,
       options:{quality,...(large && {size})},key};
   }
   const ratio = aspectRatio === undefined ? mediaOutputs.video[0] : mediaOutputs.video.find(item=>item.aspectRatio === aspectRatio);

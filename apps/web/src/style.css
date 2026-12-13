@@ -1697,9 +1697,10 @@ header h2 {
 .studio-fields legend { padding: 0; margin-bottom: var(--space-1); }
 .studio-fields fieldset label { display: block; padding-block: var(--space-1); font-size: .9rem; }
 .studio-fields input[type=checkbox] { width: auto; margin: 0 var(--space-2) 0 0; }
-.studio-ratios { display: flex; gap: var(--space-2); margin-bottom: var(--space-1); }
+.studio-ratios { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-1); }
+.studio-ratios:has(:nth-child(5)) { gap: var(--space-1); }
 .studio-fields .studio-ratios label {
-  position: relative; flex: 1; display: grid; justify-items: center; gap: var(--space-half);
+  position: relative; flex: 1 1 3rem; display: grid; justify-items: center; gap: var(--space-half);
   border: 1px solid var(--border-control); border-radius: var(--radius-control); padding-block: var(--space-2);
 }
 .studio-ratios label::before {

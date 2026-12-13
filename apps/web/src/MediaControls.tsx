@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { imageQualities, imageSizes, isRetiredMediaModel, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
+import { imageQualities, imageRatios, imageSizes, isRetiredMediaModel, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
   type ImageQuality, type MediaKind, type MediaModel, type MediaOptions, type VideoOptions } from "../../../packages/contracts/src/media.ts";
 import type { MediaDraft } from "./media-draft.ts";
 
@@ -9,6 +9,7 @@ export function MediaControls({kind, draft, options, edit}:{
   const {model} = draft;
   const {label,models} = mediaTypes[kind];
   const retired = isRetiredMediaModel(kind,model);
+  const ratios = kind==="image" ? imageRatios(model) : mediaOutputs.video;
   const sizes = kind==="image" ? imageSizes(model,draft.aspectRatio) : [];
   const [resetQuality,setResetQuality] = useState(false);
   function changeModel(next:MediaModel) {
@@ -41,11 +42,11 @@ export function MediaControls({kind, draft, options, edit}:{
     <fieldset>
       <legend>{label} 비율</legend>
       <div className="studio-ratios">
-        {mediaOutputs[kind].map(option=>
+        {ratios.map(option=>
           <label key={option.aspectRatio} data-ratio={option.aspectRatio}>
             <input type="radio" name="media-ratio" value={option.aspectRatio}
               aria-label={`${option.label} ${option.aspectRatio}`}
-              checked={(draft.aspectRatio ?? mediaOutputs[kind][0].aspectRatio) === option.aspectRatio}
+              checked={(draft.aspectRatio ?? ratios[0].aspectRatio) === option.aspectRatio}
               onChange={()=>changeRatio(option.aspectRatio)} />
             {option.label} <span>{option.aspectRatio}</span>
           </label>)}

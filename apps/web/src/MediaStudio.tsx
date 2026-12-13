@@ -21,7 +21,7 @@ import { useGalleryNavigation, type GalleryPositions } from "./MediaNavigation.t
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 type StudioProps = {
-  attachImage: (kind:MediaKind, image:ReferenceImage) => boolean;
+  attachImage: (kind:MediaKind, image:ReferenceImage, sourceRatio?:MediaJob["aspectRatio"]) => boolean;
   reviewMedia: (media:ReviewMedia) => void;
   kind: MediaKind;
   token: string;
@@ -68,8 +68,8 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
       <span>{current ? [current.sectionLabel,current.title].filter(Boolean).join(" / ") : "대화 없이 작성"}</span>
     </div>
     <StudioPanel key={`${kind}:${current?.id ?? ""}`} {...props} pending={pending} setPending={setPending}
-      attachImage={(target,source)=>{
-        if (!props.attachImage(target,source)) return false;
+      attachImage={(target,source,sourceRatio)=>{
+        if (!props.attachImage(target,source,sourceRatio)) return false;
         setViews(all=>({...all,[target]:{...all[target],pane:"draft",comparing:false}}));
         return true;
       }}
@@ -181,7 +181,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
       session, options:output.options, references: chosen.map(ref => ref.id), approvedImage:source });
   }
   function attach(target:MediaKind,source:ReferenceImage) {
-    if (!attachImage(target,source)) return;
+    if (!attachImage(target,source,result?.aspectRatio)) return;
     setPreview(undefined); setClearing(false); setSetup(false); setError("");
     requestAnimationFrame(()=>{
       const area = document.querySelector<HTMLElement>(".image-studio .studio-draft");
@@ -238,7 +238,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
       <section ref={draftArea} className="studio-draft" aria-label={`${label} 초안`}>
         <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
         {preview ? <section className="image-preview">
-          {approval && <strong>{approval.label}{kind === "image" && ` ${approval.aspectRatio}`} · {approval.summary}</strong>}
+          {approval && <strong>{approval.label}{kind === "image" ? " " : " · "}{approval.summary}</strong>}
           {approval && "size" in approval && approval.options.size &&
             <small>기본보다 가로·세로가 각각 2배로, 생성 비용이 늘 수 있습니다. 12 MiB를 넘는 원본은 참조나 독립 검토에 쓸 수 없습니다.</small>}
           {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
