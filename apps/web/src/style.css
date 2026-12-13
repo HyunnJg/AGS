@@ -1779,14 +1779,14 @@ header h2 {
 .media-reuse > small { display: block; padding: var(--space-2) var(--space-3); word-break: keep-all; }
 .media-rename form { display: grid; gap: var(--space-2); }
 .media-rename input { margin-top: var(--space-1); }
-@container (max-width: 32rem) {
+@container (max-width: 35rem) {
   .media-toolbar, .media-result-heading { gap: 5px; }
   .media-result-heading button, .media-toolbar > button, .media-save button { font-size: .87rem; padding-inline: 9px; gap: 4px; }
   .media-result-heading h3 { font-size: 1rem; }
   .media-save button:first-child svg, .media-review-button svg, .media-info-button span { display: none; }
   .media-toolbar .media-info-button { min-width: 36px; padding-inline: 3px; }
 }
-@container (max-width: 21rem) {
+@container (max-width: 23.25rem) {
   .media-toolbar { gap: 4px; }
   .media-toolbar > button, .media-save button, .media-save button:last-child { padding-inline: 5px; }
   .media-save span { display: none; }

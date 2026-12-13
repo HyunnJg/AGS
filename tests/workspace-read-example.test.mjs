@@ -4389,13 +4389,15 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("원본 독립 검토").and(page.locator(":enabled")).waitFor();
   const toolbar = page.getByRole("group",{name:"결과 작업",exact:true});
   await toolbar.waitFor({timeout:3000});
-  for (const [width,height] of [[1280,860],[980,740],[320,740],[390,810]]) {
+  for (const [width,height] of [[1280,860],[1140,740],[980,740],[320,740],[360,740],[375,810],[390,810]]) {
     await page.setViewportSize({width,height});
     const fit = await toolbar.evaluate(el=>{
       const boxes = Array.from(el.querySelectorAll("button"),b=>b.getBoundingClientRect()).filter(r=>r.width);
       const panel = el.closest(".studio-result");
       const canvas = panel.querySelector(".studio-canvas").getBoundingClientRect();
-      return boxes.length === 5 && boxes.every(r=>Math.abs(r.top-boxes[0].top)<2 && r.bottom<=innerHeight+1) &&
+      const row = el.getBoundingClientRect();
+      return boxes.length === 5 && boxes.every(r=>Math.abs(r.top-boxes[0].top)<2 && r.bottom<=innerHeight+1 &&
+        r.left>=row.left-1 && r.right<=row.right+1) &&
         panel.scrollWidth<=panel.clientWidth+1 && canvas.height>innerHeight/2;
     });
     assert.ok(fit,"결과 작업 한 줄과 이미지 영역 "+width);
