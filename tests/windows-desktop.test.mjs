@@ -255,6 +255,10 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await resumed.getByRole("radio",{name:"가로 16:9"}).check();
   await resumed.getByLabel("이미지 품질").selectOption("medium");
   await resumed.getByLabel("이미지 해상도").selectOption("3072x1728");
+  await resumed.getByRole("button",{name:"직접 입력",exact:true}).click();
+  await resumed.getByLabel("가로 (px)").fill("2048");
+  await resumed.getByLabel("세로 (px)").fill("1152");
+  await resumed.getByRole("button",{name:"크기 적용"}).click();
   await resumed.getByLabel("이미지 프롬프트").fill("전시 포스터 초안");
   await resumed.getByRole("tab",{name:"영상",exact:true}).click();
   await resumed.getByRole("radio",{name:"세로 9:16"}).check();
@@ -281,7 +285,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await moved.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
   assert.ok(await moved.getByRole("radio",{name:"가로 16:9"}).isChecked());
   assert.equal(await moved.getByLabel("이미지 품질").inputValue(),"medium");
-  assert.equal(await moved.getByLabel("이미지 해상도").inputValue(),"3072x1728");
+  assert.equal(await moved.getByLabel("이미지 해상도").inputValue(),"2048x1152");
   await moved.getByRole("tab",{name:"영상",exact:true}).click();
   assert.ok(await moved.getByRole("radio",{name:"세로 9:16"}).isChecked());
   assert.equal(await moved.getByLabel("영상 길이").inputValue(),"12");

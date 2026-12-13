@@ -4121,6 +4121,87 @@ test("지원 종료 이미지 모델은 직접 교체하고 재승인해야 하�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("직접 입력한 이미지 크기를 확인한 뒤 생성하고 잘못된 이전 규격은 문구를 보존해 수정한다", {timeout:45_000}, async t=>{
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const calls = [];
+  const fixture = createServer(async (req,res)=>{
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(chunks)));
+    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(()=>fixture.close());
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,fixture.address().port,"",true);
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const prompt = page.getByLabel("이미지 프롬프트");
+  const size = page.getByLabel("이미지 해상도",{exact:true});
+  const editor = page.getByRole("dialog",{name:"이미지 해상도 직접 입력",exact:true});
+  const width = editor.getByLabel("가로 (px)");
+  const height = editor.getByLabel("세로 (px)");
+  await button("미디어 작업실").click();
+  await prompt.fill("해변 풍경");
+  await page.setViewportSize({width:320,height:740});
+  await button("직접 입력").click({timeout:3500});
+  await width.fill("1920");
+  await height.fill("1080");
+  await editor.locator("[aria-live]").getByText(/16의 배수/).waitFor();
+  assert.ok(await button("크기 적용").isDisabled());
+  assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await editor.getByRole("button",{name:/1792 × 1008/}).waitFor({timeout:2400});
+  await editor.getByRole("button",{name:/1920 × 1088/}).click();
+  await editor.getByText(/30:17/).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await size.inputValue(),"1024x1024");
+  await button("직접 입력").click();
+  await width.fill("1280");
+  await height.fill("960");
+  await editor.getByText(/4:3/).waitFor();
+  await button("크기 적용").click();
+  await page.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
+  assert.match(await size.innerText(),/4:3 · 1280 × 960/);
+  assert.equal(calls.length,0);
+  const key = "ags-draft:media:image:";
+  await page.evaluate(key=>{
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    saved.options.size="1279x960";
+    sessionStorage.setItem(key,JSON.stringify(saved));
+  },key);
+  await page.reload(); await openSidebar(page); await button("미디어 작업실").click();
+  assert.ok(await button("보낼 내용 확인").isDisabled());
+  assert.equal(await prompt.inputValue(),"해변 풍경");
+  await button("크기 다시 선택").click();
+  assert.equal(await width.inputValue(),"1279");
+  await editor.getByRole("button",{name:/1280 × 960/}).click();
+  await button("크기 적용").click();
+  await button("보낼 내용 확인").click();
+  assert.match(await page.locator(".image-preview").innerText(),/4:3 · PNG 1장 · 1280 × 960/);
+  assert.doesNotMatch(await page.locator(".image-preview").innerText(),/각각 2배/);
+  assert.equal(calls.length,0);
+  const posted = page.waitForRequest(r=>r.url()===base+"/api/images" && r.method()==="POST");
+  await button("확인하고 이미지 생성").click();
+  const body = (await posted).postDataJSON();
+  await button("이어 만들기").waitFor();
+  assert.equal(body.aspectRatio,"4:3");
+  assert.equal(body.options.size,"1280x960");
+  assert.deepEqual(calls.map(r=>r.size),["1280x960"]);
+  const headers = {authorization:"Bearer "+token};
+  for(const [size,status] of [["1280x959",400],["1280x1280",400],["1536x1152",409]]) {
+    const data = {...body,options:{...body.options,size}};
+    assert.equal((await page.request.post(base+"/api/images",{headers,data})).status(),status);
+  }
+  await page.setViewportSize({width:1280,height:860});
+  assert.match(await button("결과 열기 · 해변 풍경").innerText(),/1280×960/);
+  await button("이어 만들기").click();
+  await button("설정 불러오기").click();
+  await button("초안에 적용").click();
+  assert.match(await size.innerText(),/4:3 · 1280 × 960/);
+  await page.getByRole("radio",{name:"세로 9:16"}).check();
+  assert.equal(await size.inputValue(),"864x1536");
+  assert.equal(calls.length,1);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("영상용 이미지 비율은 새 영상 초안에 이어지고 비교와 설정 복원에도 같은 크기가 남는다", {timeout:45_000}, async t=>{
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const calls = [];
@@ -4285,6 +4366,10 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   await ratio("가로 16:9").check();
   await page.getByLabel("이미지 품질").selectOption("max");
   await page.getByLabel("이미지 해상도").selectOption("3072x1728");
+  await button("직접 입력").click();
+  await page.getByLabel("가로 (px)").fill("2048");
+  await page.getByLabel("세로 (px)").fill("1152");
+  await button("크기 적용").click();
   await button("참조 이미지 빼기").click();
   assert.equal(await draft.getByRole("img").count(),0);
   await button("이어 만들기").click();
@@ -4299,13 +4384,13 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
   assert.equal(JSON.stringify(image).includes(png),false);
   await page.getByRole("img",{name:"하늘을 맑게",exact:true}).waitFor();
   assert.deepEqual(calls,[{fields:["image","model","n","output_format","prompt","quality","size"],model:"gpt-image-2.6-flare",
-    size:"3072x1728",quality:"max",prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
+    size:"2048x1152",quality:"max",prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
   assert.equal((await send("POST","/api/images",{...image,model:"gpt-image-2"})).status(),400);
   assert.equal((await send("POST","/api/images",{...image,options:{...image.options,quality:"high"}})).status(),409);
   assert.equal((await send("POST","/api/images",{...image,options:{quality:"max"}})).status(),409);
   await button("이 섹션 채택작").click();
-  assert.match(await page.getByRole("list",{name:"생성 기록"}).innerText(),/16:9 · 크게 · 최대/);
-  assert.match(await button("결과 열기 · 하늘을 맑게").getAttribute("aria-description"),/3072×1728/);
+  assert.match(await page.getByRole("list",{name:"생성 기록"}).innerText(),/16:9 · 2048×1152/);
+  assert.match(await button("결과 열기 · 하늘을 맑게").getAttribute("aria-description"),/품질 최대 · 2048×1152/);
   assert.deepEqual((await json("GET","/api/images/"+image.id+"/settings")).referenceImage,reference);
   assert.equal((await send("POST","/api/images",image)).status(),202);
   assert.equal((await send("POST","/api/images",{...image,aspectRatio:"2:3"})).status(),400);
