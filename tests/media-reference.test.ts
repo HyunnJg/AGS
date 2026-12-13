@@ -30,6 +30,7 @@ test("이미지 해상도는 모델·비율별 허용 크기만 사용하고 기
   for (const model of ["gpt-image-2","gpt-image-2.6-flare"]) {
     for (const [aspectRatio,standard,large] of [
       ["1:1","1024x1024","2048x2048"],["3:2","1536x1024","3072x2048"],["2:3","1024x1536","2048x3072"],
+      ["16:9","1536x864","3072x1728"],["9:16","864x1536","1728x3072"],
     ] as const) {
       const request = {...base,model,aspectRatio};
       for (const quality of ["auto","high"]) {
@@ -42,6 +43,7 @@ test("이미지 해상도는 모델·비율별 허용 크기만 사용하고 기
         const draft = {...emptyMediaDraft("image"),model,aspectRatio,options,format:output.format};
         assert.deepEqual(readMediaDraft("image",JSON.stringify(draft)),draft);
         const legacy = mediaOutput("image",{model,aspectRatio,options:{quality}});
+        assert.ok(legacy && "size" in legacy && legacy.size===standard);
         assert.equal(legacy?.key,quality==="auto" ? "" : "quality=high");
         assert.notEqual(output.key,legacy?.key);
         assert.deepEqual(mediaOutput("image",{model,aspectRatio,options:{quality,size:standard}}),legacy);
@@ -57,18 +59,20 @@ test("이미지 해상도는 모델·비율별 허용 크기만 사용하고 기
     }
   }
   assert.equal(mediaOutput("image",{model:"gpt-image-1-mini",options:{quality:"auto",size:"2048x2048"}}),undefined);
+  for (const aspectRatio of ["16:9","9:16"])
+    assert.equal(mediaOutput("image",{model:"gpt-image-1-mini",aspectRatio}),undefined);
 });
 
 test("작업실은 종류와 맞는 비율만 승인하고 잘못된 초안을 기본 비율로 전송하지 않는다",()=>{
   const request = {id:randomUUID(),session:"",revision:1,prompt:"포스터",preview:"포스터",references:[]};
   for (const [kind,model,ratios] of [
-    ["image","gpt-image-2",["1:1","3:2","2:3"]],
-    ["image","gpt-image-2.6-flare",["1:1","3:2","2:3"]],
+    ["image","gpt-image-2",["1:1","3:2","2:3","16:9","9:16"]],
+    ["image","gpt-image-2.6-flare",["1:1","3:2","2:3","16:9","9:16"]],
     ["video","gemini-omni-1.2-flash",["16:9","9:16"]],
   ] as const) {
     assert.ok(isMediaRequest({...request,model},kind));
     for (const aspectRatio of ratios) assert.ok(isMediaRequest({...request,model,aspectRatio},kind));
-    for (const aspectRatio of [kind === "image" ? "9:16" : "1:1",null,"",{},["1:1"],"auto"]) {
+    for (const aspectRatio of [kind === "image" ? "4:3" : "1:1",null,"",{},["1:1"],"auto"]) {
       assert.equal(isMediaRequest({...request,model,aspectRatio},kind),false);
       assert.equal(readMediaDraft(kind,JSON.stringify({...emptyMediaDraft(kind),aspectRatio})),undefined);
     }
