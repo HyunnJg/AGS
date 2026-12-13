@@ -1285,6 +1285,7 @@ function Workspace({ token }: { token: string }) {
           if (!mediaReview.current?.prepare("이 결과의 장점과 수정할 점을 근거와 함께 알려 주세요.",undefined,media)) return;
           setMediaKind(undefined); setMediaResult(undefined);
           openTool("review");
+          if (window.matchMedia("(width < 768px)").matches) setPanel(previous=>({...previous,side:false}));
         }}
         current={currentSession} sessions={sessions} catalog={sidebarCatalog} onOptions={setOptions}
         saved={drafts[mediaKey]?.text ?? ""} unsaved={!!drafts[mediaKey]?.unsaved}

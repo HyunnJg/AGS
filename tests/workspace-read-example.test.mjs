@@ -3710,10 +3710,12 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("확인하고 이미지 생성").click();
   await button("원본 독립 검토").click();
   await page.getByText(/PNG 원본/).waitFor();
+  assert.equal(await page.getByRole("dialog",{name:"독립 검토",exact:true}).getAttribute("data-expanded"),"true");
   const approve = button("승인하고 검토 요청");
   assert.ok(await approve.isDisabled());
   await page.getByRole("combobox",{name:"검토 모델",exact:true}).selectOption(JSON.stringify(["gemini","gemini-3.5-flash"]));
   await page.getByLabel("검토 모델에 보낼 내용").fill("여백을 검토하세요.");
+  await page.getByText("Google Gemini · gemini-3.5-flash에 PNG 1개와 작성한 요청을 보냅니다.",{exact:true}).waitFor();
   assert.equal(calls.length,1);
   const posted = page.waitForRequest(r=>r.url().endsWith(route+"/review") && r.method()==="POST");
   await approve.click();
@@ -3733,6 +3735,7 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("최종 채택").click();
   await button("최종 채택").and(page.locator('[aria-pressed="true"]')).waitFor();
   await button("이미지 작업실 닫기").click();
+  await button("대화로 돌아가기").click();
   await page.setViewportSize({width:1320,height:850});
   assert.equal(await page.getByRole("textbox",{name:"메시지",exact:true}).inputValue(),"보존할 초안");
   await stop(); await start(Number(new URL(base).port));
@@ -3807,6 +3810,7 @@ test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭
   assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth));
   await button("비교 닫기").click();
   await page.getByText(/저장된 설정이 없습니다/).waitFor();
+  assert.equal(await result.getByRole("button",{name:"최종 채택",exact:true}).count(),1);
   assert.equal(await button("설정 불러오기").count(),0);
   await button("다른 이름으로 저장").click();
   const name = page.getByLabel("파일 이름",{exact:true});

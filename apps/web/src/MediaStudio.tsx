@@ -269,7 +269,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             });
           }} />}
         {result?.status === "completed" && !comparingPair &&
-          <MediaReviews key={result.id} kind={kind} job={result} current={current} token={token} pending={pending}
+          <MediaReviews key={`reviews-${result.id}`} kind={kind} job={result} current={current} token={token} pending={pending}
             asset={asset?.id === result.id ? asset : undefined} review={reviewMedia} />}
       </section>
       <section className="studio-history" aria-label="생성 기록">

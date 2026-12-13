@@ -530,8 +530,11 @@ export function ReviewEditor({
         {preview.length > reviewInputLimit && (
           <small>자료를 빼거나 요청을 줄여 8,000자 이내로 맞춰 주세요.</small>
         )}
+        {media && supported && target && <strong>
+          {providerNames[target.provider]} · {target.model}에 {media.kind === "image" ? "PNG" : "MP4(소리 포함)"} 1개와 작성한 요청{selected.length ? `, 발췌 ${selected.length}개를` : "을"} 보냅니다.
+        </strong>}
         <small>
-          {media ? "위 원본과 작성한 요청, 선택한 발췌를" : "작성한 요청과 선택한 발췌만"} 독립 대화에 한 번 보냅니다. 최대 출력 {reviewOutputTokens.toLocaleString("ko-KR")}토큰 (사고 토큰 포함)
+          {!media && "작성한 요청과 선택한 발췌만 독립 대화에 한 번 보냅니다. "}최대 출력 {reviewOutputTokens.toLocaleString("ko-KR")}토큰 (사고 토큰 포함)
           {selection !== JSON.stringify(["mock", ""]) ? " · API 사용료가 발생할 수 있습니다." : ""}
         </small>
         <button
