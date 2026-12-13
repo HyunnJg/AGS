@@ -1,10 +1,9 @@
 import { useId, useRef } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 
-export function SectionConversations({ section, label, chats, current, locked, changeSection, openSession, openFiles, openFolderRead }: {
+export function SectionConversations({ section, label, chats, current, locked, changeSection, openSession, openFiles }: {
   section: string;
   label: string;
-  openFolderRead: (opener: HTMLButtonElement) => void;
   openFiles: (opener: HTMLButtonElement) => void;
   chats: Session[];
   current: Session | undefined;
@@ -28,10 +27,6 @@ export function SectionConversations({ section, label, chats, current, locked, c
         picker.current?.hidePopover();
         if (trigger.current) openFiles(trigger.current);
       }}>섹션 파일 열기</button>
-      {canUnlink && <button type="button" aria-description="이번 전송에만 적용" onClick={() => {
-        picker.current?.hidePopover();
-        if (trigger.current) openFolderRead(trigger.current);
-      }}>폴더 읽기 <small aria-hidden="true">이번 전송</small></button>}
       {chats.length > 0 && <ul>
         {chats.map(chat => <li key={chat.id}>
           <button type="button" aria-current={chat.id === current?.id ? "true" : undefined}

@@ -1,8 +1,8 @@
 import { blockNames, type BlockUsage } from "../../../packages/contracts/src/context.ts";
 
-export function BlockBudgetTable({ rows }: { rows: BlockUsage[] }) {
+export function BlockBudgetTable({ rows, expanded = false }: { rows: BlockUsage[]; expanded?: boolean }) {
   return (
-    <details className="block-budget">
+    <details className="block-budget" open={expanded}>
       <summary>블록별 입력 예산</summary>
       <table aria-label="블록별 입력 예산">
         <thead>

@@ -355,10 +355,14 @@ header h2 {
   text-align: start;
 }
 .folder-grant {
-  max-width: 100%; margin-bottom: var(--space-1); padding: var(--space-1) var(--space-2);
-  font-size: .875rem; text-align: start; overflow-wrap: anywhere;
+  display: flex; gap: var(--space-1); margin-bottom: var(--space-1); max-width: 100%;
+}
+.folder-grant button {
+  min-width: 0; padding: var(--space-1) var(--space-2); font-size: .875rem;
+  text-align: start; overflow-wrap: anywhere; word-break: keep-all;
   color: var(--accent-text); background: var(--accent-tint); border-color: var(--accent-border);
 }
+.folder-grant button:last-child { flex: none; }
 .send-composition:hover { background: var(--surface-hover); }
 .actions {
   justify-content: space-between;
@@ -1026,16 +1030,14 @@ header h2 {
 .context-limit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .context-limit-heading small { overflow-wrap: anywhere; }
 .context-limit-heading button { font-size: .85rem; padding: var(--space-1) var(--space-2); }
-.folder-read-options, .context-budget-help, .section-conversations {
+.context-budget-help, .section-conversations {
   max-width: calc(100vw - 2rem); max-height: 65dvh; overflow: auto;
   border: 1px solid var(--border-control); border-radius: .75rem; color: inherit;
   box-shadow: var(--shadow-popover);
 }
-.folder-read-options { position: fixed; inset: 0; margin: auto; }
-.folder-read-options, .context-budget-help { width: min(26rem, calc(100vw - 2rem)); padding: var(--space-3) var(--space-4); }
+.context-budget-help { width: min(26rem, calc(100vw - 2rem)); padding: var(--space-3) var(--space-4); }
 .section-conversations { padding: var(--space-1); }
 .section-conversations { width: min(19rem, calc(100vw - 2rem)); }
-.section-conversations small { color: var(--text-muted); margin-inline-start: var(--space-1); }
 .section-conversations ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
 .section-conversations button { overflow-wrap: anywhere; }
 .section-conversations [aria-current] { background: var(--accent-tint); color: var(--accent-text); }
@@ -1046,9 +1048,8 @@ header h2 {
     .context-budget-help, .section-conversations { position-area: bottom; position-try-fallbacks: flip-block; margin: var(--space-1) 0 0; justify-self: anchor-center; }
   }
 }
-.folder-read-options header, .context-budget-help header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.folder-read-options label { display: flex; align-items: baseline; gap: var(--space-2); padding-block: var(--space-1-5); }
-.folder-read-options p, .context-budget-help p { font-size: .88rem; overflow-wrap: anywhere; margin: var(--space-2) 0 0; }
+.context-budget-help header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.context-budget-help p { font-size: .88rem; overflow-wrap: anywhere; margin: var(--space-2) 0 0; }
 .attachment-chip {
   display: flex; align-items: center; gap: var(--space-1-5); max-width: 100%;
   margin-bottom: var(--space-1-5); padding: var(--space-1) var(--space-2);
@@ -1435,6 +1436,45 @@ header h2 {
 .section-move select { width: 100%; min-width: 0; padding: var(--space-1-5); }
 .section-move button { justify-self: end; }
 .chat-dialog input, .chat-dialog textarea { width: 100%; min-width: 0; padding: var(--space-2); border: 1px solid var(--border-control); border-radius: 7px; background: var(--surface); }
+.chat-dialog.composition-dialog {
+  width: min(920px, calc(100vw - 24px)); max-height: 90dvh;
+}
+.composition-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr;
+  gap: var(--space-3) var(--space-5); overflow-wrap: anywhere; word-break: keep-all;
+}
+.composition-summary { display: grid; gap: var(--space-1); }
+.composition-summary small, .read-path, .read-permission small { color: var(--text-muted); }
+.composition-preview pre { word-break: normal; }
+.read-permission {
+  grid-column: 2; grid-row: 1 / 3; align-self: start; display: grid; gap: var(--space-3);
+  padding: var(--space-4); border-radius: 12px; background: var(--surface-subtle);
+  font-size: .9rem; line-height: 1.5;
+}
+.composition-summary p, .read-permission p { margin: 0; }
+.read-permission .read-heading, .read-permission footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+}
+.read-heading strong { font-size: 1rem; }
+.read-heading span, .read-target { color: var(--accent-text); font-weight: 600; }
+.read-path { font-size: .85rem; }
+.read-permission fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.read-permission legend { padding: 0; margin-bottom: var(--space-1); font-weight: 600; }
+.read-permission label {
+  display: flex; gap: var(--space-2); align-items: center; padding: var(--space-2);
+  border-radius: var(--radius-control); cursor: pointer;
+}
+.read-permission label:hover { background: var(--surface-hover); }
+.read-permission label:has(:checked) { background: var(--accent-tint); color: var(--accent-text); }
+.read-permission input { width: auto; flex: none; margin: 0; accent-color: var(--accent); }
+.read-permission small { flex: none; margin-left: auto; }
+.read-permission footer .primary { margin-left: auto; }
+@media (max-width: 767px) {
+  .chat-dialog.composition-dialog { padding: var(--space-3); }
+  .composition-grid { display: flex; flex-direction: column; }
+  .read-permission { align-self: stretch; padding: var(--space-3); }
+  .read-permission label, .composition-dialog button, .folder-grant button { min-height: 44px; }
+}
 .chat-dialog textarea { resize: vertical; }
 .model-group { margin-top: var(--space-4); }
 .model-group h3 { color: var(--text-muted); font-size: .8rem; }
@@ -1470,7 +1510,7 @@ header h2 {
   .workspace-panel header button, .sidebar-tools button, .section-conversations button {
     min-height: 44px;
   }
-  .provider-history-row > button, .folder-grant { min-height: 44px; }
+  .provider-history-row > button { min-height: 44px; }
   .review-editor textarea, .review-editor select {
     font-size: 1.067rem;
     line-height: 1.6;

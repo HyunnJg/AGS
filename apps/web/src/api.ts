@@ -293,7 +293,7 @@ export async function api(
   }
   if (method === "PUT" || method === "PATCH" || method === "DELETE" ||
       (method === "POST" && /\/(attach|checkpoint|state-source|approve|presets|resume|connect-folder)$/.test(path))) {
-    window.dispatchEvent(new Event("ags-context-changed"));
+    window.dispatchEvent(new CustomEvent("ags-context-changed", {detail:path}));
   }
   return res;
 }

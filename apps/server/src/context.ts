@@ -45,6 +45,7 @@ export function assembleContext(
   const budget = Math.min(limits.inputBudget ?? Infinity, windowInput);
   const content: Record<Block, Message[]> = { memory: [], history: [], retrieval: [], input: [request] };
   const excluded: Block[] = [];
+  const referenceUsage = { saved: references.length, included: 0, paused: 0, omitted: 0 };
   // Keep the fixed instructions and current request. Admit optional blocks by layout order.
   for (const block of order) {
     const usage = { block, estimatedTokens: 0, includedMessages: 0, omittedMessages: 0 };
@@ -79,13 +80,6 @@ ${sources[block]}`,
           ]
         : [];
       if (block === "memory" && sectionState) excerpts.push(sectionState);
-      if (block === "retrieval")
-        for (const ref of references) {
-          if (ref.paused) continue;
-          const label = ref.kind === "knowledge" ? "지식 발췌" : "첨부 파일";
-          excerpts.push(`${label} (참고 자료) · ${ref.project} / ${ref.path} · ${ref.start}–${ref.end}줄
-${ref.text}`);
-        }
       const reserveExcerpt = (text: string) => {
         const size = messageCost(text);
         if (estimatedInput + size > budget) {
@@ -96,6 +90,21 @@ ${ref.text}`);
         return true;
       };
       const included = excerpts.filter(reserveExcerpt);
+      if (block === "retrieval") {
+        for (const ref of references) {
+          if (ref.paused) {
+            referenceUsage.paused++;
+            continue;
+          }
+          const label = ref.kind === "knowledge" ? "지식 발췌" : "첨부 파일";
+          const text = `${label} (참고 자료) · ${ref.project} / ${ref.path} · ${ref.start}–${ref.end}줄
+${ref.text}`;
+          if (reserveExcerpt(text)) {
+            included.push(text);
+            referenceUsage.included++;
+          } else referenceUsage.omitted++;
+        }
+      }
       if (block === "memory") {
         // Checkpoints arrive newest first. Present the selected ones in approval order.
         included.push(...summaries.filter(reserveExcerpt).reverse());
@@ -118,6 +127,7 @@ ${ref.text}`);
     modelWindow,
     inputCeiling: Number.isFinite(budget) ? Math.max(0, budget) : null,
     blockUsage,
+    referenceUsage,
     includedTurns: content.history.length / 2,
     estimatedInput,
     fits: estimatedInput <= budget,

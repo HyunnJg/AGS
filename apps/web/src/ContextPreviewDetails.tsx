@@ -4,8 +4,8 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
 
-export function ContextPreviewDetails({ preview, token, session }: {
-  preview: ContextPreview; token: string; session: Session;
+export function ContextPreviewDetails({ preview, token, session, expandBudget }: {
+  preview: ContextPreview; token: string; session: Session; expandBudget?: boolean;
 }) {
   const [sourceVersion, setSourceVersion] = useState<string>();
   return (
@@ -19,7 +19,7 @@ export function ContextPreviewDetails({ preview, token, session }: {
           약 {Math.abs(preview.inputCeiling - preview.estimatedInput).toLocaleString()}토큰
         </small>
       )}
-      <BlockBudgetTable rows={preview.blockUsage} />
+      <BlockBudgetTable rows={preview.blockUsage} expanded={expandBudget} />
       {preview.modelWindow !== null && (
         <small>
           모델 컨텍스트 {preview.modelWindow.toLocaleString()}토큰 ·{" "}
