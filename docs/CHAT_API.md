@@ -1,6 +1,4 @@
 # 로컬 채팅 HTTP 계약
-### 이미지와 영상 생성
-
 
 서버는 IPv4 loopback에 바인딩한다. 클라이언트는 서버와 같은 포트의 `127.0.0.1` 또는 `localhost`를 사용한다. 작업실 관리와 대화 API는 `Authorization: Bearer <AGS_LOCAL_TOKEN>`으로 인증한다. 권장 토큰은 난수 32바이트의 16진수 문자열이다. 서버는 환경 변수로 받은 토큰을 시작 시 검사한다. 외부 앱용 발췌 읽기 API는 사용자가 발급한 개발자 키로 인증한다.
 
@@ -456,17 +454,22 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 인증된 `DELETE /api/call-logs`는 현재 저장된 호출 로그만 일괄 삭제하고 `{ deleted: 건수 }`를 반환한다. 빈 목록도 성공으로 처리한다. 진행 중인 호출은 시작 당시의 기록 설정에 따라 종료 시 저장된다.
 
+### 이미지와 영상 생성
+
+- `GET /api/videos`와 `POST /api/videos`는 아래 이미지 작업과 같은 목록·승인 요청 구조를 사용한다. 영상 모델은 `gemini-omni-1.2-flash`, revision은 Gemini 연결 버전이다. 서버가 텍스트를 Interactions API에 전송하고 파일 활성화 후 64 MiB 이내의 MP4를 비공개 상태 폴더에 저장한다. [Google 영상 생성 계약](https://aistudio.google.com/docs/omni)
+- `POST /api/videos/{id}/stop`은 실행 중인 해당 작업의 로컬 수신을 중단한다. 이미 끝난 작업은 409다. 공급자 취소와 환불은 보장되지 않는다. `GET /api/videos/{id}/result`는 인증 후 완료된 `video/mp4` 파일을 스트리밍한다. 복원 시 완료 기록과 영상 파일을 함께 검증한다.
+- `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status,sessionId,sectionId,projectId}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 세 소속 ID는 요청 접수 당시 서버가 확인한 값이다. 대화를 옮겨도 기록의 프로젝트와 섹션은 유지된다. 없는 ID는 null이고 대화를 삭제하면 sessionId가 null이 된다. DB 28 이전 작업이나 대화 없이 만든 작업의 소속은 모두 null이다. title은 프롬프트 앞부분이며 목록에는 결과 파일과 발췌 본문이 없다.
+- `POST /api/images`는 `{id,model,revision,prompt,session,references,preview}`를 받는다. id는 요청별 UUID이고 revision은 OpenAI 연결 버전이다. 참조가 없으면 빈 목록을 보낸다. 서버는 선택한 현재 대화의 활성 발췌 본문을 순서대로 프롬프트에 붙여 preview와 대조한다. 8,000자 이내의 최종 문구만 OpenAI Images API에 전달한다. 응답은 202와 `{id}`다. 동일 요청 재전송은 기존 작업을 반환한다. 한 번에 한 건을 생성하며 중복 ID의 다른 입력, 진행 중인 별도 요청, 변경된 발췌나 연결은 409다.
+- `GET /api/images/{id}/result`는 완료된 작업의 인증된 `image/png` 결과다. 작업실 닫기는 요청을 취소하지 않는다. 서버 재시작 시 미완료 작업은 중단 상태로 남으며 자동 재전송하지 않는다.
+
+### 음성 합성
+
+- `GET /api/settings/speech`는 OpenAI 음성 설정 `{revision,hasKey,model,voice}`를 반환한다. `PUT`은 `{revision,model,voice}`를 받으며 OpenAI 연결과 revision을 공유한다. 초기값은 `gpt-realtime-2.1-mini`, `marin`이다. 백업에는 음성 모델과 목소리를 포함한다.
+- `POST /api/sessions/{session}/turns/{turn}/speech`는 명시적 재생 동작에서 `{revision,text}`를 받는다. 같은 대화의 완료된 답변에 포함된 연속 구간(1~2,000 UTF-16 코드 단위)만 OpenAI Realtime에 전달한다. 성공하면 `audio/wav`(24 kHz, mono PCM16), 재생성 없는 다시 듣기는 열린 창의 메모리를 사용한다. 원문 오류는 400, 연결 변경 또는 키 누락은 409, 공급자 오류나 제한 시간 초과는 502다.
+
 ### 임베딩 모델과 발췌 검색 비교
 
 - `GET /api/providers/{openai|gemini}/embedding-models`는 연결된 공급자의 임베딩 후보를 채팅 모델 목록과 별도로 조회한다. 응답 형식과 5분 캐시, `?refresh=1`은 기존 모델 목록과 같다. OpenAI는 모델 목록에 기능 정보가 없어 ID가 `text-embedding-`으로 시작하는 항목을 임베딩 목록에 표시하고 대화 카탈로그에서 제외한다. Gemini는 전체 페이지에서 `embedContent` 또는 `batchEmbedContents`를 지원하는 모델을 표시한다. 직접 입력도 가능하다.
-
-- `GET /api/videos`와 `POST /api/videos`는 아래 이미지 작업과 같은 목록·승인 요청 구조를 사용한다. 영상 모델은 `gemini-omni-1.2-flash`, revision은 Gemini 연결 버전이다. 서버가 텍스트를 Interactions API에 전송하고 파일 활성화 후 64 MiB 이내의 MP4를 비공개 상태 폴더에 저장한다. [Google 영상 생성 계약](https://aistudio.google.com/docs/omni)
-- `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status,sessionId,sectionId,projectId}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 세 소속 ID는 요청 접수 당시 서버가 확인한 값이다. 대화를 옮겨도 기록의 프로젝트와 섹션은 유지된다. 없는 ID는 null이고 대화를 삭제하면 sessionId가 null이 된다. DB 28 이전 작업이나 대화 없이 만든 작업의 소속은 모두 null이다. title은 프롬프트 앞부분이며 목록에는 결과 파일과 발췌 본문이 없다.
-- `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 목록에는 PNG와 발췌 본문이 포함되지 않는다.
-- `POST /api/images`는 `{id,model,revision,prompt,session,references,preview}`를 받는다. id는 요청별 UUID이고 revision은 OpenAI 연결 버전이다. 참조가 없으면 빈 목록을 보낸다. 서버는 선택한 현재 대화의 활성 발췌 본문을 순서대로 프롬프트에 붙여 preview와 대조한다. 8,000자 이내의 최종 문구만 OpenAI Images API에 전달한다. 응답은 202와 `{id}`다. 동일 요청 재전송은 기존 작업을 반환한다. 한 번에 한 건을 생성하며 중복 ID의 다른 입력, 진행 중인 별도 요청, 변경된 발췌나 연결은 409다.
-- `GET /api/images/{id}/result`는 완료된 작업의 인증된 `image/png` 결과다. 작업실 닫기는 요청을 취소하지 않는다. 서버 재시작 시 미완료 작업은 중단 상태로 남으며 자동 재전송하지 않는다.
-- `GET /api/settings/speech`는 OpenAI 음성 설정 `{revision,hasKey,model,voice}`를 반환한다. `PUT`은 `{revision,model,voice}`를 받으며 OpenAI 연결과 revision을 공유한다. 초기값은 `gpt-realtime-2.1-mini`, `marin`이다. 백업에는 음성 모델과 목소리를 포함한다.
-- `POST /api/sessions/{session}/turns/{turn}/speech`는 명시적 재생 동작에서 `{revision,text}`를 받는다. 같은 대화의 완료된 답변에 포함된 연속 구간(1~2,000 UTF-16 코드 단위)만 OpenAI Realtime에 전달한다. 성공하면 `audio/wav`(24 kHz, mono PCM16), 재생성 없는 다시 듣기는 열린 창의 메모리를 사용한다. 원문 오류는 400, 연결 변경 또는 키 누락은 409, 공급자 오류나 제한 시간 초과는 502다.
 - `GET /api/settings/embeddings`는 지원 공급자별 `{provider,model,revision,baseUrl,enabled,hasKey}`를 반환한다. `hasKey`는 해당 공급자 키의 등록 상태이고, `enabled`는 연결 사용 가능 여부다. 키 없는 로컬 서버는 `hasKey: false`, `enabled: true`일 수 있다. `PUT`의 `{provider,model,revision}`으로 해당 공급자의 임베딩 전용 모델 하나를 저장한다. 빈 모델 ID로 해제한다. revision은 기존 API 연결과 공유하고 충돌 시 409를 반환한다. 공개 설정 백업에 모델 ID를 포함한다.
 - `POST /api/sessions/{id}/search-comparison`은 `{approved:true,provider,model,revision,baseUrl,query,ids}`를 받는다. query는 최대 120자의 한 줄이며 ids는 그 대화에 첨부한 서로 다른 발췌 1~8개다. 일시 중지된 지식 참조, 원본 파일 버전 변경, 모델 연결 변경 시 결과를 거부한다.
 - 문구 검색과 의미 검색은 같은 발췌 집합을 사용한다. 경로와 대화 이력은 전송하지 않는다. OpenAI 호환 API와 Gemini에는 질문과 승인한 발췌를 한 배치로 보낸다. OpenAI 호환 API는 `embeddings`, Gemini는 `models/{model}:batchEmbedContents`를 사용한다. 응답은 `{literal:[발췌 ID],semantic:[{id,score}],sources:{[발췌 ID]:{project,rootKey}}}`다. score는 코사인 유사도이며 정답 확률이 아니다. 결과에서 원문을 열 때 비교 당시 프로젝트 ID·폴더 식별자와 발췌의 경로·버전·줄 범위로 로컬 파일을 확인한다.
