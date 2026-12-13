@@ -1,6 +1,8 @@
 import { mediaTypes } from "../../../packages/contracts/src/media.ts";
 import { SpeechOptions } from "./Speech.tsx";
 import { ThemeSetting } from "./ThemeSetting.tsx";
+import { RailSettings } from "./RailSettings.tsx";
+import type { useRail } from "./rail.ts";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
 import { PluginPanel } from "./PluginPanel.tsx";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
@@ -221,6 +223,8 @@ function Runtime({ token }: { token: string }) {
 }
 
 export function SettingsCenter({
+  initialSection,
+  rail,
   openHandoff,
   insertPluginDraft,
   openProviderHistory,
@@ -235,6 +239,8 @@ export function SettingsCenter({
 }: {
   token: string;
   extensions: ReturnType<typeof useLocalExtensions>;
+  initialSection: string;
+  rail: ReturnType<typeof useRail>;
   openHandoff:()=>void;
   insertPluginDraft:(text:string)=>void;
   openProviderHistory: (provider: ProviderId) => void;
@@ -247,7 +253,7 @@ export function SettingsCenter({
 }) {
   const [tab, setTab] = useState("공용 지침");
   const dialog = useRef<HTMLDialogElement>(null);
-  const [selected, setSection] = useState("AI 제공자");
+  const [selected, setSection] = useState(initialSection);
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available && !item.slots.includes("workspace"));
   const extension = enabledExtensions.find(item => item.id === selected);
   const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
@@ -288,7 +294,7 @@ export function SettingsCenter({
       </header>
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["AI 제공자", "테마", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능", ...enabledExtensions.map(item => item.id)].map(
+          {["AI 제공자", "테마", "작업 바로가기", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능", ...enabledExtensions.map(item => item.id)].map(
             (item) => item === "테마" ? <ThemeSetting key={item} /> : (
               <button
                 type="button"
@@ -321,7 +327,9 @@ export function SettingsCenter({
               ))}
             </fieldset>
           )}
-          {section === "대화 설정" && tab === "분야 프리셋" ? (
+          {section === "작업 바로가기" ? (
+            <RailSettings rail={rail} token={token} extensions={extensions} />
+          ) : section === "대화 설정" && tab === "분야 프리셋" ? (
             <PresetLibrary token={token} />
           ) : section === "대화 설정" && tab === "답변 표시 규칙" ? (
             <DisplayRules token={token} onSaved={onRulesSaved} />

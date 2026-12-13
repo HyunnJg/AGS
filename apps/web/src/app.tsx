@@ -1,5 +1,9 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { WorkspaceRail } from "./WorkspaceRail.tsx";
+import { CommandPalette, type Destination } from "./CommandPalette.tsx";
+import { availableShortcuts, useRail, type Shortcut } from "./rail.ts";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
+import { ThemeDialog } from "./ThemeSetting.tsx";
 import { workspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import { desktop, restored, useDesktopResume } from "./desktop.ts";
 import { CopyText } from "./CopyText.tsx";
@@ -139,10 +143,13 @@ const closedPanel: {
   projectPage: null, tool: null, side: true,
 };
 
-type WebLauncher = (opener: HTMLButtonElement) => void;
+type ConversationLauncher = {
+  web:(opener:HTMLElement)=>void;
+  file:(file:FileStart,opener:HTMLElement)=>void;
+};
 
 function Conversation({
-  webLauncher,
+  launcher,
   mediaReview,
   makeMedia,
   showMedia,
@@ -183,7 +190,7 @@ function Conversation({
   moveToSection,
 }: {
   token: string;
-  webLauncher: Ref<WebLauncher> | null;
+  launcher: Ref<ConversationLauncher> | null;
   mediaReview: Ref<ReviewDraftHandle> | null;
   makeMedia: (kind:MediaKind,excerpt:string,opener:HTMLButtonElement) => boolean;
   showMedia: (media:ReviewMedia,opener:HTMLButtonElement) => void;
@@ -445,7 +452,7 @@ function Conversation({
     }
   }
   const optionsOpener = useRef<HTMLButtonElement>(null);
-  const webOpener = useRef<HTMLButtonElement>(null);
+  const webOpener = useRef<HTMLElement>(null);
   const [tool, setTool] = useState<"model" | "preset" | "options" | "web" | null>(null);
   const presetEditButton = useRef<HTMLButtonElement>(null);
   function closePresetEditor() {
@@ -486,7 +493,7 @@ function Conversation({
   const referencesOpen = panelTool === "references";
   const checkpointOpen = panelTool === "checkpoint";
   const panelId = `conversation-panel-${session.id}`;
-  function openWeb(origin: HTMLButtonElement) {
+  function openWeb(origin: HTMLElement) {
     if (!visible || !session.sectionId) return;
     const opener = origin.checkVisibility() ? origin : optionsOpener.current;
     if (!opener) return;
@@ -494,7 +501,13 @@ function Conversation({
     webOpener.current = opener;
     setTool("web");
   }
-  useImperativeHandle(webLauncher, () => openWeb);
+  useImperativeHandle(launcher, () => ({
+    web:openWeb,
+    file(file,opener) {
+      if (visible && ready && !busy && !remoteStreaming && !savingPreset && session.sectionId &&
+          project?.id === file.projectId && project.rootKey === file.rootKey) setExcerpt({file,opener});
+    }
+  }));
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
@@ -820,7 +833,7 @@ function Workspace({ token }: { token: string }) {
     catch { /* The current workspace still keeps its choice when storage is unavailable. */ }
   }
   const [referenceSummary, setReferenceSummary] = useState<{session: string; count: number | undefined}>();
-  const webLauncher = useRef<WebLauncher>(null);
+  const launcher = useRef<ConversationLauncher>(null);
   const sidebar = useRef<HTMLDialogElement>(null);
   const sidebarLauncher = useRef<HTMLButtonElement>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -897,7 +910,7 @@ function Workspace({ token }: { token: string }) {
     closePanel();
   }
   const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
-  function openTool(tool: ConversationTool, opener?: HTMLButtonElement) {
+  function openTool(tool: ConversationTool, opener?: HTMLElement) {
     if (opener || !activePage) panelOpener.current = opener ?? null;
     rememberPanelPage(id, tool);
     setPanel(previous => ({ ...previous, tool, reviewId: undefined }));
@@ -918,9 +931,9 @@ function Workspace({ token }: { token: string }) {
     try { return sessionStorage.getItem("ags-media-tab") === "video" ? "video" : "image"; }
     catch { return "image"; }
   });
-  const mediaOpener = useRef<HTMLButtonElement>(null);
+  const mediaOpener = useRef<HTMLElement>(null);
   const mediaReview = useRef<ReviewDraftHandle>(null);
-  function openMedia(kind:MediaKind, opener:HTMLButtonElement | null, result?:string) {
+  function openMedia(kind:MediaKind, opener:HTMLElement | null, result?:string) {
     mediaOpener.current = opener;
     setMediaResult(result);
     setMediaKind(kind);
@@ -960,7 +973,9 @@ function Workspace({ token }: { token: string }) {
     openMedia(kind,opener);
     return true;
   }
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<string>();
+  const [themeOpen,setThemeOpen] = useState(false);
+  const rail = useRail();
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
   const restoreWorkListFocus = useRef(false);
@@ -971,13 +986,13 @@ function Workspace({ token }: { token: string }) {
     }
   }, [workListOpen]);
   const [records, setRecords] = useState<RecordsTarget | null>(null);
-  const extensions = useLocalExtensions(token, settings);
+  const extensions = useLocalExtensions(token, !!settings);
   const [workspacePath,setWorkspacePath] = useState("");
   const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
     ? [{id:item.id,title:item.title,fields:item.fields,workspaceRecords:item.workspaceRecords,modelCall:item.modelCall,modelsPath:item.workspaceModels,canInsertDraft:item.permissions.includes("draft:insert")}] : []);
   const workspace = workspaces.find(item => item.workspaceRecords === workspacePath);
-  const workspaceOpener = useRef<HTMLButtonElement>(null);
-  function openWorkspace(path:string, opener:HTMLButtonElement) {
+  const workspaceOpener = useRef<HTMLElement>(null);
+  function openWorkspace(path:string, opener:HTMLElement) {
     if (!ready || locked || !workspaces.some(item => item.workspaceRecords === path)) return;
     workspaceOpener.current = opener;
     setWorkspacePath(path);
@@ -1062,7 +1077,23 @@ function Workspace({ token }: { token: string }) {
       setPanel({ ...closedPanel, tool: resumePage });
     }
   }
+  const [paletteOrigin,setPaletteOrigin] = useState<HTMLElement>();
+  const dialogOrigin = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (settings || themeOpen || records || workListOpen || !dialogOrigin.current) return;
+    const opener = dialogOrigin.current;
+    dialogOrigin.current = null;
+    if (!mediaKind && opener.checkVisibility()) opener.focus({preventScroll:true});
+  },[settings,themeOpen,records,workListOpen,mediaKind]);
   const onPanelShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if ((event.key.toLowerCase() === "k" || event.code === "KeyK") && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+        ready && !locked && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
+      if (document.querySelector(":modal:not(.sidebar-drawer), :popover-open")) return;
+      event.preventDefault();
+      const origin = document.activeElement;
+      if (!event.repeat) setPaletteOrigin(origin instanceof HTMLElement && origin !== document.body ? origin : panelLauncher.current ?? document.body);
+      return;
+    }
     if (event.key !== "F8" || !ready || event.defaultPrevented || event.repeat || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (document.querySelector(":modal:not(.workspace-panel, .sidebar-drawer), :popover-open")
@@ -1199,6 +1230,54 @@ function Workspace({ token }: { token: string }) {
       } catch { /* Keep the original error when a refresh is unavailable. */ }
     } finally { setLocked(false); }
   }
+  const available = availableShortcuts(!!currentSession,!!currentSession?.sectionId,handoffEnabled);
+  function goToTool(page:Shortcut, opener:HTMLElement, toggle:boolean) {
+    if (!available.includes(page)) return;
+    if (page === "web") {
+      launcher.current?.web(opener);
+      return;
+    }
+    if (page === activePage && toggle) {
+      // Keep the file and its selection mounted until the conversation changes.
+      focusAfterDismiss.current = opener;
+      setPanel({ ...closedPanel, projectPage: panel.projectPage, destination: panel.destination, collapsed: true });
+      return;
+    }
+    if (!activePage || !toggle) panelOpener.current = opener;
+    focusAfterOpen.current = true;
+    if (page === activePage) setPanel({...panel});
+    else if (isProjectPage(page)) showProject(page);
+    else openTool(page, activePage ? undefined : opener);
+  }
+  function chooseDestination(target:Destination) {
+    if (!paletteOrigin || locked || !ready) return;
+    setPaletteOrigin(undefined);
+    if (sidebar.current?.open) sidebar.current.close();
+    const opener = paletteOrigin.checkVisibility() ? paletteOrigin : sidebarLauncher.current ?? paletteOrigin;
+    switch (target.type) {
+      case "panel": goToTool(target.id,opener,false); return;
+      case "file": launcher.current?.file(target.file,opener); return;
+      case "session": setShowArchived(false); select(target.id); return;
+      case "plugin": {
+        const item = workspaces.find(entry => entry.id === target.id);
+        if (item) openWorkspace(item.workspaceRecords,opener);
+        return;
+      }
+      case "settings":
+        dialogOrigin.current = opener;
+        setSettings(target.id);
+        return;
+      case "action":
+        switch (target.id) {
+          case "new": void create(); return;
+          case "tasks": dialogOrigin.current = opener; setWorkListOpen(true); return;
+          case "records": dialogOrigin.current = opener; setRecords("all"); return;
+          case "theme": dialogOrigin.current = opener; setThemeOpen(true); return;
+          case "studio": openMedia(mediaTab,opener); return;
+          case "image": case "video": openMedia(target.id,opener); return;
+        }
+    }
+  }
   const panelPage = activePage ?? resumePage;
   const referenceCount = referenceSummary?.session === id ? referenceSummary.count : undefined;
   const sidebarButton = <button ref={sidebarLauncher} type="button" className="sidebar-toggle"
@@ -1216,7 +1295,10 @@ function Workspace({ token }: { token: string }) {
       <ConversationSidebar drawer={sidebar}>
         <div className="brand">
           <Mark />
-          <span>AI General Staff</span>
+          <span className="brand-name">AI General Staff</span><span className="brand-short">AGS</span>
+          <button type="button" className="command-launch" aria-label="명령 팔레트 열기" aria-keyshortcuts="Control+K Meta+K"
+            title="명령 팔레트 열기 (Ctrl+K)" aria-haspopup="dialog" disabled={!ready || locked}
+            onClick={event=>setPaletteOrigin(event.currentTarget)}><WorkspaceIcon name="search" size={19}/></button>
           <button type="button" className="sidebar-close" aria-label="대화 목록 닫기" onClick={() => sidebar.current?.close()}>닫기</button>
         </div>
         <div className="list-heading">
@@ -1291,9 +1373,14 @@ function Workspace({ token }: { token: string }) {
           <WorkListButton token={token} buttonRef={workListButton} disabled={!ready || locked} open={workListOpen} show={() => setWorkListOpen(true)}/>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={event => openMedia(mediaTab,event.currentTarget)}><span aria-hidden="true">🎬</span>미디어 작업실</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}><span aria-hidden="true">🗂️</span>기록</button>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}><span aria-hidden="true">⚙️</span>설정</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings("AI 제공자")}><span aria-hidden="true">⚙️</span>설정</button>
         </section>
       </ConversationSidebar>
+      {paletteOrigin && <CommandPalette token={token} available={available} sessions={sessions} extensions={extensions.items}
+        project={currentSession?.sectionId && !running.includes(id) && remoteId !== id ?
+          sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
+        choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
+      {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
       {workListOpen && <WorkList token={token} close={() => {
         restoreWorkListFocus.current = true;
         setWorkListOpen(false);
@@ -1374,18 +1461,20 @@ function Workspace({ token }: { token: string }) {
       )}
       {settings && (
         <SettingsCenter
+          initialSection={settings}
+          rail={rail}
           token={token}
           extensions={extensions}
           openProviderHistory={setRecords}
-          openHandoff={()=>{setSettings(false); openTool("handoff");}}
+          openHandoff={()=>{setSettings(undefined); openTool("handoff");}}
           insertPluginDraft={text => {
             appendPluginDraft(text);
-            setSettings(false);
+            setSettings(undefined);
           }}
           session={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           options={options}
-          close={() => setSettings(false)}
+          close={() => setSettings(undefined)}
           onOptions={setOptions}
           onRulesSaved={setDisplayRules}
         />
@@ -1395,7 +1484,7 @@ function Workspace({ token }: { token: string }) {
       {mounted.length ? (
         mounted.map((current) => (
           <Conversation
-            webLauncher={current.id === id ? webLauncher : null}
+            launcher={current.id === id ? launcher : null}
             mediaReview={current.id === id ? mediaReview : null}
             showMedia={(media,opener) => openMedia(media.kind,opener,media.id)}
             makeMedia={makeMedia}
@@ -1446,7 +1535,7 @@ function Workspace({ token }: { token: string }) {
             }}
             onRemoteActivity={onRemoteActivity}
             displayRules={displayRules}
-            openModelSettings={() => setSettings(true)}
+            openModelSettings={() => setSettings("AI 제공자")}
             favorites={favorites}
             customPresets={customPresets}
             options={options}
@@ -1471,25 +1560,9 @@ function Workspace({ token }: { token: string }) {
           </button>
         </section>
       )}
-      {ready && <WorkspaceRail active={activePage} chat={!!currentSession} section={!!currentSession?.sectionId} plugins={shortcuts("rail")}
-        handoff={handoffEnabled} referenceCount={referenceCount} choose={(page, opener) => {
-          if (page === "web") {
-            webLauncher.current?.(opener);
-            return;
-          }
-          if (page === activePage) {
-            // Keep the file and its selection mounted until the conversation changes.
-            focusAfterDismiss.current = opener;
-            setPanel({ ...closedPanel, projectPage: panel.projectPage, destination: panel.destination, collapsed: true });
-            return;
-          }
-          // Switching pages keeps the original return target, just like the modal tabs.
-          focusAfterOpen.current = true;
-          if (isProjectPage(page)) {
-            if (!activePage) panelOpener.current = opener;
-            showProject(page);
-          } else openTool(page, activePage ? undefined : opener);
-        }} />}
+      {ready && <WorkspaceRail active={activePage} available={available} layout={rail.layout} plugins={shortcuts("rail")}
+        referenceCount={referenceCount} choose={(page,opener)=>goToTool(page,opener,true)}
+        customize={opener=>{dialogOrigin.current = opener; setSettings("작업 바로가기");}} />}
     </main>
   );
 }

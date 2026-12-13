@@ -139,6 +139,12 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PaletteP
   </ChatDialog>;
 }
 
+export function ThemeDialog({close}:{close:()=>void}) {
+  const mode = useSyncExternalStore(subscribe, currentMode);
+  const palette = useSyncExternalStore(subscribe, currentPalette);
+  return <PaletteEditor mode={mode} palette={palette} close={close} />;
+}
+
 export function ThemeSetting() {
   const mode = useSyncExternalStore(subscribe, currentMode);
   const palette = useSyncExternalStore(subscribe, currentPalette);
@@ -155,7 +161,7 @@ export function ThemeSetting() {
   const description = `현재 테마 · ${activeTheme} · ${modes[mode]}`;
   return <>
     <button type="button" ref={opener} aria-haspopup="dialog" aria-description={description} title={description} onClick={() => setOpen(true)}>테마</button>
-    {open && createPortal(<PaletteEditor mode={mode} palette={palette} close={() => {
+    {open && createPortal(<ThemeDialog close={() => {
       returnFocus.current = true;
       setOpen(false);
     }} />, document.body)}

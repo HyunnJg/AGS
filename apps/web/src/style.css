@@ -1,4 +1,5 @@
 @import "./tokens.css";
+@import "./navigation.css";
 
 :root {
   font-family: "Inter", "Malgun Gothic", system-ui, sans-serif;

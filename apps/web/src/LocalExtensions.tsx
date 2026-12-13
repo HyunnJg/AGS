@@ -41,7 +41,7 @@ export function useLocalExtensions(token: string, settingsOpen = false) {
   return {items, setItems:update, error, setError};
 }
 
-function ExtensionPreferences({item, token, update}: {
+export function ExtensionPreferences({item, token, update}: {
   item: LocalExtension; token: string; update: (items: LocalExtension[]) => void;
 }) {
   const [values, setValues] = useState<ExtensionValues>(item.values);

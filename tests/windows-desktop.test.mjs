@@ -194,6 +194,13 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await input.press("Enter");
   await page.getByText("[mock] 수신한 메시지: 이어서 쓸 내용", { exact: true }).waitFor();
   const first = await active(page);
+  await input.press("Control+k");
+  const commands = page.getByRole("combobox",{name:"명령 검색"});
+  await commands.fill("작업 바로가기");
+  await commands.press("Enter");
+  await page.getByRole("checkbox",{name:"독립 검토",exact:true}).uncheck();
+  await page.getByRole("button",{name:"첨부 자료 위로"}).click();
+  await page.getByRole("button",{name:"설정 닫기"}).click();
   await page.getByRole("button", { name: "대화 넓게 보기" }).click();
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await page.getByRole("button", { name: "테마", exact: true }).click();
@@ -208,6 +215,10 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await reopened.locator("html").getAttribute("data-palette"), "pink");
   assert.equal(await reopened.locator("html").getAttribute("data-theme"), "dark");
   assert.equal(await reopened.locator("main").getAttribute("data-wide-chat"), "true");
+  const shortcuts = reopened.getByRole("group",{name:"작업 바로가기"});
+  await shortcuts.getByRole("button",{name:"첨부 자료 바로가기"}).waitFor();
+  assert.equal(await shortcuts.getByRole("button").first().getAttribute("aria-label"),"첨부 자료 바로가기");
+  assert.equal(await shortcuts.getByRole("button",{name:"독립 검토 바로가기"}).count(),0);
   const composer = message(reopened);
   assert.equal(await composer.inputValue(), "");
   // Hold the request until the identical text has been entered as a new draft.

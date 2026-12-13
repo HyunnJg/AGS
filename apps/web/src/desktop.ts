@@ -7,6 +7,7 @@ type Resume = {
   theme: string | null;
   palette: string | null;
   width: string | null;
+  rail?: string | null;
 };
 
 declare global {
@@ -23,11 +24,12 @@ declare global {
 export const desktop = window.agsDesktop;
 export const restored = desktop?.restore();
 
-// Seed just the three display settings before the normal theme/width readers run.
+// Only restore the allowlisted display settings.
 if (restored) {
   try {
     for (const [key, value] of Object.entries({
       "ags-theme": restored.theme, "ags-palette": restored.palette, "ags-chat-width": restored.width,
+      "ags-rail": restored.rail ?? null,
     })) {
       if (value !== null) localStorage.setItem(key, value);
     }
@@ -39,9 +41,10 @@ function displaySettings() {
     return {
       theme: localStorage.getItem("ags-theme"), palette: localStorage.getItem("ags-palette"),
       width: localStorage.getItem("ags-chat-width"),
+      rail: localStorage.getItem("ags-rail"),
     };
   } catch {
-    return { theme: restored?.theme ?? null, palette: restored?.palette ?? null, width: restored?.width ?? null };
+    return { theme: restored?.theme ?? null, palette: restored?.palette ?? null, width: restored?.width ?? null, rail: restored?.rail ?? null };
   }
 }
 
