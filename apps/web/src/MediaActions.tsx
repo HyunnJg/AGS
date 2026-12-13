@@ -92,6 +92,7 @@ export function MediaActions({kind,token,job,session,saved,canReuse,pending,mark
       <strong>{saved ? "작성 중인 초안을 바꿀까요?" : "이 설정을 새 초안에 넣을까요?"}</strong>
       <small>{settings.model} · {settings.format}</small>
       <pre>{settings.prompt}</pre>
+      {settings.referenceImage && <p>참조 이미지 1장 · 적용 후 원본과 현재 섹션을 다시 확인합니다.</p>}
       {settings.references.length > 0 && <p>{same ? "발췌 "+settings.references.length+"개를 현재 대화에서 다시 확인합니다." : "다른 대화의 발췌는 가져오지 않습니다."}</p>}
       <small>적용해도 생성 요청을 보내지 않습니다.</small>
       <div><button type="button" onClick={() => setSettings(undefined)}>취소</button>

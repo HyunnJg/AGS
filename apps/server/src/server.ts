@@ -675,7 +675,8 @@ export function createChatServer(
       if (req.method !== "POST") return allow("GET, POST");
       const body = await readBody(req, 128 * 1024);
       if (!isMediaRequest(body, video ? "video" : "image")) throw new RequestError(400, video ? "invalid_video_request" : "invalid_image_request");
-      jobs.start(body, body.references.length ? store.references(body.session) : [], connections, totalTimeoutMs);
+      jobs.start(body, body.references.length ? store.references(body.session) : [], connections, totalTimeoutMs,
+        image => store.images.checkedInput(store.requireSession(body.session),{kind:"image",...image},"media_image_unavailable").data);
       return json({ id: body.id }, 202);
     }
     const mediaDetail = /^\/api\/(images|videos)\/([a-f0-9-]{36})\/(settings|selection|reviews)$/.exec(path);

@@ -198,7 +198,7 @@ export class Connections {
     if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
     const key = this.key("gemini", record);
     if (!key) throw new ConnectionError(409, "video_key_required");
-    return (prompt: string, signal: AbortSignal) => generateVideo(key, prompt, signal);
+    return (prompt: string, signal: AbortSignal, png?:string) => generateVideo(key, prompt, signal, png);
   }
 
   imageGenerator(revision: number) {
@@ -206,7 +206,7 @@ export class Connections {
     if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
     const key = this.key("openai", record);
     if (!key) throw new ConnectionError(409, "image_key_required");
-    return (model: ImageModel, prompt: string, signal: AbortSignal) => generateImage(key, model, prompt, signal);
+    return (model: ImageModel, prompt: string, signal: AbortSignal, png?:string) => generateImage(key, model, prompt, signal, png);
   }
 
   speechSettings(): SpeechSettings {

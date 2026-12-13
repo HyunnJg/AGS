@@ -3664,6 +3664,138 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   assert.deepEqual(pageErrors,[]);
 });
 
+test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보내고 같은 섹션에서 설정을 복원한다", {timeout:75_000}, async t => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const bytes = Buffer.from(png,"base64");
+  const mp4 = await readFile(new URL("./fixtures/indigo.mp4",import.meta.url));
+  const calls = [];
+  const fixture = createServer(async (req,res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    if (req.url === "/openai/v1/images/edits") {
+      const form = await new Response(body,{headers:{"content-type":req.headers["content-type"]}}).formData();
+      const source = form.get("image");
+      calls.push({fields:[...form.keys()].sort(),model:form.get("model"),prompt:form.get("prompt"),
+        type:source?.type,name:source?.name,data:source && Buffer.from(await source.arrayBuffer())});
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
+    } else if (req.url === "/gemini/v1beta/interactions") {
+      calls.push(JSON.parse(body));
+      res.end(JSON.stringify({output_video:{uri:"files/clip"}}));
+    } else if (req.url === "/gemini/v1beta/files/clip") res.end('{"state":"ACTIVE"}');
+    else if (req.url === "/gemini/v1beta/files/clip:download?alt=media")
+      res.writeHead(200,{"content-type":"video/mp4"}).end(mp4);
+    else { calls.push(req.url); res.writeHead(404).end(); }
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(()=>fixture.close());
+  const {page,base,token,dir,start,stop,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const send = (method,path,data)=>page.request.fetch(base+path,{headers,method,data});
+  const json = async (method,path,data)=>{
+    const r = await send(method,path,data); assert.ok(r.ok(),path+" "+r.status()); return r.json();
+  };
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const tab = name=>page.getByRole("tab",{name,exact:true});
+  const mock = {provider:"mock",model:""};
+  const project = await json("POST","/api/projects",{name:"참조 테스트"});
+  const sectionId = (await json("GET","/api/projects")).sections.find(s=>s.projectId === project.id).id;
+  const source = await json("POST","/api/sessions",{sectionId,...mock});
+  const next = await json("POST","/api/sessions",{sectionId,...mock});
+  const outside = await json("POST","/api/sessions",mock);
+  await send("POST","/api/sessions/"+next.id+"/chat",{message:"후속 이미지 기획"});
+  await stop();
+  const id = crypto.randomUUID();
+  const reference = {id,sha256:createHash("sha256").update(bytes).digest("hex")};
+  const db = new DatabaseSync(join(dir,"sessions.sqlite"));
+  try {
+    db.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture","gpt-image-1-mini","공유하지 않을 원래 문구",1,"completed",png);
+    db.prepare("INSERT INTO media_origins(kind,jobId,sessionId,sectionId,projectId) VALUES('image',?,?,?,?)")
+      .run(id,source.id,sectionId,project.id);
+    db.prepare("INSERT INTO media_details(kind,jobId,adopted) VALUES('image',?,1)").run(id);
+  } finally {db.close();}
+  await start(Number(new URL(base).port));
+  for (const provider of ["openai","gemini"])
+    await json("PUT","/api/settings/connections/"+provider,{revision:0,defaultModel:"fixture",key:"fixture",baseUrl:""});
+  await page.reload();
+  await button("후속 이미지 기획").click();
+  await button("영상 작업실").click();
+  await page.getByLabel("영상 프롬프트").fill("파도가 밀려온다");
+  await tab("이미지").click();
+  await page.getByLabel("이미지 프롬프트").fill("하늘을 맑게");
+  await button("이 섹션 채택작").click();
+  await button("결과 열기").click();
+  await button("참조 이미지로 사용").click();
+  const draft = page.locator(".studio-draft");
+  const preview = page.locator(".image-preview");
+  assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"하늘을 맑게");
+  await button("보낼 내용 확인").click();
+  await preview.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
+  await button("다시 편집").click();
+  await button("참조 이미지 빼기").click();
+  assert.equal(await draft.getByRole("img").count(),0);
+  await button("참조 이미지로 사용").click();
+  await button("보낼 내용 확인").click();
+  assert.equal(calls.length,0);
+  const post = path=>page.waitForRequest(r=>r.url()===base+path && r.method()==="POST");
+  const edit = post("/api/images");
+  await button("확인하고 이미지 생성").click();
+  const image = (await edit).postDataJSON();
+  assert.deepEqual(image.approvedImage,reference);
+  assert.equal(JSON.stringify(image).includes(png),false);
+  await page.getByRole("img",{name:"하늘을 맑게",exact:true}).waitFor();
+  assert.deepEqual(calls,[{fields:["image","model","n","output_format","prompt","size"],model:"gpt-image-2.6-flare",
+    prompt:"하늘을 맑게",type:"image/png",name:"reference.png",data:bytes}]);
+  assert.deepEqual((await json("GET","/api/images/"+image.id+"/settings")).referenceImage,reference);
+  assert.equal((await send("POST","/api/images",image)).status(),202);
+  const changed = {...reference,sha256:"0".repeat(64)};
+  assert.equal((await send("POST","/api/images",{...image,approvedImage:changed})).status(),409);
+  for (const [patch,status] of [
+    [{approvedImage:changed},409],[{approvedImage:{...reference,data:png}},400],
+    [{session:outside.id},409],[{session:""},400],[{model:"gpt-image-1-mini"},400],
+  ]) assert.equal((await send("POST","/api/images",{...image,id:crypto.randomUUID(),...patch})).status(),status);
+  await page.setViewportSize({width:390,height:810});
+  await button("영상으로 만들기").click();
+  assert.equal(await page.getByLabel("영상 프롬프트").inputValue(),"파도가 밀려온다");
+  await draft.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
+  await button("보낼 내용 확인").click();
+  await button("영상 작업실 닫기").click();
+  const stored = await page.evaluate(()=>JSON.stringify(sessionStorage));
+  assert.ok(stored.includes(image.id) && !stored.includes(png) && !stored.includes("approvedImage"));
+  await page.reload(); await openSidebar(page);
+  await button("영상 작업실").click();
+  assert.equal(await button("확인하고 영상 생성").count(),0);
+  await button("보낼 내용 확인").click();
+  assert.ok(await draft.evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+  await preview.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
+  const confirmVideo = button("확인하고 영상 생성");
+  await confirmVideo.and(page.locator(":enabled")).waitFor();
+  assert.ok(await confirmVideo.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+  assert.equal(calls.length,1);
+  const clip = post("/api/videos");
+  await button("확인하고 영상 생성").click();
+  const video = (await clip).postDataJSON();
+  assert.deepEqual(video.approvedImage,{...reference,id:image.id});
+  await page.waitForFunction(()=>document.querySelector("video")?.videoWidth === 32);
+  assert.deepEqual(calls[1].input,[{type:"image",mime_type:"image/png",data:png},{type:"text",text:"파도가 밀려온다"}]);
+  assert.equal((await send("POST","/api/videos",video)).status(),202);
+  assert.equal((await send("POST","/api/videos",{...video,approvedImage:reference})).status(),409);
+  assert.equal((await send("POST","/api/videos",{...video,id:crypto.randomUUID(),session:outside.id})).status(),409);
+  assert.equal(calls.length,2);
+  await button("설정 불러오기").click();
+  await button("초안에 적용").click();
+  await draft.getByRole("img",{name:"참조 이미지 원본"}).waitFor();
+  assert.equal(await page.getByLabel("영상 프롬프트").inputValue(),"파도가 밀려온다");
+  await page.route(base+"/api/images/"+image.id+"/result",route=>route.fulfill({
+    contentType:"image/png",body:Buffer.from("파일 변경"),
+  }),{times:1});
+  await button("보낼 내용 확인").click();
+  await preview.getByRole("alert").first().waitFor();
+  assert.ok(await confirmVideo.isDisabled());
+  assert.equal(calls.length,2);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 근거를 새 대화에서 다시 연다", {timeout:60_000}, async t => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const calls = [];

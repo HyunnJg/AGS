@@ -1,11 +1,22 @@
 import type { ImageModel } from "../../contracts/src/media.ts";
 import { boundedJson } from "./bounded-json.ts";
 
-export async function generateImage(key: string, model: ImageModel, prompt: string, signal: AbortSignal): Promise<string> {
-  const response = await fetch("https://api.openai.com/v1/images/generations", {
+export async function generateImage(key: string, model: ImageModel, prompt: string, signal: AbortSignal, sourcePng?: string): Promise<string> {
+  const fields = {model,prompt,size:"1024x1024",n:1,output_format:"png"};
+  const headers = new Headers({Authorization:`Bearer ${key}`});
+  let body: string | FormData;
+  if (sourcePng) {
+    const form = new FormData();
+    for (const [field,value] of Object.entries(fields)) form.set(field,String(value));
+    form.set("image",new Blob([Buffer.from(sourcePng,"base64")],{type:"image/png"}),"reference.png");
+    body = form;
+  } else {
+    headers.set("Content-Type","application/json");
+    body = JSON.stringify(fields);
+  }
+  const response = await fetch("https://api.openai.com/v1/images/"+(sourcePng ? "edits" : "generations"), {
     method: "POST", redirect: "error", signal,
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, prompt, size: "1024x1024", n: 1, output_format: "png" }),
+    headers, body,
   });
   if (!response.ok) {
     await response.body?.cancel();

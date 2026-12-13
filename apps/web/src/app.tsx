@@ -62,7 +62,7 @@ import { WorkList, WorkListButton } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
 import { draftKeys, mediaDraftKey, readMediaDraft } from "./media-draft.ts";
-import { maxMediaPrompt, type MediaKind } from "../../../packages/contracts/src/media.ts";
+import { maxMediaPrompt, supportsReferenceImage, type MediaKind, type ReferenceImage } from "../../../packages/contracts/src/media.ts";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
@@ -914,6 +914,17 @@ function Workspace({ token }: { token: string }) {
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [mediaResult,setMediaResult] = useState<string>();
   const mediaReview = useRef<ReviewDraftHandle>(null);
+  function attachImage(kind:MediaKind, referenceImage:ReferenceImage) {
+    const key = mediaDraftKey(kind,id);
+    const draft = readMediaDraft(kind,drafts[key]?.text ?? "");
+    if (!draft) throw new Error("작성 중인 초안을 읽지 못했습니다. 먼저 초안을 확인하세요.");
+    if (!supportsReferenceImage(kind,draft.model)) throw new Error("참조 이미지를 지원하는 모델을 먼저 선택하세요.");
+    if (draft.referenceImage && (draft.referenceImage.id !== referenceImage.id || draft.referenceImage.sha256 !== referenceImage.sha256) &&
+        !window.confirm("초안의 기존 참조 이미지를 교체할까요? 문구와 발췌 선택은 유지됩니다.")) return false;
+    saveDraft(key,JSON.stringify({...draft,referenceImage}));
+    setMediaKind(kind);
+    return true;
+  }
   function makeMedia(kind: MediaKind, excerpt: string) {
     const key = mediaDraftKey(kind,id);
     const draft = readMediaDraft(kind,drafts[key]?.text ?? "");
@@ -1281,6 +1292,7 @@ function Workspace({ token }: { token: string }) {
         setWorkListOpen(false);
       }}/>}
       {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={setMediaKind} token={token}
+        attachImage={attachImage}
         initialResult={mediaResult} reviewMedia={media => {
           if (!mediaReview.current?.prepare("이 결과의 장점과 수정할 점을 근거와 함께 알려 주세요.",undefined,media)) return;
           setMediaKind(undefined); setMediaResult(undefined);
