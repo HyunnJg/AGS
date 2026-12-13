@@ -116,7 +116,7 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
           </div>
         </div>
         <small>{location}</small>
-        <small>{job.model} · {statusText[job.status]}</small>
+        <small>{job.model} · {statusText[job.status]}{job.aspectRatio && ` · ${job.aspectRatio}`}</small>
         {job.status !== "completed" && <button type="button" aria-description={job.title} onClick={() => open(job.id)}>작업 열기</button>}
         {job.status === "completed" && <>
           {kind === "video" && clip === job.id && <MediaAsset token={token} kind={kind} job={job} thumbnail />}

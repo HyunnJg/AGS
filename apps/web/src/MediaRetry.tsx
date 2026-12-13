@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {inMediaScope, isMediaRequest, mediaFormats, mediaPrompt, mediaTypes, type MediaJob,
+import {inMediaScope, isMediaRequest, mediaOutput, mediaPrompt, mediaTypes, type MediaJob,
   type MediaKind, type MediaRequest} from "../../../packages/contracts/src/media.ts";
 import type {ConnectionView} from "../../../packages/contracts/src/providers.ts";
 import type {Session} from "../../../packages/contracts/src/sessions.ts";
@@ -28,7 +28,7 @@ export function MediaRetry({kind,token,job,current,connection,refs,disabled,prep
       const raw = await (await api(token,`${mediaTypes[kind].path}/${job.id}/settings`,"GET",undefined,controller.signal)).json();
       if (controller.signal.aborted) return;
       const saved = readMediaDraft(kind,JSON.stringify({...raw,revision:null}));
-      if (!saved || saved.format !== mediaFormats[kind] || saved.model !== job.model)
+      if (!saved || saved.format !== mediaOutput(kind,saved.aspectRatio)?.format || saved.model !== job.model)
         throw new Error("기존 모델과 생성 설정을 확인할 수 없습니다.");
       const texts = saved.references.map(id=>{
         const ref = refs.find(item=>item.id === id && !item.paused);
@@ -36,7 +36,7 @@ export function MediaRetry({kind,token,job,current,connection,refs,disabled,prep
         return ref.text;
       });
       const request = {id:crypto.randomUUID(),approvedRetryOf:job.id,session:job.sessionId ?? "",
-        revision:connection.revision,model:saved.model,prompt:saved.prompt,references:saved.references,
+        revision:connection.revision,model:saved.model,prompt:saved.prompt,references:saved.references,aspectRatio:saved.aspectRatio,
         preview:mediaPrompt(saved.prompt,texts),...(saved.referenceImage && {approvedImage:saved.referenceImage})};
       if (!isMediaRequest(request,kind)) throw new Error("현재 모델과 입력으로 재실행할 수 없습니다.");
       prepare(request);

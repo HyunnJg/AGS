@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { inMediaScope, mediaInputLimit, mediaFormats, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
+import { inMediaScope, mediaInputLimit, mediaOutput, mediaOutputs, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
   type ReferenceImage, type MediaModel, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
@@ -82,12 +82,13 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   pending: boolean; setPending: (value: boolean) => void;
 }) {
   const session = current?.id ?? "";
-  const format = mediaFormats[kind];
   const {pane,opened,picks,comparing} = view;
   const draftArea = useRef<HTMLElement>(null);
   const [clearing, setClearing] = useState(false);
   const restored = readMediaDraft(kind, saved);
   const draft = restored ?? emptyMediaDraft(kind);
+  const output = mediaOutput(kind,draft.aspectRatio) ?? mediaOutputs[kind][0];
+  const format = output.format;
   const {model, prompt, references:selected} = draft;
   const { provider, models, label, path } = mediaTypes[kind];
   const providerName = providerNames[provider];
@@ -96,6 +97,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [setup, setSetup] = useState(false);
   const [refs, setRefs] = useState<FileReference[]>([]);
   const [preview, setPreview] = useState<MediaRequest>();
+  const approval = preview && mediaOutput(kind,preview.aspectRatio);
   useLayoutEffect(()=>{
     const area = draftArea.current;
     if (!area || !preview) return;
@@ -167,7 +169,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     if (!connection?.hasKey || retired || review || blocked || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
     setError("");
     setVerifiedImage("");
-    setPreview({ id: crypto.randomUUID(), model, prompt, preview: outgoing, revision: connection.revision,
+    setPreview({ id: crypto.randomUUID(), model, prompt, aspectRatio:output.aspectRatio, preview: outgoing, revision: connection.revision,
       session, references: chosen.map(ref => ref.id), approvedImage:source });
   }
   function attach(target:MediaKind) {
@@ -226,13 +228,14 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     <div className="image-columns" data-pane={pane} data-compare={comparingPair || undefined}>
       <section ref={draftArea} className="studio-draft" aria-label={`${label} 초안`}>
         <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
-        <p>{format}</p>
         {preview ? <section className="image-preview">
+          {approval && <strong>{approval.label}{kind === "image" && ` ${approval.aspectRatio}`} · {approval.format}</strong>}
+          {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
           <p>{preview.model} · 발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
           {preview.approvedImage && <ReferenceImagePreview key={preview.id} source={preview.approvedImage}
             current={current} token={token} verified={setVerifiedImage}/>}
           <pre>{preview.preview}</pre>
-          <p>{retry ? "이전 요청과 별도로 한 번 더 결제될 수 있습니다. 작성 중인 초안은 유지됩니다." : "확인하면 유료 생성 요청을 한 번 보냅니다."}</p>
+          <p>{retry ? "이전 요청과 별도로 한 번 더 결제될 수 있습니다. 작성 중인 초안은 유지됩니다." : "확인하면 유료로 한 번 생성합니다."}</p>
           <div className="media-row-actions">
             <button type="button" disabled={pending} onClick={() => {
               setPreview(undefined); setError("");
@@ -253,7 +256,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
           {!restored && <p role="alert">초안을 읽을 수 없습니다. 지운 뒤 다시 작성하세요.</p>}
           {review && <div className="studio-review">
             {changed && <p>{providerName} 연결이 바뀌었습니다. 사용할 연결을 확인하세요.</p>}
-            {draft.format !== format && <p>생성 설정이 바뀌었습니다. 위의 형식을 확인하세요.</p>}
+            {draft.format !== format && <p>생성 설정이 바뀌었습니다. {format} 형식을 확인하세요.</p>}
             {missing > 0 && <p>발췌 {missing}개를 사용할 수 없습니다. 확인하면 해당 항목을 선택에서 뺍니다.</p>}
             <button type="button" disabled={!connection || pending} onClick={() => edit({references:chosen.map(ref => ref.id)})}>변경 확인</button>
           </div>}
@@ -262,6 +265,19 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               {retired && <option value={model} disabled>{model} · 지원 종료</option>}
               {models.map(m => <option key={m}>{m}</option>)}</select></label>
             {retired && <p role="alert">이 모델의 지원이 종료됐습니다. 문구를 유지한 채 새 모델을 선택하세요.</p>}
+            <fieldset>
+              <legend>{label} 비율</legend>
+              <div className="studio-ratios">
+                {mediaOutputs[kind].map(option=>
+                  <label key={option.aspectRatio} data-ratio={option.aspectRatio}>
+                    <input type="radio" name="media-ratio" value={option.aspectRatio}
+                      aria-label={`${option.label} ${option.aspectRatio}`} checked={output.aspectRatio === option.aspectRatio}
+                      onChange={()=>edit({aspectRatio:option.aspectRatio,format:option.format})} />
+                    {option.label} <span>{option.aspectRatio}</span>
+                  </label>)}
+              </div>
+              <small>{format}</small>
+            </fieldset>
             {source && <ReferenceImagePreview key={source.id+source.sha256+(current?.sectionId ?? "")}
               token={token} current={current} source={source} verified={setVerifiedImage}
               remove={()=>edit({referenceImage:undefined})}/>}
@@ -303,6 +319,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
                 {i === 0 ? "A 선택" : "B 선택"}
               </button>
               <strong title={job.title}>{job.title}</strong>
+              <small>{job.aspectRatio ? mediaOutput(kind,job.aspectRatio)?.format : "규격 기록 없음"}</small>
               <small>{job.model}<span>{createdAt(job)}</span></small>
             </div>)}</div>
           <strong>선택한 {picks[0] === opened ? "A" : "B"}에 적용</strong>
@@ -315,6 +332,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             : <div><WorkspaceIcon name={kind} size={44} /><p>생성 기록에서 결과를 열면<br />여기에 표시됩니다.</p></div>}
         </div>
         {result && <div className="studio-caption"><strong>{result.title}</strong>
+          {result.aspectRatio && <small>요청 규격 · {mediaOutput(kind,result.aspectRatio)?.format}</small>}
           <small>{result.model} · {createdAt(result)}</small></div>}
         </>}
         {result && (result.status === "failed" || result.status === "interrupted") && !comparingPair &&
@@ -328,7 +346,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         {result?.status === "completed" && <MediaActions key={result.id} kind={kind} token={token} job={result}
           session={session} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
           reuse={settings=>{
-            edit({...settings,referenceImage:settings.referenceImage});
+            edit({...settings,aspectRatio:settings.aspectRatio,referenceImage:settings.referenceImage});
             setPreview(undefined); setError(""); setSetup(false);
             change({comparing:false,pane:"draft"});
             requestAnimationFrame(() => {

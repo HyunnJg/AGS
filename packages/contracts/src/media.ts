@@ -10,14 +10,30 @@ export const mediaInputLimit = 12 * 1024 * 1024;
 export function inMediaScope(job: Pick<MediaJob,"sessionId"|"sectionId">, chat: {id:string; sectionId?:string | null}) {
   return job.sectionId ? job.sectionId === chat.sectionId : !chat.sectionId && job.sessionId === chat.id;
 }
-export const mediaFormats = {
-  image: "PNG 1장 · 1024 × 1024",
-  video: "MP4 4초 · 720p · 16:9",
-};
+// First entry is also the wire default for requests and drafts predating ratio selection.
+function imageOutput<R extends string, S extends string>(label:string, aspectRatio:R, size:S) {
+  return {label,aspectRatio,size,format:`PNG 1장 · ${size.replace("x"," × ")}`};
+}
+function videoOutput<R extends string>(label:string, aspectRatio:R) {
+  return {label,aspectRatio,format:`MP4 4초 · 720p · ${aspectRatio}`};
+}
+export const mediaOutputs = {
+  image: [imageOutput("정사각","1:1","1024x1024"), imageOutput("가로","3:2","1536x1024"), imageOutput("세로","2:3","1024x1536")],
+  video: [videoOutput("가로","16:9"), videoOutput("세로","9:16")],
+} as const;
+export type ImageSize = typeof mediaOutputs.image[number]["size"];
+export type VideoRatio = typeof mediaOutputs.video[number]["aspectRatio"];
+type AspectRatio = typeof mediaOutputs[MediaKind][number]["aspectRatio"];
+export const mediaFormats = {image:mediaOutputs.image[0].format,video:mediaOutputs.video[0].format};
+export function mediaOutput(kind:MediaKind, aspectRatio:unknown) {
+  const outputs = mediaOutputs[kind];
+  return aspectRatio === undefined ? outputs[0] : outputs.find(item=>item.aspectRatio === aspectRatio);
+}
 export interface MediaSettings {
   // Keep retired choices readable without approving a replacement model.
   model: MediaModel | "gpt-image-1-mini";
   format: string;
+  aspectRatio?: AspectRatio | undefined;
   prompt: string;
   references: string[];
   referenceImage?: ReferenceImage | undefined;
@@ -43,6 +59,7 @@ export function mediaPrompt(prompt: string, excerpts: string[]) {
 }
 
 export interface MediaRequest {
+  aspectRatio?: AspectRatio | undefined;
   approvedImage?: ReferenceImage | undefined;
   approvedRetryOf?: string;
   id: string;
@@ -56,6 +73,9 @@ export interface MediaRequest {
 export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaRequest {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Partial<MediaRequest>;
+  const output = mediaOutput(kind,r.aspectRatio);
+  if (!output || ("format" in raw && raw.format !== output.format) ||
+    "size" in raw || "quality" in raw || "duration" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
   if ("approvedRetryOf" in raw && (typeof r.approvedRetryOf !== "string" ||
     !uuid.test(r.approvedRetryOf) || r.approvedRetryOf === r.id)) return false;
   if ("referenceImage" in raw || ("approvedImage" in raw &&
@@ -69,6 +89,7 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
 }
 export interface MediaJob {
   id: string;
+  aspectRatio?: AspectRatio;
   favorite: boolean;
   adopted: boolean;
   hasSettings: boolean;

@@ -25,6 +25,8 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   const original: MediaRequest = {id:randomUUID(),session:chat.id,revision:1,model:"gpt-image-2",prompt,preview:prompt,references:[],approvedImage};
   const start = (body:MediaRequest)=>db.images.start(body,[],connections,5000,()=>"AQ==");
   start(original);
+  start({...original,aspectRatio:"1:1"});
+  assert.throws(()=>start({...original,aspectRatio:"3:2"}),/image_request_changed/);
   assert.throws(()=>db.images.settings(original.id),/media_settings_unavailable/);
   db.images.stop(original.id);
   first.resolve("AQ==");
@@ -34,6 +36,7 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   assert.equal(db.images.list()[0]?.status,"interrupted");
   assert.deepEqual(db.images.settings(original.id),{model:"gpt-image-2",format:"PNG 1장 · 1024 × 1024",prompt,references:[],referenceImage:approvedImage});
   const retry = {...original,id:randomUUID(),approvedRetryOf:original.id};
+  assert.throws(()=>start({...retry,aspectRatio:"2:3"}),/media_retry_changed/);
   assert.ok(isMediaRequest(retry,"image"));
   assert.equal(isMediaRequest({...retry,approvedRetryOf:"not-an-id"},"image"),false);
   assert.equal(isMediaRequest({...retry,id:original.id},"image"),false);
@@ -48,4 +51,33 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   db.changeSessionSection(chat.id,null,section,0);
   assert.throws(()=>start({...retry,id:randomUUID()}),/media_retry_changed/);
   assert.equal(calls,2);
+});
+
+test("세로 영상은 재시작 뒤에도 같은 비율로만 재실행하고 목록에 문구 전체를 싣지 않는다",async t=>{
+  const dir = mkdtempSync(join(tmpdir(),"ags-portrait-"));
+  const path = join(dir,"sessions.sqlite");
+  let db = new SessionStore(path);
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  const connections = new Connections(dir,{});
+  const generator = t.mock.method(connections,"videoGenerator",()=>async ()=>{throw new Error("offline");});
+  const prompt = "기획".repeat(70)+"비공개 뒷부분";
+  const original:MediaRequest = {id:randomUUID(),session:"",revision:2,model:"gemini-omni-1.2-flash",
+    prompt,preview:prompt,references:[],aspectRatio:"9:16"};
+  const start = (body:MediaRequest)=>db.videos.start(body,[],connections,5000,()=>"");
+  start(original);
+  await new Promise(resolve=>setImmediate(resolve));
+  db.close(); db = new SessionStore(path);
+  start(original);
+  assert.throws(()=>start({...original,aspectRatio:"16:9"}),/video_request_changed/);
+  const jobs = db.videos.list();
+  assert.equal(jobs[0]?.status,"failed");
+  assert.equal(jobs[0]?.aspectRatio,"9:16");
+  assert.doesNotMatch(JSON.stringify(jobs),/비공개 뒷부분/);
+  assert.equal(db.videos.settings(original.id).format,"MP4 4초 · 720p · 9:16");
+  assert.equal(db.videos.settings(original.id).aspectRatio,"9:16");
+  const retry = {...original,approvedRetryOf:original.id,id:randomUUID()};
+  assert.throws(()=>start({...retry,aspectRatio:"16:9"}),/media_retry_changed/);
+  start(retry);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(generator.mock.callCount(),2);
 });
