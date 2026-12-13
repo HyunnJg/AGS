@@ -678,6 +678,16 @@ export function createChatServer(
       jobs.start(body, body.references.length ? store.references(body.session) : [], connections, totalTimeoutMs);
       return json({ id: body.id }, 202);
     }
+    const mediaDetail = /^\/api\/(images|videos)\/([a-f0-9-]{36})\/(settings|selection)$/.exec(path);
+    if (store && mediaDetail?.[2]) {
+      const jobs = mediaDetail[1] === "images" ? store.images : store.videos;
+      if (mediaDetail[3] === "settings") {
+        if (req.method !== "GET") return allow("GET");
+        return json(jobs.settings(mediaDetail[2]));
+      }
+      if (req.method !== "PATCH") return allow("PATCH");
+      return json(jobs.select(mediaDetail[2], await readBody(req, 1024)));
+    }
     const video = /^\/api\/videos\/([a-f0-9-]{36})\/(result|stop)$/.exec(path);
     if (store && video?.[1]) {
       if (video[2] === "stop") {

@@ -6,6 +6,17 @@ export const mediaTypes = {
   video: { models: videoModels, provider: "gemini", path: "/api/videos", label: "영상" },
 } as const;
 export type MediaKind = keyof typeof mediaTypes;
+export const mediaFormats = {
+  image: "PNG 1장 · 1024 × 1024",
+  video: "MP4 4초 · 720p · 16:9",
+};
+export interface MediaSettings {
+  model: MediaModel;
+  format: string;
+  prompt: string;
+  references: string[];
+}
+export type MediaMark = "favorite" | "adopted";
 export type MediaModel = ImageModel | typeof videoModels[number];
 export const maxMediaPrompt = 8000;
 export function mediaPrompt(prompt: string, excerpts: string[]) {
@@ -34,6 +45,9 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
 }
 export interface MediaJob {
   id: string;
+  favorite: boolean;
+  adopted: boolean;
+  hasSettings: boolean;
   sessionId: string | null;
   sectionId: string | null;
   projectId: string | null;

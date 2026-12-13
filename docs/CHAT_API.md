@@ -458,9 +458,11 @@ Anthropic은 워크스페이스 전용 키를 Bearer 헤더로 전송한다. `an
 
 - `GET /api/videos`와 `POST /api/videos`는 아래 이미지 작업과 같은 목록·승인 요청 구조를 사용한다. 영상 모델은 `gemini-omni-1.2-flash`, revision은 Gemini 연결 버전이다. 서버가 텍스트를 Interactions API에 전송하고 파일 활성화 후 64 MiB 이내의 MP4를 비공개 상태 폴더에 저장한다. [Google 영상 생성 계약](https://aistudio.google.com/docs/omni)
 - `POST /api/videos/{id}/stop`은 실행 중인 해당 작업의 로컬 수신을 중단한다. 이미 끝난 작업은 409다. 공급자 취소와 환불은 보장되지 않는다. `GET /api/videos/{id}/result`는 인증 후 완료된 `video/mp4` 파일을 스트리밍한다. 복원 시 완료 기록과 영상 파일을 함께 검증한다.
-- `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status,sessionId,sectionId,projectId}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 세 소속 ID는 요청 접수 당시 서버가 확인한 값이다. 대화를 옮겨도 기록의 프로젝트와 섹션은 유지된다. 없는 ID는 null이고 대화를 삭제하면 sessionId가 null이 된다. DB 28 이전 작업이나 대화 없이 만든 작업의 소속은 모두 null이다. title은 프롬프트 앞부분이며 목록에는 결과 파일과 발췌 본문이 없다.
+- `GET /api/images`는 최신순 작업 목록 `{id,model,title,created,status,sessionId,sectionId,projectId,favorite,adopted,hasSettings}[]`를 반환한다. 상태는 `running | completed | failed | interrupted`다. 세 소속 ID는 요청 접수 당시 서버가 확인한 값이다. 대화를 옮겨도 기록의 프로젝트와 섹션은 유지된다. 없는 ID는 null이고 대화를 삭제하면 sessionId가 null이 된다. DB 28 이전 작업이나 대화 없이 만든 작업의 소속은 모두 null이다. title은 프롬프트 앞 120자 이내다. 결과 파일, 발췌 본문과 별도 생성 설정은 목록에 포함하지 않는다. 마지막 세 값은 즐겨찾기·최종 채택·저장된 설정 유무를 나타내는 불리언이다.
 - `POST /api/images`는 `{id,model,revision,prompt,session,references,preview}`를 받는다. id는 요청별 UUID이고 revision은 OpenAI 연결 버전이다. 참조가 없으면 빈 목록을 보낸다. 서버는 선택한 현재 대화의 활성 발췌 본문을 순서대로 프롬프트에 붙여 preview와 대조한다. 8,000자 이내의 최종 문구만 OpenAI Images API에 전달한다. 응답은 202와 `{id}`다. 동일 요청 재전송은 기존 작업을 반환한다. 한 번에 한 건을 생성하며 중복 ID의 다른 입력, 진행 중인 별도 요청, 변경된 발췌나 연결은 409다.
 - `GET /api/images/{id}/result`는 완료된 작업의 인증된 `image/png` 결과다. 작업실 닫기는 요청을 취소하지 않는다. 서버 재시작 시 미완료 작업은 중단 상태로 남으며 자동 재전송하지 않는다.
+- `PATCH /api/{images|videos}/{id}/selection`은 완료된 결과 하나에 `{"favorite":true}` 또는 `{"adopted":true}`처럼 한 항목만 지정한다. false로 해제한다. 두 표시를 독립적으로 저장하고 `{favorite,adopted}`를 반환한다. 형식 오류는 400, 완료 기록이 없으면 404다. 비교 후보는 저장하지 않는다.
+- `GET /api/{images|videos}/{id}/settings`는 DB 29부터 완료 시 함께 보관한 `{model,format,prompt,references}`를 반환한다. 사용자가 입력한 프롬프트와 발췌 ID만 포함하고 발췌 본문, 키, 승인과 연결 버전은 포함하지 않는다. 과거 기록 등 설정이 없으면 404다. 사본 저장에는 기존 인증된 결과 조회를 사용한다. 서버에 저장 대상 경로를 보내지 않는다.
 
 ### 음성 합성
 

@@ -91,6 +91,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   mkdirSync(join(source,"videos"));
   writeFileSync(join(source,"videos",videoId+".mp4"),clip);
   imageDb.prepare("INSERT INTO video_jobs VALUES(?,?,?,?,?,?,?)").run(videoId,"fixture","gemini-omni-1.2-flash","영상",3,"completed",clip.length);
+  imageDb.prepare("INSERT INTO media_details(kind,jobId,settings,favorite,adopted) VALUES('image',?,?,1,1)")
+    .run(imageId,JSON.stringify({model:"gpt-image-2",prompt:"원래 입력한 전체 설명",format:"PNG 1장 · 1024 × 1024",references:[]}));
   imageDb.close();
   const original = `${randomUUID()}.bak`;
   mkdirSync(join(source, "backups"));
@@ -128,6 +130,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.deepEqual(reopened.images.result(imageId), Buffer.from(png,"base64"));
   const savedImage = reopened.images.list().find(row => row.id === imageId);
   assert.deepEqual([savedImage?.projectId,savedImage?.sectionId,savedImage?.sessionId],[project,sectionId,session.id]);
+  assert.equal(savedImage?.favorite,true);
+  assert.equal(savedImage?.adopted,true);
+  assert.equal(reopened.images.settings(imageId).prompt,"원래 입력한 전체 설명");
   assert.equal(reopened.images.list().find(row => row.id === interruptedId)?.status,"interrupted");
   assert.deepEqual(reopened.developerKeys.list(), []);
   assert.deepEqual(reopened.handoffNote(session.id),handoff);
@@ -197,7 +202,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const preOrigins = payload.replace(/^\["table","media_origins",.*\n(?:\["row",.*\n)*/m, "");
+  const preDetails = payload.replace(/^\["table","media_details",.*\n(?:\["row",.*\n)*/m, "");
+  const v28 = preDetails.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,28]');
+  const preOrigins = preDetails.replace(/^\["table","media_origins",.*\n(?:\["row",.*\n)*/m, "");
   const v27 = preOrigins.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,27]');
   const preLocations = preOrigins.replace(/^\["table","project_locations",.*\n(?:\["row",.*\n)*/m, "");
   const v26 = preLocations.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,26]');
@@ -256,7 +263,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -266,6 +273,12 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     try {
       assert.equal(legacy.get(session.id)?.preset, version >= 7 ? profile.id : "general");
       assert.deepEqual(legacy.shortcuts(project),version >= 27 ? {favorites:[{kind:"file",path:"원고/확인.md"}],recentFolders:["원고"]} : {favorites:[],recentFolders:[]});
+      if (version === 28) {
+        const job = legacy.images.list().find(row => row.id === imageId);
+        assert.deepEqual([job?.sessionId,job?.hasSettings,job?.favorite,job?.adopted],[session.id,false,false,false]);
+        assert.throws(() => legacy.images.settings(imageId),/media_settings_unavailable/);
+        assert.deepEqual(legacy.images.result(imageId),Buffer.from(png,"base64"));
+      }
       if (version === 27) {
         assert.equal(legacy.images.list().find(row => row.id === imageId)?.sessionId,null);
         assert.deepEqual(legacy.images.result(imageId), Buffer.from(png,"base64"));

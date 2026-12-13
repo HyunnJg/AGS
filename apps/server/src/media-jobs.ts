@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { mediaPrompt, type MediaJob, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
+import { mediaFormats, mediaPrompt, type MediaSettings, type MediaJob, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
 import { createReadStream } from "node:fs";
 import { discardVideo, openVideo, saveVideo } from "./video-files.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
@@ -22,10 +22,45 @@ export class MediaJobs {
 
   list(): MediaJob[] {
     // If a terminal write failed (for example, disk full), do not keep reporting a live request.
-    return (this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId
+    return (this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId,
+      d.favorite,d.adopted,d.settings IS NOT NULL AS hasSettings
       FROM ${this.table} j LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
-      ORDER BY j.rowid DESC`).all(this.kind) as unknown as MediaJob[])
-      .map(job => job.status === "running" && job.id !== this.active?.id ? { ...job, status: "interrupted" } : job);
+      LEFT JOIN media_details d ON d.kind=? AND d.jobId=j.id
+      ORDER BY j.rowid DESC`).all(this.kind,this.kind) as unknown as MediaJob[])
+      .map(job => ({ ...job, favorite:!!job.favorite, adopted:!!job.adopted, hasSettings:!!job.hasSettings,
+        status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status }));
+  }
+  settings(id: string): MediaSettings {
+    const raw = this.db.prepare(`SELECT d.settings FROM media_details d JOIN ${this.table} j ON j.id=d.jobId
+      WHERE d.kind=? AND d.jobId=? AND j.status='completed'`).get(this.kind,id)?.settings;
+    if (typeof raw !== "string") throw new WorkspaceError(404,"media_settings_unavailable");
+    const {model,format,prompt,references} = JSON.parse(raw);
+    return {model,format,prompt,references};
+  }
+  select(id: string, input: unknown) {
+    if (!input || typeof input !== "object" || Object.keys(input).length !== 1)
+      throw new WorkspaceError(400,"invalid_media_selection");
+    const [key,value] = Object.entries(input)[0] ?? [];
+    if ((key !== "favorite" && key !== "adopted") || typeof value !== "boolean")
+      throw new WorkspaceError(400,"invalid_media_selection");
+    // A single field per edit keeps independent changes made in another window.
+    const row = this.db.prepare(`INSERT INTO media_details(kind,jobId,${key})
+      SELECT ?,id,? FROM ${this.table} WHERE id=? AND status='completed'
+      ON CONFLICT(kind,jobId) DO UPDATE SET ${key}=excluded.${key}
+      RETURNING favorite,adopted`).get(this.kind,Number(value),id);
+    if (!row) throw new WorkspaceError(404,"media_unavailable");
+    return {favorite:!!row.favorite,adopted:!!row.adopted};
+  }
+  private complete(id: string, result: number | string, settings: MediaSettings) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare(`UPDATE ${this.table} SET status='completed',${this.kind === "video" ? "bytes" : "png"}=? WHERE id=?`).run(result,id);
+      this.db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES(?,?,?)").run(this.kind,id,JSON.stringify(settings));
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   result(id: string) {
     const png = this.db.prepare("SELECT png FROM image_jobs WHERE id=? AND status='completed'").get(id)?.png;
@@ -83,7 +118,8 @@ export class MediaJobs {
     this.active = { id, controller };
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
     void run(signal).then(result => {
-      if (!controller.signal.aborted) this.db.prepare(`UPDATE ${this.table} SET status='completed',${isVideo ? "bytes" : "png"}=? WHERE id=?`).run(result,id);
+      // Retain the typed prompt only for completed results, never the assembled preview or credentials.
+      if (!controller.signal.aborted) this.complete(id,result,{model,prompt,references,format:mediaFormats[this.kind]});
     }).catch(() => {
       if (isVideo) discardVideo(this.directory,id);
       if (!controller.signal.aborted) this.db.prepare(`UPDATE ${this.table} SET status='failed' WHERE id=?`).run(id);
