@@ -13,6 +13,7 @@ import { MediaAsset } from "./MediaAsset.tsx";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
 import { MediaActions } from "./MediaActions.tsx";
+import { MediaViewer } from "./MediaViewer.tsx";
 import { MediaControls } from "./MediaControls.tsx";
 import { MediaRetry } from "./MediaRetry.tsx";
 import { MediaHistory, createdAt, statusText, initialView, galleryRows, type StudioView } from "./MediaHistory.tsx";
@@ -108,6 +109,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [stopError, setStopError] = useState("");
   const lock = useRef(false);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
+  const [viewer,setViewer] = useState(false);
   const [verifiedImage,setVerifiedImage] = useState("");
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState(false);
@@ -188,10 +190,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
       area.querySelector<HTMLElement>("textarea:enabled,button:enabled")?.focus({preventScroll:true});
     });
   }
-  async function mark(field: MediaMark) {
-    if (!result) return;
-    const flags = await (await api(token,`${path}/${result.id}/selection`,"PATCH",{[field]:!result[field]})).json();
-    setJobs(rows => rows.map(row=>row.id === result.id ? {...row,...flags} : row));
+  async function mark(job:MediaJob,field:MediaMark) {
+    const flags = await (await api(token,`${path}/${job.id}/selection`,"PATCH",{[field]:!job[field]})).json();
+    setJobs(rows => rows.map(row=>row.id === job.id ? {...row,...flags} : row));
     refresh(n=>n+1);
   }
   async function submit(request: MediaRequest) {
@@ -216,6 +217,12 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     finally { lock.current = false; setPending(false); }
     refresh(n => n + 1);
   }
+  const expand = <button type="button" className="media-expand" aria-label="전체화면 열기" title="전체화면 열기"
+    aria-haspopup="dialog" disabled={pending} onClick={()=>{
+      nav.setClip("");
+      for (const player of nav.result.current?.querySelectorAll("video") ?? []) player.pause();
+      setViewer(true);
+    }}><WorkspaceIcon name="expand" size={20}/></button>;
   return <div role="tabpanel" id="studio-panel" aria-labelledby={`studio-${kind}`} onKeyDown={nav.keyDown}>
     <div className="studio-panes">
       {([["draft","초안"], ["result","결과"], ["history","기록"]] as const).map(([item,name]) =>
@@ -298,6 +305,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
       <section className="studio-result" aria-label="결과 미리보기" tabIndex={-1} ref={nav.result}>
         {comparingPair ? <>
           <div className="studio-meter"><h3>두 결과 비교</h3>
+            {expand}
             <button type="button" onClick={() => change({comparing:false})}>비교 닫기</button>
           </div>
           <div className="media-pair">{pair.map((job,i) =>
@@ -334,9 +342,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               change({pane:"draft",comparing:false});
             }}/>}
         {result?.status === "completed" && <MediaActions key={result.id+":"+comparingPair} kind={kind} token={token} job={result}
-          pager={nav.pager}
+          pager={nav.pager} expand={expand}
           comparison={comparingPair ? (picks[0] === opened ? "A" : "B") : undefined}
-          current={current} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
+          current={current} saved={!!saved} pending={pending} canReuse={!!connection} mark={field=>mark(result,field)}
           attach={attach} canReference={supportsReferenceImage(kind,model)} review={reviewMedia}
           reuse={settings=>{
             edit({...settings,aspectRatio:settings.aspectRatio,options:settings.options,referenceImage:settings.referenceImage});
@@ -356,5 +364,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
           retry={() => refresh(v => v + 1)} failed={historyError} />
       </section>
     </div>
+    {viewer && result && <MediaViewer token={token} kind={kind} jobs={jobs} initial={result}
+      visible={rows.visible} pair={pair} mark={mark} close={()=>setViewer(false)}/>}
   </div>;
 }

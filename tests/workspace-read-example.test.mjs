@@ -4710,6 +4710,172 @@ test("같은 대화의 저장된 영상은 원본 12 MiB까지 독립 검토를 
   assert.deepEqual(pageErrors,[]);
 });
 
+test("미디어 전체화면은 필터 안에서 확대·비교하고 표시만 저장한 뒤 읽던 자리로 돌아온다", {timeout:45_000}, async t=>{
+  const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:"Bearer "+token};
+  const {id:project} = await (await page.request.post(base+"/api/projects",{headers,data:{name:"포스터"}})).json();
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const ids = Array.from({length:32},()=>crypto.randomUUID());
+  await stop();
+  const db = new DatabaseSync(join(dir,"sessions.sqlite"));
+  try {
+    for (const [i,id] of ids.entries()) {
+      db.prepare("INSERT INTO image_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture","gpt-image-2","산책 "+i,i,i===6?"failed":"completed",i===6?null:png);
+      if (i!==7) db.prepare("INSERT INTO media_origins(kind,jobId,projectId) VALUES('image',?,?)").run(id,project);
+      if (i===8) db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES('image',?,?)")
+        .run(id,JSON.stringify({format:"PNG 1장 · 1024 × 1536 · 품질 높음",aspectRatio:"2:3",options:{quality:"high"}}));
+    }
+  } finally { db.close(); }
+  await start(Number(new URL(base).port)); await page.reload();
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const viewer = page.getByRole("dialog",{name:"미디어 전체화면",exact:true});
+  const control = name=>viewer.getByRole("button",{name,exact:true});
+  const photo = i=>viewer.getByRole("img",{name:"산책 "+i,exact:true});
+  const enter = button("전체화면 열기");
+  const list = page.getByRole("list",{name:"생성 기록"});
+  const filter = page.getByLabel("기록 범위");
+  await button("미디어 작업실").click();
+  await page.getByLabel("이미지 프롬프트").fill("아직 다 쓰지 않은 초안");
+  await filter.selectOption({label:"프로젝트 · 포스터"});
+  await button("결과 열기 · 산책 8").click();
+  const writes = [];
+  page.on("request",r=>{
+    if (r.method()!=="GET" && /\/api\/(images|videos|sessions)(\/|$)/.test(r.url())) writes.push(r.method()+" "+new URL(r.url()).pathname);
+  });
+  const top = await list.evaluate(el=>el.scrollTop);
+  assert.ok(top>0);
+  await enter.focus({timeout:3000});
+  await page.keyboard.press("Enter");
+  await photo(8).evaluate(img=>img.decode());
+  assert.match(await viewer.innerText(),/1024 × 1536 · 품질 높음/);
+  const width = ()=>photo(8).evaluate(img=>img.clientWidth);
+  const fit = await width();
+  await control("확대").click();
+  assert.ok(await width()>fit);
+  const surface = photo(8).locator("..");
+  const box = await surface.boundingBox();
+  const center = box.y + box.height/2;
+  const offset = await surface.evaluate(el=>el.scrollTop);
+  assert.ok(offset>0);
+  await page.mouse.move(box.x+box.width/2,center);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width/2,center+35,{steps:5});
+  await page.mouse.up();
+  assert.ok(await surface.evaluate(el=>el.scrollTop)<offset);
+  await control("화면 맞춤").click();
+  assert.equal(await width(),fit);
+  await page.keyboard.press("Equal");
+  assert.ok(await width()>fit);
+  await page.keyboard.press("0");
+  assert.equal(await width(),fit);
+  await page.keyboard.press("ArrowRight");
+  await photo(5).waitFor();
+  await control("이전 결과").click();
+  await photo(8).waitFor();
+  await control("다음 결과").click();
+  await photo(5).waitFor();
+  await control("다음과 비교").click();
+  await photo(4).waitFor();
+  assert.equal(await control("A 선택").getAttribute("aria-pressed"),"true");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await control("B 선택").getAttribute("aria-pressed"),"true");
+  await page.route(base+"/api/images/"+ids[4]+"/selection",r=>r.fulfill({status:409,json:{error:"test"}}),{times:1});
+  await control("최종 채택").click();
+  await viewer.getByRole("alert").filter({hasText:/표시를 저장하지 못했습니다/}).waitFor();
+  assert.equal(await control("최종 채택").getAttribute("aria-pressed"),"false");
+  await control("최종 채택").click();
+  await viewer.getByRole("button",{name:"최종 채택",pressed:true}).waitFor();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await control("A 선택").getAttribute("aria-pressed"),"true");
+  await page.keyboard.press("Escape");
+  await enter.and(page.locator(":focus")).waitFor({timeout:3000});
+  assert.equal(await viewer.count(),0);
+  assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"아직 다 쓰지 않은 초안");
+  assert.equal(await filter.inputValue(),"project:"+project);
+  assert.equal(await list.evaluate(el=>el.scrollTop),top);
+  assert.equal(await button("결과 열기 · 산책 8").locator("..").getAttribute("aria-current"),"true");
+  const attempted = "PATCH /api/images/"+ids[4]+"/selection";
+  assert.deepEqual(writes,[attempted,attempted]);
+  const jobs = await (await page.request.get(base+"/api/images",{headers})).json();
+  assert.deepEqual(jobs.filter(j=>j.adopted).map(j=>j.id),[ids[4]]);
+  await button("비교 선택").click();
+  await button("비교 담기 · 산책 5").click();
+  await button("비교 담기 · 산책 4").click();
+  await button("두 결과 비교").click();
+  await button("B 선택").click();
+  await page.setViewportSize({width:320,height:700});
+  await enter.click();
+  await photo(4).waitFor();
+  assert.equal(await control("B 선택").getAttribute("aria-pressed"),"true");
+  assert.equal(await control("최종 채택").getAttribute("aria-pressed"),"true");
+  await control("A 선택").click();
+  assert.equal(await control("최종 채택").getAttribute("aria-pressed"),"false");
+  await control("즐겨찾기").click();
+  await viewer.getByRole("button",{name:"즐겨찾기",pressed:true}).waitFor();
+  assert.ok(await viewer.evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight+1));
+  await control("한 장 보기").click();
+  await photo(5).waitFor();
+  assert.equal(await viewer.getByRole("img").count(),1);
+  await control("미디어 전체화면 닫기").click();
+  await enter.and(page.locator(":focus")).waitFor({timeout:3000});
+  assert.equal(await button("B 선택").getAttribute("aria-pressed"),"true");
+  assert.equal(await button("최종 채택").getAttribute("aria-pressed"),"true");
+  const studio = page.getByRole("dialog",{name:"미디어 작업실"});
+  await studio.getByRole("button",{name:"기록",exact:true}).click();
+  await button("비교 A 해제 · 산책 5").waitFor();
+  await button("비교 B 해제 · 산책 4").waitFor();
+  assert.deepEqual(writes,[attempted,attempted,"PATCH /api/images/"+ids[5]+"/selection"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("영상 전체화면은 이동·비교·닫기 때 화면에서 사라진 재생을 멈춘다", {timeout:40_000}, async t=>{
+  const {page,base,dir,stop,start,pageErrors} = await openBrowserWorkspace(t);
+  const mp4 = await readFile(new URL("./fixtures/indigo.mp4",import.meta.url));
+  await stop();
+  await mkdir(join(dir,"videos"),{recursive:true});
+  const db = new DatabaseSync(join(dir,"sessions.sqlite"));
+  try {
+    for (const name of ["바다","호수"]) {
+      const id = crypto.randomUUID();
+      await writeFile(join(dir,"videos",id+".mp4"),mp4);
+      db.prepare("INSERT INTO video_jobs VALUES(?,?,?,?,?,?,?)").run(id,"fixture","gemini-omni-1.2-flash",name,1,"completed",mp4.length);
+    }
+  } finally { db.close(); }
+  await start(Number(new URL(base).port)); await page.reload();
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const viewer = page.getByRole("dialog",{name:"미디어 전체화면"});
+  const play = async locator=>{
+    const handle = await locator.elementHandle({timeout:4000});
+    await handle.evaluate(v=>{v.muted=true;v.loop=true;void v.play();});
+    await page.waitForFunction(v=>!v.paused && v.readyState>=2,handle,{timeout:5000});
+    return handle;
+  };
+  await button("미디어 작업실").click();
+  await page.getByRole("tab",{name:"영상",exact:true}).click();
+  await button("결과 열기 · 호수").click();
+  const original = await play(page.locator(".studio-result video"));
+  await button("전체화면 열기").click({timeout:3000});
+  await viewer.waitFor();
+  assert.ok(await original.evaluate(v=>v.paused));
+  assert.equal(await viewer.getByRole("button",{name:"확대"}).count(),0);
+  const first = await play(viewer.locator("video"));
+  await viewer.locator("video").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await first.evaluate(v=>v.isConnected));
+  await viewer.getByRole("button",{name:"다음 결과"}).click();
+  const other = await play(viewer.locator('video[aria-label="바다"]'));
+  assert.ok(await first.evaluate(v=>v.paused));
+  await viewer.getByRole("button",{name:"이전과 비교"}).click();
+  await viewer.locator("video").nth(1).waitFor();
+  assert.ok(await other.evaluate(v=>v.paused));
+  const playing = await play(viewer.locator("video").last());
+  await page.keyboard.press("Escape");
+  await button("전체화면 열기").and(page.locator(":focus")).waitFor({timeout:3000});
+  assert.ok(await playing.evaluate(v=>v.paused));
+  assert.ok(await original.evaluate(v=>v.paused && v.isConnected));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("영상 원본 저장과 미리보기는 취소·오류·파일 누락 시 기록을 보존한다", {timeout:40_000}, async t => {
   const {page,base,dir,token,stop,start,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};

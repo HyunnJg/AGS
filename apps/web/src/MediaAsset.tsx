@@ -24,7 +24,7 @@ export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }:
       if (!video.clientWidth || !video.clientHeight) video.pause();
     });
     observer.observe(video);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); video.pause(); };
   }, [url,failed]);
   useEffect(() => {
     const controller = new AbortController();
