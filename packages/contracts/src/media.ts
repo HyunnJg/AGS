@@ -15,14 +15,25 @@ export function inMediaScope(job: Pick<MediaJob,"sessionId"|"sectionId">, chat: 
   return job.sectionId ? job.sectionId === chat.sectionId : !chat.sectionId && job.sessionId === chat.id;
 }
 // First entry is also the wire default for requests and drafts predating ratio selection.
+function pngFormat(size:string) {
+  return `PNG 1장 · ${size.replace("x"," × ")}`;
+}
 function imageOutput<R extends string, S extends string>(label:string, aspectRatio:R, size:S) {
-  return {label,aspectRatio,size,format:`PNG 1장 · ${size.replace("x"," × ")}`};
+  return {label,aspectRatio,size,format:pngFormat(size)};
 }
 export const mediaOutputs = {
   image: [imageOutput("정사각","1:1","1024x1024"), imageOutput("가로","3:2","1536x1024"), imageOutput("세로","2:3","1024x1536")],
   video: [{label:"가로",aspectRatio:"16:9"}, {label:"세로",aspectRatio:"9:16"}],
 } as const;
-export type ImageSize = typeof mediaOutputs.image[number]["size"];
+type ImageRatio = typeof mediaOutputs.image[number]["aspectRatio"];
+const largeSizes = {"1:1":"2048x2048","3:2":"3072x2048","2:3":"2048x3072"} as const satisfies Record<ImageRatio,string>;
+export type ImageSize = typeof mediaOutputs.image[number]["size"] | typeof largeSizes[ImageRatio];
+export function imageSizes(model:string,aspectRatio?:string):readonly ImageSize[] {
+  const ratio = aspectRatio === undefined ? mediaOutputs.image[0] : mediaOutputs.image.find(r=>r.aspectRatio===aspectRatio);
+  if (!ratio) return [];
+  if (model==="gpt-image-2.6-flare" || model==="gpt-image-2") return [ratio.size,largeSizes[ratio.aspectRatio]];
+  return isRetiredMediaModel("image",model) ? [ratio.size] : [];
+}
 export type VideoRatio = typeof mediaOutputs.video[number]["aspectRatio"];
 type AspectRatio = typeof mediaOutputs[MediaKind][number]["aspectRatio"];
 const commonQuality = ["auto","low","medium","high"] as const;
@@ -40,7 +51,7 @@ export interface VideoOptions {
   durationSeconds:number;
   resolution:typeof videoResolutions[number];
 }
-export type MediaOptions = {quality:ImageQuality} | VideoOptions;
+export type MediaOptions = {quality:ImageQuality; size?:ImageSize} | VideoOptions;
 const defaultVideo:VideoOptions = {durationSeconds:4,resolution:"720p"};
 export function outputLabel(options:MediaOptions) {
   return "quality" in options ? `품질 ${qualityNames[options.quality]}` :
@@ -57,12 +68,18 @@ export function mediaOutput(kind:MediaKind, input:{model?:unknown;aspectRatio?:u
   if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) return;
   if (kind === "image") {
     const ratio = aspectRatio === undefined ? mediaOutputs.image[0] : mediaOutputs.image.find(item=>item.aspectRatio === aspectRatio);
-    if (!ratio || typeof model !== "string" || (options && (Object.keys(options).length !== 1 || !("quality" in options)))) return;
+    if (!ratio || typeof model !== "string" ||
+      (options && (!("quality" in options) || Object.keys(options).some(key=>key!=="quality" && key!=="size")))) return;
     const quality = options ? imageQualities(model).find(q=>q === options.quality) : "auto";
-    if (!quality) return;
-    const summary = `${ratio.format} · ${outputLabel({quality})}`;
-    return {...ratio,summary,format:quality === "auto" ? ratio.format : summary,options:{quality},
-      key:quality === "auto" ? "" : `quality=${quality}`};
+    const requested = options && "size" in options ? options.size : ratio.size;
+    const size = imageSizes(model,ratio.aspectRatio).find(s=>s===requested);
+    if (!quality || !size) return;
+    // Keep saved settings and fingerprints identical for omitted and explicit default sizes.
+    const large = size!==ratio.size;
+    const summary = `${pngFormat(size)} · ${outputLabel({quality})}`;
+    const key = [quality !== "auto" && `quality=${quality}`,large && `size=${size}`].filter(Boolean).join("/");
+    return {...ratio,size,summary,format:quality === "auto" ? pngFormat(size) : summary,
+      options:{quality,...(large && {size})},key};
   }
   const ratio = aspectRatio === undefined ? mediaOutputs.video[0] : mediaOutputs.video.find(item=>item.aspectRatio === aspectRatio);
   if (!ratio || (options && (Object.keys(options).length !== 2 || !("durationSeconds" in options) || !("resolution" in options)))) return;

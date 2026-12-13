@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { imageQualities, isRetiredMediaModel, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
+import { imageQualities, imageSizes, isRetiredMediaModel, mediaOutputs, mediaTypes, qualityNames, resolutionNames, videoDurations, videoResolutions,
   type ImageQuality, type MediaKind, type MediaModel, type MediaOptions, type VideoOptions } from "../../../packages/contracts/src/media.ts";
 import type { MediaDraft } from "./media-draft.ts";
 
@@ -9,11 +9,18 @@ export function MediaControls({kind, draft, options, edit}:{
   const {model} = draft;
   const {label,models} = mediaTypes[kind];
   const retired = isRetiredMediaModel(kind,model);
+  const sizes = kind==="image" ? imageSizes(model,draft.aspectRatio) : [];
   const [resetQuality,setResetQuality] = useState(false);
   function changeModel(next:MediaModel) {
     const reset = "quality" in options && !imageQualities(next).includes(options.quality);
     setResetQuality(reset);
-    edit(reset ? {model:next,options:{quality:"auto"}} : {model:next});
+    edit(reset ? {model:next,options:{...options,quality:"auto"}} : {model:next});
+  }
+  function changeRatio(aspectRatio:NonNullable<MediaDraft["aspectRatio"]>) {
+    if ("quality" in options && options.size) {
+      const size = imageSizes(model,aspectRatio)[sizes.indexOf(options.size)];
+      if (size) edit({aspectRatio,options:{...options,size}});
+    } else edit({aspectRatio});
   }
   return <>
     <div className="studio-options">
@@ -23,7 +30,7 @@ export function MediaControls({kind, draft, options, edit}:{
       {"quality" in options && !retired && <label>이미지 품질<select aria-label="이미지 품질" value={options.quality}
         onChange={e=>{
           setResetQuality(false);
-          edit({options:{quality:e.target.value as ImageQuality}});
+          edit({options:{...options,quality:e.target.value as ImageQuality}});
         }}>
         {imageQualities(model).map(q=><option key={q} value={q}>{qualityNames[q]}</option>)}
       </select></label>}
@@ -39,12 +46,23 @@ export function MediaControls({kind, draft, options, edit}:{
             <input type="radio" name="media-ratio" value={option.aspectRatio}
               aria-label={`${option.label} ${option.aspectRatio}`}
               checked={(draft.aspectRatio ?? mediaOutputs[kind][0].aspectRatio) === option.aspectRatio}
-              onChange={()=>edit({aspectRatio:option.aspectRatio})} />
+              onChange={()=>changeRatio(option.aspectRatio)} />
             {option.label} <span>{option.aspectRatio}</span>
           </label>)}
       </div>
-      {kind === "image" && <small>{draft.format}</small>}
+      {retired && <small>{draft.format}</small>}
     </fieldset>
+    {"quality" in options && !retired && <div className="studio-options">
+      <label>이미지 해상도<select aria-label="이미지 해상도" value={options.size ?? sizes[0]}
+        onChange={e=>{
+          const size = sizes[e.target.selectedIndex];
+          if (size) edit({options:{...options,size}});
+        }}>
+        {sizes.map((size,i)=><option key={size} value={size}>
+          {i===0 ? "기본 (추천)" : "크게"} · {size.replace("x"," × ")} px
+        </option>)}
+      </select></label>
+    </div>}
     {"resolution" in options && <div className="studio-options">
       <label>영상 길이<select aria-label="영상 길이" value={options.durationSeconds}
         onChange={e=>edit({options:{...options,durationSeconds:Number(e.target.value)}})}>

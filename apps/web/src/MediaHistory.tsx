@@ -1,6 +1,6 @@
 import type { GalleryNavigation } from "./MediaNavigation.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
-import { outputLabel, type MediaJob, type MediaKind, type MediaMark } from "../../../packages/contracts/src/media.ts";
+import { outputLabel, qualityNames, type MediaJob, type MediaKind, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { ImageThumbnail, MediaAsset } from "./MediaAsset.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
@@ -119,8 +119,10 @@ export function MediaHistory({jobs,rows,view,change,token,kind,nav,retry,failed,
         const index = picks.indexOf(job.id);
         const selected = index >= 0;
         const action = selecting && complete ? selected ? "비교에서 빼기" : "비교 담기" : complete ? "결과 열기" : "작업 열기";
+        const large = job.options && "quality" in job.options && job.options.size ? job.options : undefined;
         const spec = [job.aspectRatio,job.options && outputLabel(job.options)].filter(Boolean).join(" · ");
-        const detail = [job.model,statusText[job.status],spec].filter(Boolean).join(" · ");
+        const detail = [job.model,statusText[job.status],spec,large?.size?.replace("x","×")].filter(Boolean).join(" · ");
+        const caption = large ? `${job.aspectRatio} · 크게 · ${qualityNames[large.quality]}` : spec;
         const flags = [job.favorite && "즐겨찾기",job.adopted && "최종 채택"].filter(Boolean).join(" · ");
         const time = createdAt(job);
         return <li key={job.id} data-id={job.id} aria-current={job.id === opened || undefined}>
@@ -140,7 +142,7 @@ export function MediaHistory({jobs,rows,view,change,token,kind,nav,retry,failed,
               {selecting && complete && <span className="gallery-pick">{selected ? (index===0 ? "A" : "B") : "+"}</span>}
             </span>
             <strong>{job.title}</strong>
-            <small data-status={job.status}>{kind==="video" ? detail : complete ? spec || time : statusText[job.status]}</small>
+            <small data-status={job.status}>{kind==="video" ? detail : complete ? caption || time : statusText[job.status]}</small>
           </button>
           {kind==="video" && complete && !selecting && <>
             {nav.clip===job.id && <MediaAsset token={token} kind={kind} job={job} thumbnail/>}

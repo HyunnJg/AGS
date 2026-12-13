@@ -239,6 +239,8 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
         {preview ? <section className="image-preview">
           {approval && <strong>{approval.label}{kind === "image" && ` ${approval.aspectRatio}`} · {approval.summary}</strong>}
+          {approval && "size" in approval && approval.options.size &&
+            <small>기본보다 가로·세로가 각각 2배로, 생성 비용이 늘 수 있습니다. 12 MiB를 넘는 원본은 참조나 독립 검토에 쓸 수 없습니다.</small>}
           {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
           {preview.replacesModel && <div className="studio-review studio-model-change">
             <small>지원 종료 모델 교체</small>

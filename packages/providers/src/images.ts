@@ -1,4 +1,4 @@
-import type { ImageModel, ImageQuality, ImageSize } from "../../contracts/src/media.ts";
+import { mediaOutputs, type ImageModel, type ImageQuality, type ImageSize } from "../../contracts/src/media.ts";
 import { boundedJson } from "./bounded-json.ts";
 
 export async function generateImage(key: string, model: ImageModel, size:ImageSize, quality:ImageQuality,
@@ -23,7 +23,9 @@ export async function generateImage(key: string, model: ImageModel, size:ImageSi
     await response.body?.cancel();
     throw new Error("image_provider_failed");
   }
-  const data = await boundedJson(response, 24 * 1024 * 1024);
+  // A 3072 × 2048 RGBA PNG can approach 24 MiB before base64 and JSON framing.
+  const standard = mediaOutputs.image.some(ratio=>ratio.size===size);
+  const data = await boundedJson(response, (standard ? 24 : 36) * 1024 * 1024);
   const png = data?.data?.[0]?.b64_json;
   if (typeof png !== "string" || png.length < 44 || png.length % 4 ||
     !png.startsWith("iVBORw0KGgo") || !/^[A-Za-z0-9+/]+={0,2}$/.test(png))
