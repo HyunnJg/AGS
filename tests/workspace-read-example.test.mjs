@@ -3714,6 +3714,18 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   const approve = button("승인하고 검토 요청");
   assert.ok(await approve.isDisabled());
   await page.getByRole("combobox",{name:"검토 모델",exact:true}).selectOption(JSON.stringify(["gemini","gemini-3.5-flash"]));
+  await approve.and(page.locator(":enabled")).waitFor();
+  const originalPreview = page.getByRole("img",{name:"검토할 원본",exact:true});
+  const previousUrl = await originalPreview.getAttribute("src");
+  await button("대화로 돌아가기").click();
+  await openSidebar(page);
+  await button("이미지 작업실").click();
+  await page.locator(".studio-panes").getByRole("button",{name:"기록",exact:true}).click();
+  await button("결과 열기").click();
+  page.once("dialog",dialog=>dialog.accept());
+  await button("원본 독립 검토").click();
+  await approve.and(page.locator(":enabled")).waitFor();
+  assert.notEqual(await originalPreview.getAttribute("src"),previousUrl);
   await page.getByLabel("검토 모델에 보낼 내용").fill("여백을 검토하세요.");
   await page.getByText("Google Gemini · gemini-3.5-flash에 PNG 1개와 작성한 요청을 보냅니다.",{exact:true}).waitFor();
   assert.equal(calls.length,1);

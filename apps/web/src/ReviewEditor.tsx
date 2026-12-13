@@ -260,6 +260,7 @@ export function ReviewEditor({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [media,setMedia] = useState<ReviewMedia>();
   const [verified,setVerified] = useState<AssetFingerprint>();
+  const [mediaAttempt,setMediaAttempt] = useState(0);
   const selected = selectedIds.flatMap((id) => references.filter((r) => r.id === id && !r.paused));
   const missing = selected.length !== selectedIds.length;
   const preview = reviewMessage(message, selected);
@@ -401,6 +402,8 @@ export function ReviewEditor({
     const oversized = !!turnId && text.length > reviewInputLimit;
     setMedia(attachment);
     setVerified(undefined);
+    // A second handoff of the same job also needs a fresh preview and digest.
+    if (attachment) setMediaAttempt(n=>n+1);
     setSourceId(turnId);
     setExcerptOpen(oversized);
     setMessage(oversized ? "" : text);
@@ -465,7 +468,8 @@ export function ReviewEditor({
         </label>
         {media && <div className="review-media">
           <strong>{media.kind === "image" ? "PNG" : "MP4"} 원본 1개 · {target && providerNames[target.provider]} {target?.model}</strong>
-          <MediaAsset key={media.id} token={token} job={{id:media.id,title:"검토할 원본"}} kind={media.kind} fingerprint={setVerified} />
+          <MediaAsset key={`${media.kind}:${media.id}:${mediaAttempt}`} token={token}
+            job={{id:media.id,title:"검토할 원본"}} kind={media.kind} fingerprint={setVerified} />
           {!supported && <small>원본 검토는 Gemini 3.5 Flash 또는 3 Flash Preview를 선택하세요.</small>}
           {verified && verified.sha256 !== media.sha256 && <p role="alert">원본이 변경됐습니다. 작업실에서 다시 선택하세요.</p>}
           <button type="button" onClick={()=>setMedia(undefined)}>원본 빼기</button>
