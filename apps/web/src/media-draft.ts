@@ -1,10 +1,5 @@
-import { maxMediaPrompt, mediaTypes, type MediaKind, type MediaModel } from "../../../packages/contracts/src/media.ts";
+import { maxMediaPrompt, mediaFormats, mediaTypes, type MediaKind, type MediaSettings } from "../../../packages/contracts/src/media.ts";
 import { maxReferences } from "../../../packages/contracts/src/workspace.ts";
-
-export const mediaFormats = {
-  image: "PNG 1장 · 1024 × 1024",
-  video: "MP4 4초 · 720p · 16:9",
-};
 
 export const mediaDraftKey = (kind: MediaKind, session: string) => `media:${kind}:${session}`;
 
@@ -13,12 +8,8 @@ export function draftKeys(session: string) {
 }
 
 // Only editor choices travel with chat drafts. Never persist a preview, an approval or excerpt text.
-export interface MediaDraft {
-  prompt: string;
-  model: MediaModel;
-  format: string;
+export interface MediaDraft extends MediaSettings {
   revision: number | null;
-  references: string[];
 }
 
 export function emptyMediaDraft(kind: MediaKind): MediaDraft {
