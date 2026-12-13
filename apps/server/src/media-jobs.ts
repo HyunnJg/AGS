@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { inMediaScope, isReferenceImage, mediaInputLimit, mediaFormats, mediaPrompt, type ReferenceImage,
+import { inMediaScope, isReferenceImage, mediaInputLimit, mediaOutput, mediaOutputs, mediaPrompt, type ReferenceImage,
   type MediaSettings, type MediaJob, type MediaTask, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
 import { closeSync, createReadStream, readSync } from "node:fs";
 import type { ReviewEvidence, ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
@@ -26,12 +26,18 @@ export class MediaJobs {
   list(): MediaJob[] {
     // If a terminal write failed (for example, disk full), do not keep reporting a live request.
     return (this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId,
-      d.favorite,d.adopted,d.settings IS NOT NULL AND j.status!='running' AS hasSettings
+      d.favorite,d.adopted,d.settings IS NOT NULL AND j.status!='running' AS hasSettings,
+      CASE WHEN json_valid(d.settings) THEN json_extract(d.settings,'$.format') END AS format,
+      CASE WHEN json_valid(d.settings) THEN json_extract(d.settings,'$.aspectRatio') END AS ratio
       FROM ${this.table} j LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
       LEFT JOIN media_details d ON d.kind=? AND d.jobId=j.id
-      ORDER BY j.rowid DESC`).all(this.kind,this.kind) as unknown as MediaJob[])
-      .map(job => ({ ...job, favorite:!!job.favorite, adopted:!!job.adopted, hasSettings:!!job.hasSettings,
-        status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status }));
+      ORDER BY j.rowid DESC`).all(this.kind,this.kind) as unknown as (MediaJob & {format:string|null;ratio:string|null})[])
+      .map(({format,ratio,...job}) => {
+        const output = mediaOutput(this.kind,ratio ?? undefined);
+        return { ...job, ...(output && output.format === format && {aspectRatio:output.aspectRatio}),
+          favorite:!!job.favorite, adopted:!!job.adopted, hasSettings:!!job.hasSettings,
+          status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status };
+      });
   }
   tasks(): MediaTask[] {
     // One active job per kind. Keep polling independent of the size of the result files.
@@ -79,10 +85,13 @@ export class MediaJobs {
     const raw = this.db.prepare(`SELECT d.settings FROM media_details d JOIN ${this.table} j ON j.id=d.jobId
       WHERE d.kind=? AND d.jobId=? AND j.status IN ('completed','failed','interrupted')`).get(this.kind,id)?.settings;
     if (typeof raw !== "string") throw new WorkspaceError(404,"media_settings_unavailable");
-    const {model,format,prompt,references,referenceImage} = JSON.parse(raw);
+    const {model,format,aspectRatio,prompt,references,referenceImage} = JSON.parse(raw);
+    const output = mediaOutput(this.kind,aspectRatio);
+    if (!output || (aspectRatio !== undefined && output.format !== format))
+      throw new WorkspaceError(409,"media_settings_unavailable");
     if (referenceImage !== undefined && !isReferenceImage(referenceImage))
       throw new WorkspaceError(409,"media_image_unavailable");
-    return {model,format,prompt,references,...(referenceImage && {referenceImage})};
+    return {model,format,prompt,references,...(aspectRatio && {aspectRatio}),...(referenceImage && {referenceImage})};
   }
   select(id: string, input: unknown) {
     if (!input || typeof input !== "object" || Object.keys(input).length !== 1)
@@ -108,7 +117,9 @@ export class MediaJobs {
       .get(this.kind,id,request.session,request.session);
     if (!eligible) throw new WorkspaceError(409,"media_retry_changed");
     const saved = this.settings(id);
-    if (request.model !== saved.model || saved.format !== mediaFormats[this.kind] || request.prompt !== saved.prompt ||
+    const output = mediaOutput(this.kind,request.aspectRatio);
+    if (!output || output.aspectRatio !== mediaOutput(this.kind,saved.aspectRatio)?.aspectRatio || saved.format !== output.format ||
+        request.model !== saved.model || request.prompt !== saved.prompt ||
         JSON.stringify(request.references) !== JSON.stringify(saved.references) ||
         request.approvedImage?.id !== saved.referenceImage?.id || request.approvedImage?.sha256 !== saved.referenceImage?.sha256)
       throw new WorkspaceError(409,"media_retry_changed");
@@ -128,10 +139,13 @@ export class MediaJobs {
   start(request: MediaRequest, refs: FileReference[], connections: Connections, timeout: number,
     resolveImage: (image:ReferenceImage) => string) {
     const { id, model, revision, prompt, session, references, preview, approvedImage } = request;
-    // Preserve fingerprints for earlier text-only requests.
+    const output = mediaOutput(this.kind,request.aspectRatio);
+    if (!output) throw new WorkspaceError(400,`invalid_${this.kind}_request`);
+    // Omitted and explicit defaults must still match requests accepted before ratio selection.
     const parts = [model, revision, prompt, session, references, preview];
     if (approvedImage) parts.push(approvedImage.id,approvedImage.sha256);
     if (request.approvedRetryOf) parts.push(request.approvedRetryOf);
+    if (output.aspectRatio !== mediaOutputs[this.kind][0].aspectRatio) parts.push(`aspectRatio=${output.aspectRatio}`);
     const fingerprint = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     const isVideo = this.table === "video_jobs";
     const existing = this.db.prepare(`SELECT fingerprint FROM ${this.table} WHERE id=?`).get(id);
@@ -149,12 +163,12 @@ export class MediaJobs {
     if (mediaPrompt(prompt, excerpts) !== preview) throw new WorkspaceError(409, isVideo ? "video_reference_changed" : "image_reference_changed");
     const png = approvedImage && resolveImage(approvedImage);
     let run: (signal: AbortSignal) => Promise<number | string>;
-    if (isVideo) {
-      const generate = connections.videoGenerator(revision);
-      run = async signal => saveVideo(this.directory, id, await generate(preview, signal, png), signal);
-    } else {
-      const generate = connections.imageGenerator(revision);
+    if ("size" in output) {
+      const generate = connections.imageGenerator(revision,output.size);
       run = signal => generate(model as ImageModel, preview, signal, png);
+    } else {
+      const generate = connections.videoGenerator(revision,output.aspectRatio);
+      run = async signal => saveVideo(this.directory, id, await generate(preview, signal, png), signal);
     }
     const controller = new AbortController();
     // Snapshot membership at acceptance. Later moves and duplicate requests must not relabel this job.
@@ -163,7 +177,7 @@ export class MediaJobs {
       this.db.prepare(`INSERT INTO ${this.table}(id,fingerprint,model,title,created,status) VALUES(?,?,?,?,?,'running')`)
         .run(id, fingerprint, model, prompt.trim().slice(0, 120), Date.now());
       // Capture retry inputs atomically. Never store the assembled preview, file bytes or approval.
-      const settings:MediaSettings = {model,prompt,references,format:mediaFormats[this.kind],referenceImage:approvedImage};
+      const settings:MediaSettings = {model,prompt,references,format:output.format,aspectRatio:request.aspectRatio,referenceImage:approvedImage};
       this.db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES(?,?,?)").run(this.kind,id,JSON.stringify(settings));
       if (session) {
         const added = this.db.prepare(`INSERT INTO media_origins(kind,jobId,sessionId,sectionId,projectId)

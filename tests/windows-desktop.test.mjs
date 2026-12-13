@@ -252,8 +252,10 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await message(resumed).inputValue(), "첫 대화만의 메모");
   await resumed.getByRole("button",{name:"미디어 작업실",exact:true}).click();
   await resumed.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
+  await resumed.getByRole("radio",{name:"가로 3:2"}).check();
   await resumed.getByLabel("이미지 프롬프트").fill("전시 포스터 초안");
   await resumed.getByRole("tab",{name:"영상",exact:true}).click();
+  await resumed.getByRole("radio",{name:"세로 9:16"}).check();
   await resumed.getByLabel("영상 프롬프트").fill("세로 영상 초안");
   await resumed.getByRole("button",{name:"미디어 작업실 닫기"}).click();
   const project = await api(resumed, "POST", "/api/projects", { name: "현재 위치" });
@@ -273,7 +275,9 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await button("미디어 작업실").click();
   assert.equal(await moved.getByLabel("이미지 프롬프트").inputValue(),"전시 포스터 초안");
   assert.equal(await moved.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
+  assert.ok(await moved.getByRole("radio",{name:"가로 3:2"}).isChecked());
   await moved.getByRole("tab",{name:"영상",exact:true}).click();
+  assert.ok(await moved.getByRole("radio",{name:"세로 9:16"}).isChecked());
   assert.equal(await moved.getByLabel("영상 프롬프트").inputValue(),"세로 영상 초안");
   await button("미디어 작업실 닫기").click();
   await button("자료 추가").click();

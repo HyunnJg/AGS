@@ -1,4 +1,4 @@
-import { isReferenceImage, maxMediaPrompt, mediaFormats, mediaTypes, type MediaKind, type MediaSettings } from "../../../packages/contracts/src/media.ts";
+import { isReferenceImage, maxMediaPrompt, mediaFormats, mediaOutput, mediaTypes, type MediaKind, type MediaSettings } from "../../../packages/contracts/src/media.ts";
 import { maxReferences } from "../../../packages/contracts/src/workspace.ts";
 
 export const mediaDraftKey = (kind: MediaKind, session: string) => `media:${kind}:${session}`;
@@ -19,14 +19,14 @@ export function emptyMediaDraft(kind: MediaKind): MediaDraft {
 export function readMediaDraft(kind: MediaKind, text: string): MediaDraft | undefined {
   if (!text) return emptyMediaDraft(kind);
   try {
-    const {prompt, model, format, revision, references, referenceImage} = JSON.parse(text);
+    const {prompt, model, format, aspectRatio, revision, references, referenceImage} = JSON.parse(text);
     const retired = kind === "image" && model === "gpt-image-1-mini";
-    if (typeof prompt !== "string" || prompt.length > maxMediaPrompt || typeof format !== "string" ||
+    if (typeof prompt !== "string" || prompt.length > maxMediaPrompt || typeof format !== "string" || !mediaOutput(kind,aspectRatio) ||
         (!retired && !mediaTypes[kind].models.some(m => m === model)) ||
         (referenceImage !== undefined && !isReferenceImage(referenceImage)) ||
         (revision !== null && !Number.isSafeInteger(revision)) ||
         !Array.isArray(references) || references.length > maxReferences || new Set(references).size !== references.length ||
         !references.every(id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id))) return;
-    return {prompt, model, format, revision, references,...(referenceImage && {referenceImage})};
+    return {prompt, model, format, revision, references,...(aspectRatio && {aspectRatio}),...(referenceImage && {referenceImage})};
   } catch { return; }
 }
