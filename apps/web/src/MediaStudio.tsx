@@ -48,7 +48,7 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
   function change(patch: Partial<StudioView>) {
     setViews(all => ({...all, [kind]:{...all[kind],...patch}}));
   }
-  return <ChatDialog title={`${mediaTypes[kind].label} 작업실`} heading="미디어 작업실"
+  return <ChatDialog title="미디어 작업실"
     close={close} pending={pending} className="image-studio">
     <div className="studio-bar">
       <div role="tablist" aria-label="미디어 종류">

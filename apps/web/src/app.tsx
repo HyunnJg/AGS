@@ -185,8 +185,8 @@ function Conversation({
   token: string;
   webLauncher: Ref<WebLauncher> | null;
   mediaReview: Ref<ReviewDraftHandle> | null;
-  makeMedia: (kind:MediaKind,excerpt:string) => boolean;
-  showMedia: (media:ReviewMedia) => void;
+  makeMedia: (kind:MediaKind,excerpt:string,opener:HTMLButtonElement) => boolean;
+  showMedia: (media:ReviewMedia,opener:HTMLButtonElement) => void;
   onReferenceCount: (summary: {session: string; count: number | undefined}) => void;
   replyActions: LocalExtension[];
   handoffEnabled:boolean;
@@ -499,7 +499,7 @@ function Conversation({
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
   useImperativeHandle(mediaReview, () => ({prepare: (...args) => reviewDraft.current?.prepare(...args) ?? false}));
-  const [production,setProduction] = useState<{reply:string; excerpt:string}>();
+  const [production,setProduction] = useState<{reply:string; excerpt:string; opener:HTMLButtonElement}>();
   const actionItem = replyActions.find(item => item.id === action?.extension);
   function turnActions(t: Turn) {
     if (t.status !== "completed" || !t.reply.trim()) return null;
@@ -510,7 +510,7 @@ function Conversation({
         } catch (e) { setError(problem(e)); }
       }} />}
       <button type="button" aria-haspopup="dialog" onClick={() => setSpeechTurn(t.id)}>답변 읽어주기</button>
-      {visible && <ReplyExcerptButton label="미디어 제작" open={excerpt => setProduction({reply:t.reply,excerpt})} />}
+      {visible && <ReplyExcerptButton label="미디어 제작" open={(excerpt,opener) => setProduction({reply:t.reply,excerpt,opener})} />}
       {replyActions.map(item =>
         <button key={item.id} type="button" aria-haspopup="dialog"
           onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
@@ -570,7 +570,8 @@ function Conversation({
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
-      {visible && production && <ProductionExcerpt {...production} close={() => setProduction(undefined)} add={makeMedia} />}
+      {visible && production && <ProductionExcerpt {...production} close={() => setProduction(undefined)}
+        add={(kind,text) => makeMedia(kind,text,production.opener)} />}
       {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>
         <ChatModelPicker options={options} saved={choices} current={session}
           disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
@@ -771,7 +772,7 @@ type ChatDraft = { text: string; unsaved: boolean };
 function restoreDrafts(sessions: Session[]) {
   const drafts: Record<string, ChatDraft> = {};
   const ids = new Set(sessions.flatMap(s => draftKeys(s.id)));
-  // The sidebar also opens the studios before the first chat exists.
+  // Both media tabs can have drafts before the first chat exists.
   ids.add(mediaDraftKey("image", ""));
   ids.add(mediaDraftKey("video", ""));
   if (desktop) {
@@ -913,7 +914,30 @@ function Workspace({ token }: { token: string }) {
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [mediaResult,setMediaResult] = useState<string>();
+  const [mediaTab,setMediaTab] = useState<MediaKind>(() => {
+    try { return sessionStorage.getItem("ags-media-tab") === "video" ? "video" : "image"; }
+    catch { return "image"; }
+  });
+  const mediaOpener = useRef<HTMLButtonElement>(null);
   const mediaReview = useRef<ReviewDraftHandle>(null);
+  function openMedia(kind:MediaKind, opener:HTMLButtonElement | null, result?:string) {
+    mediaOpener.current = opener;
+    setMediaResult(result);
+    setMediaKind(kind);
+  }
+  // Only an explicit tab selection changes the next sidebar destination.
+  function selectMediaTab(kind:MediaKind) {
+    setMediaKind(kind);
+    setMediaTab(kind);
+    try { sessionStorage.setItem("ags-media-tab",kind); } catch { /* Keep the in-memory choice. */ }
+  }
+  useLayoutEffect(() => {
+    if (mediaKind || !mediaOpener.current) return;
+    const opener = mediaOpener.current;
+    mediaOpener.current = null;
+    const target = opener.checkVisibility() ? opener : sidebarLauncher.current;
+    target?.focus({preventScroll:true});
+  },[mediaKind]);
   function attachImage(kind:MediaKind, referenceImage:ReferenceImage) {
     const key = mediaDraftKey(kind,id);
     const draft = readMediaDraft(kind,drafts[key]?.text ?? "");
@@ -925,7 +949,7 @@ function Workspace({ token }: { token: string }) {
     setMediaKind(kind);
     return true;
   }
-  function makeMedia(kind: MediaKind, excerpt: string) {
+  function makeMedia(kind: MediaKind, excerpt: string, opener: HTMLButtonElement) {
     const key = mediaDraftKey(kind,id);
     const draft = readMediaDraft(kind,drafts[key]?.text ?? "");
     if (!draft) throw new Error("기존 초안을 읽지 못했습니다. 작업실에서 초안을 확인하세요.");
@@ -933,7 +957,7 @@ function Workspace({ token }: { token: string }) {
     if (prompt.length > maxMediaPrompt) throw new Error("기존 초안과 합쳐 8,000자 이내로 줄여 주세요.");
     if (draft.prompt && !window.confirm("기존 제작 초안 끝에 선택한 내용을 추가할까요?")) return false;
     saveDraft(key,JSON.stringify({...draft,prompt}));
-    setMediaKind(kind);
+    openMedia(kind,opener);
     return true;
   }
   const [settings, setSettings] = useState(false);
@@ -1265,8 +1289,7 @@ function Workspace({ token }: { token: string }) {
         </section>}
         <section className="sidebar-tools" aria-label="작업실 메뉴">
           <WorkListButton token={token} buttonRef={workListButton} disabled={!ready || locked} open={workListOpen} show={() => setWorkListOpen(true)}/>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("image")}><span aria-hidden="true">🖼️</span>이미지 작업실</button>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setMediaKind("video")}><span aria-hidden="true">🎬</span>영상 작업실</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={event => openMedia(mediaTab,event.currentTarget)}><span aria-hidden="true">🎬</span>미디어 작업실</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}><span aria-hidden="true">🗂️</span>기록</button>
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings(true)}><span aria-hidden="true">⚙️</span>설정</button>
         </section>
@@ -1281,8 +1304,7 @@ function Workspace({ token }: { token: string }) {
           setShowArchived(Boolean(owner.archived));
         }
         setWorkListOpen(false);
-        setMediaKind(item.kind);
-        setMediaResult(item.id);
+        openMedia(item.kind,workListButton.current,item.id);
       }} openReview={async (item, signal) => {
         let owner = sessions.find(s => s.id === item.requester);
         if (!owner) {
@@ -1300,10 +1322,11 @@ function Workspace({ token }: { token: string }) {
         setPanel({projectPage:null, tool:"review", side:panel.side, reviewId:item.id});
         setWorkListOpen(false);
       }}/>}
-      {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={setMediaKind} token={token}
+      {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={selectMediaTab} token={token}
         attachImage={attachImage}
         initialResult={mediaResult} reviewMedia={media => {
           if (!mediaReview.current?.prepare("이 결과의 장점과 수정할 점을 근거와 함께 알려 주세요.",undefined,media)) return;
+          mediaOpener.current = null;
           setMediaKind(undefined); setMediaResult(undefined);
           openTool("review");
           if (window.matchMedia("(width < 768px)").matches) setPanel(previous=>({...previous,side:false}));
@@ -1374,7 +1397,7 @@ function Workspace({ token }: { token: string }) {
           <Conversation
             webLauncher={current.id === id ? webLauncher : null}
             mediaReview={current.id === id ? mediaReview : null}
-            showMedia={media => {setMediaKind(media.kind); setMediaResult(media.id);}}
+            showMedia={(media,opener) => openMedia(media.kind,opener,media.id)}
             makeMedia={makeMedia}
             onReferenceCount={setReferenceSummary}
             key={current.id}

@@ -21,7 +21,7 @@ import { MediaAsset, type AssetFingerprint } from "./MediaAsset.tsx";
 export interface ReviewDraftHandle {
   prepare: (text: string, turnId?: string, media?:ReviewMedia) => boolean;
 }
-type ShowMedia = (media:ReviewMedia) => void;
+type ShowMedia = (media:ReviewMedia, opener:HTMLButtonElement) => void;
 
 const states = {
   streaming: "검토 중",
@@ -66,7 +66,7 @@ function ReviewResult({
         {providerNames[review.provider]} {review.model}{review.finishReason !== "output_limit" && ` · ${turnStatusLabel(review, states)}`}
       </small>
       {review.finishReason === "output_limit" && <PartialReplyStatus />}
-      {review.media && <button type="button" onClick={() => {if (review.media) showMedia(review.media);}}>검토한 결과 열기</button>}
+      {review.media && <button type="button" onClick={event => {if (review.media) showMedia(review.media,event.currentTarget);}}>검토한 결과 열기</button>}
       <details>
         <summary>보낸 요청</summary>
         <pre>{review.message}</pre>
