@@ -5,12 +5,13 @@ import { WorkspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx"
 
 type Shortcut = PanelPage | "web";
 
-export function WorkspaceRail({ active, chat, section, handoff, choose, plugins }: {
+export function WorkspaceRail({ active, chat, section, handoff, referenceCount, choose, plugins }: {
   plugins: ShortcutMenu;
   active: PanelPage | null;
   chat: boolean;
   section: boolean;
   handoff: boolean;
+  referenceCount: number | undefined;
   choose: (page: Shortcut, opener: HTMLButtonElement) => void;
 }) {
   const id = useId();
@@ -26,11 +27,14 @@ export function WorkspaceRail({ active, chat, section, handoff, choose, plugins 
   },[]);
   function shortcut(page: Shortcut) {
     const label = page === "web" ? "자료 모음" : panelNames[page];
+    const count = page === "references" ? referenceCount : undefined;
     return <button type="button" aria-label={`${label} 바로가기`}
+      aria-description={count === undefined ? undefined : `첨부 자료 ${count}개`}
       aria-pressed={page === "web" ? undefined : active === page}
       aria-haspopup={page === "web" ? "dialog" : undefined}
       onClick={event => choose(page, event.currentTarget)}>
       <WorkspaceIcon name={page === "references" ? "attach" : page} size={21} />
+      {count !== undefined && count > 0 && <small aria-hidden="true" className="reference-count">{count}</small>}
       <span aria-hidden="true">{label}</span>
     </button>;
   }

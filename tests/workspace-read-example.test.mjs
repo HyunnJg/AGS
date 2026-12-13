@@ -639,6 +639,61 @@ test("첨부 자료를 열고 줄을 추가하거나 빼도 ＋와 전송이 같
   assert.deepEqual(pageErrors, []);
 });
 
+test("작업 전환은 나란히 볼 때 오른쪽에만, 전체 화면과 좁은 창에서는 패널 안에만 있다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  const resize = width => page.setViewportSize({width,height:812});
+  await resize(1000);
+  const button = (root, name) => root.getByRole("button",{name,exact:true});
+  const panel = page.locator(".workspace-panel[open]");
+  const rail = page.getByRole("group",{name:"작업 바로가기"});
+  const tabs = panel.getByRole("group",{name:"작업 패널 전환"});
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await button(page,"첫 대화 시작").click();
+  await draft.fill("미소속 대화에서 쓰던 초안");
+  await draft.evaluate(el => el.setSelectionRange(4,4));
+  await draft.press("F8");
+  await panel.and(page.locator(":not(:modal)")).waitFor();
+  assert.ok(await rail.isVisible());
+  assert.equal(await tabs.count(),0);
+  assert.equal(await button(rail,"구간 요약 바로가기").count(),0);
+  await button(rail,"독립 검토 바로가기").press("Enter");
+  const review = panel.getByRole("heading",{name:"독립 검토",exact:true});
+  await review.and(page.locator(":focus")).waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await button(panel,"넓게 보기").evaluate(async button => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return document.activeElement === button;
+  }), "패널을 연 직후 Tab으로 이동한 포커스 유지");
+  await page.keyboard.press("Enter");
+  await panel.and(page.locator(":modal")).waitFor();
+  assert.equal(await rail.isVisible(),false);
+  assert.equal(await button(tabs,"구간 요약").count(),0);
+  assert.equal(await button(tabs,"독립 검토").getAttribute("aria-current"),"page");
+  await button(tabs,"첨부 자료").click();
+  await button(panel,"대화와 나란히 보기").click();
+  await panel.and(page.locator(":not(:modal)")).waitFor();
+  assert.equal(await tabs.count(),0);
+  assert.equal(await button(rail,"첨부 자료 바로가기").getAttribute("aria-pressed"),"true");
+  for (const width of [999,375]) {
+    await resize(width);
+    await panel.and(page.locator(":modal")).waitFor();
+    assert.ok(!await rail.isVisible());
+    await button(tabs,"프로젝트 파일").click();
+    await button(tabs,"독립 검토").press("Enter");
+    await review.waitFor();
+    await button(tabs,"독립 검토").focus();
+    await resize(1000);
+    await panel.and(page.locator(":not(:modal)")).waitFor();
+    await review.and(page.locator(":focus")).waitFor();
+    assert.equal(await tabs.count(),0);
+  }
+  await page.keyboard.press("F8");
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"미소속 대화에서 쓰던 초안");
+  assert.equal(await draft.evaluate(el => el.selectionStart),4);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존하고 좁은 화면에서 자리를 비운다", {timeout:60_000}, async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:1366,height:820});
@@ -786,7 +841,7 @@ test("섹션 설정을 보는 중 화면이 좁아져도 작업 패널은 설정
   await draft.fill("설정 확인 후 이어 쓸 초안");
   await draft.press("F8");
   const panel = page.locator(".workspace-panel[open]");
-  await panel.getByRole("button", {name:"지식 안내도", exact:true}).click();
+  await openPanelPage(page, "지식 안내도");
   await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
   const settings = page.getByRole("dialog", {name:"섹션 설정", exact:true});
   await settings.getByRole("button", {name:"내보내기", exact:true}).click();
@@ -952,11 +1007,16 @@ for (const width of [390, 1280]) {
     await review.getByRole("button", {name:panelCloseName}).click();
     await openPanelPage(page, "독립 검토");
     assert.equal(await objective.inputValue(), sentence);
-    await review.getByRole("button", {name:"프로젝트 파일", exact:true}).click();
-    const reviewTab = project.getByRole("button", {name:"독립 검토", exact:true});
-    assert.equal(await reviewTab.innerText(), "독립 검토");
-    await reviewTab.click();
-    assert.equal(await review.getByRole("button", {name:"독립 검토", exact:true}).getAttribute("aria-current"), "page");
+    await openPanelPage(page, "프로젝트 파일");
+    await project.waitFor();
+    await openPanelPage(page, "독립 검토");
+    if (resizedWidth < 1000) {
+      const active = review.getByRole("button", {name:"독립 검토", exact:true});
+      assert.equal(await active.innerText(), "독립 검토");
+      assert.equal(await active.getAttribute("aria-current"), "page");
+    } else {
+      assert.equal(await page.getByRole("button",{name:"독립 검토 바로가기",exact:true}).getAttribute("aria-pressed"), "true");
+    }
     assert.equal(await objective.inputValue(), sentence);
     assert.equal(await review.getByRole("combobox", { name: /검토 모델/ }).inputValue(), JSON.stringify(["mock", ""]));
     assert.equal(sent.length, 0);
@@ -1057,9 +1117,10 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
     assert.ok(chat && dock && chat.x + chat.width <= dock.x + 1);
   }
   await checkDock("프로젝트 · 파일");
-  const materials = count => panel.getByRole("button", {name:"첨부 자료", exact:true})
-    .and(panel.locator(`[aria-description="첨부 자료 ${count}개"]`));
+  const materials = count => page.getByRole("button", {name:"첨부 자료 바로가기", exact:true})
+    .and(page.locator(`[aria-description="첨부 자료 ${count}개"]`));
   await materials(0).click();
+  assert.equal(await materials(0).locator(".reference-count").count(),0);
   await button("파일에서 줄 고르기").click();
   await checkDock("프로젝트 · 파일");
   await button("일정.md").click();
@@ -1068,9 +1129,15 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
   await panel.getByText("2–2줄을 첨부했습니다.", { exact: true }).waitFor();
   await materials(1).click();
   await checkDock("첨부 자료");
-  assert.equal((await materials(1).textContent()).trim(), "자료1");
+  assert.equal(await materials(1).locator(".reference-count").innerText(), "1");
+  await button("넓게 보기").click();
+  const tab = button("첨부 자료");
+  assert.equal(await tab.getAttribute("aria-description"), "첨부 자료 1개");
+  assert.equal(await tab.locator(".reference-count").innerText(), "1");
+  await button("대화와 나란히 보기").click();
+  await materials(1).waitFor();
   await panel.locator("pre").filter({ hasText: /^개막 안내는 금요일까지 확정한다\.$/ }).waitFor();
-  await button("독립 검토").click();
+  await openPanelPage(page, "독립 검토");
   await checkDock("독립 검토");
   await materials(1).waitFor();
   await panel.getByLabel("검토 모델에 보낼 내용").fill("안내 확정 시점을 확인해 주세요.");
@@ -1227,7 +1294,7 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await launch();
   await click("문서 · "+name);
   await at(1,190);
-  await click("프로젝트 파일");
+  await openPanelPage(page, "프로젝트 파일");
   await click("copy.md");
   await at(1,0);
   await click("상위 폴더");
@@ -1243,7 +1310,7 @@ test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 
   await launch();
   await click(name);
   await at(161,0);
-  await click("지식 안내도");
+  await openPanelPage(page, "지식 안내도");
   await click("첫 줄 · "+name);
   await at(1,0);
   await click("이전 문서");
@@ -1301,7 +1368,7 @@ test("첨부와 노트는 읽던 항목을 복원하고 삭제되거나 개정�
   const otherTurn = (await (await api("GET",otherPath)).json()).turns[0];
   await api("PUT",otherPath+"/handoff",{revision:0,items:items.map(item=>({...item,source:{type:"reply",id:otherTurn.id}}))});
   await page.reload();
-  const openTab = name => page.locator(".workspace-panel[open]").getByRole("button",{name,exact:true}).click();
+  const openTab = name => openPanelPage(page,name);
   const attached = ".attached-references", notes = ".handoff-overview";
   async function scrollToItem(selector, id) {
     const list = page.locator(selector);
@@ -1525,7 +1592,6 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
   await draft.fill("파일 확인 후 이어 쓸 질문");
   const shortcut = page.getByRole("button", { name: "전시 / 기획 / 자료 파일 열기", exact: true });
   const panel = page.getByRole("dialog", { name: "프로젝트 · 파일", exact: true });
-  const fileTab = panel.getByRole("button", { name: "프로젝트 파일", exact: true });
   const crumb = panel.locator(".project-breadcrumb");
   const list = page.getByRole("button", {name:"전시 / 기획 / 자료 섹션 관리", exact:true});
   const choices = page.getByRole("dialog", {name:"전시 / 기획 / 자료 섹션 대화", exact:true});
@@ -1538,10 +1604,12 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
   }
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 850 });
+    const focusTarget = width === 1440 ? panel.getByRole("heading", {name:"프로젝트 · 파일",exact:true})
+      : panel.getByRole("button", {name:"프로젝트 파일",exact:true});
     await shortcut.focus();
     await shortcut.press("Enter");
     await panel.and(page.locator(width === 1440 ? ":not(:modal)" : ":modal")).waitFor();
-    await fileTab.and(page.locator(":focus")).waitFor();
+    await focusTarget.and(page.locator(":focus")).waitFor();
     await panel.getByRole("button", { name: "전시.md", exact: true }).click();
     await panel.getByText("소속 프로젝트의 원문", { exact: true }).first().waitFor();
     assert.equal(await crumb.getAttribute("data-project"), owner.id);
@@ -1565,7 +1633,7 @@ test("대화 헤더에서 소속 섹션의 파일을 열고 초안으로 돌아�
       await page.setViewportSize({width, height:850});
       await panel.and(page.locator(":not(:modal)")).waitFor();
       await shortcut.click();
-      await fileTab.and(page.locator(":focus")).waitFor();
+      await focusTarget.and(page.locator(":focus")).waitFor();
       assert.equal(await panel.evaluate(el => el.matches(":modal")), false);
       assert.equal(await crumb.getAttribute("data-project"), owner.id);
       assert.equal(await crumb.getAttribute("data-section"), section.id);
@@ -1698,7 +1766,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   await choices.waitFor();
   await page.keyboard.press("Escape");
   await openPanelPage(page, "독립 검토");
-  await panel("독립 검토").getByRole("button",{name:"프로젝트 파일"}).click();
+  await openPanelPage(page, "프로젝트 파일");
   await panel("프로젝트 · 파일").getByRole("button",{name:panelCloseName}).click();
   await page.getByRole("button",{name:"독립 검토 바로가기",exact:true}).and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(),"검토 후 이어 쓸 초안");
@@ -1707,7 +1775,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   await choose("둘째 지식 탐색");
   assert.equal(await page.getByRole("dialog").count(),0);
   await launcher("프로젝트 파일").click();
-  await panel("프로젝트 · 파일").getByRole("button",{name:"지식 안내도"}).click();
+  await openPanelPage(page, "지식 안내도");
   await panel("지식 안내도").getByRole("button",{name:panelCloseName}).click();
   await choose("첫 자료 검토");
   await draft.press("F8");
@@ -1769,13 +1837,13 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   const btn = name => page.getByRole("button",{name,exact:true});
   const launcher = page.getByRole("button",{name:/^작업 패널 /});
   await launcher.click();
-  assert.equal(await btn("인수인계 노트").count(),0);
+  assert.equal(await btn("인수인계 노트 바로가기").count(),0);
   await page.keyboard.press("Escape");
   await btn("설정").click(); await btn("기능·확장").click();
   await btn("작업 인수인계 노트 권한 확인하고 켜기").click();
   await btn("작업 인수인계 노트 끄기").waitFor(); await btn("설정 닫기").click();
   await launcher.click();
-  await btn("인수인계 노트").click();
+  await btn("인수인계 노트 바로가기").click();
   const panel = page.getByRole("dialog",{name:"작업 인수인계 노트",exact:true});
   assert.equal(await panel.evaluate(el => el.matches(":modal")),false);
   await panel.getByRole("button",{name:"노트 편집"}).click();
@@ -1805,7 +1873,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await page.getByRole("button",{name:"작업 패널 인수인계 노트"}).click();
   await panel.getByLabel("전달할 항목 2").check();
   async function checkNoteScroll() {
-    const tabs = panel.getByRole("group",{name:"작업 패널 전환"});
+    const tabs = page.getByRole("group",{name:/^(작업 패널 전환|작업 바로가기)$/});
     const before = await tabs.boundingBox();
     const transfer = panel.getByRole("button",{name:"새 대화 초안으로"});
     await transfer.scrollIntoViewIfNeeded();
@@ -1853,7 +1921,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   assert.equal((await api("GET",path+"/review")).message,"근거\n- 근거 B");
   await btn(panelCloseName).click();
   await launcher.click();
-  await review.getByRole("button",{name:"인수인계 노트",exact:true}).click();
+  await openPanelPage(page, "인수인계 노트");
   await page.setViewportSize({width:390,height:820});
   await page.waitForFunction(() => document.querySelector("dialog[aria-label='작업 인수인계 노트']")?.matches(":modal"));
   assert.equal(await panel.getByLabel("전달할 항목 2").isChecked(),false);
@@ -3234,17 +3302,17 @@ test("게임 문서 검색 결과에서 일치한 한 줄을 첨부하고 필요
     if (request.url().endsWith("/entries")) directoryReads.push(request.url());
   };
   page.on("request",trackDirectory);
-  await attachments.getByRole("button",{name:"지식 안내도"}).click();
+  await openPanelPage(page, "지식 안내도");
   await guidePanel.getByRole("region",{name:"지식 문서"}).getByText("INDEX.md",{exact:true}).waitFor();
   await guidePanel.getByRole("button",{name:/^이동과 복귀 ·/}).waitFor();
   assert.deepEqual(directoryReads,[]);
   page.off("request",trackDirectory);
   assert.equal(await guidePanel.getByLabel("프로젝트 선택").count(),0);
   assert.equal((await guidePanel.boundingBox()).x,attachmentBounds.x);
-  await guidePanel.getByRole("button",{name:"첨부 자료",exact:true}).click();
-  await attachments.getByRole("button", {name:"독립 검토",exact:true}).click();
-  const review = page.getByRole("dialog", {name:"독립 검토",exact:true});
-  await review.getByRole("button", {name:"첨부 자료",exact:true}).click();
+  await openPanelPage(page, "첨부 자료");
+  await openPanelPage(page, "독립 검토");
+  await page.getByRole("dialog", {name:"독립 검토",exact:true}).waitFor();
+  await openPanelPage(page, "첨부 자료");
   await excerpts.filter({hasText:"튜토리얼 예외"}).waitFor();
   await page.setViewportSize({width:390,height:844});
   await attachments.and(page.locator("dialog:modal")).waitFor();
@@ -3869,7 +3937,7 @@ test("개념 안내도에서 달빛 여관 귀환의 승인 근거를 열고 변
   const file = join(folder,decision), original = await readFile(file,"utf8");
   await page.reload();
   await page.getByRole("button",{name:/^작업 패널 /}).click();
-  await page.getByRole("button",{name:"지식 안내도",exact:true}).click();
+  await openPanelPage(page, "지식 안내도");
   const guide = page.getByRole("dialog",{name:"지식 안내도",exact:true});
   const click = name => guide.getByRole("button",{name}).click();
   await click(/^이동과 복귀 ·/);

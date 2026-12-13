@@ -888,6 +888,12 @@ header h2 {
     color:var(--surface); background:var(--text); box-shadow:var(--shadow-popover);
   }
   .workspace-rail button:is(:hover, :focus-visible) span { display:block; }
+  .workspace-rail .reference-count {
+    position:absolute; top:0; right:0; min-width:1.4em; line-height:1.4; font-size:.75rem; font-weight:600;
+    background:var(--accent); color:var(--on-accent); text-align:center;
+  }
+  .layout:has(> .workspace-rail) > .workspace-panel[open]:not(:modal) > .panel-pages { display:none; }
+  .layout:has(> .workspace-panel:modal) > .workspace-rail { visibility:hidden; }
   .workspace-rail button[aria-pressed="true"] { color:var(--accent-text); background:var(--accent-tint); }
   .workspace-rail button[aria-pressed="true"]::before {
     content:""; position:absolute; left:0; width:3px; height:1.25rem; border-radius:2px; background:currentColor;

@@ -86,7 +86,10 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
       if (modal) el.showModal();
       else el.show();
       if (messages && atEnd) messages.scrollTop = messages.scrollHeight;
-      if (focused instanceof HTMLElement && el.contains(focused)) focused.focus({ preventScroll: true });
+      if (focused instanceof HTMLElement && el.contains(focused)) {
+        const target = !modal && focused.closest(".panel-pages") ? el.querySelector("header h2") : focused;
+        if (target instanceof HTMLElement) target.focus({preventScroll:true});
+      }
     };
     layout();
     media.addEventListener("change", layout);
@@ -112,7 +115,7 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
       }}>
       <SheetHandle expanded={!side} toggle={toggleSide}/>
       <header>
-        <h2>{title}</h2>
+        <h2 tabIndex={-1}>{title}</h2>
         <div className="workspace-actions">
           <button type="button" className="workspace-size" onClick={toggleSide}>
             {side ? "넓게 보기" : "대화와 나란히 보기"}
