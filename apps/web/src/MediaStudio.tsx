@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { inMediaScope, isRetiredMediaModel, mediaInputLimit, mediaOutput, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
+import { isRetiredMediaModel, mediaOutput, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
   type ReferenceImage, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
@@ -9,8 +9,7 @@ import { ChatDialog } from "./ChatDialog.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
 import { desktop } from "./desktop.ts";
 import { emptyMediaDraft, readMediaDraft, type MediaDraft } from "./media-draft.ts";
-import { MediaAsset, type AssetFingerprint } from "./MediaAsset.tsx";
-import { MediaReviews } from "./MediaReviews.tsx";
+import { MediaAsset } from "./MediaAsset.tsx";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
 import { MediaActions } from "./MediaActions.tsx";
@@ -108,7 +107,6 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [stopError, setStopError] = useState("");
   const lock = useRef(false);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
-  const [asset,setAsset] = useState<AssetFingerprint>();
   const [verifiedImage,setVerifiedImage] = useState("");
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState(false);
@@ -129,8 +127,6 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const checking = preview ? preview.approvedImage : source;
   const blocked = (!preview && retired) || (!!checking &&
     (!supportsReferenceImage(kind,preview?.model ?? model) || verifiedImage !== checking.id+checking.sha256));
-  const canAttach = !!asset?.sha256 && asset.id === opened && asset.size <= mediaInputLimit && !pending;
-  const [attachError,setAttachError] = useState<{id:string;message:string}>();
   const pair = comparing ? picks.flatMap(id => jobs.filter(j => j.id === id)) : [];
   const comparingPair = pair.length === 2;
   const running = jobs.find(job => job.status === "running");
@@ -178,19 +174,15 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     setPreview({ id: crypto.randomUUID(), model, prompt, aspectRatio:output.aspectRatio, preview: outgoing, revision: connection.revision,
       session, options:output.options, references: chosen.map(ref => ref.id), approvedImage:source });
   }
-  function attach(target:MediaKind) {
-    if (!asset || !canAttach) return;
-    setAttachError(undefined);
-    try {
-      if (!attachImage(target,{id:asset.id,sha256:asset.sha256})) return;
-      setPreview(undefined); setClearing(false); setSetup(false); setError("");
-      requestAnimationFrame(()=>{
-        const area = document.querySelector<HTMLElement>(".image-studio .studio-draft");
-        if (!area) return;
-        area.scrollTop = 0;
-        area.querySelector<HTMLElement>("textarea:enabled,button:enabled")?.focus({preventScroll:true});
-      });
-    } catch (e) { setAttachError({id:asset.id,message:e instanceof Error ? e.message : "초안을 확인하세요."}); }
+  function attach(target:MediaKind,source:ReferenceImage) {
+    if (!attachImage(target,source)) return;
+    setPreview(undefined); setClearing(false); setSetup(false); setError("");
+    requestAnimationFrame(()=>{
+      const area = document.querySelector<HTMLElement>(".image-studio .studio-draft");
+      if (!area) return;
+      area.scrollTop = 0;
+      area.querySelector<HTMLElement>("textarea:enabled,button:enabled")?.focus({preventScroll:true});
+    });
   }
   async function mark(field: MediaMark) {
     if (!result) return;
@@ -316,12 +308,10 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               <small>{job.aspectRatio ? mediaOutput(kind,job)?.summary : "규격 기록 없음"}</small>
               <small>{job.model}<span>{createdAt(job)}</span></small>
             </div>)}</div>
-          <strong>선택한 {picks[0] === opened ? "A" : "B"}에 적용</strong>
-        </> : <>
+        </> : result?.status === "completed" ? null : <>
         <h3>{retiredResult ? statusText[result.status]+" · 모델 지원 종료" : "결과 미리보기"}</h3>
         {!retiredResult && <div className="studio-canvas">
-          {result?.status === "completed" ? <MediaAsset kind={kind} key={result.id} token={token} job={result} fingerprint={setAsset} />
-            : result?.status === "failed" ? <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>
+          {result?.status === "failed" ? <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>
             : result ? <output>{statusText[result.status]}</output>
             : <div><WorkspaceIcon name={kind} size={44} /><p>생성 기록에서 결과를 열면<br />여기에 표시됩니다.</p></div>}
         </div>}
@@ -337,8 +327,10 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               setError(""); setVerifiedImage(""); setPreview(request);
               change({pane:"draft",comparing:false});
             }}/>}
-        {result?.status === "completed" && <MediaActions key={result.id} kind={kind} token={token} job={result}
-          session={session} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
+        {result?.status === "completed" && <MediaActions key={result.id+":"+comparingPair} kind={kind} token={token} job={result}
+          comparison={comparingPair ? (picks[0] === opened ? "A" : "B") : undefined}
+          current={current} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
+          attach={attach} canReference={supportsReferenceImage(kind,model)} review={reviewMedia}
           reuse={settings=>{
             edit({...settings,aspectRatio:settings.aspectRatio,options:settings.options,referenceImage:settings.referenceImage});
             setPreview(undefined); setError(""); setSetup(false);
@@ -350,17 +342,6 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               area.querySelector<HTMLElement>(".studio-review button, textarea:enabled")?.focus({preventScroll:true});
             });
           }} />}
-        {kind === "image" && result?.status === "completed" && !comparingPair && current && inMediaScope(result,current) &&
-          <div className="media-row-actions">
-            <button type="button" disabled={!canAttach || !supportsReferenceImage(kind,model)} onClick={()=>attach("image")}>참조 이미지로 사용</button>
-            <button type="button" disabled={!canAttach} onClick={()=>attach("video")}>영상으로 만들기</button>
-            {attachError?.id === opened && <p role="alert">{attachError.message}</p>}
-            <small>{asset?.id === opened && asset.size > mediaInputLimit ? "12 MiB 이하의 PNG만 참조할 수 있습니다." :
-              "이 PNG만 초안에 추가합니다. 생성 전에 대상과 내용을 확인하세요."}</small>
-          </div>}
-        {result?.status === "completed" && !comparingPair &&
-          <MediaReviews key={`reviews-${result.id}`} kind={kind} job={result} current={current} token={token} pending={pending}
-            asset={asset?.id === result.id ? asset : undefined} review={reviewMedia} />}
       </section>
       <section className="studio-history" aria-label="생성 기록">
         <MediaHistory jobs={jobs} sessions={sessions} catalog={catalog} token={token} kind={kind} section={current?.sectionId}
