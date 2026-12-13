@@ -14,6 +14,7 @@ import { MediaReviews } from "./MediaReviews.tsx";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
 import { MediaActions } from "./MediaActions.tsx";
+import { MediaRetry } from "./MediaRetry.tsx";
 import { MediaHistory, createdAt, statusText, initialView, type StudioView } from "./MediaHistory.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
@@ -74,7 +75,7 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
   </ChatDialog>;
 }
 
-function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change, positions, reviewMedia, attachImage}: StudioProps & {
+function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending, view, change:updateView, positions, reviewMedia, attachImage}: StudioProps & {
   view: StudioView;
   change: (patch: Partial<StudioView>) => void;
   positions: {current: Record<MediaKind,number>};
@@ -112,12 +113,23 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const result = jobs.find(job => job.id === opened);
   const source = draft.referenceImage;
   const retired = model === "gpt-image-1-mini";
-  const blocked = retired || (!!source && (!supportsReferenceImage(kind,model) || verifiedImage !== source.id+source.sha256));
+  const retry = preview?.approvedRetryOf;
+  function change(patch:Partial<StudioView>) {
+    // A retry preview belongs to one result. Leaving it must not arm another job.
+    if (retry && !lock.current && ((patch.pane && patch.pane !== "draft") || (patch.opened && patch.opened !== retry))) {
+      setPreview(undefined); setError("");
+    }
+    updateView(patch);
+  }
+  const checking = preview ? preview.approvedImage : source;
+  const blocked = (!preview && retired) || (!!checking &&
+    (!supportsReferenceImage(kind,preview?.model ?? model) || verifiedImage !== checking.id+checking.sha256));
   const canAttach = !!asset?.sha256 && asset.id === opened && asset.size <= mediaInputLimit && !pending;
   const [attachError,setAttachError] = useState<{id:string;message:string}>();
   const pair = comparing ? picks.flatMap(id => jobs.filter(j => j.id === id)) : [];
   const comparingPair = pair.length === 2;
-  const busy = jobs.some(job => job.status === "running");
+  const running = jobs.find(job => job.status === "running");
+  const busy = !!running;
   useEffect(() => {
     const c = new AbortController();
     Promise.all([api(token, connectionPath, "GET", undefined, c.signal).then(r => r.json()),
@@ -152,7 +164,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     save(JSON.stringify(next));
   }
   function prepare() {
-    if (!connection?.hasKey || review || blocked || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
+    if (!connection?.hasKey || retired || review || blocked || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
     setError("");
     setVerifiedImage("");
     setPreview({ id: crypto.randomUUID(), model, prompt, preview: outgoing, revision: connection.revision,
@@ -183,7 +195,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     lock.current = true; setPending(true); setError("");
     try {
       await api(token, path, "POST", request);
-      save("");
+      if (!request.approvedRetryOf) save("");
       setPreview(undefined);
       change({opened:request.id, pane:"result", comparing:false});
       refresh(v => v + 1);
@@ -193,9 +205,11 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     } finally { setPending(false); lock.current = false; }
   }
   async function stop(id: string) {
-    setStopError("");
+    if (lock.current) return;
+    lock.current = true; setPending(true); setStopError("");
     try { await api(token, `${path}/${id}/stop`, "POST"); }
     catch (err) { setStopError(err instanceof Error ? err.message : "수신을 중단하지 못했습니다."); }
+    finally { lock.current = false; setPending(false); }
     refresh(n => n + 1);
   }
   return <div role="tabpanel" id="studio-panel" aria-labelledby={`studio-${kind}`}>
@@ -203,25 +217,30 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
       {([["draft","초안"], ["result","결과"], ["history","기록"]] as const).map(([item,name]) =>
         <button type="button" key={item} aria-pressed={pane === item} onClick={() => change({pane:item,comparing:item !== "draft" && comparing})}>{name}</button>)}
     </div>
-    {busy && <div className="studio-progress">
-      <output>생성 중입니다. 작업실을 닫아도 계속 진행됩니다.</output>
-      {kind === "video" && <small>수신을 중단해도 공급자의 생성과 과금은 계속될 수 있습니다.</small>}
+    {running && <div className="studio-progress">
+      <strong title={running.title}>생성 중 · {running.title}</strong>
+      <small>작업실을 닫아도 계속됩니다. 수신을 중단해도 공급자의 생성과 과금은 계속될 수 있습니다.</small>
+      <button type="button" disabled={pending} aria-description={running.title} onClick={()=>void stop(running.id)}>수신 중단</button>
     </div>}
+    {stopError && <p role="alert">{stopError}</p>}
     <div className="image-columns" data-pane={pane} data-compare={comparingPair || undefined}>
       <section ref={draftArea} className="studio-draft" aria-label={`${label} 초안`}>
-        <h3 tabIndex={-1}>{preview ? providerName+"로 보낼 내용" : "새 "+label+" 초안"}</h3>
+        <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
         <p>{format}</p>
         {preview ? <section className="image-preview">
           <p>{preview.model} · 발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
           {preview.approvedImage && <ReferenceImagePreview key={preview.id} source={preview.approvedImage}
             current={current} token={token} verified={setVerifiedImage}/>}
           <pre>{preview.preview}</pre>
-          <p>확인하면 유료 생성 요청을 한 번 보냅니다.</p>
+          <p>{retry ? "이전 요청과 별도로 한 번 더 결제될 수 있습니다. 작성 중인 초안은 유지됩니다." : "확인하면 유료 생성 요청을 한 번 보냅니다."}</p>
           <div className="media-row-actions">
-            <button type="button" disabled={pending} onClick={() => { setPreview(undefined); setError(""); }}>다시 편집</button>
-            <button type="button" className="primary" disabled={pending || busy || blocked} onClick={() => void submit(preview)}>확인하고 {label} 생성</button>
+            <button type="button" disabled={pending} onClick={() => {
+              setPreview(undefined); setError("");
+              if (retry) change({opened:retry,pane:"result",comparing:false});
+            }}>{retry ? "재실행 취소" : "다시 편집"}</button>
+            <button type="button" className="primary" disabled={pending || busy || blocked} onClick={() => void submit(preview)}>확인하고 {label} {retry ? "재실행" : "생성"}</button>
           </div>
-          <small>완료 후 프롬프트와 설정을 저장합니다. 발췌와 참조 이미지는 식별 정보만 남깁니다.</small>
+          <small>접수 시 프롬프트와 설정을 저장합니다. 발췌와 참조 이미지는 식별 정보만 남깁니다.</small>
         </section> : <>
           <button type="button" className="studio-connect" disabled={pending || !connection} aria-expanded={setup}
             onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : connection.needsKey ? " · 키 재입력 필요" : " · 키 미등록")}</button>
@@ -298,6 +317,14 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         {result && <div className="studio-caption"><strong>{result.title}</strong>
           <small>{result.model} · {createdAt(result)}</small></div>}
         </>}
+        {result && (result.status === "failed" || result.status === "interrupted") && !comparingPair &&
+          <MediaRetry key={result.id} kind={kind} token={token} job={result} current={current}
+            connection={connection} refs={refs} disabled={pending || busy || !!retry}
+            prepare={request=>{
+              if (lock.current) return;
+              setError(""); setVerifiedImage(""); setPreview(request);
+              change({pane:"draft",comparing:false});
+            }}/>}
         {result?.status === "completed" && <MediaActions key={result.id} kind={kind} token={token} job={result}
           session={session} saved={!!saved} pending={pending} canReuse={!!connection} mark={mark}
           reuse={settings=>{
@@ -324,10 +351,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             asset={asset?.id === result.id ? asset : undefined} review={reviewMedia} />}
       </section>
       <section className="studio-history" aria-label="생성 기록">
-        {stopError && <p role="alert">{stopError}</p>}
         <MediaHistory jobs={jobs} sessions={sessions} catalog={catalog} token={token} kind={kind} section={current?.sectionId}
           view={view} change={change} positions={positions}
-          stop={kind === "video" ? stop : undefined} retry={() => refresh(v => v + 1)} failed={historyError} />
+          retry={() => refresh(v => v + 1)} failed={historyError} />
       </section>
     </div>
   </div>;

@@ -44,6 +44,7 @@ export function mediaPrompt(prompt: string, excerpts: string[]) {
 
 export interface MediaRequest {
   approvedImage?: ReferenceImage | undefined;
+  approvedRetryOf?: string;
   id: string;
   model: MediaModel;
   revision: number;
@@ -55,6 +56,8 @@ export interface MediaRequest {
 export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaRequest {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Partial<MediaRequest>;
+  if ("approvedRetryOf" in raw && (typeof r.approvedRetryOf !== "string" ||
+    !uuid.test(r.approvedRetryOf) || r.approvedRetryOf === r.id)) return false;
   if ("referenceImage" in raw || ("approvedImage" in raw &&
     (!r.session || !isReferenceImage(r.approvedImage) || !supportsReferenceImage(kind,r.model ?? "")))) return false;
   return typeof r.id === "string" && uuid.test(r.id) && mediaTypes[kind].models.some(m => m === r.model) &&
@@ -77,3 +80,4 @@ export interface MediaJob {
   created: number;
   status: "running" | "completed" | "failed" | "interrupted";
 }
+export type MediaTask = Pick<MediaJob,"id"|"title"|"created"|"sessionId"|"status"> & {kind:MediaKind};

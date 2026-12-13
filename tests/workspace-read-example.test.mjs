@@ -3664,6 +3664,138 @@ test("영상 작업실은 확인 후 한 번 생성하고 수신 중단·서버 
   assert.deepEqual(pageErrors,[]);
 });
 
+test("열린 작업 목록에서 영상 실패를 확인하고 연결 변경 뒤에는 이전 재실행 승인을 거절한다", {timeout:60_000},async t=>{
+  const reply = Promise.withResolvers();
+  let calls = 0;
+  const fixture = createServer(async (req,res)=>{
+    calls++; req.resume();
+    await reply.promise; res.writeHead(503).end();
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(()=>{reply.resolve(); fixture.closeAllConnections(); fixture.close();});
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const register = async revision=>{
+    const response = await page.request.put(base+"/api/settings/connections/gemini",{headers,
+      data:{revision,defaultModel:"fixture",key:"fixture-"+revision,baseUrl:""}});
+    assert.ok(response.ok());
+    return (await response.json()).view.revision;
+  };
+  const revision = await register(0);
+  const button = name=>page.getByRole("button",{name,exact:true});
+  await button("영상 작업실").click();
+  await page.getByLabel("영상 프롬프트").fill("바람에 펄럭이는 깃발");
+  await button("보낼 내용 확인").click(); await button("확인하고 영상 생성").click();
+  await button("영상 작업실 닫기").click(); await button("작업 목록").click();
+  const list = page.getByRole("list",{name:"이미지·영상 생성"});
+  await list.getByRole("button",{name:/영상 · 생성 중/}).waitFor();
+  reply.resolve();
+  await list.getByRole("button",{name:/영상 · 생성 실패/}).click();
+  await button("재실행 검토").click();
+  const studio = page.getByRole("dialog",{name:"영상 작업실"});
+  await studio.locator(".image-preview").getByText("바람에 펄럭이는 깃발").waitFor();
+  await register(revision);
+  await button("확인하고 영상 재실행").click();
+  await studio.getByText(/공급자 연결이 바뀌었습니다/).waitFor();
+  assert.equal(calls,1);
+  const jobs = await (await page.request.get(base+"/api/videos",{headers})).json();
+  assert.deepEqual(jobs.map(job=>job.status),["failed"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인으로만 재실행하며 초안을 보존한다", {timeout:75_000},async t=>{
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
+  const calls = [];
+  const running = Promise.withResolvers();
+  const fixture = createServer(async (req,res)=>{
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push(req.url);
+    if (calls.length === 1) { running.resolve(); return; }
+    if (calls.length === 2) { res.writeHead(503).end(); return; }
+    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{b64_json:png}]}));
+  });
+  fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
+  t.after(()=>{ fixture.closeAllConnections(); fixture.close(); });
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,fixture.address().port);
+  const headers = {authorization:"Bearer "+token};
+  const api = (method,path,data)=>page.request.fetch(base+path,{method,headers,data});
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const list = page.getByRole("dialog",{name:"작업 목록"});
+  const tasks = list.getByRole("list",{name:"이미지·영상 생성"});
+  const studio = page.getByRole("dialog",{name:"이미지 작업실"});
+  const prompt = "먼 산에 눈이 내린다. ".repeat(15)+"원문 끝";
+  const input = page.getByLabel("이미지 프롬프트");
+  const post = ()=>page.waitForRequest(r=>r.method()==="POST" && r.url().endsWith("/api/images"));
+  const session = await (await api("POST","/api/sessions",{provider:"mock",model:""})).json();
+  await api("POST","/api/sessions/"+session.id+"/chat",{message:"전시 기획 원본"});
+  await api("PUT","/api/settings/connections/openai",{revision:0,defaultModel:"fixture",key:"fixture",baseUrl:""});
+  await page.reload();
+  await button("전시 기획 원본").click(); await button("이미지 작업실").click();
+  await input.fill(prompt); await button("보낼 내용 확인").click();
+  const first = post();
+  await button("확인하고 이미지 생성").click();
+  const original = (await first).postDataJSON();
+  await running.promise;
+  await input.fill("다음 작업 문구");
+  await button("이미지 작업실 닫기").click();
+  await button("＋ 새 대화").click();
+  await page.waitForFunction(id=>sessionStorage.getItem("ags-session") !== id,session.id);
+  assert.equal((await (await api("GET","/api/tasks")).json()).media,undefined);
+  const rows = (await (await api("GET","/api/tasks?include=media")).json()).media;
+  assert.equal(rows[0].id,original.id);
+  assert.deepEqual(Object.keys(rows[0]).sort(),["created","id","kind","sessionId","status","title"]);
+  assert.ok(!JSON.stringify(rows).includes("원문 끝"));
+  await button("작업 목록").click();
+  await tasks.getByRole("button",{name:/이미지 · 생성 중/}).click();
+  await studio.getByText(/공급자.*과금/).waitFor();
+  assert.equal(await input.inputValue(),"다음 작업 문구");
+  await button("수신 중단").click();
+  await button("재실행 검토").waitFor();
+  assert.equal((await api("POST","/api/images/"+original.id+"/stop")).status(),409);
+  await button("이미지 작업실 닫기").click();
+  await page.setViewportSize({width:390,height:780}); await reachSidebar(page);
+  await button("작업 목록").click();
+  await tasks.getByRole("button",{name:/이미지 · 중단됨/}).click();
+  await button("재실행 검토").click();
+  await studio.getByText(prompt,{exact:true}).waitFor();
+  assert.equal(calls.length,1);
+  await button("재실행 취소").click();
+  await button("재실행 검토").click();
+  const retry = post();
+  await button("확인하고 이미지 재실행").click();
+  const body = (await retry).postDataJSON();
+  assert.equal(body.approvedRetryOf,original.id);
+  assert.notEqual(body.id,original.id);
+  assert.equal(body.prompt,prompt);
+  assert.equal(body.session,session.id);
+  await button("재실행 검토").waitFor();
+  assert.equal((await api("POST","/api/images",body)).status(),202);
+  assert.equal((await api("POST","/api/images",{...body,id:crypto.randomUUID(),prompt:"다른 요청",preview:"다른 요청"})).status(),409);
+  assert.equal(calls.length,2);
+  await button("이미지 작업실 닫기").click(); await reachSidebar(page);
+  await button("작업 목록").click();
+  await tasks.getByRole("button",{name:/이미지 · 생성 실패/}).click();
+  await button("재실행 검토").click();
+  await studio.getByRole("button",{name:"결과",exact:true}).click();
+  assert.ok(await button("재실행 검토").isEnabled());
+  await button("재실행 검토").click();
+  await button("확인하고 이미지 재실행").click();
+  await studio.locator(".studio-result img").waitFor();
+  await studio.getByRole("button",{name:"초안",exact:true}).click();
+  assert.equal(await input.inputValue(),"다음 작업 문구");
+  await button("이미지 작업실 닫기").click(); await reachSidebar(page);
+  assert.equal(await button("작업 목록").locator(".task-count").count(),0);
+  await button("작업 목록").click();
+  await tasks.getByRole("button",{name:/이미지 · 완료/}).waitFor();
+  assert.equal(await list.getByRole("heading").nth(1).innerText(),"이미지·영상 생성");
+  assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await tasks.getByRole("button",{name:/이미지 · 완료/}).click();
+  await studio.locator(".studio-result img").waitFor();
+  assert.equal(calls.length,3);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보내고 같은 섹션에서 설정을 복원한다", {timeout:75_000}, async t => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
   const bytes = Buffer.from(png,"base64");

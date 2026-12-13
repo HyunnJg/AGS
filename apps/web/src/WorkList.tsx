@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import type { PendingWorkflowApproval, WorkflowHistoryDetail, WorkflowRecoveryTask, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import type { ArrivedReview } from "../../../packages/contracts/src/reviews.ts";
+import { mediaTypes, type MediaTask } from "../../../packages/contracts/src/media.ts";
+import { createdAt, statusText } from "./MediaHistory.tsx";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { SavedWorkflowStep, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 
 type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
+type OpenMedia = (item: MediaTask) => void;
 type Selection = PendingWorkflowApproval | WorkflowRecoveryTask;
 
-function useTaskItems(token: string, active: boolean, interval: number) {
-  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]}>();
+function useTaskItems(token: string, active: boolean, expanded: boolean) {
+  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]; media?:MediaTask[]}>();
   const [error, setError] = useState("");
   useEffect(() => {
     if (!active) return;
@@ -22,14 +25,14 @@ function useTaskItems(token: string, active: boolean, interval: number) {
       if (document.hidden || pending) return;
       pending = true;
       try {
-        const response = await api(token, "/api/tasks", "GET", undefined, controller.signal);
+        const response = await api(token, expanded ? "/api/tasks?include=media" : "/api/tasks", "GET", undefined, controller.signal);
         const next = await response.json();
         if (!controller.signal.aborted) { setRows(next); setError(""); }
       } catch (e) {
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "작업 목록을 읽지 못했습니다.");
       } finally {
         pending = false;
-        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(refresh, interval);
+        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(refresh, expanded ? 2000 : 5000);
       }
     }
     void refresh();
@@ -38,14 +41,14 @@ function useTaskItems(token: string, active: boolean, interval: number) {
       controller.abort(); clearTimeout(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [token, active, interval]);
+  }, [token, active, expanded]);
   return {rows,error};
 }
 
 export function WorkListButton({token, disabled, open, show, buttonRef}: {
   token:string; disabled:boolean; open:boolean; show:()=>void; buttonRef:Ref<HTMLButtonElement>;
 }) {
-  const {rows,error} = useTaskItems(token, !disabled && !open, 5000);
+  const {rows,error} = useTaskItems(token, !disabled && !open, false);
   const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length : 0;
   return <button ref={buttonRef} type="button" aria-haspopup="dialog" disabled={disabled} onClick={show}
     aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}><span aria-hidden="true">📋</span>작업 목록
@@ -53,8 +56,8 @@ export function WorkListButton({token, disabled, open, show, buttonRef}: {
   </button>;
 }
 
-function TaskItems({token, open, openReview}: {token: string; open: (item: Selection) => void; openReview: OpenReview}) {
-  const {rows,error} = useTaskItems(token, true, 2000);
+function TaskItems({token, open, openReview, openMedia}: {token: string; open: (item: Selection) => void; openReview: OpenReview; openMedia:OpenMedia}) {
+  const {rows,error} = useTaskItems(token, true, true);
   const [openError, setOpenError] = useState("");
   const navigation = useRef<AbortController | null>(null);
   useEffect(() => () => navigation.current?.abort(), []);
@@ -68,7 +71,10 @@ function TaskItems({token, open, openReview}: {token: string; open: (item: Selec
   }
   if (error) return <p role="alert">{error}</p>;
   if (!rows) return <output>작업 목록을 불러오는 중…</output>;
-  return <>{!rows.approvals.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">{rows.approvals.map(row =>
+  const onlyMedia = !!rows.media?.length && !rows.approvals.length && !rows.reviews.length && !rows.recoveries.length;
+  return <>{!onlyMedia && <>
+    <h3 ref={focusHeading} tabIndex={-1}>승인 대기</h3>
+    {!rows.approvals.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">{rows.approvals.map(row =>
     <li key={row.runId + "/" + row.stepId}><button type="button" onClick={() => open(row)}>
       <strong>{row.title}</strong><span>{row.index + 1} / {row.stepCount}단계 · {row.stepId}</span>
     </button></li>
@@ -87,6 +93,17 @@ function TaskItems({token, open, openReview}: {token: string; open: (item: Selec
         <small>{new Date(item.updated).toLocaleString()}</small>
       </button></li>
     )}</ul> : <p>복구할 단계가 없습니다.</p>}
+    </>}
+    {!!rows.media?.length && <>
+      <h3 ref={onlyMedia ? focusHeading : undefined} tabIndex={-1}>이미지·영상 생성</h3>
+      <small>종류별 최근 5건 · 원래 작업실에서 열기</small>
+      <ul className="approval-list media-tasks" aria-label="이미지·영상 생성">{rows.media.map(item=>
+        <li key={item.kind+item.id}><button type="button" onClick={()=>{navigation.current?.abort(); openMedia(item);}}>
+          <span data-state={item.status}>{mediaTypes[item.kind].label} · {statusText[item.status]}</span>
+          <strong>{item.title}</strong><small>{createdAt(item)}</small>
+        </button></li>
+      )}</ul>
+    </>}
   </>;
 }
 
@@ -131,11 +148,11 @@ function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecove
 
 function focusHeading(element: HTMLHeadingElement | null) { element?.focus(); }
 
-export function WorkList({token, close, openReview}: {token: string; close: () => void; openReview: OpenReview}) {
+export function WorkList({token, close, openReview, openMedia}: {token: string; close: () => void; openReview: OpenReview; openMedia:OpenMedia}) {
   const [selected, setSelected] = useState<Selection>();
   return <ChatDialog title="작업 목록" close={close} className="work-list">
-    <h3 key={selected?.runId ?? "list"} ref={focusHeading} tabIndex={-1}>{selected?.title ?? "승인 대기"}</h3>
     {selected ? <>
+      <h3 key={selected.runId} ref={focusHeading} tabIndex={-1}>{selected.title}</h3>
       <button type="button" onClick={() => setSelected(undefined)}>작업 목록으로</button>
       {"status" in selected ? <RecoveryStep key={selected.runId} token={token} item={selected}
         onRestored={runId => setSelected(current => current === selected ? {
@@ -143,6 +160,6 @@ export function WorkList({token, close, openReview}: {token: string; close: () =
         } : current)}/> :
         <WorkflowPanel key={selected.runId + "/" + selected.stepId} token={token} path={selected.workflowPath}
           approval={selected} onApproved={() => setSelected(current => current === selected ? undefined : current)}/>}
-    </> : <TaskItems token={token} open={setSelected} openReview={openReview}/>}
+    </> : <TaskItems token={token} open={setSelected} openReview={openReview} openMedia={openMedia}/>}
   </ChatDialog>;
 }
