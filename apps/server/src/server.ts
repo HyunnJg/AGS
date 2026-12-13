@@ -212,9 +212,13 @@ export function createChatServer(
     }
     if (store && path === "/api/tasks/approvals")
       return req.method === "GET" ? json(workflows.pendingApprovals()) : allow("GET");
-    if (store && path === "/api/tasks")
-      return req.method === "GET" ? json({approvals:workflows.pendingApprovals(), reviews:store.arrivedReviews(),
-        recoveries:extensions.recoveryTasks()}) : allow("GET");
+    if (store && (path === "/api/tasks" || path === "/api/tasks?include=media")) {
+      if (req.method !== "GET") return allow("GET");
+      const media = path === "/api/tasks" ? undefined : [...store.images.tasks(),...store.videos.tasks()]
+        .sort((a,b)=>Number(b.status === "running") - Number(a.status === "running") || b.created - a.created);
+      return json({approvals:workflows.pendingApprovals(),reviews:store.arrivedReviews(),
+        recoveries:extensions.recoveryTasks(),media});
+    }
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");
     if (store && (path === "/api/settings/plugins/preview" || path === "/api/settings/plugins")) {
@@ -691,13 +695,15 @@ export function createChatServer(
       if (req.method !== "PATCH") return allow("PATCH");
       return json(jobs.select(mediaDetail[2], await readBody(req, 1024)));
     }
-    const video = /^\/api\/videos\/([a-f0-9-]{36})\/(result|stop)$/.exec(path);
+    const mediaStop = /^\/api\/(images|videos)\/([a-f0-9-]{36})\/stop$/.exec(path);
+    if (store && mediaStop?.[2]) {
+      if (req.method !== "POST") return allow("POST");
+      const jobs = mediaStop[1] === "images" ? store.images : store.videos;
+      jobs.stop(mediaStop[2]);
+      return json({id:mediaStop[2]});
+    }
+    const video = /^\/api\/videos\/([a-f0-9-]{36})\/result$/.exec(path);
     if (store && video?.[1]) {
-      if (video[2] === "stop") {
-        if (req.method !== "POST") return allow("POST");
-        store.videos.stop(video[1]);
-        return json({ id: video[1] });
-      }
       if (req.method !== "GET") return allow("GET");
       const { stream, size } = store.videos.videoResult(video[1]);
       res.writeHead(200, { "content-type":"video/mp4", "content-length":size, "cache-control":"no-store", "x-content-type-options":"nosniff" });

@@ -1274,6 +1274,15 @@ function Workspace({ token }: { token: string }) {
       {workListOpen && <WorkList token={token} close={() => {
         restoreWorkListFocus.current = true;
         setWorkListOpen(false);
+      }} openMedia={item=>{
+        const owner = sessions.find(s=>s.id === item.sessionId);
+        if (owner && owner.id !== id) {
+          select(owner.id);
+          setShowArchived(Boolean(owner.archived));
+        }
+        setWorkListOpen(false);
+        setMediaKind(item.kind);
+        setMediaResult(item.id);
       }} openReview={async (item, signal) => {
         let owner = sessions.find(s => s.id === item.requester);
         if (!owner) {

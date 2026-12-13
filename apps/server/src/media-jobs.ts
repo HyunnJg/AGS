@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { inMediaScope, isReferenceImage, mediaInputLimit, mediaFormats, mediaPrompt, type ReferenceImage,
-  type MediaSettings, type MediaJob, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
+  type MediaSettings, type MediaJob, type MediaTask, type MediaRequest, type MediaKind, type ImageModel } from "../../../packages/contracts/src/media.ts";
 import { closeSync, createReadStream, readSync } from "node:fs";
 import type { ReviewEvidence, ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
@@ -26,12 +26,20 @@ export class MediaJobs {
   list(): MediaJob[] {
     // If a terminal write failed (for example, disk full), do not keep reporting a live request.
     return (this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId,
-      d.favorite,d.adopted,d.settings IS NOT NULL AS hasSettings
+      d.favorite,d.adopted,d.settings IS NOT NULL AND j.status!='running' AS hasSettings
       FROM ${this.table} j LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
       LEFT JOIN media_details d ON d.kind=? AND d.jobId=j.id
       ORDER BY j.rowid DESC`).all(this.kind,this.kind) as unknown as MediaJob[])
       .map(job => ({ ...job, favorite:!!job.favorite, adopted:!!job.adopted, hasSettings:!!job.hasSettings,
         status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status }));
+  }
+  tasks(): MediaTask[] {
+    // One active job per kind. Keep polling independent of the size of the result files.
+    const jobs = this.db.prepare(`SELECT j.id,j.title,j.created,j.status,o.sessionId FROM ${this.table} j
+      LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id ORDER BY j.rowid DESC LIMIT 5`)
+      .all(this.kind) as unknown as Omit<MediaTask,"kind">[];
+    return jobs.map(job=>({...job,kind:this.kind,
+      status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status}));
   }
   reviews(id: string) {
     return this.db.prepare(`SELECT t.id,t.model,t.provider,t.message,t.reply,t.finishReason,m.sha256
@@ -69,7 +77,7 @@ export class MediaJobs {
   }
   settings(id: string): MediaSettings {
     const raw = this.db.prepare(`SELECT d.settings FROM media_details d JOIN ${this.table} j ON j.id=d.jobId
-      WHERE d.kind=? AND d.jobId=? AND j.status='completed'`).get(this.kind,id)?.settings;
+      WHERE d.kind=? AND d.jobId=? AND j.status IN ('completed','failed','interrupted')`).get(this.kind,id)?.settings;
     if (typeof raw !== "string") throw new WorkspaceError(404,"media_settings_unavailable");
     const {model,format,prompt,references,referenceImage} = JSON.parse(raw);
     if (referenceImage !== undefined && !isReferenceImage(referenceImage))
@@ -90,16 +98,20 @@ export class MediaJobs {
     if (!row) throw new WorkspaceError(404,"media_unavailable");
     return {favorite:!!row.favorite,adopted:!!row.adopted};
   }
-  private complete(id: string, result: number | string, settings: MediaSettings) {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db.prepare(`UPDATE ${this.table} SET status='completed',${this.kind === "video" ? "bytes" : "png"}=? WHERE id=?`).run(result,id);
-      this.db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES(?,?,?)").run(this.kind,id,JSON.stringify(settings));
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+  private checkRetry(id:string, request:MediaRequest) {
+    // A deleted conversation leaves an origin row with a null session. It cannot become a standalone retry.
+    const eligible = this.db.prepare(`SELECT 1 FROM ${this.table} j
+      LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
+      LEFT JOIN sessions s ON s.id=o.sessionId
+      WHERE j.id=? AND j.status IN ('failed','interrupted')
+      AND ((o.jobId IS NULL AND ?='') OR (s.id=? AND s.sectionId IS o.sectionId))`)
+      .get(this.kind,id,request.session,request.session);
+    if (!eligible) throw new WorkspaceError(409,"media_retry_changed");
+    const saved = this.settings(id);
+    if (request.model !== saved.model || saved.format !== mediaFormats[this.kind] || request.prompt !== saved.prompt ||
+        JSON.stringify(request.references) !== JSON.stringify(saved.references) ||
+        request.approvedImage?.id !== saved.referenceImage?.id || request.approvedImage?.sha256 !== saved.referenceImage?.sha256)
+      throw new WorkspaceError(409,"media_retry_changed");
   }
   result(id: string) {
     const png = this.db.prepare("SELECT png FROM image_jobs WHERE id=? AND status='completed'").get(id)?.png;
@@ -119,6 +131,7 @@ export class MediaJobs {
     // Preserve fingerprints for earlier text-only requests.
     const parts = [model, revision, prompt, session, references, preview];
     if (approvedImage) parts.push(approvedImage.id,approvedImage.sha256);
+    if (request.approvedRetryOf) parts.push(request.approvedRetryOf);
     const fingerprint = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     const isVideo = this.table === "video_jobs";
     const existing = this.db.prepare(`SELECT fingerprint FROM ${this.table} WHERE id=?`).get(id);
@@ -127,6 +140,7 @@ export class MediaJobs {
       return;
     }
     if (this.active) throw new WorkspaceError(409, isVideo ? "video_busy" : "image_busy");
+    if (request.approvedRetryOf) this.checkRetry(request.approvedRetryOf,request);
     const excerpts = references.map(refId => {
       const ref = refs.find(item => item.id === refId && !item.paused);
       if (!ref) throw new WorkspaceError(409, isVideo ? "video_reference_changed" : "image_reference_changed");
@@ -148,6 +162,9 @@ export class MediaJobs {
     try {
       this.db.prepare(`INSERT INTO ${this.table}(id,fingerprint,model,title,created,status) VALUES(?,?,?,?,?,'running')`)
         .run(id, fingerprint, model, prompt.trim().slice(0, 120), Date.now());
+      // Capture retry inputs atomically. Never store the assembled preview, file bytes or approval.
+      const settings:MediaSettings = {model,prompt,references,format:mediaFormats[this.kind],referenceImage:approvedImage};
+      this.db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES(?,?,?)").run(this.kind,id,JSON.stringify(settings));
       if (session) {
         const added = this.db.prepare(`INSERT INTO media_origins(kind,jobId,sessionId,sectionId,projectId)
           SELECT ?,?,s.id,s.sectionId,c.projectId FROM sessions s
@@ -162,9 +179,8 @@ export class MediaJobs {
     this.active = { id, controller };
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
     void run(signal).then(result => {
-      // Retain the typed prompt only for completed results, never the assembled preview or credentials.
-      if (!controller.signal.aborted) this.complete(id,result,{model,prompt,references,format:mediaFormats[this.kind],
-        referenceImage:approvedImage});
+      if (!controller.signal.aborted) this.db.prepare(`UPDATE ${this.table} SET status='completed',${isVideo ? "bytes" : "png"}=?
+        WHERE id=? AND status='running'`).run(result,id);
     }).catch(() => {
       if (isVideo) discardVideo(this.directory,id);
       if (!controller.signal.aborted) this.db.prepare(`UPDATE ${this.table} SET status='failed' WHERE id=?`).run(id);
@@ -172,7 +188,7 @@ export class MediaJobs {
       .catch(() => console.error("미디어 작업 상태를 저장하지 못했습니다."));
   }
   stop(id?: string) {
-    if (id && this.active?.id !== id) throw new WorkspaceError(409, "video_not_running");
+    if (id && this.active?.id !== id) throw new WorkspaceError(409, `${this.kind}_not_running`);
     if (!this.active) return;
     this.active.controller.abort();
     this.db.prepare(`UPDATE ${this.table} SET status='interrupted' WHERE id=? AND status='running'`).run(this.active.id);

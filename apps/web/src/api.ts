@@ -212,7 +212,8 @@ export async function api(
       if (body.error === "media_image_unavailable") throw new Error("참조 이미지 원본이나 섹션이 바뀌었습니다. 다시 편집해서 원본을 확인하세요.");
       if (body.error === "image_reference_changed" || body.error === "video_reference_changed") throw new Error("참조 발췌가 바뀌었습니다. 작업실을 다시 열어 선택하세요.");
       if (body.error === "video_key_required") throw new Error("Gemini 키를 등록하세요.");
-      if (body.error === "video_not_running") throw new Error("이미 종료된 작업입니다.");
+      if (body.error === "video_not_running" || body.error === "image_not_running") throw new Error("이미 종료된 작업입니다.");
+      if (body.error === "media_retry_changed") throw new Error("원래 대화의 소속이나 생성 설정이 달라져 재실행할 수 없습니다.");
       if (body.error === "image_key_required") throw new Error("OpenAI 키를 등록하세요.");
       if (body.error === "image_busy" || body.error === "video_busy") throw new Error("다른 작업이 진행 중입니다. 완료 후 다시 시도하세요.");
       throw new Error("미디어 작업을 처리하지 못했습니다.");

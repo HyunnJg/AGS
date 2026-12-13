@@ -6,7 +6,7 @@ import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace
 
 export const statusText = { running: "생성 중", completed: "완료", failed: "생성 실패", interrupted: "중단됨" };
 const dateTime = new Intl.DateTimeFormat("ko-KR", {dateStyle:"medium",timeStyle:"short"});
-export const createdAt = (job: MediaJob) => dateTime.format(job.created);
+export const createdAt = (job: Pick<MediaJob,"created">) => dateTime.format(job.created);
 
 export interface StudioView {
   filter: string;
@@ -18,7 +18,7 @@ export interface StudioView {
 }
 export const initialView: StudioView = {filter:"",mark:"",picks:[],comparing:false,opened:"",pane:"draft"};
 
-export function MediaHistory({jobs, sessions, catalog, view, change, token, kind, positions, stop, retry, failed, section}: {
+export function MediaHistory({jobs, sessions, catalog, view, change, token, kind, positions, retry, failed, section}: {
   section:string | null | undefined;
   jobs: MediaJob[];
   sessions: Session[];
@@ -28,7 +28,6 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
   token: string;
   kind: MediaKind;
   positions: {current:Record<MediaKind,number>};
-  stop?: (id: string) => void;
   retry: () => void;
   failed: boolean;
 }) {
@@ -118,7 +117,7 @@ export function MediaHistory({jobs, sessions, catalog, view, change, token, kind
         </div>
         <small>{location}</small>
         <small>{job.model} · {statusText[job.status]}</small>
-        {job.status === "running" && stop && <button type="button" onClick={() => stop(job.id)}>수신 중단</button>}
+        {job.status !== "completed" && <button type="button" aria-description={job.title} onClick={() => open(job.id)}>작업 열기</button>}
         {job.status === "completed" && <>
           {kind === "video" && clip === job.id && <MediaAsset token={token} kind={kind} job={job} thumbnail />}
           <div className="media-row-actions">
