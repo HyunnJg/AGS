@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { mediaTypes, mediaPrompt, maxMediaPrompt, type MediaModel, type MediaJob, type MediaKind, type MediaRequest } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
-import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
+import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { FileReference, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
-
-const statusText = { running: "생성 중", completed: "완료", failed: "생성 실패", interrupted: "중단됨" };
+import { desktop } from "./desktop.ts";
+import { emptyMediaDraft, mediaFormats, readMediaDraft, type MediaDraft } from "./media-draft.ts";
+import { MediaHistory, createdAt, statusText } from "./MediaHistory.tsx";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 function MediaResult({ token, job, kind }: { token: string; job: MediaJob; kind: MediaKind }) {
   const { path, label } = mediaTypes[kind];
@@ -31,22 +34,63 @@ function MediaResult({ token, job, kind }: { token: string; job: MediaJob; kind:
   return <img className="generated-image" src={url} alt={job.title} onError={() => setFailed(true)} />;
 }
 
-export function MediaStudio({ kind, token, session, onOptions, close }: {
+type StudioProps = {
   kind: MediaKind;
-  token: string; session: string; onOptions: (items: ProviderOption[]) => void; close: () => void;
+  token: string;
+  current?: Session;
+  sessions: Session[];
+  catalog?: WorkspaceCatalog;
+  saved: string;
+  unsaved: boolean;
+  save: (value: string) => void;
+  onOptions: (items: ProviderOption[]) => void;
+};
+
+export function MediaStudio({changeKind, close, ...props}: StudioProps & {
+  changeKind: (kind: MediaKind) => void;
+  close: () => void;
 }) {
+  const [pending, setPending] = useState(false);
+  const {kind, current} = props;
+  return <ChatDialog title={`${mediaTypes[kind].label} 작업실`} heading="미디어 작업실"
+    close={close} pending={pending} className="image-studio">
+    <div className="studio-bar">
+      <div role="tablist" aria-label="미디어 종류">
+        {(["image","video"] as const).map(item =>
+          <button type="button" role="tab" key={item} disabled={pending} id={`studio-${item}`}
+            aria-controls="studio-panel" aria-selected={kind === item} tabIndex={kind === item ? 0 : -1}
+            onClick={() => changeKind(item)} onKeyDown={event => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const next = item === "image" ? "video" : "image";
+              changeKind(next);
+              document.getElementById(`studio-${next}`)?.focus();
+            }}>{mediaTypes[item].label}</button>)}
+      </div>
+      <span>{current ? [current.sectionLabel,current.title].filter(Boolean).join(" / ") : "대화 없이 작성"}</span>
+    </div>
+    <StudioPanel key={`${kind}:${current?.id ?? ""}`} {...props} pending={pending} setPending={setPending} />
+  </ChatDialog>;
+}
+
+function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, save, onOptions, pending, setPending}: StudioProps & {
+  pending: boolean; setPending: (value: boolean) => void;
+}) {
+  const session = current?.id ?? "";
+  const format = mediaFormats[kind];
+  const [pane, setPane] = useState<"draft" | "result" | "history">("draft");
+  const [clearing, setClearing] = useState(false);
+  const restored = readMediaDraft(kind, saved);
+  const draft = restored ?? emptyMediaDraft(kind);
+  const {model, prompt, references:selected} = draft;
   const { provider, models, label, path } = mediaTypes[kind];
   const providerName = providerNames[provider];
   const connectionPath = `/api/settings/connections/${provider}`;
   const [connection, setConnection] = useState<ConnectionView>();
-  const [connecting, setConnecting] = useState(false);
   const [setup, setSetup] = useState(false);
   const [refs, setRefs] = useState<FileReference[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [model, setModel] = useState<MediaModel>(models[0]);
-  const [prompt, setPrompt] = useState("");
   const [preview, setPreview] = useState<MediaRequest>();
-  const [sending, setSending] = useState(false);
+  const [stopError, setStopError] = useState("");
   const lock = useRef(false);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
   const [opened, setOpened] = useState("");
@@ -79,71 +123,124 @@ export function MediaStudio({ kind, token, session, onOptions, close }: {
     return () => { c.abort(); clearTimeout(timer); };
   }, [token, generation, path]);
   const chosen = refs.filter(ref => selected.includes(ref.id) && !ref.paused);
+  const missing = connection ? selected.length - chosen.length : 0;
+  const changed = !!connection && draft.revision !== null && draft.revision !== connection.revision;
+  const review = changed || missing > 0 || draft.format !== format;
   const outgoing = mediaPrompt(prompt, chosen.map(ref => ref.text));
+  function edit(patch: Partial<MediaDraft>) {
+    const next = { ...draft, ...patch, revision:connection?.revision ?? null, format };
+    setClearing(false);
+    save(JSON.stringify(next));
+  }
   function prepare() {
-    if (!connection?.hasKey || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
+    if (!connection?.hasKey || review || !prompt.trim() || outgoing.length > maxMediaPrompt) return;
     setError("");
     setPreview({ id: crypto.randomUUID(), model, prompt, preview: outgoing, revision: connection.revision,
       session, references: chosen.map(ref => ref.id) });
   }
+  function showResult(id: string) {
+    setOpened(id);
+    setPane("result");
+  }
   async function submit(request: MediaRequest) {
     if (lock.current) return;
-    lock.current = true; setSending(true); setError("");
+    lock.current = true; setPending(true); setError("");
     try {
       await api(token, path, "POST", request);
-      setPreview(undefined); setOpened(request.id); refresh(v => v + 1);
+      save("");
+      setPreview(undefined);
+      showResult(request.id);
+      refresh(v => v + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "생성을 시작하지 못했습니다.");
       refresh(v => v + 1);
-    } finally { setSending(false); lock.current = false; }
+    } finally { setPending(false); lock.current = false; }
   }
-  return <ChatDialog title={`${label} 작업실`} close={close} className="image-studio">
-    <div className="image-columns">
-      <section><h3>새 {label}</h3>
-        <p>{providerName} · {kind === "image" ? "1024 × 1024 · PNG 한 장" : "720p · 4초 · MP4"}</p>
-        <button type="button" disabled={!!preview || connecting} aria-expanded={setup}
-          onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : " · 키 미등록")}</button>
-        {setup && <ProviderConnection provider={provider} token={token} enabled={!!connection?.hasKey} locked={connecting}
-          onBusy={setConnecting} onSave={async items => {
-            onOptions(items);
-            try { setConnection(await (await api(token, connectionPath)).json()); setSetup(false); }
-            catch { setConnection(undefined); setError("연결 상태를 다시 읽지 못했습니다."); }
-          }} />}
-        <fieldset disabled={!!preview || connecting}>
-          <label>{label} 모델<select aria-label={`${label} 모델`} value={model} onChange={e => setModel(e.target.value as MediaModel)}>
-            {models.map(m => <option key={m}>{m}</option>)}</select></label>
-          <label>프롬프트<textarea aria-label={`${label} 프롬프트`} rows={6} maxLength={maxMediaPrompt} value={prompt}
-            onChange={e => setPrompt(e.target.value)} /></label>
-          {refs.length > 0 && <fieldset><legend>현재 대화에서 보낼 발췌</legend>{refs.map(ref =>
-            <label key={ref.id}><input type="checkbox" disabled={ref.paused} checked={selected.includes(ref.id)}
-              onChange={e => setSelected(e.target.checked ? [...selected, ref.id] : selected.filter(id => id !== ref.id))} />
-              {ref.path} · {ref.start}–{ref.end}줄</label>)}</fieldset>}
-        </fieldset>
-        {outgoing.length > maxMediaPrompt && <p role="alert">프롬프트와 발췌를 합해 8,000자 이내로 줄이세요.</p>}
-        {preview ? <section className="image-preview"><h4>{providerName}로 보낼 내용</h4>
-          <p>{preview.model} · {kind === "image" ? "1장" : "4초"}</p><pre>{preview.preview}</pre>
-          <button type="button" disabled={sending} onClick={() => { setPreview(undefined); setError(""); }}>다시 편집</button>
-          <button type="button" className="primary" disabled={sending || busy} onClick={() => void submit(preview)}>확인하고 {label} 생성</button>
-        </section> : <button type="button" disabled={!connection?.hasKey || connecting || busy || !prompt.trim() || outgoing.length > maxMediaPrompt}
-          onClick={prepare}>보낼 내용 확인</button>}
+  async function stop(id: string) {
+    setStopError("");
+    try { await api(token, `${path}/${id}/stop`, "POST"); }
+    catch (err) { setStopError(err instanceof Error ? err.message : "수신을 중단하지 못했습니다."); }
+    refresh(n => n + 1);
+  }
+  return <div role="tabpanel" id="studio-panel" aria-labelledby={`studio-${kind}`}>
+    <div className="studio-panes">
+      {([["draft","초안"], ["result","결과"], ["history","기록"]] as const).map(([item,name]) =>
+        <button type="button" key={item} aria-pressed={pane === item} onClick={() => setPane(item)}>{name}</button>)}
+    </div>
+    {busy && <div className="studio-progress">
+      <output>생성 중입니다. 작업실을 닫아도 계속 진행됩니다.</output>
+      {kind === "video" && <small>수신을 중단해도 공급자의 생성과 과금은 계속될 수 있습니다.</small>}
+    </div>}
+    <div className="image-columns" data-pane={pane}>
+      <section className="studio-draft" aria-label={`${label} 초안`}>
+        <h3>새 {label} 초안</h3>
+        <p>{format}</p>
+        {preview ? <section className="image-preview">
+          <h4>{providerName}로 보낼 내용</h4>
+          <p>{preview.model} · 발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
+          <pre>{preview.preview}</pre>
+          <p>확인하면 유료 생성 요청을 한 번 보냅니다.</p>
+          <button type="button" disabled={pending} onClick={() => { setPreview(undefined); setError(""); }}>다시 편집</button>
+          <button type="button" className="primary" disabled={pending || busy} onClick={() => void submit(preview)}>확인하고 {label} 생성</button>
+        </section> : <>
+          <button type="button" className="studio-connect" disabled={pending || !connection} aria-expanded={setup}
+            onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : " · 키 미등록")}</button>
+          {setup && <ProviderConnection provider={provider} token={token} enabled={!!connection?.hasKey} locked={pending}
+            onBusy={setPending} onSave={async items => {
+              onOptions(items);
+              try { setConnection(await (await api(token, connectionPath)).json()); setSetup(false); }
+              catch { setConnection(undefined); setError("연결 상태를 다시 읽지 못했습니다."); }
+            }} />}
+          {!restored && <p role="alert">초안을 읽을 수 없습니다. 지운 뒤 다시 작성하세요.</p>}
+          {review && <div className="studio-review">
+            {changed && <p>{providerName} 연결이 바뀌었습니다. 사용할 연결을 확인하세요.</p>}
+            {draft.format !== format && <p>생성 설정이 바뀌었습니다. 위의 형식을 확인하세요.</p>}
+            {missing > 0 && <p>발췌 {missing}개를 사용할 수 없습니다. 확인하면 해당 항목을 선택에서 뺍니다.</p>}
+            <button type="button" disabled={!connection || pending} onClick={() => edit({references:chosen.map(ref => ref.id)})}>변경 확인</button>
+          </div>}
+          <fieldset className="studio-fields" disabled={!connection || pending || !restored || review}>
+            <label>{label} 모델<select aria-label={`${label} 모델`} value={model} onChange={e => edit({model:e.target.value as MediaModel})}>
+              {models.map(m => <option key={m}>{m}</option>)}</select></label>
+            <label>프롬프트<textarea aria-label={`${label} 프롬프트`} rows={6} maxLength={maxMediaPrompt} value={prompt}
+              placeholder={kind === "image" ? "그릴 장면과 구도를 설명하세요." : "장면과 움직임을 설명하세요."}
+              onChange={e => edit({prompt:e.target.value})} /></label>
+            {refs.length > 0 && <fieldset><legend>현재 대화에서 보낼 발췌</legend>{refs.map(ref =>
+              <label key={ref.id}><input type="checkbox" disabled={ref.paused} checked={selected.includes(ref.id) && !ref.paused}
+                onChange={e => edit({references:e.target.checked ? [...selected, ref.id] : selected.filter(id => id !== ref.id)})} />
+                {ref.path} · {ref.start}–{ref.end}줄{ref.paused && " · 참조 중지"}</label>)}</fieldset>}
+          </fieldset>
+          <div className="studio-meter"><small>발췌 {chosen.length}개 포함 · {outgoing.length.toLocaleString()} / 8,000자</small>
+            {saved && !clearing && <button type="button" disabled={pending} onClick={() => setClearing(true)}>초안 지우기</button>}
+          </div>
+          {clearing && <div className="studio-review">
+            <p>이 {label} 초안만 지울까요? 생성 기록은 유지됩니다.</p>
+            <button type="button" onClick={() => setClearing(false)}>취소</button>
+            <button type="button" onClick={() => { save(""); setClearing(false); }}>지우기 확인</button>
+          </div>}
+          {outgoing.length > maxMediaPrompt && <p role="alert">프롬프트와 발췌를 합해 8,000자 이내로 줄이세요.</p>}
+          <button type="button" className="primary" disabled={!connection?.hasKey || review || pending || busy || clearing || !prompt.trim() || outgoing.length > maxMediaPrompt}
+            onClick={prepare}>보낼 내용 확인</button>
+          <small>{desktop ? "앱을 정상 종료하면 이 PC에서 초안을 복원합니다." : "같은 탭에서 작업실을 다시 열거나 새로고침해도 초안이 남습니다."} 생성 요청이 접수되면 이 초안을 비웁니다.</small>
+          {unsaved && <p role="alert">초안을 저장하지 못했습니다. 새로고침 전에 복사하세요.</p>}
+        </>}
         {error && <p role="alert">{error}</p>}
       </section>
-      <section><h3>생성 기록</h3>
-        {historyError && <p role="alert">생성 기록을 읽지 못했습니다. <button type="button" onClick={() => refresh(v => v + 1)}>다시 읽기</button></p>}
-        {!jobs.length && !historyError && <p>생성 기록이 없습니다.</p>}
-        {busy && <output>생성 중입니다. 작업실을 닫아도 계속 진행됩니다.</output>}
-        {kind === "video" && busy && <small>수신을 중단해도 공급자의 생성과 과금은 계속될 수 있습니다.</small>}
-        <ul className="image-jobs">{jobs.map(job => <li key={job.id}><div><strong>{job.title}</strong>
-          <small>{job.model} · {statusText[job.status]}</small></div>
-          {kind === "video" && job.status === "running" && <button type="button" onClick={async () => {
-            try { await api(token, `${path}/${job.id}/stop`, "POST"); }
-            catch (err) { setError(err instanceof Error ? err.message : "수신을 중단하지 못했습니다."); }
-            refresh(n => n + 1);
-          }}>수신 중단</button>}
-          {job.status === "completed" && <button type="button" onClick={() => setOpened(job.id)}>결과 열기</button>}</li>)}</ul>
-        {result?.status === "completed" && <MediaResult kind={kind} key={result.id} token={token} job={result} />}
-        {result?.status === "failed" && <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>}
+      <section className="studio-result" aria-label="결과 미리보기">
+        <h3>결과 미리보기</h3>
+        <div className="studio-canvas">
+          {result?.status === "completed" ? <MediaResult kind={kind} key={result.id} token={token} job={result} />
+            : result?.status === "failed" ? <p role="alert">{label}{kind === "image" ? "를" : "을"} 받지 못했습니다. 모델 접근 권한과 프롬프트를 확인하세요.</p>
+            : result ? <output>{statusText[result.status]}</output>
+            : <div><WorkspaceIcon name={kind} size={44} /><p>생성 기록에서 결과를 열면<br />여기에 표시됩니다.</p></div>}
+        </div>
+        {result && <div className="studio-caption"><strong>{result.title}</strong>
+          <small>{result.model} · {createdAt(result)}</small></div>}
+      </section>
+      <section className="studio-history" aria-label="생성 기록">
+        {stopError && <p role="alert">{stopError}</p>}
+        <MediaHistory jobs={jobs} sessions={sessions} catalog={catalog} opened={opened} open={showResult}
+          stop={kind === "video" ? stop : undefined} retry={() => refresh(v => v + 1)} failed={historyError} />
       </section>
     </div>
-  </ChatDialog>;
+  </div>;
 }

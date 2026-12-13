@@ -239,6 +239,10 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await message(resumed).fill("두 번째 초안");
   await resumed.locator(".session-link").filter({ hasText: "이어서 쓸 내용" }).click();
   assert.equal(await message(resumed).inputValue(), "첫 대화만의 메모");
+  await resumed.getByRole("button",{name:"이미지 작업실",exact:true}).click();
+  await resumed.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
+  await resumed.getByLabel("이미지 프롬프트").fill("전시 포스터 초안");
+  await resumed.getByRole("button",{name:"이미지 작업실 닫기"}).click();
   const project = await api(resumed, "POST", "/api/projects", { name: "현재 위치" });
   const section = (await api(resumed, "GET", "/api/projects")).sections.find(s => s.projectId === project.id);
   await api(resumed, "PUT", `/api/sessions/${first}/section`, { sectionId: section.id });
@@ -253,6 +257,10 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     shell.openExternal = async url => { globalThis.browserLaunch.resolve(url); };
   });
   const button = name => moved.getByRole("button", {name, exact:true});
+  await button("이미지 작업실").click();
+  assert.equal(await moved.getByLabel("이미지 프롬프트").inputValue(),"전시 포스터 초안");
+  assert.equal(await moved.getByLabel("이미지 모델",{exact:true}).inputValue(),"gpt-image-2");
+  await button("이미지 작업실 닫기").click();
   await button("자료 추가").click();
   await moved.getByRole("dialog",{name:"자료 추가",exact:true}).getByRole("button",{name:"자료 모음",exact:true}).click();
   await button("링크 추가").click();

@@ -197,6 +197,7 @@ async function restoreInto(file: string, stage: string) {
         if (value < 24) remaining.delete("section_web_links");
         if (value < 25) remaining.delete("github_link_access");
         if (value < 27) remaining.delete("project_locations");
+        if (value < 28) remaining.delete("media_origins");
         if (value < 20) remaining.delete("video_jobs");
         if (value < 19) remaining.delete("image_jobs");
         if (value < 18) remaining.delete("handoff_notes");
