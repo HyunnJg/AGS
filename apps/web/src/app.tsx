@@ -20,7 +20,7 @@ import { SectionConversations } from "./SectionConversations.tsx";
 import { SectionChatMenu } from "./SectionChatMenu.tsx";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
-import { FolderReadControl, type GrantMode, type ReadGrant } from "./FolderReadControl.tsx";
+import type { ReadGrant } from "./FolderReadControl.tsx";
 import { ChatPresetEditor } from "./ChatPresetEditor.tsx";
 import { ComposerPreset } from "./ComposerPreset.tsx";
 import { SendComposition } from "./SendComposition.tsx";
@@ -136,10 +136,10 @@ const closedPanel: {
   projectPage: null, tool: null, side: true,
 };
 
-type TaskHandler = (task: "folder" | "web", opener: HTMLButtonElement) => void;
+type WebLauncher = (opener: HTMLButtonElement) => void;
 
 function Conversation({
-  taskHandler,
+  webLauncher,
   onReferenceCount,
   handoffEnabled, newHandoffChat,
   token,
@@ -177,7 +177,7 @@ function Conversation({
   moveToSection,
 }: {
   token: string;
-  taskHandler: Ref<TaskHandler> | null;
+  webLauncher: Ref<WebLauncher> | null;
   onReferenceCount: (summary: {session: string; count: number | undefined}) => void;
   replyActions: LocalExtension[];
   handoffEnabled:boolean;
@@ -235,34 +235,21 @@ function Conversation({
   const path = `/api/sessions/${session.id}`;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [readGrant, setReadGrant] = useState<ReadGrant>();
-  const [loadingGrant, setLoadingGrant] = useState(false);
-  const [grantError, setGrantError] = useState("");
-  const grantRequest = useRef<AbortController | undefined>(undefined);
+  const project = catalog?.projects.find(p => p.id === session.projectId);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A grant must expire when the session changes scope.
+  useLayoutEffect(() => {
+    setReadGrant(undefined);
+  }, [visible, session.id, session.sectionId, session.sectionRevision, session.provider, session.model, providerEnabled, project?.rootKey]);
   useEffect(() => {
-    setReadGrant(undefined);
-    setLoadingGrant(false);
-    setGrantError("");
-    return () => grantRequest.current?.abort();
-  }, [session.id, session.sectionRevision, session.provider, session.model]);
-  async function toggleRead(mode: GrantMode = "default") {
-    setGrantError("");
-    if (readGrant?.mode === mode) return setReadGrant(undefined);
-    setReadGrant(undefined);
-    const request = new AbortController();
-    grantRequest.current = request;
-    setLoadingGrant(true);
-    try {
-      const grant = await (await api(token, `${path}/workspace-read`, "GET", undefined, request.signal)).json();
-      if (grant.provider !== session.provider || grant.model !== session.model || grant.sectionId !== session.sectionId ||
-          grant.sectionRevision !== session.sectionRevision) throw new Error("대화 모델이나 소속이 바뀌었습니다. 새로고침 후 확인하세요.");
-      if (!request.signal.aborted) setReadGrant({ scope: grant.scope, folder: grant.folder, mode });
-    } catch (e) {
-      if (!request.signal.aborted) setGrantError(problem(e));
-    } finally {
-      if (!request.signal.aborted) setLoadingGrant(false);
-    }
-  }
+    if (!readGrant) return;
+    // Re-registering the same folder or provider also invalidates the server's scope.
+    const changed = (event: Event) => {
+      const route = (event as CustomEvent).detail;
+      if (route === `/api/projects/${session.projectId}/root` || route === `/api/settings/connections/${session.provider}`) setReadGrant(undefined);
+    };
+    window.addEventListener("ags-context-changed",changed);
+    return () => window.removeEventListener("ags-context-changed",changed);
+  }, [readGrant,session.projectId,session.provider]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
@@ -356,9 +343,7 @@ function Conversation({
   async function send(e: FormEvent) {
     e.preventDefault();
     const message = text.trim();
-    if (!message || loadingGrant || savingPreset || sending.current || remoteStreaming || !ready || !providerEnabled) return;
-    document.getElementById(`folder-read-${session.id}`)?.hidePopover();
-    e.currentTarget.querySelector<HTMLElement>(".conversation-tasks:popover-open")?.hidePopover();
+    if (!message || savingPreset || sending.current || remoteStreaming || !ready || !providerEnabled) return;
     const submittedVersion = draftVersion.current;
     sending.current = true;
     setBusy(true);
@@ -466,7 +451,7 @@ function Conversation({
     else setFolder({opener, drop});
   }
   const files = useComposerFiles({
-    token, input:composerInput, project:catalog?.projects.find(p => p.id === session.projectId),
+    token, input:composerInput, project,
     enabled: visible && ready && !busy && !remoteStreaming && !savingPreset,
     openFolder: drop => { if (composerInput.current) chooseFolder(composerInput.current, drop); },
     openFile: (file, mention) => {
@@ -492,21 +477,15 @@ function Conversation({
   const referencesOpen = panelTool === "references";
   const checkpointOpen = panelTool === "checkpoint";
   const panelId = `conversation-panel-${session.id}`;
-  const folderDialog = useRef<HTMLDialogElement>(null);
-  function runTask(task: "folder" | "web" | "attach", origin: HTMLButtonElement) {
-    if (!visible || (task !== "attach" && !session.sectionId)) return;
+  function openWeb(origin: HTMLButtonElement) {
+    if (!visible || !session.sectionId) return;
     const opener = origin.checkVisibility() ? origin : optionsOpener.current;
     if (!opener) return;
     opener.focus({preventScroll:true});
-    if (task === "web") {
-      webOpener.current = opener;
-      setTool("web");
-    } else if (task === "folder") {
-      folderDialog.current?.showPopover();
-      folderDialog.current?.querySelector("button")?.focus();
-    } else setExcerpt({opener});
+    webOpener.current = opener;
+    setTool("web");
   }
-  useImperativeHandle(taskHandler, () => runTask);
+  useImperativeHandle(webLauncher, () => openWeb);
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
@@ -662,14 +641,16 @@ function Conversation({
         {references.error && <p role="alert">{references.error}</p>}
       </ChatDialog>}
       <div className="composer">
-        {visible && ready && !busy && !remoteStreaming && <SendComposition token={token} session={session} draft={text} folderRead={!!readGrant} />}
-        {visible && session.sectionId && <FolderReadControl
-          key={JSON.stringify([session.sectionRevision, session.provider, session.model])}
-          dialog={folderDialog} id={`folder-read-${session.id}`} provider={session.provider} grant={readGrant} loading={loadingGrant}
-          disabled={!providerEnabled || !ready || busy || remoteStreaming || savingPreset} error={grantError} toggle={toggleRead} onRevoke={() => {
-            setReadGrant(undefined);
-            folderDialog.current?.hidePopover();
-            composerInput.current?.focus();
+        {visible && ready && !busy && !remoteStreaming && <SendComposition
+          key={JSON.stringify([session.sectionRevision,session.provider,session.model,project?.rootKey])}
+          token={token} session={session} draft={text} folder={project?.root} connected={providerEnabled}
+          grant={readGrant} apply={value => {
+            setReadGrant(value);
+            composerInput.current?.focus({preventScroll:true});
+          }} navigate={(action, opener) => {
+            if (action === "connect") chooseFolder(opener);
+            else if (action === "attach") setExcerpt({opener});
+            else setTool("model");
           }} />}
         {lastMemory && <small>{lastMemory}</small>}
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
@@ -700,7 +681,8 @@ function Conversation({
             <ComposerSources token={token} session={session} catalog={catalog} plugins={pluginShortcuts} disabled={!ready || busy || remoteStreaming || savingPreset}
               openLocation={(file,opener) => setExcerpt({file,opener})}
               choose={(source, opener) => {
-                if (source === "web" || source === "attach") runTask(source, opener);
+                if (source === "web") openWeb(opener);
+                else if (source === "attach") setExcerpt({opener});
                 else if (source === "move") moveToSection(opener);
                 else if (source === "folder") chooseFolder(opener);
                 else openProjectPanel(opener, undefined, source);
@@ -724,7 +706,7 @@ function Conversation({
               <button
                 type="submit"
                 className="primary"
-                disabled={!ready || !text.trim() || remoteStreaming || savingPreset || loadingGrant || !providerEnabled}
+                disabled={!ready || !text.trim() || remoteStreaming || savingPreset || !providerEnabled}
               >
                 전송 ↑
               </button>
@@ -821,7 +803,7 @@ function Workspace({ token }: { token: string }) {
     catch { /* The current workspace still keeps its choice when storage is unavailable. */ }
   }
   const [referenceSummary, setReferenceSummary] = useState<{session: string; count: number | undefined}>();
-  const taskHandler = useRef<TaskHandler>(null);
+  const webLauncher = useRef<WebLauncher>(null);
   const sidebar = useRef<HTMLDialogElement>(null);
   const sidebarLauncher = useRef<HTMLButtonElement>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -1208,10 +1190,6 @@ function Workspace({ token }: { token: string }) {
           sectionAction={(project, section, label, chats) => <>
             <SectionConversations section={section} label={label} chats={chats} current={currentSession}
               locked={locked || running.includes(id) || remoteId === id} changeSection={changeCurrentSection}
-              openFolderRead={opener => {
-                if (sidebar.current?.open) sidebar.current.close();
-                taskHandler.current?.("folder", opener);
-              }}
               openSession={chat => select(chat.id)} openFiles={opener => openProjectPanel(opener, {projectId:project, sectionId:section})} />
             <SectionChatMenu token={token} project={project}
               label={label} restorePreset={restorePreset} disabled={locked || !ready} providers={options} customPresets={customPresets}
@@ -1331,7 +1309,7 @@ function Workspace({ token }: { token: string }) {
       {mounted.length ? (
         mounted.map((current) => (
           <Conversation
-            taskHandler={current.id === id ? taskHandler : null}
+            webLauncher={current.id === id ? webLauncher : null}
             onReferenceCount={setReferenceSummary}
             key={current.id}
             replyActions={replyActions}
@@ -1407,7 +1385,7 @@ function Workspace({ token }: { token: string }) {
       {ready && <WorkspaceRail active={activePage} chat={!!currentSession} section={!!currentSession?.sectionId} plugins={shortcuts("rail")}
         handoff={handoffEnabled} referenceCount={referenceCount} choose={(page, opener) => {
           if (page === "web") {
-            taskHandler.current?.("web", opener);
+            webLauncher.current?.(opener);
             return;
           }
           if (page === activePage) {

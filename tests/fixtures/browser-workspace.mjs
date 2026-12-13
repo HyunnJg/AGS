@@ -73,20 +73,16 @@ export async function openPanelPage(page, name) {
 }
 
 export async function openFolderReadOptions(page) {
-  const options = page.getByRole("dialog", {name:"이번 전송의 폴더 읽기"});
-  if (await options.isVisible()) return;
-  const label = await page.locator(".conversation:visible .section-shortcut").innerText();
-  await reachSidebar(page);
-  await page.getByRole("button", {name:label + " 섹션 관리", exact:true}).click();
-  await page.getByRole("dialog", {name:label + " 섹션 대화", exact:true}).getByRole("button", {name:"폴더 읽기", exact:true}).click();
-  await options.waitFor();
+  await page.getByRole("button", {name:/^이번 전송 구성/}).click();
+  const dialog = page.getByRole("dialog", {name:"이번 전송 구성",exact:true});
+  await dialog.getByText(/저장한 첨부/).waitFor();
+  return dialog;
 }
 
-export async function checkFolderStatus(page, status) {
-  await openFolderReadOptions(page);
-  const dialog = page.getByRole("dialog", {name:"이번 전송의 폴더 읽기"});
-  await dialog.getByText(status, {exact:true}).waitFor();
-  await dialog.getByRole("button", {name:"폴더 읽기 옵션 닫기"}).click();
+export async function checkFolderStatus(page, allowed = false) {
+  const dialog = await openFolderReadOptions(page);
+  await dialog.getByRole("region",{name:"이번 전송의 폴더 읽기"}).getByText(allowed ? "이번 전송 허용" : "끔", {exact:true}).waitFor();
+  await dialog.getByRole("button", {name:"이번 전송 구성 닫기"}).click();
 }
 
 export async function openBrowserWorkspace(t, providerPort, extensionPython = "", fixtureOpenAI = false) {

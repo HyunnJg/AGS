@@ -15,6 +15,16 @@ import {
   type Block,
 } from "../packages/contracts/src/context.ts";
 
+test("이번 전송의 첨부 수는 직접 입력 자료와 참조 중지·예산 제외를 구별한다", () => {
+  const ref = {kind:"file" as const, id:"a", version:"v1", path:"A.md", project:"전시", start:1, end:1, text:"발췌", paused:false};
+  const sources = {memory:"", retrieval:"직접 입력", revision:0};
+  const refs = [ref, {...ref, id:"b", paused:true}, {...ref, id:"c", text:"긴 내용".repeat(500)}];
+  const preview = assembleContext("general", "", {...defaultLimits, inputBudget:1000}, [], "질문", null, defaultOrder, sources, refs);
+  assert.deepEqual(preview.referenceUsage, {saved:3, included:1, paused:1, omitted:1});
+  assert.equal(preview.blockUsage.find(row => row.block === "retrieval")?.includedMessages, 2);
+  assert.equal(preview.messages.filter(m => m.content.includes("발췌")).length,1);
+});
+
 test("예산은 가장 최근의 완결된 턴부터 포함하고 지침·현재 메시지를 보존한다", () => {
   const history: Message[] = [
     { role: "user", content: "먼저" },

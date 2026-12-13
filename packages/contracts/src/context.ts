@@ -93,6 +93,7 @@ export interface ContextBudget {
   blockUsage: BlockUsage[];
 }
 export interface ContextPreview extends ContextBudget {
+  referenceUsage: { saved: number; included: number; paused: number; omitted: number };
   checkpointSources?: { messageIndex: number; version: string; recentRank: number }[];
   memoryUse?: MemoryUse;
   stateStale?: boolean;

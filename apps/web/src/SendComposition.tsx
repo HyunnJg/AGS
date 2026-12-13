@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { blockNames, type ContextSummary, type ContextPreview } from "../../../packages/contracts/src/context.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { ContextPreviewDetails } from "./ContextPreviewDetails.tsx";
+import { FolderReadControl, grantLabel, type FolderAction, type ReadGrant } from "./FolderReadControl.tsx";
 
 function summaryLine(preview: ContextSummary) {
   const parts = preview.blockUsage.filter(row => row.includedMessages > 0).map(row => {
@@ -18,11 +20,18 @@ function summaryLine(preview: ContextSummary) {
   return parts.join(" · ");
 }
 
-export function SendComposition({ token, session, draft, folderRead }: {
-  token: string; session: Session; draft: string; folderRead: boolean;
+export function SendComposition({ token, session, draft, folder, connected, grant, apply, navigate }: {
+  token: string; session: Session; draft: string;
+  folder: string | null | undefined;
+  connected: boolean;
+  grant: ReadGrant | undefined;
+  apply: (grant: ReadGrant | undefined) => void;
+  navigate: (action: FolderAction, opener: HTMLButtonElement) => void;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const badge = useRef<HTMLButtonElement>(null);
+  const openedFromBadge = useRef(false);
   const [revision, setRevision] = useState(0);
   const [summary, setSummary] = useState<ContextSummary>();
   const [details, setDetails] = useState<ContextPreview>();
@@ -58,18 +67,49 @@ export function SendComposition({ token, session, draft, folderRead }: {
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [token, session.id, draft, open, revision]);
 
+  function show(fromBadge: boolean) {
+    openedFromBadge.current = fromBadge;
+    setOpen(true);
+  }
+  function confirm(value: ReadGrant | undefined) {
+    flushSync(() => setOpen(false));
+    apply(value);
+  }
+  const usage = details?.referenceUsage;
+  const label = grant ? "이번 전송 · " + grantLabel(session.provider, grant) : "";
   return <>
-    <button ref={trigger} className="send-composition" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button ref={trigger} className="send-composition" type="button" aria-haspopup="dialog" onClick={() => show(false)}>
       <strong>이번 전송 구성</strong> · {error ? "다시 확인" : summary ? summaryLine(summary) : "계산 중…"}
     </button>
-    {open && <ChatDialog title="이번 전송 구성" close={() => {
-      setOpen(false);
-      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    {grant && <div className="folder-grant">
+      <button type="button" ref={badge} aria-label={label} aria-description={grant.folder} aria-haspopup="dialog"
+        title={grant.folder} onClick={() => show(true)}>{label} · {grant.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? grant.folder}</button>
+      <button type="button" aria-label="이번 전송 허용 해제" onClick={() => confirm(undefined)}>해제</button>
+    </div>}
+    {open && <ChatDialog title="이번 전송 구성" className="composition-dialog" close={() => {
+      flushSync(() => setOpen(false));
+      (openedFromBadge.current ? badge.current : trigger.current)?.focus({ preventScroll: true });
     }}>
-      {folderRead && <p>폴더 읽기가 켜져 있습니다. 아래 추정치는 폴더 도구와 조회 결과를 추가하기 전의 입력입니다.</p>}
-      {error ? <><p role="alert">{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 확인</button></>
-        : details ? <ContextPreviewDetails preview={details} token={token} session={session} />
-        : <output>전송 구성을 확인하는 중…</output>}
+      <div className="composition-grid">
+        <div className="composition-summary">
+          {usage && <strong>저장한 첨부 {usage.saved}개 · 이번 입력 {usage.included}개</strong>}
+          {usage && (usage.paused > 0 || usage.omitted > 0) && <p>
+            {[usage.paused && `참조 중지 ${usage.paused}개`, usage.omitted && `예산으로 제외 ${usage.omitted}개`].filter(Boolean).join(" · ")}
+          </p>}
+          <small>폴더 도구와 조회 결과는 입력 토큰 추정치에 포함되지 않습니다.</small>
+        </div>
+        <FolderReadControl session={session} token={token} folder={folder} grant={grant} connected={connected} apply={confirm}
+          navigate={action => {
+            setOpen(false);
+            if (trigger.current) navigate(action, trigger.current);
+          }} />
+        <div className="composition-preview">
+          {error ? <><p role="alert">{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 확인</button></>
+            : details ? <ContextPreviewDetails preview={details} token={token} session={session}
+              expandBudget={window.matchMedia("(min-width: 768px)").matches} />
+            : <output>전송 구성을 확인하는 중…</output>}
+        </div>
+      </div>
     </ChatDialog>}
   </>;
 }
