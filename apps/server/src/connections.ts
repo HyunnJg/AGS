@@ -16,7 +16,7 @@ import { fetchEmbeddings } from "../../../packages/providers/src/embeddings.ts";
 import { isSpeechSelection, speechModels, speechVoices, type SpeechSelection, type SpeechSettings } from "../../../packages/contracts/src/speech.ts";
 import { generateVideo } from "../../../packages/providers/src/video.ts";
 import { generateImage } from "../../../packages/providers/src/images.ts";
-import type { ImageModel, ImageSize, VideoRatio } from "../../../packages/contracts/src/media.ts";
+import type { ImageModel, ImageQuality, ImageSize, VideoOptions, VideoRatio } from "../../../packages/contracts/src/media.ts";
 import { synthesizeSpeech } from "../../../packages/providers/src/speech.ts";
 
 const ids = ["custom", "openrouter", "openai", "gemini", "anthropic", "voyage"] as const;
@@ -193,20 +193,20 @@ export class Connections {
     return fetchEmbeddings(provider, record.baseUrl, key, model, inputs, signal, begin(), inputType);
   }
 
-  videoGenerator(revision: number, aspectRatio:VideoRatio) {
+  videoGenerator(revision: number, aspectRatio:VideoRatio, options:VideoOptions) {
     const record = this.records.get("gemini") ?? this.defaults("gemini");
     if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
     const key = this.key("gemini", record);
     if (!key) throw new ConnectionError(409, "video_key_required");
-    return (prompt: string, signal: AbortSignal, png?:string) => generateVideo(key, aspectRatio, prompt, signal, png);
+    return (prompt: string, signal: AbortSignal, png?:string) => generateVideo(key, aspectRatio, options, prompt, signal, png);
   }
 
-  imageGenerator(revision: number, size:ImageSize) {
+  imageGenerator(revision: number, size:ImageSize, quality:ImageQuality) {
     const record = this.records.get("openai") ?? this.defaults("openai");
     if (revision !== record.revision) throw new ConnectionError(409, "settings_changed");
     const key = this.key("openai", record);
     if (!key) throw new ConnectionError(409, "image_key_required");
-    return (model: ImageModel, prompt: string, signal: AbortSignal, png?:string) => generateImage(key, model, size, prompt, signal, png);
+    return (model: ImageModel, prompt: string, signal: AbortSignal, png?:string) => generateImage(key, model, size, quality, prompt, signal, png);
   }
 
   speechSettings(): SpeechSettings {
