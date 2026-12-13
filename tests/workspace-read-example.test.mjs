@@ -3550,8 +3550,20 @@ test("미디어 초안은 종류·대화별로 복원하고 연결이 바뀌면 
   assert.equal(await image.inputValue(),"인쇄용 포스터");
   assert.equal(await button("확인하고 이미지 생성").count(),0);
   assert.ok(await button("보낼 내용 확인").isDisabled());
+  if (process.platform === "win32") {
+    await button("OpenAI 연결 설정 · 키 등록됨").waitFor();
+  } else {
+    // Supplied keys only live in server memory outside Windows. Reconnect from the restored draft.
+    await button("OpenAI 연결 설정 · 키 재입력 필요").click();
+    await page.getByLabel("API 키",{exact:true}).fill("fixture-after-restart");
+    await button("연결 저장").click();
+    await button("OpenAI 연결 설정 · 키 등록됨").waitFor();
+    assert.ok(await button("보낼 내용 확인").isDisabled());
+    assert.equal(await image.inputValue(),"인쇄용 포스터");
+  }
   await button("변경 확인").click();
   await button("보낼 내용 확인").click();
+  assert.equal(await page.locator(".image-preview pre").innerText(),"인쇄용 포스터");
   await button("다시 편집").click();
   const studio = page.getByRole("dialog",{name:"이미지 작업실"});
   await studio.getByRole("button",{name:"기록",exact:true}).click();

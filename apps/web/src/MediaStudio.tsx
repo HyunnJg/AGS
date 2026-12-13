@@ -184,7 +184,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
           <button type="button" className="primary" disabled={pending || busy} onClick={() => void submit(preview)}>확인하고 {label} 생성</button>
         </section> : <>
           <button type="button" className="studio-connect" disabled={pending || !connection} aria-expanded={setup}
-            onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : " · 키 미등록")}</button>
+            onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : connection.needsKey ? " · 키 재입력 필요" : " · 키 미등록")}</button>
           {setup && <ProviderConnection provider={provider} token={token} enabled={!!connection?.hasKey} locked={pending}
             onBusy={setPending} onSave={async items => {
               onOptions(items);
