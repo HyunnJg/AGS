@@ -61,6 +61,35 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   assert.equal(calls,2);
 });
 
+test("직접 입력한 이미지 해상도는 재시작해도 유지되고 같은 비율의 다른 크기로 재실행할 수 없다",async t=>{
+  const dir = mkdtempSync(join(tmpdir(),"ags-size-"));
+  const path = join(dir,"sessions.sqlite");
+  let db = new SessionStore(path);
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  const connections = new Connections(dir,{});
+  const sizes:string[] = [];
+  t.mock.method(connections,"imageGenerator",(_revision:number,size:string)=>async ()=>{
+    sizes.push(size);
+    if (sizes.length===1) throw new Error("failed");
+    return "AQ==";
+  });
+  const original:MediaRequest = {id:randomUUID(),session:"",model:"gpt-image-2",revision:1,
+    prompt:"풍경",preview:"풍경",references:[],aspectRatio:"4:3",options:{quality:"auto",size:"1280x960"}};
+  const start = (r:MediaRequest)=>db.images.start(r,[],connections,5000,()=>"");
+  start(original);
+  await new Promise(resolve=>setImmediate(resolve));
+  db.close();db = new SessionStore(path);
+  assert.equal(db.images.settings(original.id).format,"PNG 1장 · 1280 × 960");
+  assert.equal(db.images.list()[0]?.aspectRatio,"4:3");
+  assert.deepEqual(db.images.list()[0]?.options,original.options);
+  const retry = {...original,id:randomUUID(),approvedRetryOf:original.id};
+  assert.throws(()=>start({...retry,options:{quality:"auto",size:"1536x1152"}}),/media_retry_changed/);
+  start(retry);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(db.images.list()[0]?.status,"completed");
+  assert.deepEqual(sizes,["1280x960","1280x960"]);
+});
+
 test("지원 종료 모델을 명시한 재실행만 원래 입력으로 새 모델에 보내며 재승인을 재사용하지 않는다",async t=>{
   const dir = mkdtempSync(join(tmpdir(),"ags-replace-model-"));
   const path = join(dir,"sessions.sqlite");

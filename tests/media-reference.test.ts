@@ -4,6 +4,29 @@ import test from "node:test";
 import { emptyMediaDraft, readMediaDraft } from "../apps/web/src/media-draft.ts";
 import { isMediaRequest, mediaFormats, mediaOutput } from "../packages/contracts/src/media.ts";
 import { generateImage } from "../packages/providers/src/images.ts";
+import { checkImageSize, nearestImageSize } from "../packages/contracts/src/image-size.ts";
+
+test("가까운 크기와 원래 비율을 유지하는 대안을 구분하고 모델 한도를 넘지 않는다",()=>{
+  const model = "gpt-image-2";
+  assert.equal(nearestImageSize(model,1920,1080),"1920x1088");
+  assert.equal(nearestImageSize(model,1920,1080,true),"1792x1008");
+  assert.equal(nearestImageSize(model,1080,1920,true),"1008x1792");
+  assert.equal(nearestImageSize(model,4016,1000,true),undefined);
+  assert.equal(nearestImageSize(model,4096,4096),"2880x2880");
+  assert.equal(nearestImageSize("gpt-image-1-mini",1920,1080),undefined);
+  for (const [id,size,experimental] of [
+    [model,"2560x1440",false],[model,"3840x2160",true],[model,"3072x1728",true],
+    ["gpt-image-2.6-flare","3840x2160",false],
+  ] as const) {
+    const output = mediaOutput("image",{model:id,aspectRatio:"16:9",options:{quality:"auto",size}});
+    assert.ok(output && "size" in output);
+    assert.equal(output.experimental,experimental);
+  }
+  for(const [w,h] of [[16,16],[1,3840],[9999,1024],[3840,2176],[3840,3840]] as const) {
+    const size = nearestImageSize(model,w,h);
+    assert.ok(size && !("error" in checkImageSize(model,size)));
+  }
+});
 
 test("큰 이미지에만 더 큰 응답을 허용하고 생성·편집 응답 모두 상한을 지킨다",async t=>{
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=";
@@ -17,12 +40,52 @@ test("큰 이미지에만 더 큰 응답을 허용하고 생성·편집 응답 �
       controller.close();
     },
   })));
-  const send = (size:"1536x1024"|"3072x2048",source?:string)=>
+  const send = (size:"1536x1024"|"3072x2048"|"3840x2160",source?:string)=>
     generateImage("fixture","gpt-image-2",size,"auto","포스터",AbortSignal.timeout(10000),source);
   await assert.rejects(send("1536x1024"),/invalid_provider_response/);
   assert.equal(await send("3072x2048"),png);
   mib=36;
   await assert.rejects(send("3072x2048",png),/invalid_provider_response/);
+  assert.equal(await send("3840x2160",png),png);
+  mib=48;
+  await assert.rejects(send("3840x2160"),/invalid_provider_response/);
+});
+
+test("직접 입력은 두 모델의 변·비율·면적 경계를 검증하고 실제 기약비와 픽셀만 승인한다",()=>{
+  const base = {id:randomUUID(),session:randomUUID(),revision:1,prompt:"시안",preview:"시안",references:[]};
+  for(const model of ["gpt-image-2","gpt-image-2.6-flare"]) {
+    for(const [aspectRatio,size] of [
+      ["8:5","1024x640"],["5:8","640x1024"],["3:1","3840x1280"],["1:3","1280x3840"],
+      ["16:9","3840x2160"],["9:16","2160x3840"],["1:1","2880x2880"],["30:17","1920x1088"],
+    ]) {
+      const options = {quality:"high",size};
+      const request = {...base,model,aspectRatio,options};
+      assert.ok(isMediaRequest(request,"image"),String(size));
+      assert.ok(isMediaRequest({...request,approvedImage:{id:randomUUID(),sha256:"a".repeat(64)}},"image"));
+      const output = mediaOutput("image",request);
+      assert.ok(output && "size" in output);
+      assert.equal(output.size,size);
+      assert.equal(output.aspectRatio,aspectRatio);
+      assert.equal(output.key,"quality=high/size="+size);
+      const draft = {...emptyMediaDraft("image"),model,aspectRatio,options,format:output.format};
+      assert.deepEqual(readMediaDraft("image",JSON.stringify(draft)),draft);
+      assert.equal(isMediaRequest({...request,aspectRatio:"2:3"},"image"),false);
+      assert.equal(isMediaRequest({...request,aspectRatio:undefined},"image"),false);
+      assert.equal(isMediaRequest({...request,format:"PNG 1장 · 1024 × 1024"},"image"),false);
+      for (const field of ["height","width"]) assert.equal(isMediaRequest({...request,[field]:512},"image"),false);
+    }
+    for(const [aspectRatio,size] of [
+      ["16:9","1920x1080"],["9:16","1080x1920"],["64:39","1024x624"],["64:21","2048x672"],
+      ["241:128","3856x2048"],["30:17","3840x2176"],["1:1","2896x2896"],["1:1","0x0"],
+      ["16:12","1280x960"],["4:3","01280x960"],["4:3","1280X960"],["4:3","1280x960\n"],
+      ["4:3","1280.0x960"],["4:3","1280x9.6e2"],["4:3",["1280x960"]],["4:3",null],
+    ]) {
+      const request = {...base,model,aspectRatio,options:{quality:"high",size}};
+      assert.equal(isMediaRequest(request,"image"),false,String(size));
+      assert.equal(readMediaDraft("image",JSON.stringify({...emptyMediaDraft("image"),...request})),undefined);
+    }
+  }
+  assert.equal(mediaOutput("image",{model:"gpt-image-1-mini",aspectRatio:"4:3",options:{quality:"auto",size:"1280x960"}}),undefined);
 });
 
 test("이미지 해상도는 모델·비율별 허용 크기만 사용하고 기존 기본값과 요청 키를 보존한다",()=>{
@@ -49,7 +112,7 @@ test("이미지 해상도는 모델·비율별 허용 크기만 사용하고 기
         assert.deepEqual(mediaOutput("image",{model,aspectRatio,options:{quality,size:standard}}),legacy);
         assert.equal(isMediaRequest({...request,options,format:legacy?.format},"image"),false);
       }
-      for (const size of ["4096x4096","2048x1152","auto",null,1,[large],aspectRatio==="2:3"?"3072x2048":"2048x3072"]) {
+      for (const size of ["4096x4096","2048x1151","auto",null,1,[large],aspectRatio==="2:3"?"3072x2048":"2048x3072"]) {
         const options = {quality:"auto",size};
         assert.equal(isMediaRequest({...request,options},"image"),false);
         assert.equal(readMediaDraft("image",JSON.stringify({...emptyMediaDraft("image"),model,aspectRatio,options})),undefined);

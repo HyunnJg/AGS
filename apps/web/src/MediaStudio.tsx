@@ -8,7 +8,8 @@ import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { ProviderConnection } from "./ProviderConnection.tsx";
 import { desktop } from "./desktop.ts";
-import { emptyMediaDraft, readMediaDraft, type MediaDraft } from "./media-draft.ts";
+import { emptyMediaDraft, readMediaDraft, recoverImageSize, type MediaDraft } from "./media-draft.ts";
+import { ImageSizeButton } from "./ImageSizeDialog.tsx";
 import { MediaAsset } from "./MediaAsset.tsx";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
@@ -88,7 +89,8 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const draftArea = useRef<HTMLElement>(null);
   const [clearing, setClearing] = useState(false);
   const restored = readMediaDraft(kind, saved);
-  const draft = restored ?? emptyMediaDraft(kind);
+  const repair = !restored && kind==="image" ? recoverImageSize(saved) : undefined;
+  const draft = restored ?? repair?.draft ?? emptyMediaDraft(kind);
   const output = mediaOutput(kind,draft);
   const format = output?.format;
   const {model, prompt, references:selected} = draft;
@@ -131,7 +133,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     [jobs,sessions,catalog,view.filter,view.mark]);
   const nav = useGalleryNavigation(kind,rows.visible,view,change,positions);
   const checking = preview ? preview.approvedImage : source;
-  const blocked = (!preview && retired) || (!!checking &&
+  const blocked = (!preview && (retired || !restored)) || (!!checking &&
     (!supportsReferenceImage(kind,preview?.model ?? model) || verifiedImage !== checking.id+checking.sha256));
   const pair = comparing ? picks.flatMap(id => jobs.filter(j => j.id === id)) : [];
   const comparingPair = pair.length === 2;
@@ -163,7 +165,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const chosen = refs.filter(ref => selected.includes(ref.id) && !ref.paused);
   const missing = connection ? selected.length - chosen.length : 0;
   const changed = !!connection && draft.revision !== null && draft.revision !== connection.revision;
-  const review = changed || missing > 0 || draft.format !== format;
+  const review = !!restored && (changed || missing > 0 || draft.format !== format);
   const outgoing = mediaPrompt(prompt, chosen.map(ref => ref.text));
   function edit(patch: Partial<MediaDraft>) {
     const next = { ...draft, ...patch, revision:connection?.revision ?? null };
@@ -240,7 +242,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         {preview ? <section className="image-preview">
           {approval && <strong>{approval.label}{kind === "image" ? " " : " · "}{approval.summary}</strong>}
           {approval && "size" in approval && approval.options.size &&
-            <small>기본보다 가로·세로가 각각 2배로, 생성 비용이 늘 수 있습니다. 12 MiB를 넘는 원본은 참조나 독립 검토에 쓸 수 없습니다.</small>}
+            <small>{approval.custom ? "직접 입력한 크기에 따라" : "기본보다 가로·세로가 각각 2배로,"} 생성 비용이 늘 수 있습니다. 12 MiB를 넘는 원본은 참조나 독립 검토에 쓸 수 없습니다.</small>}
+          {approval && "size" in approval && approval.experimental &&
+            <small>GPT Image 2에서 이 해상도는 실험적으로 지원됩니다.</small>}
           {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
           {preview.replacesModel && <div className="studio-review studio-model-change">
             <small>지원 종료 모델 교체</small>
@@ -268,7 +272,14 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               try { setConnection(await (await api(token, connectionPath)).json()); setSetup(false); }
               catch { setConnection(undefined); setError("연결 상태를 다시 읽지 못했습니다."); }
             }} />}
-          {!restored && <p role="alert">초안을 읽을 수 없습니다. 지운 뒤 다시 작성하세요.</p>}
+          {repair ? <div className="studio-review">
+            <p role="alert">이전 이미지 크기({repair.size.replace("x"," × ")})와 비율을 확인할 수 없습니다. 문구를 유지하고 크기를 다시 선택하세요.</p>
+            <ImageSizeButton repair model={model} initial={repair.size} apply={(size,aspectRatio)=>{
+              const options = {quality:repair.quality,size};
+              const fixed = mediaOutput("image",{model,aspectRatio,options});
+              if (fixed) save(JSON.stringify({...draft,aspectRatio,options:fixed.options,format:fixed.format}));
+            }}/>
+          </div> : !restored && <p role="alert">초안을 읽을 수 없습니다. 지운 뒤 다시 작성하세요.</p>}
           {review && <div className="studio-review">
             {changed && <p>{providerName} 연결이 바뀌었습니다. 사용할 연결을 확인하세요.</p>}
             {draft.format !== format && <p>생성 설정이 바뀌었습니다. {format} 형식을 확인하세요.</p>}
@@ -276,7 +287,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             <button type="button" disabled={!connection || pending} onClick={() => edit({references:chosen.map(ref => ref.id)})}>변경 확인</button>
           </div>}
           <fieldset className="studio-fields" disabled={!connection || pending || !restored || review}>
-            {output && <MediaControls kind={kind} draft={draft} options={output.options} edit={edit} />}
+            {output && !repair && <MediaControls kind={kind} draft={draft} options={output.options} edit={edit} />}
             {source && <ReferenceImagePreview key={source.id+source.sha256+(current?.sectionId ?? "")}
               token={token} current={current} source={source} verified={setVerifiedImage}
               remove={()=>edit({referenceImage:undefined})}/>}

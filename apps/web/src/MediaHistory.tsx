@@ -1,6 +1,6 @@
 import type { GalleryNavigation } from "./MediaNavigation.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
-import { outputLabel, qualityNames, type MediaJob, type MediaKind, type MediaMark } from "../../../packages/contracts/src/media.ts";
+import { imageSizes, outputLabel, qualityNames, type MediaJob, type MediaKind, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { ImageThumbnail, MediaAsset } from "./MediaAsset.tsx";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
@@ -119,10 +119,12 @@ export function MediaHistory({jobs,rows,view,change,token,kind,nav,retry,failed,
         const index = picks.indexOf(job.id);
         const selected = index >= 0;
         const action = selecting && complete ? selected ? "비교에서 빼기" : "비교 담기" : complete ? "결과 열기" : "작업 열기";
-        const large = job.options && "quality" in job.options && job.options.size ? job.options : undefined;
+        const image = job.options && "quality" in job.options ? job.options : undefined;
+        const size = image?.size?.replace("x","×");
         const spec = [job.aspectRatio,job.options && outputLabel(job.options)].filter(Boolean).join(" · ");
-        const detail = [job.model,statusText[job.status],spec,large?.size?.replace("x","×")].filter(Boolean).join(" · ");
-        const caption = large ? `${job.aspectRatio} · 크게 · ${qualityNames[large.quality]}` : spec;
+        const detail = [job.model,statusText[job.status],spec,size].filter(Boolean).join(" · ");
+        const caption = image?.size && image.size===imageSizes(job.model,job.aspectRatio)[1]
+          ? `${job.aspectRatio} · 크게 · ${qualityNames[image.quality]}` : size ? `${job.aspectRatio} · ${size}` : spec;
         const flags = [job.favorite && "즐겨찾기",job.adopted && "최종 채택"].filter(Boolean).join(" · ");
         const time = createdAt(job);
         return <li key={job.id} data-id={job.id} aria-current={job.id === opened || undefined}>

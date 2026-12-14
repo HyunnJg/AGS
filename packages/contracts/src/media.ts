@@ -1,3 +1,6 @@
+import { checkImageSize, imageLimits, type ImageAspect, type ImageSize } from "./image-size.ts";
+export type { ImageSize } from "./image-size.ts";
+
 export const imageModels = ["gpt-image-2.6-flare", "gpt-image-2"] as const;
 export type ImageModel = typeof imageModels[number];
 export const videoModels = ["gemini-omni-1.2-flash"] as const;
@@ -32,7 +35,6 @@ type ImageRatio = typeof mediaOutputs.image[number]["aspectRatio"];
 const largeSizes = {
   "1:1":"2048x2048","3:2":"3072x2048","2:3":"2048x3072","16:9":"3072x1728","9:16":"1728x3072",
 } as const satisfies Record<ImageRatio,string>;
-export type ImageSize = typeof mediaOutputs.image[number]["size"] | typeof largeSizes[ImageRatio];
 export function imageRatios(model:string) {
   return isRetiredMediaModel("image",model) ? originalRatios : mediaOutputs.image;
 }
@@ -40,11 +42,11 @@ export function imageSizes(model:string,aspectRatio?:string):readonly ImageSize[
   const ratios = imageRatios(model);
   const ratio = aspectRatio === undefined ? ratios[0] : ratios.find(r=>r.aspectRatio===aspectRatio);
   if (!ratio) return [];
-  if (model==="gpt-image-2.6-flare" || model==="gpt-image-2") return [ratio.size,largeSizes[ratio.aspectRatio]];
+  if (imageLimits(model)) return [ratio.size,largeSizes[ratio.aspectRatio]];
   return isRetiredMediaModel("image",model) ? [ratio.size] : [];
 }
 export type VideoRatio = typeof mediaOutputs.video[number]["aspectRatio"];
-type AspectRatio = typeof mediaOutputs[MediaKind][number]["aspectRatio"];
+type AspectRatio = ImageAspect | VideoRatio;
 const commonQuality = ["auto","low","medium","high"] as const;
 const flareQuality = [...commonQuality,"xhigh","max"] as const;
 export type ImageQuality = typeof flareQuality[number];
@@ -77,18 +79,23 @@ export function mediaOutput(kind:MediaKind, input:{model?:unknown;aspectRatio?:u
   if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) return;
   if (kind === "image") {
     const ratio = aspectRatio === undefined ? mediaOutputs.image[0] : mediaOutputs.image.find(item=>item.aspectRatio === aspectRatio);
-    if (!ratio || typeof model !== "string" ||
+    if (typeof model !== "string" ||
       (options && (!("quality" in options) || Object.keys(options).some(key=>key!=="quality" && key!=="size")))) return;
     const quality = options ? imageQualities(model).find(q=>q === options.quality) : "auto";
-    const requested = options && "size" in options ? options.size : ratio.size;
-    const size = imageSizes(model,ratio.aspectRatio).find(s=>s===requested);
-    if (!quality || !size) return;
+    if (!quality) return;
+    const requested = options && "size" in options ? options.size : ratio?.size;
+    const preset = ratio && imageSizes(model,ratio.aspectRatio).find(s=>s===requested);
+    const spec = preset && ratio && isRetiredMediaModel("image",model)
+      ? {...ratio,experimental:false} : checkImageSize(model,requested);
+    if ("error" in spec || (!preset && aspectRatio!==spec.aspectRatio)) return;
+    const {size} = spec;
     // Keep saved settings and fingerprints identical for omitted and explicit default sizes.
-    const large = size!==ratio.size;
+    const explicit = size!==ratio?.size;
     const detail = `${pngFormat(size)} · ${outputLabel({quality})}`;
-    const key = [quality !== "auto" && `quality=${quality}`,large && `size=${size}`].filter(Boolean).join("/");
-    return {...ratio,size,summary:`${ratio.aspectRatio} · ${detail}`,format:quality === "auto" ? pngFormat(size) : detail,
-      options:{quality,...(large && {size})},key};
+    const key = [quality !== "auto" && `quality=${quality}`,explicit && `size=${size}`].filter(Boolean).join("/");
+    return {...spec,custom:!preset,
+      summary:`${spec.aspectRatio} · ${detail}`,format:quality === "auto" ? pngFormat(size) : detail,
+      options:{quality,...(explicit && {size})},key};
   }
   const ratio = aspectRatio === undefined ? mediaOutputs.video[0] : mediaOutputs.video.find(item=>item.aspectRatio === aspectRatio);
   if (!ratio || (options && (Object.keys(options).length !== 2 || !("durationSeconds" in options) || !("resolution" in options)))) return;
@@ -148,7 +155,8 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
   const r = raw as Partial<MediaRequest>;
   const output = mediaOutput(kind,r);
   if (!output || ("format" in raw && raw.format !== output.format) ||
-    "size" in raw || "quality" in raw || "duration" in raw || "durationSeconds" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
+    "size" in raw || "width" in raw || "height" in raw || "quality" in raw || "duration" in raw ||
+    "durationSeconds" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
   if ("approvedRetryOf" in raw && (typeof r.approvedRetryOf !== "string" ||
     !uuid.test(r.approvedRetryOf) || r.approvedRetryOf === r.id)) return false;
   if ("replacesModel" in raw && (!r.approvedRetryOf || !isRetiredMediaModel(kind,r.replacesModel))) return false;
