@@ -1827,6 +1827,14 @@ test(
     assert.equal(await panel.getByLabel("수정안", { exact: true }).inputValue(), "승인할 결과");
     await panel.getByRole("button", { name: "변경 비교" }).click();
     await panel.getByRole("button", { name: "승인하고 저장" }).waitFor();
+    const retired=page.waitForResponse(r=>r.url().endsWith("/approve") && r.request().postDataJSON().approved===false);
+    await panel.getByRole("button",{name:"수정안 편집"}).click();
+    const rejected=await retired;
+    assert.deepEqual(await rejected.json(),{cancelled:true});
+    const replay=await page.request.post(rejected.url(),{headers,data:{...rejected.request().postDataJSON(),approved:true}});
+    assert.equal(replay.status(),409);
+    assert.equal(await panel.getByLabel("수정안",{exact:true}).inputValue(),"승인할 결과");
+    await panel.getByRole("button",{name:"변경 비교"}).click();
     await assert.rejects(readFile(join(example, "notes", "result.md")), {
       code: "ENOENT",
     });

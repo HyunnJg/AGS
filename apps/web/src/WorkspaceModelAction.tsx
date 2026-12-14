@@ -6,6 +6,10 @@ import { api } from "./api.ts";
 
 const label = (target:ModelSelection) => [providerNames[target.provider],target.model].filter(Boolean).join(" · ");
 
+function decision(previews:WorkspaceCallPreview[],approved:boolean) {
+  return previews.length===2 ? {approved,approvals:previews.map(p=>p.approval)} : {approved,approval:previews[0]?.approval};
+}
+
 export function WorkspaceLog({token,id,label="이번 호출 로그"}:{token:string; id:string; label?:string}) {
   const [open,setOpen] = useState(false);
   return <details onToggle={e => setOpen(e.currentTarget.open)}><summary>{label}</summary>
@@ -43,9 +47,20 @@ export function WorkspaceModelAction({token,path,input,outputLabel,onApply,locke
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const submitted = useRef("");
   const chosen = selections.slice(0,pair ? 2 : 1);
   const complete = chosen.every(Boolean) && new Set(chosen).size === chosen.length;
   const confirmed = previews.length === chosen.length && previews.every((p,i) => p.input === input && JSON.stringify(p.target) === chosen[i]);
+  useEffect(()=>{
+    if (!previews.length) return;
+    if (!confirmed) { setPreviews([]); return; }
+    return ()=>{
+      if (submitted.current===previews[0]?.approval) return;
+      void api(token,`${path}/invoke`,"POST",decision(previews,false))
+        .then(response=>response.json())
+        .catch(()=>{ /* Abandoned approvals expire on the server even if the tab disconnects. */ });
+    };
+  },[previews,confirmed,token,path]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads registrations.
   useEffect(() => {
     const controller = new AbortController();
@@ -64,10 +79,12 @@ export function WorkspaceModelAction({token,path,input,outputLabel,onApply,locke
     const post = async (body:unknown) => (await api(token,`${path}/${action}`,"POST",body,controller.signal)).json();
     try {
       if (action === "preview") {
-        const data = await Promise.all(chosen.map(value => post({target:JSON.parse(value),input})));
-        if (!controller.signal.aborted) setPreviews(data);
+        const targets=chosen.map(value=>JSON.parse(value));
+        const data=await post(pair ? {targets,input} : {target:targets[0],input});
+        if (!controller.signal.aborted) setPreviews(pair ? data : [data]);
       } else {
-        const data = await post(pair ? {approved:true,approvals:previews.map(p => p.approval)} : {approved:true,approval:previews[0]?.approval});
+        submitted.current=previews[0]?.approval ?? "";
+        const data = await post(decision(previews,true));
         if (controller.signal.aborted) return;
         const results:WorkspaceCallResult[] = pair ? data : [data];
         const outcomes = previews.map(({target},index) => ({target,result:results[index] as WorkspaceCallResult}));

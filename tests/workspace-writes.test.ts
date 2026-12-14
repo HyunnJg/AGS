@@ -62,3 +62,36 @@ test("승인된 수정의 원본 바이트를 백업하고 재승인·동시 수
   await assert.rejects(run("approve", { path: d.path, id: d.id, approved: true }), /invalid_proposal/);
   await assert.rejects(run("propose", { path: "../invalid", version: null, text: "x" }), /outside_workspace/);
 });
+
+test("저장 거부·기한 경과·공개 직전 권한 회수는 파일을 만들지 않고 이전 승인을 폐기한다",async t=>{
+  const base=await mkdtemp(join(tmpdir(),"ags-write-confirm-"));
+  const state=join(base,"private"),folder=join(base,"project");
+  await mkdir(state);
+  await mkdir(folder);
+  const store=new SessionStore(join(state,"sessions.sqlite"));
+  t.after(async()=>{store.close();await rm(base,{recursive:true,force:true});});
+  const project=store.addProject("합성"),root=await registerFolder(folder,state);
+  store.linkRoot(project,null,root,true);
+  const path="결정.md";
+  const run=(action:string,data:Record<string,unknown>,beforePublish?:()=>void)=>
+    workspaceWrite(store,project,root,store.project(project)?.writeGrant ?? null,action,
+      {root:root.path,path,...data},state,beforePublish);
+  const prepare=async()=>(await run("propose",{text:"확정본",version:null}) as WritePreview).id;
+  const accept=(id:string,beforePublish?:()=>void)=>run("approve",{id,approved:true},beforePublish);
+  const denied=await prepare();
+  assert.deepEqual(await run("approve",{id:denied,approved:false}),{cancelled:true});
+  await assert.rejects(accept(denied),/invalid_proposal/);
+  const changed=await prepare();
+  await assert.rejects(run("approve",{id:changed,approved:true,text:"미리 보지 않은 내용"}),/invalid_proposal/);
+  const old=await prepare();
+  await assert.rejects(accept(old,()=>{throw new Error("disconnected");}),/disconnected/);
+  await assert.rejects(accept(old),/invalid_proposal/);
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const expired=await prepare();
+  await assert.rejects(accept(expired,()=>{now+=15*60_000;}),/invalid_proposal/);
+  const revoked=await prepare();
+  await assert.rejects(accept(revoked,()=>{store.linkRoot(project,root.path,null);}),/folder_changed/);
+  await assert.rejects(readFile(join(folder,path)),{code:"ENOENT"});
+  assert.equal(store.fileActivity(project).some(row=>row.action==="create" && !row.error),false);
+});

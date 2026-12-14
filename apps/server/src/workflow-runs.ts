@@ -162,6 +162,8 @@ export class WorkflowRuns {
     entry.trace.calls.push(approved);
     state.status = "running";
     this.save(entry);
+    // The approval journal may block long enough to reach the deadline before the timer runs.
+    if (Date.now() >= entry.expires) { controller.abort("timeout"); return state; }
     const failed = (message:string, timedOut = false) => {
       approved.status = timedOut ? "timeout" : "failed";
       state.status = "failed";
