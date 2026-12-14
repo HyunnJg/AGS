@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { PendingWorkflowApproval, WorkflowPreview, WorkflowRun, WorkspaceCallResult } from "../../../packages/contracts/src/extensions.ts";
+import type { PendingWorkflowApproval, WorkflowCall, WorkflowPreview, WorkflowRun, WorkflowTrace } from "../../../packages/contracts/src/extensions.ts";
 import type { ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import type { WorkflowHistory, WorkflowScope } from "./workflow-history.ts";
+import type { ModelInvocationResult } from "./workspace-models.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 type Plan = WorkflowPreview["workflow"];
 type Lease = {signal:AbortSignal; release:()=>void};
-type Entry = {scope:WorkflowScope | undefined; parent:string | null; plan:Plan; state:WorkflowRun; controller:AbortController; expires:number; revision:number; retention?:NodeJS.Timeout; finish:()=>void};
+type Entry = {scope:WorkflowScope | undefined; parent:string | null; trace:WorkflowTrace; plan:Plan; state:WorkflowRun; controller:AbortController; expires:number; revision:number; retention?:NodeJS.Timeout; finish:()=>void};
 export interface WorkflowTarget {target:ModelSelection; revision:number; destination:string}
 
 function sameConnection(saved:WorkflowRun, revision:number, model:WorkflowTarget) {
@@ -52,14 +53,14 @@ export class WorkflowRuns {
     if (!model || !sameConnection(saved.run,saved.revision,model)) throw new WorkspaceError(409,"workspace_model_changed");
     const state:WorkflowRun = {...saved.run,id:randomUUID(),status:"awaiting"};
     delete state.error;
-    const entry = this.beginAttempt(ticket,plan,state,saved.revision,reserve(),scope,saved.run.id);
+    const entry = this.beginAttempt(ticket,plan,state,saved.revision,reserve(),scope,saved.run.id,saved.trace?.taskId);
     this.save(entry);
     return state;
   }
 
   private save(entry:Entry) {
     if (!entry.scope || !this.history) return;
-    try { this.history.save(entry.scope,entry.state,entry.revision,entry.parent); }
+    try { this.history.save(entry.scope,entry.state,entry.revision,entry.parent,entry.trace); }
     catch {
       entry.state.status = "cancelled";
       entry.state.error = "실행 이력을 저장하지 못해 처리를 중단했습니다.";
@@ -69,7 +70,7 @@ export class WorkflowRuns {
   }
 
   private beginAttempt(ticket:string, plan:Plan, state:WorkflowRun, revision:number, lease:Lease,
-    scope?:WorkflowScope, parent:string | null = null) {
+    scope?:WorkflowScope, parent:string | null = null, taskId = parent ?? state.id) {
     clearTimeout(this.entries.get(ticket)?.retention);
     const durationMs = Math.min(plan.timeoutSeconds * 1000, this.maxDurationMs);
     const controller = new AbortController();
@@ -77,7 +78,7 @@ export class WorkflowRuns {
     const revoked = () => controller.abort(lease.signal.reason);
     lease.signal.addEventListener("abort", revoked, {once:true});
     let finished = false;
-    const entry:Entry = {state, plan, scope, parent, controller, expires:Date.now() + durationMs,
+    const entry:Entry = {state, plan, scope, parent, trace:{taskId,calls:[]}, controller, expires:Date.now() + durationMs,
       revision, finish:() => {
         if (finished) return;
         finished = true;
@@ -92,6 +93,8 @@ export class WorkflowRuns {
     controller.signal.addEventListener("abort", () => {
       if (controller.signal.reason === "shutdown") state.status = state.status === "running" ? "interrupted" : "paused";
       else state.status = controller.signal.reason === "timeout" ? "timeout" : "cancelled";
+      const call = entry.trace.calls.at(-1);
+      if (call?.status === "running" && state.status !== "paused") call.status = state.status;
       try { this.save(entry); } catch { return; }
       entry.finish();
     }, {once:true});
@@ -131,11 +134,11 @@ export class WorkflowRuns {
   }
 
   invoke(ticket:string, id:unknown, step:unknown, model:WorkflowTarget | null,
-    call:(input:string, target:ModelSelection, signal:AbortSignal)=>Promise<WorkspaceCallResult>,
+    call:(input:string, target:ModelSelection, signal:AbortSignal, onCapture:(id:string)=>void)=>Promise<ModelInvocationResult>,
     reserveResume?: ()=>Lease) {
     const previous = this.entries.get(ticket);
     const requiredStatus = reserveResume ? "failed" : "awaiting";
-    if (!previous || previous.state.id !== id || previous.state.status !== requiredStatus ||
+    if (!previous || previous.state.id !== id || previous.state.status !== requiredStatus || typeof step !== "string" ||
         previous.plan.steps[previous.state.index]?.id !== step) throw new WorkspaceError(409, "workflow_changed");
     if (Date.now() >= previous.expires) {
       if (reserveResume) throw new WorkspaceError(409, "workflow_changed");
@@ -152,21 +155,27 @@ export class WorkflowRuns {
     if (reserveResume) {
       const state:WorkflowRun = {id:randomUUID(), status:"awaiting", index:saved.index, text:saved.text,
         target:saved.target, destination:saved.destination};
-      entry = this.beginAttempt(ticket,previous.plan,state,previous.revision,reserveResume(),previous.scope,saved.id);
+      entry = this.beginAttempt(ticket,previous.plan,state,previous.revision,reserveResume(),previous.scope,saved.id,previous.trace.taskId);
     }
     const {state, controller} = entry;
+    const approved:WorkflowCall = {index:state.index,stepId:step,approvedAt:Date.now(),status:"running"};
+    entry.trace.calls.push(approved);
     state.status = "running";
     this.save(entry);
-    const failed = (message:string) => {
+    const failed = (message:string, timedOut = false) => {
+      approved.status = timedOut ? "timeout" : "failed";
       state.status = "failed";
       state.error = message;
       try { this.save(entry); } catch { return; }
       entry.finish();
     };
-    void call(state.text, model.target, controller.signal).then(result => {
+    // Capture starts synchronously. A stop saves this ID even when we discard a late reply.
+    void call(state.text, model.target, controller.signal,logId => { approved.logId = logId; }).then(result => {
       if (controller.signal.aborted) return;
+      if (result.logId) approved.logId = result.logId;
       if (Date.now() >= entry.expires) { controller.abort("timeout"); return; }
-      if (!result.ok) { failed(result.error); return; }
+      if (!result.ok) { failed(result.error,result.timedOut); return; }
+      approved.status = "completed";
       state.text = result.answer;
       state.index++;
       this.advance(entry);

@@ -6,9 +6,9 @@ import { api } from "./api.ts";
 
 const label = (target:ModelSelection) => [providerNames[target.provider],target.model].filter(Boolean).join(" · ");
 
-function WorkspaceLog({token,id}:{token:string; id:string}) {
+export function WorkspaceLog({token,id,label="이번 호출 로그"}:{token:string; id:string; label?:string}) {
   const [open,setOpen] = useState(false);
-  return <details onToggle={e => setOpen(e.currentTarget.open)}><summary>이번 호출 로그</summary>
+  return <details onToggle={e => setOpen(e.currentTarget.open)}><summary>{label}</summary>
     {open && <CallDetail token={token} id={id} />}</details>;
 }
 

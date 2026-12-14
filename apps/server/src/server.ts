@@ -241,8 +241,8 @@ export function createChatServer(
       const {plan,scope} = extensions.requireWorkflow(id,ticket);
       if (action === "history") {
         if (!historyId) return json(store.workflowHistory.list(scope));
-        const {run,canRestore} = store.workflowHistory.read(scope,historyId);
-        return json({run,canRestore});
+        const {run,canRestore,trace} = store.workflowHistory.read(scope,historyId);
+        return json({run,canRestore,trace});
       }
       const choices = plan.steps.some(step => step.kind === "model-call") ? registeredModels(providers.options,store.favorites()) : [];
       if (!action) return json({models:choices, run:workflows.current(ticket)});
@@ -263,7 +263,7 @@ export function createChatServer(
         return json(workflows.start(ticket,plan,body.input,model,extensions.reserveWorkflow(id),scope));
       }
       return json(workflows.invoke(ticket, "run" in body && body.run, "step" in body && body.step, model,
-        (input,target,signal) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow"),
+        (input,target,signal,onCapture) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow",onCapture),
         action === "resume" ? () => extensions.reserveWorkflow(id) : undefined));
     }
     const modelRoute = /^\/api\/settings\/plugins\/(user-[a-z0-9-]+)\/models\/([a-f0-9-]{36})(?:\/(preview|invoke))?$/.exec(path);
