@@ -155,6 +155,7 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
   const r = raw as Partial<MediaRequest>;
   const output = mediaOutput(kind,r);
   if (!output || ("format" in raw && raw.format !== output.format) ||
+    "retryOf" in raw || "attempt" in raw || "originUnavailable" in raw ||
     "size" in raw || "width" in raw || "height" in raw || "quality" in raw || "duration" in raw ||
     "durationSeconds" in raw || "resolution" in raw || "aspect_ratio" in raw) return false;
   if ("approvedRetryOf" in raw && (typeof r.approvedRetryOf !== "string" ||
@@ -171,6 +172,8 @@ export function isMediaRequest(raw: unknown, kind: MediaKind): raw is MediaReque
 }
 export interface MediaJob {
   id: string;
+  attempt?: {taskId:string; parent:string | null};
+  originUnavailable?: true;
   aspectRatio?: AspectRatio;
   options?: MediaOptions;
   favorite: boolean;

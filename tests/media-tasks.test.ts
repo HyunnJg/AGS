@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -55,10 +56,61 @@ test("수신 중단 뒤 늦은 성공을 무시하고 재시작해도 원래 대
   start(retry); start(retry);
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(db.images.list().map(row=>row.status),["completed","interrupted"]);
+  assert.deepEqual(db.images.list().map(row=>row.attempt),[
+    {taskId:original.id,parent:original.id},{taskId:original.id,parent:null},
+  ]);
+  assert.ok(db.images.tasks().every(row=>!("attempt" in row)));
   assert.throws(()=>start({...retry,id:randomUUID(),approvedRetryOf:retry.id}),/media_retry_changed/);
   db.changeSessionSection(chat.id,null,section,0);
+  assert.ok(db.images.list().every(row=>row.originUnavailable && !row.attempt));
   assert.throws(()=>start({...retry,id:randomUUID()}),/media_retry_changed/);
+  db.deleteSession(chat.id,db.prepareDeletion(chat.id).confirmation);
+  assert.ok(db.images.list().every(row=>row.sessionId === null && row.originUnavailable && !row.attempt));
+  assert.throws(()=>start({...retry,id:randomUUID(),session:""}),/media_retry_changed/);
   assert.equal(calls,2);
+});
+
+test("미디어 재실행은 승인한 부모만 연결하고 백업 복원 뒤에도 같은 입력의 새 작업과 구분한다",async t=>{
+  const dir = mkdtempSync(join(tmpdir(),"ags-media-attempts-"));
+  const source = join(dir,"source"), target = join(dir,"restored"), backup = join(dir,"work.ags-backup");
+  mkdirSync(source);
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const db = new SessionStore(join(source,"sessions.sqlite"));
+  const connections = new Connections(source,{});
+  const generate = t.mock.method(connections,"imageGenerator",()=>async ()=>{throw new Error("offline");});
+  const prompt = "반복".repeat(61)+"비공개 끝";
+  const base:MediaRequest = {id:randomUUID(),session:"",model:"gpt-image-2",revision:1,prompt,preview:prompt,references:[]};
+  const start = async (request:MediaRequest)=>{
+    db.images.start(request,[],connections,5000,()=>"");
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  const retry = {...base,id:randomUUID(),approvedRetryOf:base.id};
+  const branch = {...retry,id:randomUUID()};
+  const child = {...retry,id:randomUUID(),approvedRetryOf:retry.id};
+  const reuse = {...base,id:randomUUID()};
+  assert.equal(isMediaRequest({...reuse,retryOf:base.id},"image"),false);
+  assert.equal(isMediaRequest({...reuse,attempt:{taskId:base.id,parent:base.id}},"image"),false);
+  try {
+    await start(base);
+    assert.equal(db.images.list()[0]?.attempt,undefined);
+    await start(retry); await start(retry); await start(reuse); await start(child); await start(branch);
+  } finally { db.close(); }
+  for (const args of [["export",backup],["restore",backup,target]]) {
+    execFileSync(process.execPath,["scripts/state-backup.ts",...args],{env:{...process.env,AGS_STATE_DIR:source}});
+  }
+  const restored = new SessionStore(join(target,"sessions.sqlite"));
+  const rows = restored.images.list();
+  try { assert.deepEqual(restored.images.settings(child.id),restored.images.settings(base.id)); }
+  finally { restored.close(); }
+  assert.deepEqual(rows.map(row=>[row.id,row.attempt]),[
+    [branch.id,{taskId:base.id,parent:base.id}],
+    [child.id,{taskId:base.id,parent:retry.id}],
+    [reuse.id,undefined],
+    [retry.id,{taskId:base.id,parent:base.id}],
+    [base.id,{taskId:base.id,parent:null}],
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows),/비공개 끝|approvedRetryOf/);
+  assert.equal(generate.mock.callCount(),5);
 });
 
 test("직접 입력한 이미지 해상도는 재시작해도 유지되고 같은 비율의 다른 크기로 재실행할 수 없다",async t=>{
@@ -129,6 +181,7 @@ test("지원 종료 모델을 명시한 재실행만 원래 입력으로 새 모
   assert.deepEqual(calls,["gpt-image-2"]);
   assert.deepEqual(db.images.settings(id),settings);
   assert.deepEqual(db.images.settings(retry.id),{...settings,model:retry.model});
+  assert.deepEqual(db.images.list()[0]?.attempt,{taskId:id,parent:id});
 });
 
 test("세로 영상은 재시작 뒤에도 같은 비율로만 재실행하고 목록에 문구 전체를 싣지 않는다",async t=>{
@@ -158,6 +211,10 @@ test("세로 영상은 재시작 뒤에도 같은 비율로만 재실행하고 �
   assert.throws(()=>start({...retry,aspectRatio:"16:9"}),/media_retry_changed/);
   start(retry);
   await new Promise(resolve=>setImmediate(resolve));
+  db.close(); db = new SessionStore(path);
+  assert.deepEqual(db.videos.list().map(row=>row.attempt),[
+    {taskId:original.id,parent:original.id},{taskId:original.id,parent:null},
+  ]);
   assert.equal(generator.mock.callCount(),2);
 });
 
