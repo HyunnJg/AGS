@@ -20,12 +20,15 @@
   gap:var(--space-4); margin-top:var(--space-3);
 }
 .skill-steps ol { margin:0; padding:0; list-style:none; display:grid; gap:var(--space-1); }
-.skill-steps button {
+.skill-steps ol button {
   background:transparent; border-color:transparent; display:flex; gap:var(--space-2); width:100%;
   text-align:start; align-items:baseline; min-height:44px; padding:var(--space-2); font-size:.96rem;
 }
 .skill-steps button span { font-size:.85rem; font-variant-numeric:tabular-nums; }
-.skill-steps button:hover { background:var(--surface-hover); }
+.skill-steps ol button:hover { background:var(--surface-hover); }
+.skill-steps .primary { min-height:44px; margin-top:var(--space-4); }
+.skill-steps small { display:block; color:var(--text-muted); margin-top:var(--space-1); }
+.workspace-panel .skill-return { align-self:flex-start; margin:var(--space-2) var(--space-4) 0; flex:none; }
 .skill-steps button[aria-pressed="true"] {
   color:var(--accent-text); background:var(--accent-tint); font-weight:650;
 }
@@ -35,7 +38,8 @@
 @media (max-width: 720px) {
   .skill-steps { grid-template-columns:minmax(0,1fr); gap:var(--space-2); }
   .skill-steps ol { grid-template-columns:repeat(2,minmax(0,1fr)); max-height:28dvh; overflow-y:auto; }
-  .skill-steps button { height:100%; gap:var(--space-1); padding-inline:var(--space-1); }
+  .skill-steps ol button { height:100%; gap:var(--space-1); padding-inline:var(--space-1); }
+  .skill-steps .primary { width:100%; margin-top:var(--space-2); }
   .skill-steps > div { padding:var(--space-3); }
   .skill-steps dt { margin-top:var(--space-2); }
   .skill-reader .dialog-top { margin-bottom:var(--space-2); }

@@ -4,6 +4,7 @@ export function ChatDialog({
   title,
   heading = title,
   close,
+  closeLabel,
   children,
   pending = false,
   className = "",
@@ -11,6 +12,7 @@ export function ChatDialog({
   title: string;
   heading?: string;
   close: () => void;
+  closeLabel?: string;
   children: ReactNode;
   pending?: boolean;
   className?: string;
@@ -34,8 +36,8 @@ export function ChatDialog({
     >
       <div className="dialog-top">
         <h2>{heading}</h2>
-        <button type="button" disabled={pending} aria-label={`${title} 닫기`} onClick={close}>
-          닫기
+        <button type="button" disabled={pending} aria-label={closeLabel ?? `${title} 닫기`} onClick={close}>
+          {closeLabel ?? "닫기"}
         </button>
       </div>
       {children}

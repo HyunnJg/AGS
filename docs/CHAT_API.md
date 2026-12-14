@@ -31,13 +31,15 @@
 | 요청 | 본문과 동작 |
 | --- | --- |
 | `GET /api/settings/skills` | 설정 목록이다. `?enabled=1`이면 명령 검색에 쓸 켜진 절차만 반환한다. 항목은 `{id,enabled,name,title,description,origin,digest}`이며 원문과 단계는 제외한다. |
-| `POST /preview` | `{file:"SKILL.md",source}` 또는 `{example:true}`를 받는다. `{name,title,description,origin,digest,steps}`를 반환한다. 출처는 `local` 또는 `example`이며 지문은 UTF-8 원문 바이트의 SHA-256이다. 단계 항목은 `{title,input,output,permission}`이다. |
+| `POST /preview` | `{file:"SKILL.md",source}` 또는 `{example:true}`를 받는다. `{name,title,description,origin,digest,steps}`를 반환한다. 출처는 `local` 또는 `example`이며 지문은 UTF-8 원문 바이트의 SHA-256이다. 단계 항목은 `{title,input,output,permission,destination?}`이다. |
 | `POST /api/settings/skills` | 미리보기 본문에 `reviewed:true,digest`를 더한다. 다시 읽은 원문과 지문이 맞으면 꺼진 상태로 설치하고 201과 설정 목록을 반환한다. 이름 중복과 32개 한도 초과는 409다. |
 | `GET /{id}` | 켜져 있는 현재 ID만 미리보기와 같은 형태로 반환한다. 비활성화·삭제·이전 ID는 409다. |
 | `PUT /{id}` | `{enabled:boolean}`으로 사용 상태와 ID를 갱신하고 설정 목록을 반환한다. |
 | `DELETE /{id}` | `{confirmed:true}`일 때 해당 설치만 삭제하고 설정 목록을 반환한다. |
 
 [예제](../examples/skills/exhibition-promo/SKILL.md)와 같은 제한된 문서 형식만 허용한다. 16 KiB 이하의 UTF-8로 작성한다. 첫 `---`와 다음 `---` 사이에 `name`과 `description`을 각 한 줄로 쓴다. 이름은 소문자 영숫자 단어를 하이픈으로 잇고 64자 이내로 제한한다. 설명은 한 줄의 일반 텍스트로 1,024자 이내다. 본문은 제목 하나와 서로 다른 이름의 1~20개 단계로 구성한다. 제목은 100자, 단계마다 입력 400자, 결과 400자, 권한 240자 이내다. 추가 선언·파일 경로 인자·잘못된 문서 구조는 400이다. 권한은 화면 안내 문구로만 표시한다.
+
+단계별로 `- **권한**` 다음에 `- **화면** image`, `- **화면** video`, `- **화면** review` 중 한 줄을 넣을 수 있다. 각각 `destination`에 `image`, `video`, `review`를 반환한다. 생략하면 해당 필드가 없다. 중복 선언, URL, 경로, 인자가 붙은 값은 400이다. 클라이언트는 화면을 열기 직전에 `GET /{id}`로 활성 상태를 다시 확인하고 지문과 선택한 단계의 대상이 일치할 때만 이동한다.
 
 서버는 비공개 상태 폴더의 `document-skills.json`에 `{version:1,items:[{id,enabled,origin,digest,source}]}`로 보관한다. 저장 전 전체 문서를 검증하고 임시 파일에서 교체한다. 읽을 때 구조나 지문이 다르면 목록을 덮어쓰지 않고 503으로 중단한다.
 
