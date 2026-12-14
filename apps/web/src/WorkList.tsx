@@ -5,15 +5,17 @@ import { mediaTypes, type MediaTask } from "../../../packages/contracts/src/medi
 import { createdAt, statusText } from "./MediaHistory.tsx";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { prStates, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
+import { PrReview } from "./PrReview.tsx";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { SavedWorkflowStep, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 
 type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
 type OpenMedia = (item: MediaTask) => void;
-type Selection = PendingWorkflowApproval | WorkflowRecoveryTask;
+type Selection = PendingWorkflowApproval | WorkflowRecoveryTask | PrTask;
 
 function useTaskItems(token: string, active: boolean, expanded: boolean) {
-  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]; media?:MediaTask[]}>();
+  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]; media?:MediaTask[]; prReviews?:PrTask[]}>();
   const [error, setError] = useState("");
   useEffect(() => {
     if (!active) return;
@@ -71,8 +73,8 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
   }
   if (error) return <p role="alert">{error}</p>;
   if (!rows) return <output>작업 목록을 불러오는 중…</output>;
-  const onlyMedia = !!rows.media?.length && !rows.approvals.length && !rows.reviews.length && !rows.recoveries.length;
-  return <>{!onlyMedia && <>
+  const onlyHistory = !!(rows.media?.length || rows.prReviews?.length) && !rows.approvals.length && !rows.reviews.length && !rows.recoveries.length;
+  return <>{!onlyHistory && <>
     <h3 ref={focusHeading} tabIndex={-1}>승인 대기</h3>
     {!rows.approvals.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">{rows.approvals.map(row =>
     <li key={row.runId + "/" + row.stepId}><button type="button" onClick={() => open(row)}>
@@ -94,8 +96,16 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
       </button></li>
     )}</ul> : <p>복구할 단계가 없습니다.</p>}
     </>}
+    {!!rows.prReviews?.length && <>
+      <h3 ref={onlyHistory ? focusHeading : undefined} tabIndex={-1}>Codex PR 검토</h3>
+      <ul className="approval-list" aria-label="Codex PR 검토">{rows.prReviews.map(task=>
+        <li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
+          <strong>{prStates[task.status]} · {task.url.replace("https://github.com/","")} · {task.head.slice(0,10)}</strong>
+          <span>{task.label}</span>
+        </button></li>)}</ul>
+    </>}
     {!!rows.media?.length && <>
-      <h3 ref={onlyMedia ? focusHeading : undefined} tabIndex={-1}>이미지·영상 생성</h3>
+      <h3 ref={onlyHistory && !rows.prReviews?.length ? focusHeading : undefined} tabIndex={-1}>이미지·영상 생성</h3>
       <small>종류별 최근 5건 · 원래 작업실에서 열기</small>
       <ul className="approval-list media-tasks" aria-label="이미지·영상 생성">{rows.media.map(item=>
         <li key={item.kind+item.id}><button type="button" onClick={()=>{navigation.current?.abort(); openMedia(item);}}>
@@ -148,8 +158,16 @@ function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecove
 
 function focusHeading(element: HTMLHeadingElement | null) { element?.focus(); }
 
-export function WorkList({token, close, openReview, openMedia}: {token: string; close: () => void; openReview: OpenReview; openMedia:OpenMedia}) {
+export function WorkList({token, close, openReview, openMedia, returnToChat}: {token: string; close: () => void; openReview: OpenReview; openMedia:OpenMedia; returnToChat:(task:PrTask)=>boolean}) {
   const [selected, setSelected] = useState<Selection>();
+  const [missing,setMissing]=useState(false);
+  if(selected && "link" in selected) return <ChatDialog title="Codex PR 검토" close={close} className="web-workspace comparing">
+    <PrReview token={token} url={selected.url} label={selected.label} task={selected.id}
+      path={`/api/projects/${selected.project}/sections/${selected.section}/web-links/${selected.link}/codex`}
+      back={()=>{setMissing(false);setSelected(undefined);}}/>
+    {selected.session && <button type="button" onClick={()=>setMissing(!returnToChat(selected))}>원래 대화로</button>}
+    {missing && <p role="alert">원래 대화가 이동했거나 목록에 없습니다.</p>}
+  </ChatDialog>;
   return <ChatDialog title="작업 목록" close={close} className="work-list">
     {selected ? <>
       <h3 key={selected.runId} ref={focusHeading} tabIndex={-1}>{selected.title}</h3>

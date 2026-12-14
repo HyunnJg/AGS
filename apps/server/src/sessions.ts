@@ -36,7 +36,8 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
-export const sessionSchemaVersion = 30;
+import { PrReviews } from "./pr-reviews.ts";
+export const sessionSchemaVersion = 31;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -94,6 +95,7 @@ export class SessionStore {
 
   readonly developerKeys: DeveloperKeys;
   readonly github: GitHubAccess;
+  readonly prReviews: PrReviews;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.workflowHistory = new WorkflowHistory(this.db);
@@ -101,6 +103,7 @@ export class SessionStore {
     this.videos = new MediaJobs(this.db,"video",dirname(path));
     this.developerKeys = new DeveloperKeys(this.db);
     this.github = new GitHubAccess(this.db);
+    this.prReviews = new PrReviews(this.db);
     try {
       // A second server must not mark the first server's live turns as interrupted.
       this.db.exec(`
@@ -352,8 +355,19 @@ export class SessionStore {
           CREATE INDEX IF NOT EXISTS media_review_job ON media_reviews(kind,jobId);
           PRAGMA user_version=30`);
       }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 30) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS pr_reviews(
+          id TEXT PRIMARY KEY, link TEXT NOT NULL REFERENCES section_web_links(id) ON DELETE CASCADE,
+          session TEXT REFERENCES sessions(id) ON DELETE SET NULL, base TEXT NOT NULL, head TEXT NOT NULL,
+          digest TEXT NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL,result TEXT);
+          CREATE INDEX IF NOT EXISTS pr_reviews_by_link ON pr_reviews(link);
+          CREATE TRIGGER IF NOT EXISTS detach_pr_reviews AFTER UPDATE OF url ON section_web_links
+          WHEN NEW.url<>OLD.url BEGIN DELETE FROM pr_reviews WHERE link=OLD.id; END;
+          PRAGMA user_version=31`);
+      }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
+      this.db.exec("UPDATE pr_reviews SET status='unknown' WHERE status IN ('connecting','reviewing','writing')");
       this.db.exec("UPDATE workflow_history SET status=CASE status WHEN 'awaiting' THEN 'paused' ELSE 'interrupted' END WHERE status IN ('awaiting','running')");
       for (const row of this.db.prepare("SELECT id FROM video_jobs WHERE status IN ('running','interrupted','failed')").iterate()) {
         if (typeof row.id === "string") discardVideo(dirname(path), row.id);
@@ -1265,6 +1279,7 @@ export class SessionStore {
     this.db.prepare("UPDATE turns SET status=? WHERE id=? AND status='streaming'").run(status, id);
   }
   close() {
+    this.prReviews.close();
     this.github.clear();
     this.images.stop();
     this.videos.stop();

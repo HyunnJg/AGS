@@ -67,11 +67,27 @@ export async function workspaceApi(
       throw new WorkspaceError(400, "invalid_workspace_request");
     return json({ id: await createExampleProject(store, privateDir) }, 201);
   }
-  const links = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/web-links(?:\/([a-f0-9-]{36})(\/compare|\/github)?)?$/.exec(path);
+  const links = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/web-links(?:\/([a-f0-9-]{36})(\/compare|\/github|\/codex)?)?$/.exec(path);
   if (links?.[2]) {
     const section = links[2], link = links[3];
     if (store.sectionProject(section) !== links[1]) throw new WorkspaceError(404, "unknown_section");
     if (link && links[4]) {
+      if (links[4] === "/codex") {
+        if (!store.webLinks(section).some(item=>item.id===link)) throw new WorkspaceError(404,"unknown_section");
+        if (req.method==="GET") return json(store.prReviews.records(link));
+        if (req.method!=="POST") return allow("GET, POST");
+        const body=await readBody(req,2048);
+        if (body && typeof body==="object" && !Array.isArray(body)) {
+          if ("preview" in body && body.preview===true && "session" in body && typeof body.session==="string" &&
+              "revision" in body && typeof body.revision==="number" &&
+              "sectionRevision" in body && typeof body.sectionRevision==="number" && Object.keys(body).length===4)
+            return json(await store.prReviews.preview(link,body.revision,body.session,body.sectionRevision));
+          if ("approved" in body && body.approved===true && "ticket" in body &&
+              typeof body.ticket==="string" && Object.keys(body).length===2)
+            return json({id:store.prReviews.start(link,body.ticket)},202);
+        }
+        throw new WorkspaceError(400,"invalid_pr_review");
+      }
       const manage = links[4] === "/github";
       if (manage && req.method === "GET") {
         const source = store.webLinks(section).find(item => item.id === link);

@@ -1390,7 +1390,13 @@ function Workspace({ token }: { token: string }) {
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
       {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
-      {workListOpen && <WorkList token={token} close={() => {
+      {workListOpen && <WorkList token={token} returnToChat={task=>{
+        const owner=sessions.find(row=>row.id===task.session && row.sectionId===task.section);
+        if(!owner) return false;
+        if(owner.id!==id){select(owner.id);setShowArchived(Boolean(owner.archived));}
+        setWorkListOpen(false);
+        return true;
+      }} close={() => {
         restoreWorkListFocus.current = true;
         setWorkListOpen(false);
       }} openMedia={item=>{

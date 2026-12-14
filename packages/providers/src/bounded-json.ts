@@ -1,4 +1,8 @@
 export async function boundedJson(response: Response, limit: number) {
+  return JSON.parse(await boundedText(response,limit));
+}
+
+export async function boundedText(response: Response, limit: number) {
   if (!response.body) throw new Error("invalid_provider_response");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -11,7 +15,7 @@ export async function boundedJson(response: Response, limit: number) {
       if (size > limit) throw new Error("invalid_provider_response");
       chunks.push(value);
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return Buffer.concat(chunks).toString("utf8");
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();

@@ -11,6 +11,98 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
+test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후에 같은 근거로 돌아온다",{timeout:55000},async t=>{
+  const head="a".repeat(40),baseSha="b".repeat(40);
+  let calls=0,hold=false,current=head;
+  const fixture=createServer((req,res)=>{
+    calls++;
+    assert.equal(req.headers.authorization,undefined);
+    if(req.url==="/github/repos/team/demo/pulls/347") return res.end(JSON.stringify({base:{sha:baseSha},head:{sha:current}}));
+    if(req.url==="/github/repos/team/demo/compare/"+baseSha+"..."+head && req.headers.accept==="application/vnd.github.diff")
+      return res.end("diff --git a/demo b/demo\n+approved change\n"+(hold?"+hold-open\n":""));
+    res.writeHead(404).end();
+  });
+  fixture.listen(0,"127.0.0.1");await once(fixture,"listening");
+  t.after(()=>{fixture.closeAllConnections();fixture.close();});
+  const {page,base,token,pageErrors,start,stop}=await openBrowserWorkspace(t,fixture.address().port);
+  const headers={authorization:"Bearer "+token};
+  const post=(path,data)=>page.request.post(base+path,{headers,data});
+  const get=async path=>(await page.request.get(base+path,{headers})).json();
+  const project=await (await post("/api/projects",{name:"소스 검토"})).json();
+  const section=await (await post("/api/projects/"+project.id+"/sections",{name:"출시"})).json();
+  const session=await (await post("/api/sessions",{sectionId:section.id})).json();
+  const path="/api/projects/"+project.id+"/sections/"+section.id+"/web-links";
+  const link=await (await post(path,{name:"검토할 PR",url:"https://github.com/team/demo/pull/347"})).json();
+  const endpoint=path+"/"+link.id+"/codex";
+  const preview={preview:true,session:session.id,revision:link.revision,sectionRevision:session.sectionRevision??0};
+  await page.reload();
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("미전송 초안");
+  await button("자료 모음 바로가기").click();
+  await button("Codex 검토").click();
+  await button("변경분 확인").waitFor();
+  assert.equal(calls,0);
+  const prepared=page.waitForResponse(r=>r.request().method()==="POST" && r.url()===base+endpoint);
+  await button("변경분 확인").click();
+  const {ticket}=await (await prepared).json();
+  const diff=page.getByLabel("전송할 PR 변경분");
+  await diff.waitFor();
+  assert.match(await diff.inputValue(),/approved change/);
+  assert.deepEqual(await get(endpoint),[]);
+  const approval={approved:true,ticket};
+  assert.equal((await post(endpoint,{...approval,diff:"other"})).status(),400);
+  await page.setViewportSize({width:320,height:780});
+  const dialog=page.getByRole("dialog",{name:"Codex PR 검토"});
+  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await button("한 번 검토 요청").click();
+  await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).waitFor();
+  assert.equal((await post(endpoint,approval)).status(),409);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width:1280,height:820});
+  assert.equal(await draft.inputValue(),"미전송 초안");
+  const rows=await get(endpoint);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].status,"completed");
+  assert.equal(rows[0].head,head);
+  const digest=rows[0].digest;
+  const tasks=await get("/api/tasks?include=media");
+  assert.ok(!JSON.stringify(tasks).includes("승인한 변경분 검토 완료"));
+  assert.equal(tasks.prReviews[0].id,rows[0].id);
+  assert.equal((await get("/api/tasks")).prReviews,undefined);
+  hold=true;
+  const again=async()=>{
+    const plan=await (await post(endpoint,preview)).json();
+    const response=await post(endpoint,{approved:true,ticket:plan.ticket});
+    assert.equal(response.status(),202);
+  };
+  const until=async state=>{
+    for(let i=0;i<80;i++){
+      if((await get(endpoint))[0]?.status===state)return;
+      await new Promise(resolve=>setTimeout(resolve,80));
+    }
+    assert.fail("Expected "+state);
+  };
+  const stale=await (await post(endpoint,preview)).json();
+  current="c".repeat(40);
+  await post(endpoint,{approved:true,ticket:stale.ticket});
+  await until("changed");
+  current=head;
+  await again();await until("writing");
+  const before=calls;
+  await stop();await start(Number(new URL(base).port));await page.reload();
+  assert.deepEqual((await get(endpoint)).map(r=>r.status),["unknown","changed","completed"]);
+  await button("작업 목록").click();
+  await page.getByRole("button",{name:/검토 완료 · team\/demo\/pull\/347/}).click();
+  await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).waitFor();
+  await dialog.getByText(/검토 근거 ·/).click();
+  await dialog.getByText(digest,{exact:true}).waitFor();
+  await button("원래 대화로").click();
+  await draft.waitFor();
+  assert.equal(calls,before);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("자료 모음에서 폴더 권한과 GitHub 고정본·일반 링크를 구분하고 대화로 돌아온다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};
