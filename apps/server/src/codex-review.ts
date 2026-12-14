@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { verdicts, type PrPreview, type PrResult, type PrState } from "../../../packages/contracts/src/pr-review.ts";
+import { verdicts, type PrPreview, type PrRemote, type PrResult, type PrState } from "../../../packages/contracts/src/pr-review.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 import { identifier, object, requireProtocol } from "./codex-protocol.ts";
 import { ReviewApprovals } from "./pr-approvals.ts";
@@ -130,6 +130,48 @@ export function interruptControl(threadId:string,turnId:string,send:Send,checkin
   };
 }
 
+// IDs 1–6 belong to startup and interruption. A metadata reply is never a turn verdict.
+export function threadMonitor(threadId:string,send:Send) {
+  let lastId=6,closed=false;
+  let state:PrRemote|"unchecked"="unchecked";
+  let pending:{promise:Promise<PrRemote>;resolve:(value:PrRemote)=>void;timer:NodeJS.Timeout}|undefined;
+  function settle(value:PrRemote) {
+    if(!pending) return;
+    clearTimeout(pending.timer);
+    state=value;
+    pending.resolve(value);
+    pending=undefined;
+  }
+  return {
+    get state(){return closed ? undefined : state;},
+    close(){closed=true;settle("unavailable");},
+    read():Promise<PrRemote>{
+      if(closed) return Promise.resolve("unavailable");
+      if(pending) return pending.promise;
+      const {promise,resolve}=Promise.withResolvers<PrRemote>();
+      pending={promise,resolve,timer:setTimeout(()=>settle("unavailable"),3000)};
+      try {send("thread/read",{threadId,includeTurns:false},++lastId);}
+      catch {settle("unavailable");}
+      return promise;
+    },
+    consume(event:Record<string,unknown>){
+      const {id}=event;
+      if("method" in event || typeof id!=="number" || !Number.isSafeInteger(id) || id<7 || id>lastId) return false;
+      if(!pending || id!==lastId) return true;
+      // A failed status read must not terminate an otherwise healthy review.
+      try {
+        requireProtocol(!event.error);
+        const thread=object(object(event.result).thread);
+        requireProtocol(thread.id===threadId && thread.ephemeral===true);
+        const status=object(thread.status);
+        if(status.type==="active" && Array.isArray(status.activeFlags)) settle("active");
+        else settle(status.type==="idle" ? "idle" : "unavailable");
+      } catch {settle("unavailable");}
+      return true;
+    },
+  };
+}
+
 async function* messages(stream:NodeJS.ReadableStream) {
   let size=0,buffer="";
   const decoder=new TextDecoder("utf-8",{fatal:true});
@@ -147,7 +189,7 @@ async function* messages(stream:NodeJS.ReadableStream) {
 
 export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
   progress:(state:PrState)=>void,confirm:()=>Promise<void>,interrupt:AbortSignal,
-  attach?:(approvals:ReviewApprovals)=>void):Promise<Finish> {
+  attach?:(approvals:ReviewApprovals,monitor:ReturnType<typeof threadMonitor>)=>void):Promise<Finish> {
   const cwd=await mkdtemp(join(tmpdir(),"ags-pr-"));
   let servers:string[]=[];
   try {
@@ -210,7 +252,8 @@ export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
           requireProtocol(!signal.aborted && !interrupt.aborted && proc.stdin.writable);
           proc.stdin.write(JSON.stringify({id,result})+"\n");
         });
-        const clear=()=>approvals.close();
+        const monitor=threadMonitor(threadId,send);
+        const clear=()=>{monitor.close();approvals.close();};
         proc.once("exit",clear);
         proc.stdout.once("end",clear);
         proc.stdin.once("close",clear);
@@ -224,13 +267,13 @@ export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
         const control=interruptControl(threadId,turnId,send,()=>progress("checking"));
         const stop=()=>{clear();control.stop();};
         try {
-          attach?.(approvals);
+          attach?.(approvals,monitor);
           for(const event of early){const finish=update(event);if(finish)return finish;}
           // A stop may arrive before turn/start replies. Only target this turn.
           if(interrupt.aborted) stop();
           else interrupt.addEventListener("abort",stop,{once:true});
           for await(const event of input){
-            if(control.consume(event)) continue;
+            if(control.consume(event) || monitor.consume(event)) continue;
             const finish=update(event);
             if(finish)return finish;
           }

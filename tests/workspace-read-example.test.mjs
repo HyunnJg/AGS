@@ -104,6 +104,10 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   const before=state.calls;
   await stop();await start(Number(new URL(base).port));await page.reload();
   assert.deepEqual((await get(endpoint)).map(r=>r.status),["unknown","changed","completed"]);
+  const lost=(await get(endpoint))[0];
+  const restored=await (await post(endpoint,{refresh:true,run:lost.id})).json();
+  assert.equal(restored[0].status,"unknown");
+  assert.equal(restored[0].remote,undefined);
   await button("작업 목록").click();
   await page.getByRole("button",{name:/검토 완료 · team\/demo\/pull\/347/}).click();
   await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).waitFor();
@@ -112,6 +116,67 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   await button("원래 대화로").click();
   await draft.waitFor();
   assert.equal(state.calls,before);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("공개 PR 검토 재접속은 접수 응답이 누락돼도 전송하지 않고 원래 턴 종료를 기다린다",{timeout:45000},async t=>{
+  const {page,base,pageErrors,get,post,path,endpoint,button,draft,dialog,state}=await reviewWorkspace(t);
+  state.hold="reconnect";
+  let offline=false,approved=0,run="";
+  const checks=[];
+  await page.route(base+endpoint,async route=>{
+    const request=route.request();
+    if(offline) return route.abort("connectionfailed");
+    if(request.method()==="POST"){
+      const body=request.postDataJSON();
+      if(body.approved){
+        approved++;
+        const accepted=await route.fetch();
+        assert.equal(accepted.status(),202);
+        run=(await accepted.json()).id;
+        return route.abort("connectionreset");
+      }
+      if(body.refresh) checks.push(body);
+    }
+    await route.continue();
+  });
+  await draft.fill("미전송 초안");
+  await button("자료 모음 바로가기").click();
+  await button("Codex 검토").click();
+  await button("변경분 확인").click();
+  await button("한 번 검토 요청").click();
+  await dialog.getByText(/Codex 상태를 확인하지 못했습니다/).waitFor();
+  assert.equal(approved,1);
+  const before=state.calls;
+  const other=await (await post(path,{name:"다른 PR",url:"https://github.com/team/demo/pull/348"})).json();
+  assert.equal((await post(path+"/"+other.id+"/codex",{refresh:true,run})).status(),409);
+  assert.equal((await post(endpoint,{refresh:true,run,threadId:"other"})).status(),400);
+  const rows=await get(endpoint);
+  assert.equal(rows[0].remote,"unavailable");
+  assert.doesNotMatch(JSON.stringify(rows),/private-|thread-123|turn-456/);
+  offline=true;
+  await dialog.getByText(/연결이 끊겼습니다/).waitFor();
+  assert.ok(await button("검토 중단").isDisabled());
+  offline=false;
+  await dialog.getByText("Codex 검토 중",{exact:true}).waitFor();
+  assert.equal(state.calls,before);
+  assert.equal((await get(endpoint))[0].remote,"active");
+  assert.equal((await get("/api/tasks")).prApprovalCount,undefined);
+  await page.setViewportSize({width:320,height:780});
+  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await button("상태 다시 확인").click();
+  await dialog.getByText(/Codex가 대기 중입니다/).waitFor();
+  assert.equal((await get(endpoint))[0].result,undefined);
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).waitFor();
+  const done=await get(endpoint);
+  assert.deepEqual(done.map(r=>[r.id,r.status,r.remote]),[[run,"completed",undefined]]);
+  assert.doesNotMatch(JSON.stringify(done),/private-|thread-123|turn-456/);
+  assert.deepEqual(checks,Array(4).fill({refresh:true,run}));
+  assert.equal(approved,1);
+  assert.equal(state.calls,before+1); // Only the final commit comparison.
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(),"미전송 초안");
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -138,6 +203,8 @@ test("공개 PR 검토의 연속 권한 요청을 한 건씩 거절하고 중단
   await page.getByRole("button",{name:/Codex 권한 요청 1건 · team\/demo\/pull\/347/}).click();
   await page.setViewportSize({width:320,height:780});
   await dialog.getByText("요청 1 · 명령 실행").waitFor();
+  await dialog.getByText("Codex 검토 중",{exact:true}).waitFor();
+  assert.equal((await get(endpoint))[0].requests[0].id,decline);
   assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
   await button("요청 1 거절하고 계속").click();
   await dialog.getByText("요청 2 · 네트워크 접근 · 파일 읽기").waitFor();

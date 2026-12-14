@@ -1327,7 +1327,7 @@ header h2 {
 .pr-review summary { cursor: pointer; padding-block: var(--space-1); }
 .pr-review .pr-proposal, .pr-review .pr-evidence { padding: var(--space-3); background: var(--surface-subtle); border-radius: var(--radius-control); }
 .pr-review textarea { width: 100%; max-height: 36dvh; font-family: monospace; }
-.pr-review .web-heading { flex-wrap: wrap; gap: var(--space-2); }
+.pr-review .web-heading { flex-wrap: wrap; gap: var(--space-2); word-break: keep-all; }
 .pr-requests { margin-bottom: var(--space-3); word-break: keep-all; }
 .pr-requests .web-heading + div { margin-top: var(--space-2); }
 .pr-requests .web-actions { margin-inline-start: auto; }

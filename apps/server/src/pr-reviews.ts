@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { pullRequest, type PrTask, type PrRecord, type PrPreview, type PrState, type PrResult } from "../../../packages/contracts/src/pr-review.ts";
 import { boundedText, boundedJson } from "../../../packages/providers/src/bounded-json.ts";
-import { codexVersion, runCodex, validatedResult } from "./codex-review.ts";
+import { codexVersion, runCodex, type threadMonitor, validatedResult } from "./codex-review.ts";
 import type { ReviewApprovals } from "./pr-approvals.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
@@ -34,7 +34,8 @@ async function refs(url:string,signal?:AbortSignal) {
 }
 
 type Ticket = {link:string;revision:number;session:string;sectionRevision:number;expires:number;preview:PrPreview;file:string};
-type Run = {controller:AbortController; interrupt:AbortController; timer?:NodeJS.Timeout;approvals?:ReviewApprovals};
+type Run = {controller:AbortController; interrupt:AbortController; timer?:NodeJS.Timeout;
+  approvals?:ReviewApprovals;monitor?:ReturnType<typeof threadMonitor>};
 const interruptible="('connecting','reviewing','writing')";
 export const activePrStates="('connecting','reviewing','writing','stopping','checking')";
 
@@ -112,6 +113,12 @@ export class PrReviews {
     run.timer=setTimeout(()=>run.controller.abort(),12000).unref();
     run.interrupt.abort();
   }
+  async refresh(link:string,id:string) {
+    const row=this.db.prepare("SELECT status FROM pr_reviews WHERE link=? AND id=?").get(link,id);
+    if(!row) throw new WorkspaceError(409,"pr_not_active");
+    if(row.status==="reviewing" || row.status==="writing") await this.runs.get(id)?.monitor?.read();
+    return this.records(link);
+  }
   decline(link:string,id:string,request:string) {
     const approvals=this.runs.get(id)?.approvals;
     const active=approvals && this.db.prepare("SELECT 1 FROM pr_reviews WHERE link=? AND id=? AND status IN ('reviewing','writing')")
@@ -148,7 +155,7 @@ export class PrReviews {
       const cli=await codexVersion();
       if(cli.file!==file || cli.version!==preview.version) throw changed();
       const finish=await runCodex(file,preview,signal,update,confirm,run.interrupt.signal,
-        approvals=>{run.approvals=approvals;});
+        (approvals,monitor)=>{run.approvals=approvals;run.monitor=monitor;});
       clearTimeout(run.timer);
       if(finish.status==="completed") {
         update("checking");
@@ -172,8 +179,9 @@ export class PrReviews {
     const rows=this.db.prepare(`SELECT ${projection},r.result ${sources}
       WHERE r.link=? ORDER BY r.rowid DESC LIMIT 10`).all(link);
     return rows.map(({result,...row})=>{
-      const requests=this.runs.get(String(row.id))?.approvals?.pending();
-      return {...row,...(requests?.length && {requests}),...(typeof result==="string" &&
+      const run=this.runs.get(String(row.id));
+      const requests=run?.approvals?.pending(),remote=run?.monitor?.state;
+      return {...row,...(remote && {remote}),...(requests?.length && {requests}),...(typeof result==="string" &&
         {result:validatedResult(result,String(row.head))})};
     }) as PrRecord[];
   }

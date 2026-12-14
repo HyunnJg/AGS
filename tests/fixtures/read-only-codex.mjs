@@ -9,7 +9,7 @@ assert.equal(process.env.AGS_OPENAI_API_KEY,undefined);
 const features=Object.fromEntries(flags.flatMap((v,i)=>v==="--disable"?[[flags[i+1],false]]:[]));
 const send=value=>console.log(JSON.stringify(value));
 const threadId="thread-123",turnId="turn-456";
-let held="",stopping=false;
+let held="",stopping=false,checks=0;
 const command={type:"commandExecution",id:"private-item",command:"private-command",cwd:"private-dir"};
 const announce=(method,status)=>send({method,params:{threadId,turnId,item:{...command,status}}});
 const resolved=requestId=>send({method:"serverRequest/resolved",params:{threadId,requestId}});
@@ -81,8 +81,25 @@ for await (const raw of createInterface({input:process.stdin})) {
     reply({});
     send({method:"turn/completed",params:{threadId,turn:{id:"other",status:"interrupted"}}});
   }else if(method==="thread/read"){
-    assert.ok(stopping);
     assert.deepEqual(params,{threadId,includeTurns:false});
+    if(!stopping){
+      checks++;
+      assert.ok(id>=7);
+      if(held.includes("reconnect") && checks===1){
+        send({id,error:{code:-32600,message:"private-remote-error"}});
+        continue;
+      }
+      if(held.includes("reconnect") && checks===4){
+        // The original turn can finish before the pending metadata reply.
+        complete();
+        continue;
+      }
+      const idle=held.includes("reconnect") && checks===3;
+      const status=idle ? {type:"idle"} : {type:"active",activeFlags:held.includes("ask-access")?["waitingOnApproval"]:[]};
+      reply({thread:{id:threadId,ephemeral:true,status,preview:"private-preview",turns:[]}});
+      continue;
+    }
+    assert.equal(id,6);
     reply({thread:{id:threadId,ephemeral:true,status:{type:"idle"}}});
     if(held.includes("disconnect")) {process.stdin.destroy();break;}
     if(held.includes("no-terminal")) continue;
