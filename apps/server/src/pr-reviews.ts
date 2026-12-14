@@ -39,7 +39,12 @@ type Run = {controller:AbortController; interrupt:AbortController; timer?:NodeJS
 const interruptible="('connecting','reviewing','writing')";
 export const activePrStates="('connecting','reviewing','writing','stopping','checking')";
 
-const projection=`r.id,r.link,r.session,r.created,r.status,r.base,r.head,r.digest,r.version,
+// Count approvals in acceptance order, including attempts outside the recent results page.
+const sameChange="a.link=r.link AND a.base=r.base AND a.head=r.head AND a.digest=r.digest";
+const projection=`r.id,r.link,r.created,r.status,r.base,r.head,r.digest,r.version,
+  (SELECT a.id FROM pr_reviews a WHERE ${sameChange} ORDER BY a.rowid LIMIT 1) AS taskId,
+  (SELECT count(*) FROM pr_reviews a WHERE ${sameChange} AND a.rowid<=r.rowid) AS attemptNumber,
+  (SELECT c.id FROM sessions c WHERE c.id=r.session AND c.sectionId=l.section) AS session,
   l.url,s.id AS section,p.id AS project,p.name || ' / ' || s.name AS label`;
 const sources=`FROM pr_reviews r JOIN section_web_links l ON r.link=l.id JOIN sections s ON s.id=l.section
   JOIN projects p ON p.id=s.projectId`;
@@ -168,8 +173,11 @@ export class PrReviews {
   }
 
   tasks():PrTask[] {
+    // Limit the candidates before looking up the history of each change.
+    const priority=`r.status IN ${activePrStates} DESC,r.rowid DESC`;
     const tasks=this.db.prepare(`SELECT ${projection} ${sources}
-      ORDER BY r.status IN ${activePrStates} DESC,r.rowid DESC LIMIT 10`).all() as unknown as PrTask[];
+      WHERE r.rowid IN (SELECT r.rowid FROM pr_reviews r ORDER BY ${priority} LIMIT 10)
+      ORDER BY ${priority}`).all() as unknown as PrTask[];
     return tasks.filter(task=>pullRequest(task.url)).map(task=>{
       const requestCount=this.runs.get(task.id)?.approvals?.pending().length;
       return requestCount ? {...task,requestCount} : task;

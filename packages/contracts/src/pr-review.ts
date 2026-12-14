@@ -19,6 +19,7 @@ export const prScopeLabels={
 };
 export type PrApproval={id:string;number:number;scopes:(keyof typeof prScopeLabels)[]};
 export type PrTask = PrTarget & {
+  taskId:string; attemptNumber:number;
   id:string; section:string; label:string; project:string; link:string; session:string|null; created:number; status:PrState;
   requestCount?:number;
 };

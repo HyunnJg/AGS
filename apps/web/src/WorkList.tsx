@@ -81,7 +81,7 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
     {!rows.approvals.length && !pendingPr.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">
       {pendingPr.map(task=><li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
         <strong>Codex 권한 요청 {task.requestCount}건 · {task.url.replace("https://github.com/","")}</strong>
-        <span>{task.label} · {task.head.slice(0,10)}</span>
+        <span>{task.label} · {task.head.slice(0,10)} · {task.attemptNumber}차</span>
       </button></li>)}
       {rows.approvals.map(row =>
     <li key={row.runId + "/" + row.stepId}><button type="button" onClick={() => open(row)}>
@@ -108,7 +108,8 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
       <ul className="approval-list" aria-label="Codex PR 검토">{history.map(task=>
         <li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
           <strong>{prStates[task.status]} · {task.url.replace("https://github.com/","")} · {task.head.slice(0,10)}</strong>
-          <span>{task.label}</span>
+          <span>{task.label} · {task.attemptNumber}차 · {new Date(task.created).toLocaleString()}</span>
+          <small>기준 {task.base.slice(0,10)} · 변경분 {task.digest.slice(0,10)}</small>
         </button></li>)}</ul>
     </>}
     {!!rows.media?.length && <>
@@ -167,13 +168,10 @@ function focusHeading(element: HTMLHeadingElement | null) { element?.focus(); }
 
 export function WorkList({token, close, openReview, openMedia, returnToChat}: {token: string; close: () => void; openReview: OpenReview; openMedia:OpenMedia; returnToChat:(task:PrTask)=>boolean}) {
   const [selected, setSelected] = useState<Selection>();
-  const [missing,setMissing]=useState(false);
   if(selected && "link" in selected) return <ChatDialog title="Codex PR 검토" close={close} className="web-workspace comparing">
-    <PrReview token={token} url={selected.url} label={selected.label} task={selected.id}
+    <PrReview token={token} url={selected.url} label={selected.label} runId={selected.id} returnToChat={returnToChat}
       path={`/api/projects/${selected.project}/sections/${selected.section}/web-links/${selected.link}/codex`}
-      back={()=>{setMissing(false);setSelected(undefined);}}/>
-    {selected.session && <button type="button" onClick={()=>setMissing(!returnToChat(selected))}>원래 대화로</button>}
-    {missing && <p role="alert">원래 대화가 이동했거나 목록에 없습니다.</p>}
+      back={()=>setSelected(undefined)}/>
   </ChatDialog>;
   return <ChatDialog title="작업 목록" close={close} className="work-list">
     {selected ? <>
