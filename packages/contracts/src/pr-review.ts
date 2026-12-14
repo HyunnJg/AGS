@@ -13,10 +13,16 @@ export type PrState = keyof typeof prStates;
 export type PrResult = {head:string;verdict:keyof typeof verdicts;summary:string;findings:string[];limitations:string};
 export type PrTarget = {url:string;base:string;head:string;digest:string;version:string};
 export type PrPreview = PrTarget & {ticket:string;diff:string};
+export const prScopeLabels={
+  command:"명령 실행",terminal:"터미널 입력",fileChange:"파일 변경",
+  network:"네트워크 접근",read:"파일 읽기",write:"파일 쓰기",
+};
+export type PrApproval={id:string;number:number;scopes:(keyof typeof prScopeLabels)[]};
 export type PrTask = PrTarget & {
   id:string; section:string; label:string; project:string; link:string; session:string|null; created:number; status:PrState;
+  requestCount?:number;
 };
-export type PrRecord = PrTask & {result?:PrResult};
+export type PrRecord = PrTask & {result?:PrResult;requests?:PrApproval[]};
 
 export function canInterrupt(status:PrState) {
   return status==="connecting" || status==="reviewing" || status==="writing";

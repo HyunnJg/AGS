@@ -10,6 +10,11 @@ const features=Object.fromEntries(flags.flatMap((v,i)=>v==="--disable"?[[flags[i
 const send=value=>console.log(JSON.stringify(value));
 const threadId="thread-123",turnId="turn-456";
 let held="",stopping=false;
+const command={type:"commandExecution",id:"private-item",command:"private-command",cwd:"private-dir"};
+const announce=(method,status)=>send({method,params:{threadId,turnId,item:{...command,status}}});
+const resolved=requestId=>send({method:"serverRequest/resolved",params:{threadId,requestId}});
+const ask={id:4,method:"item/commandExecution/requestApproval",
+  params:{threadId,turnId,itemId:command.id,startedAtMs:1,reason:"private-reason",command:command.command}};
 const finish=status=>send({method:"turn/completed",params:{threadId,turn:{id:turnId,status}}});
 function complete(){
   const text=JSON.stringify({head:"a".repeat(40),verdict:"no_findings",summary:"승인한 변경분 검토 완료",findings:[],limitations:"정적 검토"});
@@ -18,7 +23,7 @@ function complete(){
   finish("completed");
 }
 for await (const raw of createInterface({input:process.stdin})) {
-  const {id,method,params}=JSON.parse(raw);
+  const {id,method,params,result}=JSON.parse(raw);
   const reply=result=>send({id,result});
   if(method==="initialize") reply({userAgent:"fixture"});
   else if(method==="config/read") reply({config:{model_provider:"openai",features,web_search:"disabled",
@@ -39,12 +44,35 @@ for await (const raw of createInterface({input:process.stdin})) {
     const item={id:"answer",type:"agentMessage",phase:"final_answer"};
     const turn={id:turnId};
     if(prompt.includes("hold-open")) held=prompt;
+    if(held.includes("ask-access")){
+      announce("item/started","inProgress");
+      send(ask);
+      reply({turn});
+      send(ask);
+      continue;
+    }
     if(!held.includes("slow-start")) send({method:"item/started",params:{threadId,turnId,item}});
     else await new Promise(resolve=>setTimeout(resolve,600));
     reply({turn});
     if(held) continue;
     await new Promise(resolve=>setTimeout(resolve,350));
     complete();
+  }else if(!method && held.includes("ask-access")){
+    if(id===4){
+      assert.deepEqual(result,{decision:"decline"});
+      resolved(id);
+      announce("item/completed","declined");
+      send(ask);
+      send({id:"private-key",method:"item/permissions/requestApproval",params:{
+        threadId,turnId,itemId:"private-next",startedAtMs:2,cwd:"private-dir",
+        permissions:{fileSystem:{read:["private-path"]},network:{enabled:true}}
+      }});
+    }else{
+      assert.equal(id,"private-key");
+      assert.deepEqual(result,{permissions:{},scope:"turn"});
+      resolved(id);
+      complete();
+    }
   }else if(method==="turn/interrupt"){
     assert.ok(held && !stopping);
     stopping=true;

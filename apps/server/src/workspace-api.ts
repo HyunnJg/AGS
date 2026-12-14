@@ -85,6 +85,11 @@ export async function workspaceApi(
           if ("approved" in body && body.approved===true && "ticket" in body &&
               typeof body.ticket==="string" && Object.keys(body).length===2)
             return json({id:store.prReviews.start(link,body.ticket)},202);
+          if ("decline" in body && typeof body.decline==="string" && /^[a-f0-9-]{36}$/.test(body.decline) &&
+              "run" in body && typeof body.run==="string" && /^[a-f0-9-]{36}$/.test(body.run) && Object.keys(body).length===2) {
+            store.prReviews.decline(link,body.run,body.decline);
+            return json({id:body.run},202);
+          }
           if ("interrupt" in body && body.interrupt===true && "run" in body &&
               typeof body.run==="string" && /^[a-f0-9-]{36}$/.test(body.run) && Object.keys(body).length===2) {
             store.prReviews.interrupt(link,body.run);

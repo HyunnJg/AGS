@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { canInterrupt, prStates, pullRequest, reviewing, verdicts, type PrRecord, type PrPreview } from "../../../packages/contracts/src/pr-review.ts";
+import { canInterrupt, prScopeLabels, prStates, pullRequest, reviewing, verdicts, type PrRecord, type PrPreview } from "../../../packages/contracts/src/pr-review.ts";
 import { api } from "./api.ts";
 
-function Evidence({row,pending,interrupt}:{row:PrRecord;pending:boolean;interrupt:()=>void}) {
+function Evidence({row,pending,interrupt,decline}:{row:PrRecord;pending:boolean;interrupt:()=>void;decline:(id:string)=>void}) {
   const [confirming,setConfirming]=useState(false);
-  const {result}=row;
+  const {result,requests}=row;
+  const stop=<button type="button" disabled={pending} onClick={()=>setConfirming(true)}>검토 중단</button>;
   return <section className="pr-evidence">
     {canInterrupt(row.status) && (confirming ? <>
       <p>커밋 <code>{row.head.slice(0,10)}</code> 검토를 중단할까요?</p>
@@ -13,9 +14,21 @@ function Evidence({row,pending,interrupt}:{row:PrRecord;pending:boolean;interrup
         <button type="button" disabled={pending} onClick={()=>setConfirming(false)}>검토 계속</button>
         <button type="button" disabled={pending} onClick={interrupt}>중단 요청</button>
       </div>
-    </> : <div className="web-heading">
+    </> : requests?.length ? <section className="pr-requests" aria-label="추가 권한 요청">
+      <strong>추가 권한 요청</strong>
+      <p>승인한 변경분만 읽을 수 있습니다. 권한을 주지 않고 검토를 이어가거나 중단하세요.</p>
+      {requests.map(request=><div className="web-heading" key={request.id}>
+        <span>요청 {request.number}{request.scopes.map(scope=><span className="pr-scope" key={scope}> · {prScopeLabels[scope]}</span>)}</span>
+        <div className="web-actions">
+          {requests.length===1 && stop}
+          <button type="button" disabled={pending} aria-label={`요청 ${request.number} 거절하고 계속`}
+            onClick={()=>decline(request.id)}>거절하고 계속</button>
+        </div>
+      </div>)}
+      {requests.length>1 && <div className="web-actions">{stop}</div>}
+    </section> : <div className="web-heading">
       <output>이 창을 닫아도 작업 목록에서 진행 상황을 확인할 수 있습니다.</output>
-      <button type="button" disabled={pending} onClick={()=>setConfirming(true)}>검토 중단</button>
+      {stop}
     </div>)}
     {row.status==="stopping" && <output>Codex의 중단 응답을 기다리고 있습니다.</output>}
     {row.status==="checking" && <output>검토 종료 상태와 결과를 확인하고 있습니다.</output>}
@@ -60,13 +73,19 @@ export function PrReview({token,path,url,label,back,source,task}:Props) {
     void load();
     return ()=>{controller.abort();clearTimeout(timer);};
   },[token,path,pending]);
-  async function submit(run?:string) {
+  async function submit(run?:string,decline?:string) {
     if((!source && !run) || pending) return;
     setError("");setPending(true);
     try {
+      if(run && decline){
+        await api(token,path,"POST",{run,decline});
+        setRecords(rows=>rows?.map(row=>row.id===run && row.requests
+          ? {...row,requests:row.requests.filter(r=>r.id!==decline)} : row));
+        return;
+      }
       if(run){
         await api(token,path,"POST",{interrupt:true,run});
-        setRecords(rows=>rows?.map(row=>row.id===run ? {...row,status:"stopping"} : row));
+        setRecords(rows=>rows?.map(row=>row.id===run ? {...row,status:"stopping",requests:[]} : row));
         return;
       }
       const body=preview ? {approved:true,ticket:preview.ticket} : {preview:true,...source};
@@ -106,7 +125,7 @@ export function PrReview({token,path,url,label,back,source,task}:Props) {
     {rows?.length===0 && <p>{task?"이 검토 기록을 찾을 수 없습니다.":"아직 검토 기록이 없습니다."}</p>}
     {rows?.map((row,i)=><details key={row.id} open={i===0}>
       <summary>{prStates[row.status]} · {row.head.slice(0,10)} · {new Date(row.created).toLocaleString()}</summary>
-      <Evidence row={row} pending={pending} interrupt={()=>void submit(row.id)}/>
+      <Evidence row={row} pending={pending} interrupt={()=>void submit(row.id)} decline={id=>void submit(row.id,id)}/>
     </details>)}
     {source && !preview && <small>연결할 수 없으면 사용 설명서의 ‘공식 Codex CLI에 PR 검토 맡기기’를 이용하세요.</small>}
   </div>;

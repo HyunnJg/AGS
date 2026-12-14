@@ -217,7 +217,8 @@ export function createChatServer(
       const media = path === "/api/tasks" ? undefined : [...store.images.tasks(),...store.videos.tasks()]
         .sort((a,b)=>Number(b.status === "running") - Number(a.status === "running") || b.created - a.created);
       return json({approvals:workflows.pendingApprovals(),reviews:store.arrivedReviews(),
-        recoveries:extensions.recoveryTasks(),media,prReviews:media ? store.prReviews.tasks() : undefined});
+        recoveries:extensions.recoveryTasks(),media,prReviews:media ? store.prReviews.tasks() : undefined,
+        prApprovalCount:store.prReviews.requestCount() || undefined});
     }
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");

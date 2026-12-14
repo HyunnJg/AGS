@@ -15,7 +15,7 @@ type OpenMedia = (item: MediaTask) => void;
 type Selection = PendingWorkflowApproval | WorkflowRecoveryTask | PrTask;
 
 function useTaskItems(token: string, active: boolean, expanded: boolean) {
-  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]; media?:MediaTask[]; prReviews?:PrTask[]}>();
+  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]; media?:MediaTask[]; prReviews?:PrTask[];prApprovalCount?:number}>();
   const [error, setError] = useState("");
   useEffect(() => {
     if (!active) return;
@@ -51,7 +51,7 @@ export function WorkListButton({token, disabled, open, show, buttonRef}: {
   token:string; disabled:boolean; open:boolean; show:()=>void; buttonRef:Ref<HTMLButtonElement>;
 }) {
   const {rows,error} = useTaskItems(token, !disabled && !open, false);
-  const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length : 0;
+  const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length + (rows.prApprovalCount ?? 0) : 0;
   return <button ref={buttonRef} type="button" aria-haspopup="dialog" disabled={disabled} onClick={show}
     aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}><span aria-hidden="true">📋</span>작업 목록
     {count > 0 && <span className="task-count" aria-hidden="true">{count}</span>}
@@ -73,10 +73,17 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
   }
   if (error) return <p role="alert">{error}</p>;
   if (!rows) return <output>작업 목록을 불러오는 중…</output>;
-  const onlyHistory = !!(rows.media?.length || rows.prReviews?.length) && !rows.approvals.length && !rows.reviews.length && !rows.recoveries.length;
+  const pendingPr=rows.prReviews?.filter(task=>task.requestCount) ?? [];
+  const history=rows.prReviews?.filter(task=>!task.requestCount) ?? [];
+  const onlyHistory = !!(rows.media?.length || history.length) && !pendingPr.length && !rows.approvals.length && !rows.reviews.length && !rows.recoveries.length;
   return <>{!onlyHistory && <>
     <h3 ref={focusHeading} tabIndex={-1}>승인 대기</h3>
-    {!rows.approvals.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">{rows.approvals.map(row =>
+    {!rows.approvals.length && !pendingPr.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">
+      {pendingPr.map(task=><li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
+        <strong>Codex 권한 요청 {task.requestCount}건 · {task.url.replace("https://github.com/","")}</strong>
+        <span>{task.label} · {task.head.slice(0,10)}</span>
+      </button></li>)}
+      {rows.approvals.map(row =>
     <li key={row.runId + "/" + row.stepId}><button type="button" onClick={() => open(row)}>
       <strong>{row.title}</strong><span>{row.index + 1} / {row.stepCount}단계 · {row.stepId}</span>
     </button></li>
@@ -96,16 +103,16 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
       </button></li>
     )}</ul> : <p>복구할 단계가 없습니다.</p>}
     </>}
-    {!!rows.prReviews?.length && <>
+    {!!history.length && <>
       <h3 ref={onlyHistory ? focusHeading : undefined} tabIndex={-1}>Codex PR 검토</h3>
-      <ul className="approval-list" aria-label="Codex PR 검토">{rows.prReviews.map(task=>
+      <ul className="approval-list" aria-label="Codex PR 검토">{history.map(task=>
         <li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
           <strong>{prStates[task.status]} · {task.url.replace("https://github.com/","")} · {task.head.slice(0,10)}</strong>
           <span>{task.label}</span>
         </button></li>)}</ul>
     </>}
     {!!rows.media?.length && <>
-      <h3 ref={onlyHistory && !rows.prReviews?.length ? focusHeading : undefined} tabIndex={-1}>이미지·영상 생성</h3>
+      <h3 ref={onlyHistory && !history.length ? focusHeading : undefined} tabIndex={-1}>이미지·영상 생성</h3>
       <small>종류별 최근 5건 · 원래 작업실에서 열기</small>
       <ul className="approval-list media-tasks" aria-label="이미지·영상 생성">{rows.media.map(item=>
         <li key={item.kind+item.id}><button type="button" onClick={()=>{navigation.current?.abort(); openMedia(item);}}>
