@@ -3473,9 +3473,7 @@ test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표�
   assert.deepEqual(pageErrors,[]);
 });
 
-test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
-  const python = execFileSync(process.platform === "win32" ? "python" : "python3",
-    ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();
+async function excerptWorkspace(t,python) {
   const {page, base, token, pageErrors, stop, start} = await openBrowserWorkspace(t, undefined, python);
   const folder = await mkdtemp(join(tmpdir(), "ags-excerpts-"));
   t.after(() => rm(folder, {recursive:true,force:true}));
@@ -3494,6 +3492,93 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await api("POST",route + "/attach",{path,root,session:session.id,version,start:2,end:5,kind:"file"});
   await page.reload();
   const button = name => page.getByRole("button",{name,exact:true});
+  return {page,base,token,pageErrors,stop,start,folder,path,button,session};
+}
+
+test("로컬 MCP 도구는 연결 후 직접 켜고 발췌로 한 번 실행하며 연결 해제 시 이전 요청을 차단한다",{timeout:45_000},async t=>{
+  const {page,base,token,session,pageErrors,button}=await excerptWorkspace(t);
+  const endpoint="/api/sessions/"+session.id+"/extensions/mcp-quote";
+  const post=(data)=>page.request.post(base+endpoint,{headers:{authorization:"Bearer "+token},data});
+  const calls=[];
+  page.on("request",req=>{
+    if (new URL(req.url()).pathname===endpoint) calls.push(req.postDataJSON());
+  });
+  const settings=async()=>{
+    await button("설정").click();
+    await button("기능·확장").click();
+  };
+  await settings();
+  const connect=button("로컬 MCP 연결하고 도구 확인");
+  const enable=button("공백 무시 찾기 권한 확인하고 켜기");
+  const tool=page.getByLabel("설정 분류").getByRole("button",{name:"공백 무시 찾기",exact:true});
+  const replyTool=page.getByRole("article").getByRole("button",{name:"공백 무시 찾기",exact:true});
+  await connect.waitFor();
+  assert.equal(await enable.count(),0);
+  await connect.click();
+  await enable.waitFor();
+  assert.equal(await tool.count(),0);
+  await enable.click();
+  await tool.waitFor();
+  await button("설정 닫기").click();
+  await page.getByRole("textbox",{name:"메시지",exact:true}).fill("개장일은금요일");
+  await button("전송 ↑").click();
+  await replyTool.click();
+  const dialog=page.getByRole("dialog",{name:"답변에서 공백 무시 찾기"});
+  await dialog.getByLabel("한 줄에서 찾을 문구").fill("개장일은금요일");
+  await dialog.getByRole("checkbox",{name:/일정.md/}).check();
+  assert.equal(calls.length,0);
+  await page.setViewportSize({width:360,height:800});
+  const run=button("선택한 발췌로 한 번 실행");
+  assert.ok(await button("답변에서 공백 무시 찾기 닫기").evaluate(node=>node.offsetHeight<55));
+  await run.click();
+  assert.ok(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  assert.ok(await run.evaluate(node=>node.offsetHeight<55));
+  await page.setViewportSize({width:1280,height:800});
+  await dialog.getByText("공백을 제외하고 일치").waitFor();
+  await dialog.getByText("검증 예제 / 일정.md · 3줄").waitFor();
+  assert.equal(calls.length,1);
+  assert.equal((await post(calls[0])).status(),409);
+  await dialog.getByRole("button",{name:"일치한 원문 열기"}).click();
+  const original=page.getByRole("dialog",{name:"근거 원문"});
+  await original.getByText("개장일은 금요일이다.").waitFor();
+  await page.keyboard.press("Escape");
+  await original.waitFor({state:"hidden"});
+  const other=await page.context().newPage();
+  await other.goto(base);
+  await other.getByLabel("로컬 인증 토큰").fill(token);
+  const otherButton=name=>other.getByRole("button",{name,exact:true});
+  await otherButton("작업실 열기").click();
+  await otherButton("설정").click();
+  await otherButton("기능·확장").click();
+  await otherButton("공백 무시 찾기 끄기").click();
+  await dialog.waitFor({state:"hidden"});
+  await replyTool.waitFor({state:"hidden"});
+  assert.equal((await post(calls[0])).status(),403);
+  await otherButton("공백 무시 찾기 권한 확인하고 켜기").click();
+  await replyTool.waitFor();
+  assert.equal(await dialog.count(),0);
+  assert.equal(calls.length,1);
+  await other.close();
+  await settings();
+  await button("공백 무시 찾기 끄기").click();
+  await enable.waitFor();
+  assert.equal(await tool.count(),0);
+  assert.equal((await post(calls[0])).status(),403);
+  await enable.click();
+  await tool.waitFor();
+  await button("MCP 연결 해제").click();
+  await connect.waitFor();
+  assert.equal(await tool.count(),0);
+  assert.equal((await post(calls[0])).status(),403);
+  await button("설정 닫기").click();
+  assert.equal(await replyTool.count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
+  const python = execFileSync(process.platform === "win32" ? "python" : "python3",
+    ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();
+  const {page,base,pageErrors,stop,start,folder,path,button}=await excerptWorkspace(t,python);
   await button("설정").click();
   await button("기능·확장").click();
   assert.equal(await button("인용 검증기").count(),0);
@@ -3765,12 +3850,18 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   const rankConsent = {scope,ids:candidates.filter(c => c.summary === old || c.summary === fresh).map(c => c.id),
     input:"일요일",approved:true,digest:ranker.digest};
   assert.equal((await send("POST",rankPath,rankConsent)).status(),403);
-  await api("PUT",`/api/settings/extensions/${ranker.id}`,{enabled:true,approved:true,digest:ranker.digest});
+  const catalog=await api("PUT",`/api/settings/extensions/${ranker.id}`,{enabled:true,approved:true,digest:ranker.digest});
+  const submitRanking=async endpoint=>{
+    const plan={scope,ids:rankConsent.ids,input:rankConsent.input,digest:ranker.digest,
+      activation:catalog.find(row=>row.id===ranker.id).activation};
+    const {ticket}=await api("POST",endpoint+"/prepare",plan);
+    return send("POST",endpoint,{...plan,approved:true,ticket});
+  };
   assert.equal((await send("POST",comparePath,{...consent,approved:false})).status(),400);
   const other = await api("POST",`/api/projects/${project.id}/sections`,{name:"다른 섹션"});
   const separate = await api("POST","/api/sessions",{sectionId:other.id});
   assert.equal((await send("POST",`/api/sessions/${separate.id}/memory-comparison`,consent)).status(),409);
-  assert.equal((await send("POST",`/api/sessions/${separate.id}/extensions/${ranker.id}/memory-rank`,rankConsent)).status(),409);
+  assert.equal((await submitRanking(`/api/sessions/${separate.id}/extensions/${ranker.id}/memory-rank`)).status(),409);
   await page.evaluate(id => sessionStorage.setItem("ags-session",id),session.id);
   await page.reload();
   await openPanelPage(page, "구간 요약");
@@ -3815,12 +3906,12 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   beforeReply = undefined;
   await api("PUT","/api/settings/section-memory",{enabled:true});
   await writeFile(join(folder,files[0]),"다른 내용");
-  assert.equal((await send("POST",rankPath,rankConsent)).status(),409);
+  assert.equal((await submitRanking(rankPath)).status(),409);
   await approve.click();
   await dialog.getByRole("alert").filter({hasText:"선택한 기억"}).waitFor();
   await api("PUT","/api/settings/section-memory",{enabled:false});
   assert.equal((await send("POST",comparePath,consent)).status(),409);
-  assert.equal((await send("POST",rankPath,rankConsent)).status(),409);
+  assert.equal((await submitRanking(rankPath)).status(),409);
   assert.deepEqual(calls,[[query,fresh,old],[query,fresh,old]]);
   assert.deepEqual(pageErrors,[]);
 });

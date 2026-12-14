@@ -312,17 +312,29 @@ export function createChatServer(
       if (req.method !== "DELETE") return allow("DELETE");
       return json(extensions.remove(pluginRemoval[1],await readBody(req)));
     }
+    if (store && path==="/api/settings/extensions/mcp-quote/connection") {
+      if (req.method!=="PUT") return allow("PUT");
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      res.once("close",cancel);
+      try { return json(await extensions.connect(await readBody(req),controller.signal)); }
+      finally { res.off("close",cancel); }
+    }
     const extensionSettings = /^\/api\/settings\/extensions\/([a-z0-9-]+)(\/args)?$/.exec(path);
     if (store && extensionSettings?.[1]) {
       if (req.method !== "PUT") return allow("PUT");
       const body = await readBody(req);
       return json(extensionSettings[2] ? extensions.saveArgs(extensionSettings[1], body) : extensions.configure(extensionSettings[1], body));
     }
-    const extensionRun = /^\/api\/sessions\/([a-f0-9-]{36})\/extensions\/([a-z-]+)(\/memory-rank)?$/.exec(path);
+    const extensionRun = /^\/api\/sessions\/([a-f0-9-]{36})\/extensions\/([a-z-]+)(\/memory-rank)?(\/prepare)?$/.exec(path);
     if (store && extensionRun?.[1] && extensionRun[2]) {
       if (req.method !== "POST") return allow("POST");
       const id = extensionRun[1];
       const body = await readBody(req);
+      if (extensionRun[4]) {
+        store.requireSession(id);
+        return json(extensions.prepare(extensionRun[2],id,body,!!extensionRun[3]));
+      }
       const controller = new AbortController();
       const disconnected = () => controller.abort();
       res.once("close", disconnected);
@@ -334,13 +346,13 @@ export function createChatServer(
           const ranking = await extensions.run(extensionRun[2], body, {summaries: async ids => {
             const {candidates} = await memoryCandidates(store, id, {scope, ids});
             return candidates.map(c => ({id: c.id, text: c.summary}));
-          }}, controller.signal);
+          }}, controller.signal,id);
           return json({...ranking, sources: {}});
         }
         const result = await extensions.run(extensionRun[2], body, () => {
           store.requireSession(id);
           return store.references(id);
-        }, controller.signal);
+        }, controller.signal,id);
         const sources: Record<string, {project: string; rootKey: string}> = {};
         for (const {id: refId} of result.rows) {
           const ref = store.referenceSource(id, refId);

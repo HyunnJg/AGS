@@ -39,7 +39,7 @@ export interface ExtensionManifest {
   description: string;
   inputLabel: string;
   version: string;
-  runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS";
+  runtime: "Python" | "JavaScript" | "Browser JavaScript" | "AGS" | "MCP";
   slots: ("ranker" | "message-action" | "display" | "handoff" | "panel" | "workspace" | "workflow")[];
   permissions: ("input:read" | "selected-excerpts:read" | "selected-summaries:read" | "reply-display:read" | "selected-replies:read" | "handoff:edit" | "draft:insert" | "plugin-storage:readwrite" | "models:invoke")[];
   args: ExtensionArg[];
@@ -105,6 +105,8 @@ export interface WorkflowRecoveryTask extends PendingWorkflowApproval {
 }
 
 export interface LocalExtension extends ExtensionManifest {
+  connection?: string;
+  activation?: string;
   displayFrame?: string;
   displayScript?: string;
   panelFrame?: string;

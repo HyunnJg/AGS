@@ -6,8 +6,10 @@ import { isAbsolute, join } from "node:path";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isWorkspaceShortcut } from "../../../packages/contracts/src/extensions.ts";
 import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkflowRecoveryTask, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
-import { maxReferences, type FileReference } from "../../../packages/contracts/src/workspace.ts";
+import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import { quoteMcp } from "./mcp-quote.ts";
+import { ToolApprovals } from "./tool-approvals.ts";
 import type { WorkflowHistory } from "./workflow-history.ts";
 import { inspectPlugin, installedPlugin, pluginFile, pluginIds } from "./user-plugins.ts";
 
@@ -18,6 +20,7 @@ const trusted = new Map([
   ["word-rank", "505689a5bbf5e2459a5790f579889acd55ab86cb8ec6148b92a97515b07dcf77"],
   ["task-list", "cc38401f60b27174c509ab1cc050ff1563e15ca0369422e801f6219cda807f77"],
   ["handoff", "6c6ede35297d0187fcd0a254012487a8dfbdca4f8f77161d632c59ffae60bc77"],
+  ["mcp-quote", "a57b15619ba39f3f38c2a76cb18f47d43fcb0fea42f8f348939b3d4cd44b7c6a"],
 ]);
 
 function definition(id: string) {
@@ -169,6 +172,8 @@ export class LocalExtensions {
   private python: string;
   private active = new Map<ExtensionId, AbortController>();
   private frameTickets = new Map<ExtensionId, string>();
+  private tools = new ToolApprovals();
+  private mcp = {connection:"", enabled:false};
   private history:WorkflowHistory | undefined;
   constructor(directory: string, python = process.env.AGS_EXTENSION_PYTHON ?? "", history?:WorkflowHistory) {
     this.history = history;
@@ -211,6 +216,7 @@ export class LocalExtensions {
   }
   private approved(id: ExtensionId, digest: string) {
     if (!this.directory) return false;
+    if (id==="mcp-quote") return !!this.mcp.connection && this.mcp.enabled && trusted.get(id)===digest;
     try { return readFileSync(this.receipt(id), "utf8") === digest; } catch { return false; }
   }
   private preferences(manifest: ExtensionManifest, digest: string) {
@@ -238,6 +244,7 @@ export class LocalExtensions {
     const values = validatedValues(manifest.args, body.values);
     if (manifest.fields && !isWorkspaceShortcut(values)) throw new WorkspaceError(400,"extension_args");
     atomicWrite(current.path, JSON.stringify({digest, values}));
+    this.tools.revoke(key);
     return this.list();
   }
   recoveryTasks(): WorkflowRecoveryTask[] {
@@ -266,6 +273,11 @@ export class LocalExtensions {
       const {values, revision} = this.preferences(manifest, digest);
       const enabled = this.approved(id, digest);
       const item: LocalExtension = {...manifest, title: manifest.name, digest, available, enabled, values, revision};
+      if (manifest.runtime==="MCP" && this.mcp.connection) item.connection=this.mcp.connection;
+      if (manifest.runtime==="MCP" || manifest.runtime==="Python" || manifest.runtime==="JavaScript") {
+        if (available && enabled) item.activation=this.tools.grant(id);
+        else this.tools.revoke(id);
+      }
       if (available && enabled && (manifest.runtime === "Browser JavaScript" || manifest.slots.includes("workspace") || manifest.workflow)) {
         const ticket = this.frameTickets.get(id) ?? randomUUID();
         this.frameTickets.set(id, ticket);
@@ -283,6 +295,32 @@ export class LocalExtensions {
       return item;
     });
   }
+  private disconnect() {
+    this.active.get("mcp-quote")?.abort();
+    this.tools.revoke("mcp-quote");
+    this.mcp={connection:"",enabled:false};
+  }
+  async connect(body:unknown, signal:AbortSignal) {
+    if (!this.directory || !body || typeof body!=="object" || !("connected" in body) ||
+      typeof body.connected!=="boolean" || Object.keys(body).some(k=>k!=="connected" && k!=="digest"))
+      throw new WorkspaceError(400,"extension_consent");
+    if (!body.connected) {
+      this.disconnect();
+      return this.list();
+    }
+    const {manifest,script,digest}=definition("mcp-quote");
+    if (!("digest" in body) || body.digest!==digest) throw new WorkspaceError(409,"extension_consent");
+    if (this.active.has(manifest.id) || this.mcp.connection) throw new WorkspaceError(409,"extension_busy");
+    const controller=new AbortController();
+    this.active.set(manifest.id,controller);
+    const deadline=AbortSignal.any([controller.signal,signal,AbortSignal.timeout(5000)]);
+    try {
+      await quoteMcp(verifiedSource(script,manifest.sourceDigest),deadline);
+      if (deadline.aborted) throw new WorkspaceError(503,"extension_stopped");
+      this.mcp={connection:randomUUID(),enabled:false};
+      return this.list();
+    } finally { this.active.delete(manifest.id); }
+  }
   configure(key: string, body: unknown) {
     const {manifest, script, digest} = this.definition(key);
     const id = manifest.id;
@@ -296,14 +334,20 @@ export class LocalExtensions {
       if (!manifest.sourceDigest) throw new WorkspaceError(409,"extension_integrity");
       verifiedSource(script, manifest.sourceDigest);
       if (!this.list().find(row => row.id === id)?.available) throw new WorkspaceError(409, "extension_runtime");
-      atomicWrite(path, digest);
+      if (manifest.runtime==="MCP") {
+        if (!this.mcp.connection || !("connection" in body) || body.connection!==this.mcp.connection)
+          throw new WorkspaceError(409,"extension_connection");
+        this.mcp.enabled=true;
+      } else atomicWrite(path, digest);
       this.active.get(id)?.abort();
       this.frameTickets.delete(id);
     } else {
       this.frameTickets.delete(id);
       this.active.get(id)?.abort();
-      rmSync(path, {force: true});
+      if (manifest.runtime==="MCP") this.mcp.enabled=false;
+      else rmSync(path, {force: true});
     }
+    this.tools.revoke(id);
     this.history?.revoke(id);
     return this.list();
   }
@@ -369,7 +413,11 @@ export class LocalExtensions {
     atomicWrite(path,serialized);
     return rows;
   }
-  stop() { for (const controller of this.active.values()) controller.abort("shutdown"); }
+  stop() {
+    this.disconnect();
+    this.tools = new ToolApprovals();
+    for (const controller of this.active.values()) controller.abort("shutdown");
+  }
   requireHandoff() {
     const {digest} = definition("handoff");
     if (!this.approved("handoff",digest)) throw new WorkspaceError(403,"extension_disabled");
@@ -384,46 +432,64 @@ export class LocalExtensions {
     if (!this.approved(key, digest)) throw new WorkspaceError(403, "extension_disabled");
     return verifiedSource(script, manifest.sourceDigest);
   }
-  async run(key: string, body: unknown, source: InputSource, signal: AbortSignal) {
+  private tool(key:string, session:string, memory:boolean) {
     const {manifest, script, digest} = definition(key);
     const {id, runtime} = manifest;
-    if (runtime !== "JavaScript" && runtime !== "Python") throw new WorkspaceError(403, "extension_scope");
+    if (runtime !== "JavaScript" && runtime !== "Python" && runtime !== "MCP") throw new WorkspaceError(403, "extension_scope");
     if (!this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
-    if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
-        !("digest" in body) || body.digest !== digest || !("ids" in body) || !("input" in body) ||
-        typeof body.input !== "string" || !body.input.trim() || body.input.length > 2000)
-      throw new WorkspaceError(400, "extension_consent");
-    const ids = body.ids;
-    if (!Array.isArray(ids) || !ids.length || ids.length > maxReferences ||
-        !ids.every(id => typeof id === "string") || new Set(ids).size !== ids.length)
-      throw new WorkspaceError(400, "extension_selection");
+    if ((runtime==="MCP" && memory) || !manifest.permissions.includes("input:read") || (memory ?
+      !manifest.slots.includes("ranker") || !manifest.permissions.includes("selected-summaries:read") :
+      !manifest.permissions.includes("selected-excerpts:read"))) throw new WorkspaceError(403,"extension_scope");
+    const {values,revision}=this.preferences(manifest,digest);
+    return {manifest,script,values,target:{id,session,memory,digest,revision}};
+  }
+  prepare(key:string, session:string, body:unknown, memory:boolean) {
+    return this.tools.prepare(this.tool(key,session,memory).target,body);
+  }
+  async run(key: string, body: unknown, source: InputSource, signal: AbortSignal, session:string) {
     const memory = typeof source !== "function";
-    if (memory && (!manifest.slots.includes("ranker") || !manifest.permissions.includes("selected-summaries:read")))
-      throw new WorkspaceError(403, "extension_scope");
+    const {manifest,script,values,target}=this.tool(key,session,memory);
+    const {id,runtime}=manifest;
+    const {ids,input,activation}=this.tools.take(target,body);
     const code = verifiedSource(script, manifest.sourceDigest);
     if (this.active.has(id)) throw new WorkspaceError(409, "extension_busy");
     const controller = new AbortController();
     this.active.set(id, controller);
     const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5000)]);
     const checkActive = () => {
-      if (deadline.aborted || !this.approved(id, digest)) throw new WorkspaceError(403, "extension_disabled");
+      if (deadline.aborted || !this.approved(id,target.digest) || !this.tools.current(id,activation))
+        throw new WorkspaceError(403, "extension_disabled");
+      if (this.preferences(manifest,target.digest).revision!==target.revision) throw new WorkspaceError(409,"extension_settings_changed");
     };
     try {
       const excerpts = memory ? await source.summaries(ids) : selected(ids, source());
       checkActive();
-      // A memory candidate ID contains turn and version metadata. Keep that mapping on the host.
-      const wire = memory ? excerpts.map((ref, i) => ({id: String(i), text: ref.text})) : excerpts;
-      const payload = JSON.stringify({protocol: 1, args: this.preferences(manifest, digest).values,
-        ...(manifest.permissions.includes("input:read") && {input: body.input}),
-        ...((memory || manifest.permissions.includes("selected-excerpts:read")) && {excerpts: wire})});
+      const verifySelection=(current:Excerpt[])=>{
+        if (current.length!==excerpts.length || current.some((ref,i)=>ref.id!==excerpts[i]?.id || ref.text!==excerpts[i]?.text))
+          throw new WorkspaceError(409,"extension_selection");
+      };
+      // Keep the memory and MCP source identifiers on the host.
+      const wire = memory || runtime==="MCP" ? excerpts.map((ref, i) => ({id: String(i), text: ref.text})) : excerpts;
+      const payload = JSON.stringify({protocol:1,args:values,input,excerpts:wire});
       if (Buffer.byteLength(payload) > 128 * 1024) throw new WorkspaceError(413, "extension_size");
-      const args = runtime === "Python" ? ["-I", "-S", "-B", "-X", "utf8", "-c", code]
-        : ["--permission", "--input-type=module", "-e", code];
-      const binary = runtime === "Python" ? this.python : process.execPath;
-      if (!isAbsolute(binary)) throw new WorkspaceError(409, "extension_runtime");
-      const raw = await runProcess(binary, args, payload, deadline);
-      if (memory) await source.summaries(ids);
-      else selected(ids, source());
+      let raw:string;
+      if (runtime==="MCP") {
+        if (memory) throw new WorkspaceError(403,"extension_scope");
+        const response=await quoteMcp(code,deadline,()=>{
+          checkActive();
+          verifySelection(selected(ids,source()));
+          return {input,excerpts:wire.map(ref=>ref.text)};
+        });
+        if (!response) throw new WorkspaceError(502,"extension_output");
+        raw=response;
+      } else {
+        const args = runtime === "Python" ? ["-I", "-S", "-B", "-X", "utf8", "-c", code]
+          : ["--permission", "--input-type=module", "-e", code];
+        const binary = runtime === "Python" ? this.python : process.execPath;
+        if (!isAbsolute(binary)) throw new WorkspaceError(409, "extension_runtime");
+        raw = await runProcess(binary, args, payload, deadline);
+      }
+      verifySelection(memory ? await source.summaries(ids) : selected(ids,source()));
       checkActive();
       return result(raw, manifest.slots.includes("ranker"), excerpts, wire);
     } finally { this.active.delete(id); }

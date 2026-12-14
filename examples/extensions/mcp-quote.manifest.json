@@ -1,0 +1,17 @@
+{
+  "id": "mcp-quote",
+  "name": "공백 무시 찾기",
+  "description": "띄어쓰기를 무시하고 선택한 발췌에서 문구를 포함한 첫 줄을 찾습니다. 대소문자는 구분합니다.",
+  "inputLabel": "한 줄에서 찾을 문구",
+  "version": "1.0.0",
+  "runtime": "MCP",
+  "slots": [
+    "message-action"
+  ],
+  "permissions": [
+    "input:read",
+    "selected-excerpts:read"
+  ],
+  "args": [],
+  "sourceDigest": "59c7761ec1c78800abed3535ef92afb101667097fd58acbd5cfd8c10d7c5766a"
+}
