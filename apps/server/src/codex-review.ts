@@ -6,18 +6,9 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { verdicts, type PrPreview, type PrResult, type PrState } from "../../../packages/contracts/src/pr-review.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import { identifier, object, requireProtocol } from "./codex-protocol.ts";
+import { ReviewApprovals } from "./pr-approvals.ts";
 
-function requireProtocol(ok:unknown): asserts ok {
-  if (!ok) throw new Error("codex_protocol");
-}
-function object(value:unknown):Record<string,unknown> {
-  requireProtocol(value && typeof value==="object" && !Array.isArray(value));
-  return value as Record<string,unknown>;
-}
-function identifier(value:unknown):string {
-  requireProtocol(typeof value==="string" && /^[\w.-]{1,128}$/.test(value));
-  return value;
-}
 const schema = {
   type:"object",additionalProperties:false,required:["head","verdict","summary","findings","limitations"],
   properties:{head:{type:"string"},verdict:{type:"string",enum:Object.keys(verdicts)},
@@ -35,12 +26,13 @@ export function validatedResult(text:string,head:string):PrResult {
 
 type Finish = {status:"completed";result:PrResult}|{status:"interrupted"|"failed"};
 // Never treat a text delta or a completed item as a successful turn.
-export function reviewTurn(thread:string,turn:string,head:string,writing?:()=>void) {
+export function reviewTurn(thread:string,turn:string,head:string,writing?:()=>void,approvals?:ReviewApprovals) {
   let done=false, answer="";
   const seen=new Set<string>();
   return (event:unknown):Finish|undefined=>{
     if (done) return;
     const msg=object(event);
+    if(approvals?.consume(msg)) return;
     requireProtocol(!("id" in msg));
     if (msg.method!=="turn/completed" && msg.method!=="item/completed" && msg.method!=="item/started") return;
     const params=object(msg.params);
@@ -51,6 +43,7 @@ export function reviewTurn(thread:string,turn:string,head:string,writing?:()=>vo
       done=true;
       if (value.status==="failed" || value.status==="interrupted") return {status:value.status};
       requireProtocol(value.status==="completed");
+      approvals?.verifyFinished();
       return {status:"completed",result:validatedResult(answer,head)};
     }
     if (params.turnId!==turn) return;
@@ -105,8 +98,7 @@ export async function codexVersion() {
 const disabled=["apps","hooks","plugins","shell_tool","browser_use","multi_agent","memories","unified_exec","code_mode"];
 type Send=(method:string,params:object,id:number)=>void;
 
-// Only consume replies to our control requests. Server requests (including approvals)
-// must still go through reviewTurn, which rejects them without granting permissions.
+// Only consume replies to our control requests. Server requests have a separate ID space.
 export function interruptControl(threadId:string,turnId:string,send:Send,checking:()=>void) {
   const cancelId=5,readId=6;
   let phase:"running"|"sent"|"reading"|"read"="running";
@@ -154,7 +146,8 @@ async function* messages(stream:NodeJS.ReadableStream) {
 }
 
 export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
-  progress:(state:PrState)=>void,confirm:()=>Promise<void>,interrupt:AbortSignal):Promise<Finish> {
+  progress:(state:PrState)=>void,confirm:()=>Promise<void>,interrupt:AbortSignal,
+  attach?:(approvals:ReviewApprovals)=>void):Promise<Finish> {
   const cwd=await mkdtemp(join(tmpdir(),"ags-pr-"));
   let servers:string[]=[];
   try {
@@ -174,10 +167,11 @@ export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
         while(true){
           const {value,done}=await input.next();
           requireProtocol(!done);
-          if ("id" in value) {
-            requireProtocol(value.id===id && !value.method && !value.error);
+          if ("id" in value && !("method" in value)) {
+            requireProtocol(value.id===id && !value.error);
             return object(value.result);
           }
+          requireProtocol(id===4 || !("id" in value));
           if(id===4) early.push(value);
         }
       }
@@ -212,24 +206,40 @@ export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
         progress("reviewing");
         send("turn/start",{threadId,input:[{type:"text",text}],outputSchema:schema},4);
         const turnId=identifier(object((await reply(4)).turn).id);
+        const approvals=new ReviewApprovals(threadId,turnId,(id,result)=>{
+          requireProtocol(!signal.aborted && !interrupt.aborted && proc.stdin.writable);
+          proc.stdin.write(JSON.stringify({id,result})+"\n");
+        });
+        const clear=()=>approvals.close();
+        proc.once("exit",clear);
+        proc.stdout.once("end",clear);
+        proc.stdin.once("close",clear);
+        signal.addEventListener("abort",clear,{once:true});
+        if(signal.aborted || interrupt.aborted || proc.exitCode!==null) clear();
         let writing=false;
         const update=reviewTurn(threadId,turnId,review.head,()=>{
           if(!writing && !interrupt.aborted) progress("writing");
           writing=true;
-        });
-        for(const event of early){const finish=update(event);if(finish)return finish;}
-        // A stop may arrive before turn/start replies. Only target the ID returned for this run.
-        const {stop,consume}=interruptControl(threadId,turnId,send,()=>progress("checking"));
-        if(interrupt.aborted) stop();
-        else interrupt.addEventListener("abort",stop,{once:true});
+        },approvals);
+        const control=interruptControl(threadId,turnId,send,()=>progress("checking"));
+        const stop=()=>{clear();control.stop();};
         try {
+          attach?.(approvals);
+          for(const event of early){const finish=update(event);if(finish)return finish;}
+          // A stop may arrive before turn/start replies. Only target this turn.
+          if(interrupt.aborted) stop();
+          else interrupt.addEventListener("abort",stop,{once:true});
           for await(const event of input){
-            if(consume(event)) continue;
+            if(control.consume(event)) continue;
             const finish=update(event);
             if(finish)return finish;
           }
           throw new Error("disconnected");
-        } finally {interrupt.removeEventListener("abort",stop);}
+        } finally {
+          clear();
+          signal.removeEventListener("abort",clear);
+          interrupt.removeEventListener("abort",stop);
+        }
       } finally {
         proc.stdin.end();
         proc.kill();

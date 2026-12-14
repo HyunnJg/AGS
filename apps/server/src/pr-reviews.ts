@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { pullRequest, type PrTask, type PrRecord, type PrPreview, type PrState, type PrResult } from "../../../packages/contracts/src/pr-review.ts";
 import { boundedText, boundedJson } from "../../../packages/providers/src/bounded-json.ts";
 import { codexVersion, runCodex, validatedResult } from "./codex-review.ts";
+import type { ReviewApprovals } from "./pr-approvals.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 const changed=()=>new WorkspaceError(409,"pr_changed");
@@ -33,7 +34,7 @@ async function refs(url:string,signal?:AbortSignal) {
 }
 
 type Ticket = {link:string;revision:number;session:string;sectionRevision:number;expires:number;preview:PrPreview;file:string};
-type Run = {controller:AbortController; interrupt:AbortController; timer?:NodeJS.Timeout};
+type Run = {controller:AbortController; interrupt:AbortController; timer?:NodeJS.Timeout;approvals?:ReviewApprovals};
 const interruptible="('connecting','reviewing','writing')";
 export const activePrStates="('connecting','reviewing','writing','stopping','checking')";
 
@@ -111,6 +112,20 @@ export class PrReviews {
     run.timer=setTimeout(()=>run.controller.abort(),12000).unref();
     run.interrupt.abort();
   }
+  decline(link:string,id:string,request:string) {
+    const approvals=this.runs.get(id)?.approvals;
+    const active=approvals && this.db.prepare("SELECT 1 FROM pr_reviews WHERE link=? AND id=? AND status IN ('reviewing','writing')")
+      .get(link,id);
+    if(!active || !approvals?.decline(request)) throw new WorkspaceError(409,"pr_request_expired");
+  }
+  requestCount(){
+    let count=0;
+    for(const [id,run] of this.runs){
+      const pending=run.approvals?.pending().length;
+      if(pending && this.db.prepare("SELECT 1 FROM pr_reviews WHERE id=?").get(id)) count+=pending;
+    }
+    return count;
+  }
   private async execute(id:string,offer:Ticket,run:Run) {
     const {link,preview,session,revision,sectionRevision,file}=offer;
     const signal=AbortSignal.any([run.controller.signal,AbortSignal.timeout(600000)]);
@@ -132,7 +147,8 @@ export class PrReviews {
     try {
       const cli=await codexVersion();
       if(cli.file!==file || cli.version!==preview.version) throw changed();
-      const finish=await runCodex(file,preview,signal,update,confirm,run.interrupt.signal);
+      const finish=await runCodex(file,preview,signal,update,confirm,run.interrupt.signal,
+        approvals=>{run.approvals=approvals;});
       clearTimeout(run.timer);
       if(finish.status==="completed") {
         update("checking");
@@ -147,12 +163,18 @@ export class PrReviews {
   tasks():PrTask[] {
     const tasks=this.db.prepare(`SELECT ${projection} ${sources}
       ORDER BY r.status IN ${activePrStates} DESC,r.rowid DESC LIMIT 10`).all() as unknown as PrTask[];
-    return tasks.filter(task=>pullRequest(task.url));
+    return tasks.filter(task=>pullRequest(task.url)).map(task=>{
+      const requestCount=this.runs.get(task.id)?.approvals?.pending().length;
+      return requestCount ? {...task,requestCount} : task;
+    });
   }
   records(link:string):PrRecord[] {
     const rows=this.db.prepare(`SELECT ${projection},r.result ${sources}
       WHERE r.link=? ORDER BY r.rowid DESC LIMIT 10`).all(link);
-    return rows.map(({result,...row})=>({...row,...(typeof result==="string" &&
-      {result:validatedResult(result,String(row.head))})})) as PrRecord[];
+    return rows.map(({result,...row})=>{
+      const requests=this.runs.get(String(row.id))?.approvals?.pending();
+      return {...row,...(requests?.length && {requests}),...(typeof result==="string" &&
+        {result:validatedResult(result,String(row.head))})};
+    }) as PrRecord[];
   }
 }

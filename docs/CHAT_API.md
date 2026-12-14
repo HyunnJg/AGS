@@ -245,7 +245,9 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 - 같은 주소에 `POST`로 `{interrupt:true,run}`을 보낸다. `run`은 AGS가 이 링크의 실행에 발급한 `id`다. 수락하면 202와 `{id}`를 반환한다. 다른 링크의 실행, 이미 종료됐거나 중단 요청·확인 중인 실행은 409다. CLI 스레드·턴 ID 등 추가 필드는 400이다.
 - `connecting`에서 취소하면 변경분을 전송하지 않고 `interrupted`로 끝난다. `reviewing`과 `writing`에서는 `stopping`으로 바꾼 뒤 해당 턴에 중단을 요청한다. 스레드가 유휴 상태이거나 완료 판정을 검증할 때는 `checking`으로 표시한다. 두 상태 모두 진행 중으로 간주한다.
 - 실제 종료 상태는 같은 주소의 `GET`에서 확인한다. `completed`, `interrupted`, `failed`, `unknown`, `changed` 중 검증된 `completed`에만 판정이 있다. 전송 후 중단 요청에서 12초 안에 종료를 확인하지 못하거나 도중에 연결이 끊기면 `unknown`으로 남기고 재전송하지 않는다.
-- `GET /api/tasks?include=media`는 검토 본문 없이 `prReviews`에 진행 중 우선 최근 10건을 함께 반환한다. 일반 `GET /api/tasks`와 배지 수에는 포함하지 않는다.
+- 추가 권한 요청이 있을 때만 링크별 `GET`의 해당 기록에 `requests: [{id,number,scopes}]`가 붙는다. `id`는 AGS가 발급한 일회용 요청 ID이고 `number`는 해당 실행 안에서의 표시 순번이다. 범위는 `command`, `terminal`, `fileChange`, `network`, `read`, `write` 중 하나 이상이다. 원격 ID·명령·경로·사유는 반환하지 않는다.
+- 같은 주소에 `POST`로 `{run,decline}`을 보내면 해당 요청 한 건을 거절하고 202와 `{id}`를 반환한다. `run`은 실행 ID이고 `decline`은 요청 ID다. 다른 링크·실행, 이미 처리됐거나 종료된 요청은 409다. 권한 부여나 임의 응답을 지정하는 필드는 400이다. 검토 전체를 중단하려면 기존 `interrupt`를 사용한다.
+- `GET /api/tasks?include=media`는 검토 본문 없이 `prReviews`에 진행 중 우선 최근 10건을 함께 반환한다. 대기 요청이 있으면 해당 실행에 `requestCount`를 붙인다. 일반 `GET /api/tasks`는 검토 목록을 생략한다. 두 응답 모두 대기 중인 권한 요청이 있을 때만 `prApprovalCount`를 반환한다. 배지에는 이 건수만 더한다.
 
 ### 프로젝트와 읽기 전용 파일
 
