@@ -11,15 +11,18 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
-test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후에 같은 근거로 돌아온다",{timeout:55000},async t=>{
+async function reviewWorkspace(t) {
   const head="a".repeat(40),baseSha="b".repeat(40);
-  let calls=0,hold=false,current=head;
+  const state={calls:0,hold:"",current:head,pause:false};
   const fixture=createServer((req,res)=>{
-    calls++;
+    state.calls++;
     assert.equal(req.headers.authorization,undefined);
-    if(req.url==="/github/repos/team/demo/pulls/347") return res.end(JSON.stringify({base:{sha:baseSha},head:{sha:current}}));
+    if(req.url==="/github/repos/team/demo/pulls/347") {
+      if(state.pause) return;
+      return res.end(JSON.stringify({base:{sha:baseSha},head:{sha:state.current}}));
+    }
     if(req.url==="/github/repos/team/demo/compare/"+baseSha+"..."+head && req.headers.accept==="application/vnd.github.diff")
-      return res.end("diff --git a/demo b/demo\n+approved change\n"+(hold?"+hold-open\n":""));
+      return res.end("diff --git a/demo b/demo\n+approved change\n"+(state.hold?"+hold-open "+state.hold+"\n":""));
     res.writeHead(404).end();
   });
   fixture.listen(0,"127.0.0.1");await once(fixture,"listening");
@@ -38,11 +41,34 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   await page.reload();
   const button=name=>page.getByRole("button",{name,exact:true});
   const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  const dialog=page.getByRole("dialog",{name:"Codex PR 검토"});
+  const again=async(mode,pause=false)=>{
+    state.hold=mode;
+    const plan=await (await post(endpoint,preview)).json();
+    state.pause=pause;
+    const response=await post(endpoint,{approved:true,ticket:plan.ticket});
+    assert.equal(response.status(),202);
+    return (await response.json()).id;
+  };
+  const until=async (status,timeout=10000)=>{
+    const deadline=Date.now()+timeout;
+    while(Date.now()<deadline){
+      const row=(await get(endpoint))[0];
+      if(row?.status===status) return row;
+      await new Promise(resolve=>setTimeout(resolve,60));
+    }
+    assert.fail("Expected "+status+", got "+(await get(endpoint))[0]?.status);
+  };
+  return {page,base,pageErrors,start,stop,post,get,head,state,path,endpoint,preview,button,draft,dialog,again,until};
+}
+
+test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후에 같은 근거로 돌아온다",{timeout:55000},async t=>{
+  const {page,base,pageErrors,start,stop,post,get,head,state,endpoint,preview,button,draft,dialog,again,until}=await reviewWorkspace(t);
   await draft.fill("미전송 초안");
   await button("자료 모음 바로가기").click();
   await button("Codex 검토").click();
   await button("변경분 확인").waitFor();
-  assert.equal(calls,0);
+  assert.equal(state.calls,0);
   const prepared=page.waitForResponse(r=>r.request().method()==="POST" && r.url()===base+endpoint);
   await button("변경분 확인").click();
   const {ticket}=await (await prepared).json();
@@ -53,7 +79,6 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   const approval={approved:true,ticket};
   assert.equal((await post(endpoint,{...approval,diff:"other"})).status(),400);
   await page.setViewportSize({width:320,height:780});
-  const dialog=page.getByRole("dialog",{name:"Codex PR 검토"});
   assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
   await button("한 번 검토 요청").click();
   await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).waitFor();
@@ -70,26 +95,13 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   assert.ok(!JSON.stringify(tasks).includes("승인한 변경분 검토 완료"));
   assert.equal(tasks.prReviews[0].id,rows[0].id);
   assert.equal((await get("/api/tasks")).prReviews,undefined);
-  hold=true;
-  const again=async()=>{
-    const plan=await (await post(endpoint,preview)).json();
-    const response=await post(endpoint,{approved:true,ticket:plan.ticket});
-    assert.equal(response.status(),202);
-  };
-  const until=async state=>{
-    for(let i=0;i<80;i++){
-      if((await get(endpoint))[0]?.status===state)return;
-      await new Promise(resolve=>setTimeout(resolve,80));
-    }
-    assert.fail("Expected "+state);
-  };
   const stale=await (await post(endpoint,preview)).json();
-  current="c".repeat(40);
+  state.current="c".repeat(40);
   await post(endpoint,{approved:true,ticket:stale.ticket});
   await until("changed");
-  current=head;
-  await again();await until("writing");
-  const before=calls;
+  state.current=head;
+  await again("wait");await until("writing");
+  const before=state.calls;
   await stop();await start(Number(new URL(base).port));await page.reload();
   assert.deepEqual((await get(endpoint)).map(r=>r.status),["unknown","changed","completed"]);
   await button("작업 목록").click();
@@ -99,7 +111,70 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   await dialog.getByText(digest,{exact:true}).waitFor();
   await button("원래 대화로").click();
   await draft.waitFor();
-  assert.equal(calls,before);
+  assert.equal(state.calls,before);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("공개 PR 검토 중단은 선택한 실행에만 적용하고 종료 확인 전에는 판정을 추측하지 않는다",{timeout:55000},async t=>{
+  const {page,pageErrors,start,stop,base,state,post,get,path,endpoint,preview,button,draft,dialog,again,until}=await reviewWorkspace(t);
+  const interrupt=run=>post(endpoint,{interrupt:true,run});
+  const pre=await again("wait",true);
+  assert.equal((await interrupt(pre)).status(),202);
+  await until("interrupted");
+  state.pause=false;
+  const id=await again("slow-start");
+  await until("reviewing");
+  assert.equal((await interrupt(id)).status(),202);
+  assert.equal((await interrupt(id)).status(),409);
+  assert.equal((await until("interrupted")).result,undefined);
+  const run=await again("wait");
+  await until("writing");
+  const other=await (await post(path,{name:"별도 PR",url:"https://github.com/team/demo/pull/348"})).json();
+  assert.equal((await post(path+"/"+other.id+"/codex",{interrupt:true,run})).status(),409);
+  assert.equal((await post(endpoint,{interrupt:true,run,turnId:"other"})).status(),400);
+  assert.equal((await interrupt(id)).status(),409);
+  await draft.fill("미전송 초안");
+  await button("자료 모음 바로가기").click();
+  await button("Codex 검토").first().click();
+  await button("검토 중단").click();
+  await button("검토 계속").click();
+  assert.equal((await get(endpoint))[0].status,"writing");
+  await page.keyboard.press("Escape");
+  await button("작업 목록").click();
+  await page.getByRole("button",{name:/검토 의견 작성 중 · team\/demo\/pull\/347/}).click();
+  await page.setViewportSize({width:320,height:780});
+  await button("검토 중단").click();
+  await dialog.getByText(/aaaaaaaaaa.*중단할까요/).waitFor();
+  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await button("중단 요청").click();
+  await dialog.getByText("검토가 중단되어 판정이 없습니다.").waitFor();
+  assert.equal((await interrupt(run)).status(),409);
+  await button("원래 대화로").click();
+  assert.equal(await draft.inputValue(),"미전송 초안");
+  await again("no-terminal");
+  const silent=await until("writing");
+  assert.equal((await interrupt(silent.id)).status(),202);
+  await until("checking");
+  const next=await (await post(endpoint,preview)).json();
+  assert.equal((await post(endpoint,{approved:true,ticket:next.ticket})).status(),409);
+  const beforeTimeout=state.calls;
+  assert.equal((await until("unknown",16000)).result,undefined);
+  assert.equal(state.calls,beforeTimeout);
+  for(const mode of ["completed-late","completion-first","disconnect","no-terminal"]){
+    const active=await again(mode);
+    await until("writing");
+    assert.equal((await interrupt(active)).status(),202);
+    if(mode==="disconnect") assert.equal((await until("unknown")).result,undefined);
+    else if(mode!=="no-terminal") assert.equal((await until("completed")).result.verdict,"no_findings");
+    else {
+      await until("checking");
+      const before=state.calls;
+      await stop();await start(Number(new URL(base).port));
+      assert.equal((await until("unknown")).result,undefined);
+      assert.equal((await interrupt(active)).status(),409);
+      assert.equal(state.calls,before);
+    }
+  }
   assert.deepEqual(pageErrors,[]);
 });
 

@@ -9,10 +9,11 @@ const changed=()=>new WorkspaceError(409,"pr_changed");
 const invalid=()=>new WorkspaceError(400,"invalid_pr_review");
 const sha=/^[0-9a-f]{40}$/;
 
-async function github(path:string,diff=false) {
+async function github(path:string,diff=false,signal?:AbortSignal) {
+  const timeout=AbortSignal.timeout(15000);
   const response=await fetch("https://api.github.com/repos/"+path,{
     headers:{Accept:diff?"application/vnd.github.diff":"application/vnd.github+json","User-Agent":"AGS-PR-review"},
-    credentials:"omit",redirect:"error",signal:AbortSignal.timeout(15000),
+    credentials:"omit",redirect:"error",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
   }).catch(()=>{throw new WorkspaceError(503,"github_unavailable");});
   if (!response.ok) {
     await response.body?.cancel().catch(()=>{});
@@ -20,10 +21,10 @@ async function github(path:string,diff=false) {
   }
   return response;
 }
-async function refs(url:string) {
+async function refs(url:string,signal?:AbortSignal) {
   const target=pullRequest(url);
   if(!target) throw invalid();
-  const response=await github(target.repo+"/pulls/"+target.number);
+  const response=await github(target.repo+"/pulls/"+target.number,false,signal);
   const pr=await boundedJson(response,1024*1024).catch(()=>null);
   const head=pr?.head?.sha, base=pr?.base?.sha;
   if(typeof head!=="string" || typeof base!=="string" || !sha.test(head) || !sha.test(base))
@@ -32,6 +33,9 @@ async function refs(url:string) {
 }
 
 type Ticket = {link:string;revision:number;session:string;sectionRevision:number;expires:number;preview:PrPreview;file:string};
+type Run = {controller:AbortController; interrupt:AbortController; timer?:NodeJS.Timeout};
+const interruptible="('connecting','reviewing','writing')";
+export const activePrStates="('connecting','reviewing','writing','stopping','checking')";
 
 const projection=`r.id,r.link,r.session,r.created,r.status,r.base,r.head,r.digest,r.version,
   l.url,s.id AS section,p.id AS project,p.name || ' / ' || s.name AS label`;
@@ -41,11 +45,14 @@ const sources=`FROM pr_reviews r JOIN section_web_links l ON r.link=l.id JOIN se
 export class PrReviews {
   private db:DatabaseSync;
   private tickets=new Map<string,Ticket>();
-  private runs=new Map<string,AbortController>();
+  private runs=new Map<string,Run>();
   constructor(db:DatabaseSync) {this.db=db;}
   close() {
     this.tickets.clear();
-    for(const controller of this.runs.values()) controller.abort();
+    for(const run of this.runs.values()) {
+      clearTimeout(run.timer);
+      run.controller.abort();
+    }
     this.runs.clear();
   }
   private target(link:string,revision:number,session:string,sectionRevision:number) {
@@ -79,24 +86,39 @@ export class PrReviews {
     this.tickets.delete(ticket);
     const {preview,session,revision,sectionRevision}=offer;
     if(this.target(link,revision,session,sectionRevision)!==preview.url) throw changed();
-    if(this.runs.size>=2 || this.db.prepare("SELECT 1 FROM pr_reviews WHERE link=? AND status IN ('connecting','reviewing','writing')").get(link))
+    if(this.runs.size>=2 || this.db.prepare(`SELECT 1 FROM pr_reviews WHERE link=? AND status IN ${activePrStates}`).get(link))
       throw new WorkspaceError(409,"pr_busy");
     const id=randomUUID();
     this.db.prepare(`INSERT INTO pr_reviews(id,link,session,base,head,digest,version,created,status)
       VALUES(?,?,?,?,?,?,?,?,'connecting')`).run(id,link,session,preview.base,preview.head,preview.digest,preview.version,Date.now());
-    const controller=new AbortController();
-    this.runs.set(id,controller);
-    void this.execute(id,offer,controller);
+    const run={controller:new AbortController(),interrupt:new AbortController()};
+    this.runs.set(id,run);
+    void this.execute(id,offer,run);
     return id;
   }
-  private async execute(id:string,offer:Ticket,controller:AbortController) {
+  interrupt(link:string,id:string) {
+    const run=this.runs.get(id);
+    const row=run && this.db.prepare(`UPDATE pr_reviews SET status=CASE WHEN status='connecting'
+      THEN 'interrupted' ELSE 'stopping' END WHERE link=? AND id=? AND status IN ${interruptible}
+      RETURNING status`).get(link,id);
+    if(!run || !row) throw new WorkspaceError(409,"pr_not_active");
+    if(row.status==="interrupted") {
+      // No turn has been sent. Abort the final preflight and prevent any late writes.
+      this.runs.delete(id);
+      run.controller.abort();
+      return;
+    }
+    run.timer=setTimeout(()=>run.controller.abort(),12000).unref();
+    run.interrupt.abort();
+  }
+  private async execute(id:string,offer:Ticket,run:Run) {
     const {link,preview,session,revision,sectionRevision,file}=offer;
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(600000)]);
+    const signal=AbortSignal.any([run.controller.signal,AbortSignal.timeout(600000)]);
     let sent=false;
     const confirm=async()=>{
       signal.throwIfAborted();
       if(this.target(link,revision,session,sectionRevision)!==preview.url) throw changed();
-      const current=await refs(preview.url);
+      const current=await refs(preview.url,signal);
       signal.throwIfAborted();
       if(current.head!==preview.head || current.base!==preview.base ||
         this.target(link,revision,session,sectionRevision)!==preview.url) throw changed();
@@ -110,19 +132,21 @@ export class PrReviews {
     try {
       const cli=await codexVersion();
       if(cli.file!==file || cli.version!==preview.version) throw changed();
-      const finish=await runCodex(file,preview,signal,update,confirm);
+      const finish=await runCodex(file,preview,signal,update,confirm,run.interrupt.signal);
+      clearTimeout(run.timer);
       if(finish.status==="completed") {
+        update("checking");
         await confirm();
         update("completed",finish.result);
       } else update(finish.status);
     } catch(error) {
       update(error instanceof WorkspaceError && error.message==="pr_changed" ? "changed" : sent ? "unknown" : "failed");
-    } finally { this.runs.delete(id); }
+    } finally { clearTimeout(run.timer);this.runs.delete(id); }
   }
 
   tasks():PrTask[] {
     const tasks=this.db.prepare(`SELECT ${projection} ${sources}
-      ORDER BY r.status IN ('connecting','reviewing','writing') DESC,r.rowid DESC LIMIT 10`).all() as unknown as PrTask[];
+      ORDER BY r.status IN ${activePrStates} DESC,r.rowid DESC LIMIT 10`).all() as unknown as PrTask[];
     return tasks.filter(task=>pullRequest(task.url));
   }
   records(link:string):PrRecord[] {

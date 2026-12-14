@@ -36,7 +36,7 @@ import { defaultSessionTitle, isBuiltinPreset, normalizePresetText, type CustomP
 import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/handoff.ts";
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
-import { PrReviews } from "./pr-reviews.ts";
+import { activePrStates, PrReviews } from "./pr-reviews.ts";
 export const sessionSchemaVersion = 31;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
@@ -367,7 +367,7 @@ export class SessionStore {
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
-      this.db.exec("UPDATE pr_reviews SET status='unknown' WHERE status IN ('connecting','reviewing','writing')");
+      this.db.exec(`UPDATE pr_reviews SET status='unknown' WHERE status IN ${activePrStates}`);
       this.db.exec("UPDATE workflow_history SET status=CASE status WHEN 'awaiting' THEN 'paused' ELSE 'interrupted' END WHERE status IN ('awaiting','running')");
       for (const row of this.db.prepare("SELECT id FROM video_jobs WHERE status IN ('running','interrupted','failed')").iterate()) {
         if (typeof row.id === "string") discardVideo(dirname(path), row.id);

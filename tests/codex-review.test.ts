@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pullRequest } from "../packages/contracts/src/pr-review.ts";
-import { reviewTurn } from "../apps/server/src/codex-review.ts";
+import { interruptControl, reviewTurn } from "../apps/server/src/codex-review.ts";
 
 const head="a".repeat(40);
 const result = {head, verdict:"no_findings", summary:"확인 완료", findings:[], limitations:"변경분만 확인"};
@@ -34,4 +34,27 @@ test("선택한 턴의 최종 항목과 종료 이벤트만 판정으로 저장�
   assert.throws(()=>replay([end]));
   assert.throws(()=>replay([item(result,"x","commandExecution")]));
   assert.throws(()=>replay([{id:8,method:"item/commandExecution/requestApproval",params:{}}]));
+});
+
+test("중단 응답·임시 스레드 재조회는 한 번씩만 처리하며 같은 ID의 승인 요청을 받지 않는다",()=>{
+  const calls:unknown[]=[];
+  let checked=0;
+  const control=interruptControl("t","v",(...args)=>calls.push(args),()=>checked++);
+  const approval={id:5,method:"item/commandExecution/requestApproval",params:{}};
+  const idle={id:6,result:{thread:{id:"t",ephemeral:true,status:{type:"idle"}}}};
+  assert.equal(control.consume({id:5,result:{}}),false);
+  control.stop();control.stop();
+  assert.equal(control.consume(approval),false);
+  assert.throws(()=>replay([approval]));
+  assert.equal(control.consume(idle),false);
+  for(let i=0;i<2;i++) assert.equal(control.consume({id:5,error:{code:-32600}}),true);
+  assert.equal(checked,0);
+  for(let i=0;i<2;i++) assert.equal(control.consume(idle),true);
+  assert.equal(checked,1);
+  assert.equal(control.consume(completed("completed")),false);
+  assert.deepEqual(calls,[["turn/interrupt",{threadId:"t",turnId:"v"},5],["thread/read",{threadId:"t",includeTurns:false},6]]);
+  const other=interruptControl("x","v",()=>{},()=>assert.fail());
+  other.stop();
+  other.consume({id:5,result:{}});
+  assert.throws(()=>other.consume(idle));
 });
