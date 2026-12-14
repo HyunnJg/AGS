@@ -270,6 +270,54 @@ test("실패 단계 재개는 이전 승인을 소비하고 입력·연결·권�
   }
 });
 
+test("순차 처리의 승인과 호출 로그는 시도별로 분리하고 이전 결과와 연결한다", async t => {
+  const directory = mkdtempSync(join(tmpdir(),"ags-workflow-trace-"));
+  const db = new SessionStore(join(directory,"sessions.sqlite"));
+  t.after(() => { db.close(); rmSync(directory,{recursive:true,force:true}); });
+  const history = db.workflowHistory;
+  const runs = new WorkflowRuns(60_000,history);
+  const scope = {plugin:"user-test",digest:"test",title:"test"};
+  const plan = {steps:[{id:"review",kind:"model-call" as const,input:"input"},
+    {id:"final",kind:"model-call" as const,input:"review"}],timeoutSeconds:60};
+  const model = {target:{provider:"mock" as const,model:""},revision:1,destination:""};
+  const reserve = () => ({signal:new AbortController().signal,release:()=>{}});
+  const read = (id:string) => history.read(scope,id).trace;
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const first = runs.start("ticket",plan,"private input",model,reserve(),scope);
+  assert.deepEqual(read(first.id),{taskId:first.id,calls:[]});
+  assert.throws(() => runs.invoke("ticket",first.id,"final",model,async () => assert.fail()));
+  const log = db.startCall("workflow",model.target,null);
+  assert.ok(log);
+  runs.invoke("ticket",first.id,"review",model,async () => {
+    log.finish("completed");
+    return {ok:true,answer:"private reply",limited:false,logId:log.id};
+  });
+  await tick();
+  runs.invoke("ticket",first.id,"final",model,async () => ({ok:false,error:"private error"}));
+  await tick();
+  const original = read(first.id);
+  assert.deepEqual(original?.calls.map(c => [c.index,c.stepId,c.status,c.logId]),
+    [[0,"review","completed",log.id],[1,"final","failed",undefined]]);
+  assert.ok(original?.calls.every(c => Number.isSafeInteger(c.approvedAt)));
+  assert.doesNotMatch(JSON.stringify([original,history.list(scope)]),/private|ticket/);
+  const retry = runs.invoke("ticket",first.id,"final",model,async () => ({ok:false,error:"timeout",timedOut:true}),reserve);
+  await tick();
+  assert.deepEqual(read(first.id),original);
+  assert.equal(read(retry.id)?.taskId,first.id);
+  assert.deepEqual(read(retry.id)?.calls.map(c => [c.stepId,c.status]),[["final","timeout"]]);
+  const restored = runs.restore("other",scope,plan,retry.id,() => model,reserve);
+  assert.deepEqual(read(restored.id),{taskId:first.id,calls:[]});
+  const late = Promise.withResolvers<{ok:true;answer:string;limited:boolean}>();
+  runs.invoke("other",restored.id,"final",model,() => late.promise);
+  runs.stop("other",restored.id);
+  late.resolve({ok:true,answer:"late",limited:false});
+  await tick();
+  assert.deepEqual(read(restored.id)?.calls.map(c => c.status),["cancelled"]);
+  db.clearCallLogs();
+  assert.equal(read(first.id)?.calls[0]?.logId,undefined);
+  assert.equal(read(first.id)?.calls[0]?.status,"completed");
+});
+
 test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기록 접근 수명을 지킨다", t => {
   const directory = mkdtempSync(join(tmpdir(),"ags-workflow-history-"));
   const db = new SessionStore(join(directory,"sessions.sqlite"));
@@ -290,6 +338,7 @@ test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기
   assert.throws(() => history.read({...scope,plugin:"user-other"},"100"));
   assert.throws(() => history.read({...scope,digest:"different"},"100"));
   assert.ok(history.read(scope,"100").canRestore);
+  assert.equal(history.read(scope,"100").trace,undefined);
   const candidates = extensions.recoveryTasks();
   assert.equal(candidates.length,100);
   assert.deepEqual(Object.keys(candidates[0] ?? {}).sort(),

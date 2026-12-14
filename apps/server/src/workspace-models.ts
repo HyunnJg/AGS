@@ -69,14 +69,18 @@ export class WorkspaceApprovals {
   }
 }
 
+export type ModelInvocationResult = WorkspaceCallResult & {timedOut?:true};
+
 export async function invokeWorkspaceModel(db:SessionStore, providers:ReturnType<typeof configureProviders>,
-  {input,target}:Pick<WorkspaceCallPreview, "input" | "target">, signal:AbortSignal, idleMs:number, kind:"workspace" | "workflow" = "workspace"):Promise<WorkspaceCallResult> {
+  {input,target}:Pick<WorkspaceCallPreview, "input" | "target">, signal:AbortSignal, idleMs:number, kind:"workspace" | "workflow" = "workspace",
+  onCapture?:(id:string)=>void):Promise<ModelInvocationResult> {
   const messages = [{role:"user" as const,content:input}];
   const maxTokens = 1024;
   const window = providers.contextWindow(target.provider,target.model);
   if (window && messageCost(input) + maxTokens > window) throw new WorkspaceError(422,"workspace_call_budget");
   signal.throwIfAborted();
   const capture = db.startCall(kind,target,null);
+  if (capture) onCapture?.(capture.id);
   const idle = new AbortController();
   const bounded = AbortSignal.any([signal,idle.signal]);
   const timer = setTimeout(() => idle.abort("timeout"),idleMs);
@@ -101,6 +105,6 @@ export async function invokeWorkspaceModel(db:SessionStore, providers:ReturnType
       status === "cancelled" ? "모델 호출이 중단되었습니다." :
       error instanceof ProviderError ? `공급자 요청에 실패했습니다 (${error.code}).` :
       error instanceof WorkspaceError && error.message === "workspace_answer_size" ? "모델 답변이 표시 한도를 넘었습니다." : "모델 답변을 받지 못했습니다.";
-    return {ok:false,error:reason,...(capture && {logId:capture.id})};
+    return {ok:false,error:reason,...(capture && {logId:capture.id}),...(kind === "workflow" && status === "timeout" && {timedOut:true})};
   } finally { clearTimeout(timer); }
 }

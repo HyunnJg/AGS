@@ -155,7 +155,7 @@ function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecove
     } finally { setBusy(false); }
   }
   return <>
-    {detail ? <SavedWorkflowStep detail={detail} stepCount={item.stepCount} disabled={busy} restore={() => void restore()}>
+    {detail ? <SavedWorkflowStep token={token} detail={detail} stepCount={item.stepCount} disabled={busy} restore={() => void restore()}>
       <p>마지막 기록 {new Date(item.updated).toLocaleString()} · {item.stepId}</p>
       {!detail.canRestore && <p>이 단계는 더 이상 복원할 수 없습니다. 작업 목록에서 현재 단계를 확인하세요.</p>}
     </SavedWorkflowStep> : !error && <output>저장된 단계를 불러오는 중…</output>}

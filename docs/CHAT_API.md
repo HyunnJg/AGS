@@ -123,10 +123,14 @@
 | `POST {workflowPath}/start` | `{approved:true,input,target?}`. 최대 4,000자 입력으로 시작한다. 모델 단계가 있으면 등록된 대상이 필요하다. 로컬 단계를 처리한 뒤 다음 모델 호출 직전 멈춰 실제 전송 문구와 대상을 반환한다. |
 | `POST {workflowPath}/invoke` | `{approved:true,run,step}`. 현재 실행 ID와 승인 대기 중인 단계 ID가 일치할 때 한 번만 전송한다. 입력·모델은 서버가 보관한 승인 대상에서 읽는다. 연결이 바뀌거나 중복 승인하면 409다. |
 | `POST {workflowPath}/resume` | `{approved:true,run,step}`. 실패 후 2분 안에 실패한 실행·단계 ID를 지정한다. 기존 모델과 연결 버전·목적지를 다시 확인하고 서버에 남은 실제 전송 문구를 한 번 호출한다. 새 시도는 새 실행 ID와 전체 시간 한도를 받는다. 후속 모델 단계는 각각 승인을 기다린다. 오래된 ID, 다른 단계, 만료·중단된 실행은 409다. |
-| `GET {workflowPath}/history` | 현재 패키지 지문에 속한 최근 100회 시도 목록. 최신순으로 ID, 시작·갱신 시각, 상태, 단계 위치, 문구 발췌, 이전 시도 ID를 반환한다. |
-| `GET {workflowPath}/history/{id}` | `{run,canRestore}`. 단계 문구 또는 완료 결과를 확인한다. |
+| `GET {workflowPath}/history` | 현재 패키지 지문에 속한 최근 100회 시도 목록. 최신순으로 `{id,taskId,parent,started,updated,status,index}`를 반환한다. 이전의 문구 발췌 `excerpt`는 목록에서 제외한다. |
+| `GET {workflowPath}/history/{id}` | `{run,canRestore,trace?}`. 해당 시도의 단계 문구 또는 완료 결과와 승인한 모델 호출을 확인한다. |
 | `POST {workflowPath}/restore` | `{approved:true,run}`. 실패 또는 서버 종료로 멈춘 시도의 입력·대상을 새 ID의 승인 화면에 복원한다. 권한·패키지 지문·모델·목적지·연결 버전을 확인한다. 복원만으로는 전송하지 않으며 이어받은 시도는 중복 복원할 수 없다. |
 | `POST {workflowPath}/stop` | `{run}`. 승인 대기 또는 진행 중인 실행을 중단한다. 실패한 실행에서는 재개를 취소한다. 전송된 요청은 공급자 과금이 발생할 수 있다. |
+
+`trace`는 `{taskId,calls}`다. 처음 시작한 실행의 ID가 `taskId`이고 `run.id`는 이번 시도, 목록의 `parent`는 직전 시도의 ID다. 예전 기록에는 목록의 `taskId`가 null이고 상세의 `trace`가 없다. 예전 기록에서 복원하면 해당 기록의 ID부터 연결한다.
+
+`calls`에는 이번 시도에서 승인한 모델 단계만 승인순으로 담는다. 각 항목은 `{index,stepId,approvedAt,status,logId?}`다. 단계 위치는 0부터 세며 승인 시각은 Unix 밀리초다. 상태는 `running | completed | failed | cancelled | timeout | interrupted` 중 하나다. 공급자 응답 시간 초과는 호출에 `timeout`으로 표시하며 기존 재개가 가능하도록 실행은 `failed`로 유지한다. 승인 기록만으로 공급자의 접수나 과금을 확정할 수 없다. 조회 시 보관 중인 순차 처리 로그만 `logId`를 반환하며 사용자가 펼칠 때 `GET /api/call-logs/{logId}`로 읽는다.
 
 전체 제한 시간에는 승인 대기도 포함하며 서버의 총 시간 제한을 함께 적용한다. 현재 실행은 종료 후 2분 동안 메모리에 남는다. 별도로 비공개 SQLite에 패키지별 최근 100회 시도의 단계 위치·문구·결과를 보관한다. 모델 전송 직전 상태를 먼저 기록한다. 서버가 종료되면 승인 대기 상태는 `paused`, 전송 후 응답 저장 전 상태는 `interrupted`로 복구한다. 과거 실행은 이력에서 열어 새 실행 시간으로 복원할 수 있다. 패키지 권한을 끄면 기존 이력은 열람만 가능하고, 패키지를 삭제하면 이력도 삭제된다. 실행 이력은 사용자 플러그인 설정과 같이 작업실 백업에서 제외한다. 대화 기록과 초안은 수정하지 않는다. 호출 로그가 켜져 있으면 실제 모델 호출에 `kind:"workflow"`와 완료·중단·실패·시간 초과 상태를 기록한다.
 

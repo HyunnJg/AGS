@@ -73,14 +73,22 @@ export interface WorkflowRun {
 
 export interface WorkflowHistoryItem {
   id:string;
-  excerpt:string;
+  taskId:string | null;
   status:WorkflowRun["status"];
   index:number;
   started:number;
   updated:number;
   parent:string | null;
 }
-export interface WorkflowHistoryDetail { run:WorkflowRun; canRestore:boolean }
+export interface WorkflowCall {
+  index:number;
+  stepId:string;
+  approvedAt:number;
+  status:Exclude<WorkflowRun["status"],"awaiting"|"paused">;
+  logId?:string;
+}
+export interface WorkflowTrace { taskId:string; calls:WorkflowCall[] }
+export interface WorkflowHistoryDetail { run:WorkflowRun; canRestore:boolean; trace?:WorkflowTrace }
 
 export interface PendingWorkflowApproval {
   title: string;
