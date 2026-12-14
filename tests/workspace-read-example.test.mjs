@@ -59,7 +59,7 @@ async function reviewWorkspace(t) {
     }
     assert.fail("Expected "+status+", got "+(await get(endpoint))[0]?.status);
   };
-  return {page,base,pageErrors,start,stop,post,get,head,state,path,endpoint,preview,button,draft,dialog,again,until};
+  return {page,base,pageErrors,start,stop,post,get,head,state,path,endpoint,preview,button,draft,dialog,again,until,section};
 }
 
 test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후에 같은 근거로 돌아온다",{timeout:55000},async t=>{
@@ -104,6 +104,10 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   const before=state.calls;
   await stop();await start(Number(new URL(base).port));await page.reload();
   assert.deepEqual((await get(endpoint)).map(r=>r.status),["unknown","changed","completed"]);
+  const [unknown,changed,done]=await get(endpoint);
+  assert.equal(unknown.head,done.head);
+  assert.notEqual(unknown.digest,done.digest);
+  assert.deepEqual([unknown.taskId,changed.taskId,done.taskId],[unknown.id,done.id,done.id]);
   const lost=(await get(endpoint))[0];
   const restored=await (await post(endpoint,{refresh:true,run:lost.id})).json();
   assert.equal(restored[0].status,"unknown");
@@ -113,9 +117,58 @@ test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후
   await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).waitFor();
   await dialog.getByText(/검토 근거 ·/).click();
   await dialog.getByText(digest,{exact:true}).waitFor();
+  const attempts=dialog.getByLabel("같은 변경분의 검토 시도");
+  assert.equal(await attempts.inputValue(),done.id);
+  assert.equal(await attempts.locator("option").count(),2);
+  await attempts.selectOption(changed.id);
+  await dialog.getByText(/검토 대상 또는 연결이 바뀌었습니다/).waitFor();
+  assert.equal(await dialog.getByText("승인한 변경분 검토 완료",{exact:true}).count(),0);
+  assert.equal(await dialog.getByText(digest,{exact:true}).isVisible(),false);
+  await attempts.selectOption(done.id);
   await button("원래 대화로").click();
   await draft.waitFor();
   assert.equal(state.calls,before);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("공개 PR 검토 시도를 바꾸면 해당 대화와 근거로 돌아가고 다시 전송하지 않는다",{timeout:55000},async t=>{
+  const {page,pageErrors,post,get,state,endpoint,preview,button,draft,dialog,again,until,section}=await reviewWorkspace(t);
+  const original=preview.session;
+  const first=await again("");
+  await until("completed");
+  const chat=await (await post("/api/sessions",{sectionId:section.id})).json();
+  preview.session=chat.id;
+  const second=await again("");
+  await until("completed");
+  assert.deepEqual((await get(endpoint)).map(row=>[row.taskId,row.attemptNumber,row.session]),
+    [[first,2,chat.id],[first,1,original]]);
+  await page.evaluate(id=>sessionStorage.setItem("ags-session",id),original);
+  await page.reload();
+  await draft.fill("미전송 초안");
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem("ags-session")),original);
+  await button("자료 모음 바로가기").click();
+  await button("Codex 검토").click();
+  const attempts=dialog.getByLabel("같은 변경분의 검토 시도");
+  await attempts.waitFor();
+  assert.equal(await attempts.inputValue(),second);
+  await button("변경분 확인").click();
+  await dialog.getByText(/같은 변경분의 최근 요청은 2차/).waitFor();
+  await dialog.getByRole("button",{name:"취소",exact:true}).click();
+  const before=state.calls;
+  await page.keyboard.press("Escape");
+  await button("작업 목록").click();
+  await page.getByRole("button",{name:/검토 완료 · team\/demo\/pull\/347.*1차/}).click();
+  await attempts.waitFor();
+  assert.equal(await attempts.inputValue(),first);
+  await page.setViewportSize({width:320,height:780});
+  await attempts.selectOption(second);
+  await dialog.getByText(/검토 근거 ·/).click();
+  await dialog.getByText(second,{exact:true}).waitFor();
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await button("원래 대화로").click();
+  await page.waitForFunction(id=>sessionStorage.getItem("ags-session")===id,chat.id);
+  assert.equal(state.calls,before);
+  assert.equal((await get(endpoint)).length,2);
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -222,6 +275,7 @@ test("공개 PR 검토의 연속 권한 요청을 한 건씩 거절하고 중단
   await button("자료 모음 바로가기").click();
   await button("Codex 검토").first().click();
   await dialog.getByText("요청 1 · 명령 실행").waitFor();
+  assert.equal(await dialog.getByLabel("같은 변경분의 검토 시도").count(),0);
   const old=(await get(endpoint))[0].requests[0].id;
   await button("검토 중단").click();
   await button("중단 요청").click();

@@ -30,8 +30,10 @@ test("백업에서 PR 검토 근거와 판정을 복원하며 주소를 바꾸�
   const db=new DatabaseSync(dbPath);
   const head="a".repeat(40),digest="f".repeat(64);
   const result={head,verdict:"inconclusive",summary:"판단 보류",findings:[],limitations:"자료 부족"};
-  db.prepare("INSERT INTO pr_reviews(id,link,base,head,digest,version,created,status,result) VALUES(?,?,?,?,?,?,?,?,?)")
-    .run(randomUUID(),link.id,"b".repeat(40),head,digest,"codex-cli 0.177.4",1,"completed",JSON.stringify(result));
+  const first=randomUUID();
+  const insert=db.prepare("INSERT INTO pr_reviews(id,link,base,head,digest,version,created,status,result) VALUES(?,?,?,?,?,?,?,?,?)");
+  insert.run(first,link.id,"b".repeat(40),head,digest,"codex-cli 0.177.4",1,"interrupted",null);
+  insert.run(randomUUID(),link.id,"b".repeat(40),head,digest,"codex-cli 0.177.4",1,"completed",JSON.stringify(result));
   db.close();
   for (const args of [["export",backup],["restore",backup,target]]) {
     const run=spawnSync(process.execPath,["scripts/state-backup.ts",...args],{env:{...process.env,AGS_STATE_DIR:source}});
@@ -40,9 +42,56 @@ test("백업에서 PR 검토 근거와 판정을 복원하며 주소를 바꾸�
   const reopened=new SessionStore(join(target,"sessions.sqlite"));
   try {
     assert.equal(reopened.prReviews.tasks()[0]?.digest,digest);
+    assert.deepEqual(reopened.prReviews.records(link.id).map(r=>[r.taskId,r.attemptNumber]),[[first,2],[first,1]]);
     assert.deepEqual(reopened.prReviews.records(link.id)[0]?.result,result);
     reopened.changeWebLink(section,link.id,link.revision,{name:"다른 검토",url:"https://github.com/team/demo/pull/44"});
     assert.deepEqual(reopened.prReviews.tasks(),[]);
+  } finally {reopened.close();}
+});
+
+test("공개 PR 검토 회차는 링크·두 커밋·변경분별로 세고 최근 10건 밖의 최초 승인도 보존한다",t=>{
+  const root=mkdtempSync(join(tmpdir(),"ags-pr-attempts-"));
+  const path=join(root,"sessions.sqlite");
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=new SessionStore(path);
+  const project=store.addProject("준비");
+  const section=store.addSection(project,"출시");
+  const chat=store.create(undefined,section);
+  const input={name:"검토",url:"https://github.com/team/demo/pull/42"};
+  const link=store.addWebLink(section,input).id;
+  const other=store.addWebLink(store.addSection(project,"기획"),input).id;
+  store.close();
+  const db=new DatabaseSync(path);
+  const insert=db.prepare("INSERT INTO pr_reviews(id,link,session,base,head,digest,version,created,status) VALUES(?,?,?,?,?,?,?,?,?)");
+  const add=(base="b",head="a",digest="f",scope=link):string=>{
+    const id=randomUUID();
+    insert.run(id,scope,scope===link ? chat.id : null,base.repeat(40),head.repeat(40),digest.repeat(64),"fixture",1,"failed");
+    return id;
+  };
+  const first=add();
+  const same=[first,...Array.from({length:10},()=>add())];
+  const different=[add("c"),add("b","d"),add("b","a","e"),add("b","a","f",other)];
+  const latest=add();
+  same.push(latest);
+  db.close();
+  const reopened=new SessionStore(path);
+  const {prReviews}=reopened;
+  try {
+    const records=prReviews.records(link);
+    assert.equal(records.length,10);
+    assert.ok(!records.some(row=>row.id===first));
+    for(const rows of [records,prReviews.tasks()]){
+      assert.equal(rows[0]?.id,latest);
+      assert.equal(rows[0]?.session,chat.id);
+      for(const row of rows) {
+        assert.equal(row.taskId,different.includes(row.id) ? row.id : first);
+        assert.equal(row.attemptNumber,different.includes(row.id) ? 1 : same.indexOf(row.id)+1);
+      }
+    }
+    assert.deepEqual(prReviews.records(other).map(r=>r.taskId),[different[3]]);
+    reopened.changeSessionSection(chat.id,null,section,0);
+    assert.equal(prReviews.records(link)[0]?.session,null);
+    assert.equal(prReviews.tasks()[0]?.session,null);
   } finally {reopened.close();}
 });
 

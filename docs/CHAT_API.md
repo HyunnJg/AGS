@@ -244,6 +244,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 로컬 작업실 인증이 필요한 `/api/projects/{id}/sections/{section}/web-links/{link}/codex`에서 처리한다. 외부 앱용 개발자 키에 실행 권한을 추가하지 않는다.
 
 - `GET`은 링크별 최근 10건의 진행 상태와 저장된 결과를 반환한다. 완료 판정은 `result`의 `head,verdict,summary,findings,limitations`로 구성한다. 링크 변경·삭제로 이전 주소의 검토 기록을 분리한다.
+- 링크별 기록과 작업 목록의 `prReviews`에서 `id`는 승인 한 건의 실행 ID다. 같은 링크에서 `base`·`head`·`digest`가 모두 같은 첫 실행의 ID를 `taskId`로 쓰고, 전체 승인 접수 순서로 `attemptNumber`를 1부터 센다. 전송 전에 중단된 실행도 포함한다. `session`은 요청한 대화가 같은 섹션에 남아 있을 때만 해당 ID이고 그 외에는 `null`이다.
 - `POST`에 `{preview:true,revision,session,sectionRevision}`을 보내면 공개 GitHub PR의 `{url,base,head,diff,digest,version,ticket}`을 반환한다. 두 커밋으로 고정한 텍스트 변경분의 상한은 256 KiB이며 digest는 SHA-256이다. 저장된 연결 키를 사용하지 않는다.
 - 같은 주소에 `{approved:true,ticket}`만 보내면 승인 한 건을 소비하고 202와 `{id}`를 반환한다. 승인은 5분 뒤 만료되며 같은 링크의 새 미리보기가 이전 승인을 대체한다. 재사용·소속 변경은 409다. 링크당 1건, 서버당 2건까지 동시 실행한다.
 - 같은 주소에 `POST`로 `{interrupt:true,run}`을 보낸다. `run`은 AGS가 이 링크의 실행에 발급한 `id`다. 수락하면 202와 `{id}`를 반환한다. 다른 링크의 실행, 이미 종료됐거나 중단 요청·확인 중인 실행은 409다. CLI 스레드·턴 ID 등 추가 필드는 400이다.

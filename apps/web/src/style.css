@@ -1332,6 +1332,16 @@ header h2 {
 .pr-review { display: grid; gap: var(--space-3); grid-template-columns: minmax(0,1fr); margin-block: var(--space-3); }
 .pr-review > details { border-top: 1px solid var(--border); padding-block: var(--space-2); }
 .pr-review summary { cursor: pointer; padding-block: var(--space-1); }
+.pr-group > summary time { display: inline-block; font-size: .875rem; color: var(--text-muted); }
+.web-workspace .pr-attempts {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  margin-block: var(--space-2) var(--space-3); font-size: .9rem;
+}
+.pr-attempts select {
+  max-width: 100%; min-width: 0; min-height: 40px; padding-inline: var(--space-2);
+  border: 1px solid var(--border-control); border-radius: var(--radius-control);
+}
+.pr-evidence > button { margin-top: var(--space-3); }
 .pr-review .pr-proposal, .pr-review .pr-evidence { padding: var(--space-3); background: var(--surface-subtle); border-radius: var(--radius-control); }
 .pr-review textarea { width: 100%; max-height: 36dvh; font-family: monospace; }
 .pr-review .web-heading { flex-wrap: wrap; gap: var(--space-2); word-break: keep-all; }
