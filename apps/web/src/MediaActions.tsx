@@ -29,7 +29,8 @@ export function MediaMarks({job,locked,mark}: {
   });
 }
 
-export function MediaActions({kind,token,job,comparison,current,saved,canReuse,pending,mark,reuse,attach,canReference,review,pager,expand}: {
+export function MediaActions({kind,token,job,comparison,current,saved,canReuse,pending,mark,reuse,attach,canReference,review,pager,expand,attempts}: {
+  attempts: ReactNode;
   pager: ReactNode;
   expand: ReactNode;
   kind: MediaKind;
@@ -121,7 +122,7 @@ export function MediaActions({kind,token,job,comparison,current,saved,canReuse,p
         title="검토 모델과 원본 확인" disabled={locked || !ready} onClick={()=>sendToDraft("review")}>
         <WorkspaceIcon name="review" size={17}/>독립 검토
       </button>}
-      <MediaInfo kind={kind} token={token} job={job} asset={asset} allowed={allowed} comparison={!!comparison}/>
+      <MediaInfo kind={kind} token={token} job={job} asset={asset} allowed={allowed} comparison={!!comparison} attempts={attempts}/>
     </fieldset>
     <dialog ref={rename} id={renameId} popover="auto" className="media-popover media-rename" aria-label="다른 이름으로 저장"
       onToggle={e=>{

@@ -6,6 +6,39 @@ import type {Session} from "../../../packages/contracts/src/sessions.ts";
 import type {FileReference} from "../../../packages/contracts/src/workspace.ts";
 import {api} from "./api.ts";
 import {readMediaDraft} from "./media-draft.ts";
+import {createdAt, statusText} from "./MediaHistory.tsx";
+
+export function MediaAttempts({jobs,job,open,disabled}:{
+  jobs:MediaJob[]; job:MediaJob; open:(id:string)=>void; disabled:boolean;
+}) {
+  const task = job.attempt?.taskId;
+  if (!task) return null;
+  const attempts = jobs.filter(item=>item.attempt?.taskId === task).reverse();
+  const numbers = new Map(attempts.map((item,index)=>[item.id,index+1]));
+  const completed = attempts.filter(item=>item.status === "completed").length;
+  return <details className="media-attempts" onToggle={event=>{
+    const panel = event.currentTarget;
+    if (panel.open) panel.querySelector("li[aria-current=true]")?.scrollIntoView({block:"nearest"});
+  }}>
+    <summary>시도 이력 {attempts.length}건{completed > 0 && ` · 완료 ${completed}건`}</summary>
+    <ol aria-label="미디어 시도 이력">
+      {attempts.map((item,index)=>{
+        const current = item.id === job.id;
+        const parent = item.attempt?.parent;
+        const label = `${index+1}차 · ${statusText[item.status]}`;
+        return <li key={item.id} aria-current={current}>
+          <div>
+            <strong>{label}</strong>
+            <small>{parent ? `${numbers.get(parent)}차에서 재실행` : "최초 요청"} · {createdAt(item)}</small>
+            <small title={item.id}>{item.model} · {item.id.slice(0,8)}</small>
+          </div>
+          {current ? <span>현재</span> : <button type="button" disabled={disabled}
+            aria-label={label+" 열기"} onClick={()=>open(item.id)}>열기</button>}
+        </li>;
+      })}
+    </ol>
+  </details>;
+}
 
 export function MediaRetry({kind,token,job,current,connection,refs,disabled,prepare}:{
   kind:MediaKind; token:string; job:MediaJob; current:Session|undefined;
@@ -20,6 +53,7 @@ export function MediaRetry({kind,token,job,current,connection,refs,disabled,prep
   const canReview = !locked && (!retired || !!replacement);
   const active = useRef<AbortController|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
+  if (job.originUnavailable) return <p>생성 당시의 대화가 이동했거나 삭제되어 재실행할 수 없습니다.</p>;
   if (!job.hasSettings) return <p>저장된 설정이 없어 이 작업을 재실행할 수 없습니다.</p>;
   if (job.sessionId && (!current || current.id !== job.sessionId || !inMediaScope(job,current)))
     return <p>생성 당시의 섹션과 대화에서만 재실행할 수 있습니다. 작업 목록에서 원래 작업을 여세요.</p>;

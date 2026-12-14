@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { mediaInputLimit, mediaOutput, mediaTypes, type MediaJob, type MediaKind } from "../../../packages/contracts/src/media.ts";
 import type { ReviewEvidence } from "../../../packages/contracts/src/reviews.ts";
 import type { AssetFingerprint } from "./MediaAsset.tsx";
@@ -14,7 +14,8 @@ export function mediaSize(bytes:number) {
   return `${Number(mib.toFixed(2))} MiB`;
 }
 
-export function MediaInfo({job,kind,token,allowed,comparison,asset}: {
+export function MediaInfo({job,kind,token,allowed,comparison,asset,attempts}: {
+  attempts:ReactNode;
   job:MediaJob; kind:MediaKind; token:string; allowed:boolean; comparison:boolean; asset:AssetFingerprint | undefined;
 }) {
   const id = useId();
@@ -30,10 +31,10 @@ export function MediaInfo({job,kind,token,allowed,comparison,asset}: {
       .catch(()=>{if (!signal.aborted) setError("검토 근거를 읽지 못했습니다.");});
     return () => controller.abort();
   },[token,path,comparison]);
-  const hint = items.length ? `생성 정보 · 검토 근거 ${items.length}건` : "생성 정보";
+  const hint = ["생성 정보",attempts && "시도 이력",items.length > 0 && `검토 근거 ${items.length}건`].filter(Boolean).join(" · ");
   return <>
     <button type="button" className="media-info-button" popoverTarget={id} aria-haspopup="dialog"
-      title={hint} aria-label="생성 정보" aria-description={items.length ? hint : undefined}>
+      title={hint} aria-label="생성 정보" aria-description={items.length || attempts ? hint : undefined}>
       <WorkspaceIcon name="info" size={18}/><span>생성 정보</span>
       {items.length > 0 && <b aria-hidden="true">{items.length}</b>}
     </button>
@@ -54,6 +55,7 @@ export function MediaInfo({job,kind,token,allowed,comparison,asset}: {
       {!allowed && <small>{job.sectionId ? "제작 당시의 섹션에서 독립 검토를 열 수 있습니다." :
         job.sessionId ? "제작 당시의 무소속 대화에서 독립 검토를 열 수 있습니다." : "연결된 대화가 없어 독립 검토를 사용할 수 없습니다."}</small>}
       {!job.hasSettings && <small>저장된 설정이 없습니다. 이전 기록의 제목은 그대로 유지합니다.</small>}
+      {attempts}
       {error && <p role="alert">{error}</p>}
       {items.length > 0 && <details>
         <summary>검토 근거 {items.length}건</summary>

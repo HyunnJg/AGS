@@ -16,7 +16,7 @@ import { ReferenceImagePreview } from "./ReferenceImagePreview.tsx";
 import { MediaActions } from "./MediaActions.tsx";
 import { MediaViewer } from "./MediaViewer.tsx";
 import { MediaControls } from "./MediaControls.tsx";
-import { MediaRetry } from "./MediaRetry.tsx";
+import { MediaAttempts, MediaRetry } from "./MediaRetry.tsx";
 import { MediaHistory, createdAt, statusText, initialView, galleryRows, type StudioView } from "./MediaHistory.tsx";
 import { useGalleryNavigation, type GalleryPositions } from "./MediaNavigation.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
@@ -137,6 +137,8 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     (!supportsReferenceImage(kind,preview?.model ?? model) || verifiedImage !== checking.id+checking.sha256));
   const pair = comparing ? picks.flatMap(id => jobs.filter(j => j.id === id)) : [];
   const comparingPair = pair.length === 2;
+  const attempts = !comparingPair && result?.attempt && <MediaAttempts key={result.id} jobs={jobs} job={result}
+    disabled={pending} open={id=>nav.open(id,false,"result")}/>;
   const running = jobs.find(job => job.status === "running");
   const busy = !!running;
   useEffect(() => {
@@ -345,6 +347,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
         {result && <div className="studio-caption"><strong>{result.title}</strong>
           {result.aspectRatio && <small>요청 규격 · {mediaOutput(kind,result)?.summary}</small>}
           <small>{result.model} · {createdAt(result)}</small></div>}
+        {attempts}
         </>}
         {retryable && !comparingPair &&
           <MediaRetry key={result.id} kind={kind} token={token} job={result} current={current}
@@ -355,7 +358,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
               change({pane:"draft",comparing:false});
             }}/>}
         {result?.status === "completed" && <MediaActions key={result.id+":"+comparingPair} kind={kind} token={token} job={result}
-          pager={nav.pager} expand={expand}
+          pager={nav.pager} expand={expand} attempts={attempts}
           comparison={comparingPair ? (picks[0] === opened ? "A" : "B") : undefined}
           current={current} saved={!!saved} pending={pending} canReuse={!!connection} mark={field=>mark(result,field)}
           attach={attach} canReference={supportsReferenceImage(kind,model)} review={reviewMedia}

@@ -1846,6 +1846,15 @@ header h2 {
   color: var(--accent-text); background: var(--accent-tint); border-color: var(--accent);
 }
 .media-actions { display: grid; gap: var(--space-3); padding-block-end: var(--space-2); }
+.media-attempts summary { cursor: pointer; color: var(--accent-text); padding-block: var(--space-2); font-weight: 600; }
+.media-attempts ol { list-style: none; padding: 0; margin: 0; max-height: 32dvh; overflow: auto; }
+.media-attempts li {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  padding: var(--space-2); border-top: 1px solid var(--border); font-size: .9rem; overflow-wrap: anywhere;
+}
+.media-attempts li[aria-current=true] { background: var(--accent-tint); color: var(--accent-text); }
+.media-attempts small { display: block; color: var(--text-muted); }
+.media-attempts li > :last-child { flex: none; }
 .production-excerpt, .production-excerpt label, .review-media, .media-reviews:popover-open {
   display: grid; min-width: 0; gap: var(--space-2);
 }

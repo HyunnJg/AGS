@@ -4353,6 +4353,32 @@ test("작업 목록에서 생성 상태를 보고 수신 중단 후 새 승인�
   assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await tasks.getByRole("button",{name:/이미지 · 완료/}).click();
   await studio.locator(".studio-result img").waitFor();
+  await button("생성 정보").click();
+  const info = page.getByRole("dialog",{name:"생성 정보"});
+  const attempts = studio.getByRole("list",{name:"미디어 시도 이력"});
+  await info.getByText("시도 이력 3건 · 완료 1건").click();
+  await attempts.getByText("3차 · 완료").waitFor();
+  assert.equal(await attempts.getByRole("listitem").count(),3);
+  await t.waitFor(async ()=>assert.ok(await info.evaluate(el=>{
+    const box = el.getBoundingClientRect();
+    const row = el.querySelector("li[aria-current=true]").getBoundingClientRect();
+    return row.top >= box.top && row.bottom <= box.bottom + 1;
+  })));
+  assert.match(await attempts.locator("[aria-current=true]").innerText(),/2차에서 재실행/);
+  assert.ok(await info.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.doesNotMatch(await attempts.innerText(),/먼 산|원문 끝/);
+  await button("1차 · 중단됨 열기").click();
+  await button("재실행 검토").waitFor();
+  assert.equal(await info.count(),0);
+  await studio.getByText("시도 이력 3건 · 완료 1건").click();
+  await button("2차 · 생성 실패 열기").click();
+  await studio.getByRole("alert").filter({hasText:"받지 못했습니다"}).waitFor();
+  await studio.getByText("시도 이력 3건 · 완료 1건").click();
+  assert.match(await attempts.locator("[aria-current=true]").innerText(),/1차에서 재실행/);
+  await button("3차 · 완료 열기").click();
+  await studio.locator(".studio-result img").waitFor();
+  await studio.getByRole("button",{name:"초안",exact:true}).click();
+  assert.equal(await input.inputValue(),"다음 작업 문구");
   assert.equal(calls.length,3);
   assert.deepEqual(pageErrors,[]);
 });
@@ -4435,6 +4461,13 @@ test("지원 종료 이미지 모델은 직접 교체하고 재승인해야 하�
   assert.equal(calls[0].model,"gpt-image-2.6-flare");
   assert.equal(calls[0].prompt,prompt);
   assert.ok(!("replacesModel" in calls[0]));
+  assert.ok(!("retryOf" in calls[0]) && !("approvedRetryOf" in calls[0]));
+  await button("생성 정보").click();
+  await studio.getByText("시도 이력 2건 · 완료 1건").click();
+  const attempts = studio.getByRole("list",{name:"미디어 시도 이력"});
+  assert.match(await attempts.innerText(),/gpt-image-1-mini/);
+  assert.match(await attempts.locator("[aria-current=true]").innerText(),/gpt-image-2\.6-flare/);
+  await button("생성 정보 닫기").click();
   for (const [patch,status] of [[{approvedRetryOf:undefined},400],[{replacesModel:"gpt-image-2"},400],
     [{replacesModel:undefined},409],[{model:"gpt-image-1-mini"},400],[{options:{quality:"high"}},409]]) {
     const data = {...body,id:crypto.randomUUID(),...patch};

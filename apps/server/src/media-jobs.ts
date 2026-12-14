@@ -24,20 +24,32 @@ export class MediaJobs {
   }
 
   list(): MediaJob[] {
-    // If a terminal write failed (for example, disk full), do not keep reporting a live request.
-    return (this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId,
+    const rows = this.db.prepare(`SELECT j.id,j.model,j.title,j.created,j.status,o.sessionId,o.sectionId,o.projectId,
+      o.jobId IS NOT NULL AND (s.id IS NULL OR s.sectionId IS NOT o.sectionId OR c.projectId IS NOT o.projectId) AS detached,
       d.favorite,d.adopted,d.settings IS NOT NULL AND j.status!='running' AS hasSettings,
-      CASE WHEN json_valid(d.settings) THEN json_extract(d.settings,'$.format','$.aspectRatio','$.options') END AS spec
+      CASE WHEN json_valid(d.settings) THEN json_extract(d.settings,'$.format','$.aspectRatio','$.options','$.retryOf') END AS spec
       FROM ${this.table} j LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
+      LEFT JOIN sessions s ON s.id=o.sessionId LEFT JOIN sections c ON c.id=s.sectionId
       LEFT JOIN media_details d ON d.kind=? AND d.jobId=j.id
-      ORDER BY j.rowid DESC`).all(this.kind,this.kind) as unknown as (MediaJob & {spec:string|null})[])
-      .map(({spec,...job}) => {
-        const [format,ratio,options] = spec ? JSON.parse(spec) : [];
-        const output = mediaOutput(this.kind,{model:job.model,aspectRatio:ratio ?? undefined,options:options ?? undefined});
-        return { ...job, ...(output && output.format === format && {aspectRatio:output.aspectRatio,options:output.options}),
-          favorite:!!job.favorite, adopted:!!job.adopted, hasSettings:!!job.hasSettings,
-          status:job.status === "running" && job.id !== this.active?.id ? "interrupted" : job.status };
-      });
+      ORDER BY j.rowid`).all(this.kind,this.kind) as unknown as (MediaJob & {spec:string|null;detached:number})[];
+    // Acceptance order is stable even when timestamps coincide. Only earlier jobs can be parents.
+    const earlier = new Map<string,MediaJob>();
+    for (const {spec,detached,...row} of rows) {
+      const [format,ratio,options,retryOf] = spec ? JSON.parse(spec) : [];
+      const output = mediaOutput(this.kind,{model:row.model,aspectRatio:ratio ?? undefined,options:options ?? undefined});
+      const job:MediaJob = { ...row, ...(output && output.format === format && {aspectRatio:output.aspectRatio,options:output.options}),
+        ...(detached && {originUnavailable:true}), favorite:!!row.favorite, adopted:!!row.adopted, hasSettings:!!row.hasSettings,
+        status:row.status === "running" && row.id !== this.active?.id ? "interrupted" : row.status };
+      const parent = earlier.get(retryOf);
+      if (parent?.hasSettings && (parent.status === "failed" || parent.status === "interrupted") &&
+          !detached && !parent.originUnavailable && parent.sessionId === job.sessionId &&
+          parent.sectionId === job.sectionId && parent.projectId === job.projectId) {
+        parent.attempt ??= {taskId:parent.id,parent:null};
+        job.attempt = {taskId:parent.attempt.taskId,parent:parent.id};
+      }
+      earlier.set(job.id,job);
+    }
+    return [...earlier.values()].reverse();
   }
   tasks(): MediaTask[] {
     // One active job per kind. Keep polling independent of the size of the result files.
@@ -113,8 +125,9 @@ export class MediaJobs {
     const eligible = this.db.prepare(`SELECT j.model FROM ${this.table} j
       LEFT JOIN media_origins o ON o.kind=? AND o.jobId=j.id
       LEFT JOIN sessions s ON s.id=o.sessionId
+      LEFT JOIN sections c ON c.id=s.sectionId
       WHERE j.id=? AND j.status IN ('failed','interrupted')
-      AND ((o.jobId IS NULL AND ?='') OR (s.id=? AND s.sectionId IS o.sectionId))`)
+      AND ((o.jobId IS NULL AND ?='') OR (s.id=? AND s.sectionId IS o.sectionId AND c.projectId IS o.projectId))`)
       .get(this.kind,id,request.session,request.session);
     if (!eligible) throw new WorkspaceError(409,"media_retry_changed");
     const saved = this.settings(id);
@@ -184,8 +197,9 @@ export class MediaJobs {
       this.db.prepare(`INSERT INTO ${this.table}(id,fingerprint,model,title,created,status) VALUES(?,?,?,?,?,'running')`)
         .run(id, fingerprint, model, prompt.trim().slice(0, 120), Date.now());
       // Capture retry inputs atomically. Never store the assembled preview, file bytes or approval.
-      const settings:MediaSettings = {model,prompt,references,format:output.format,aspectRatio:request.aspectRatio,
-        options:request.options && output.options,referenceImage:approvedImage};
+      const settings:MediaSettings & {retryOf?:string} = {model,prompt,references,format:output.format,aspectRatio:request.aspectRatio,
+        options:request.options && output.options,referenceImage:approvedImage,
+        ...(request.approvedRetryOf && {retryOf:request.approvedRetryOf})};
       this.db.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES(?,?,?)").run(this.kind,id,JSON.stringify(settings));
       if (session) {
         const added = this.db.prepare(`INSERT INTO media_origins(kind,jobId,sessionId,sectionId,projectId)
