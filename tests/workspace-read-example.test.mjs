@@ -2647,6 +2647,8 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   const {run} = await (await api("GET",path)).json();
   const approval = {approved:true,run:run.id,step:"review"};
   assert.equal((await api("POST",path+"/invoke",{...approval,approved:false})).status(),400);
+  assert.equal((await api("POST",path+"/invoke",{...approval,input:"미리보기에 없는 문구"})).status(),400);
+  assert.deepEqual(calls,[]);
   await invoke.click();
   await region.getByText("다시 확인 검토 결과",{exact:true}).waitFor();
   assert.deepEqual(calls,[expected]);
@@ -2856,8 +2858,15 @@ test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이�
 test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 복원해 선택한 답변만 초안에 추가한다", {timeout:60_000}, async t => {
   const calls = [];
   let failSecond = false;
+  let smallWindow = true;
   const answers = {"fixture-a":"A의 근거", "fixture-b":"B의 제안"};
   const fixture = createServer(async (req,res) => {
+    if (req.method==="GET" && req.url==="/openai/v1/models") {
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[
+        {id:"fixture-a",context_length:8192},{id:"fixture-b",context_length:smallWindow ? 1024 : 8192},
+      ]}));
+      return;
+    }
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
@@ -2903,7 +2912,22 @@ test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 �
     for (const id of ["a","b"]) await preview.getByText("OpenAI · fixture-"+id).waitFor();
   }
   await configure("양쪽 성공");
-  await button("호출 취소").click(); assert.equal(calls.length,0);
+  const cancelled=page.waitForResponse(r=>r.url().endsWith("/invoke") && r.request().postDataJSON().approved===false);
+  await button("호출 취소").click();
+  const declined=await cancelled;
+  assert.deepEqual(await declined.json(),{cancelled:true});
+  const endpoint=new URL(declined.url()).pathname;
+  const retry={...declined.request().postDataJSON(),approved:true};
+  assert.equal((await api("POST",endpoint,retry)).status(),409);
+  assert.equal((await api("POST",endpoint,{approved:true,approval:retry.approvals[0]})).status(),400);
+  assert.equal(calls.length,0);
+  await button("전송 내용 확인").click();
+  assert.ok((await api("GET","/api/providers/openai/models?refresh=1")).ok());
+  await invoke.click();
+  await panel.getByRole("alert").filter({hasText:"예산"}).waitFor();
+  assert.equal(calls.length,0);
+  smallWindow=false;
+  assert.ok((await api("GET","/api/providers/openai/models?refresh=1")).ok());
   await button("전송 내용 확인").click(); await invoke.click();
   assert.equal(await card("a").locator(":scope > pre").textContent(),answers["fixture-a"]); assert.equal(await card("b").locator(":scope > pre").textContent(),answers["fixture-b"]);
   const left = await card("a").boundingBox(), right = await card("b").boundingBox();
@@ -2936,11 +2960,17 @@ test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 �
 
 test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연결로 한 번 보낸다", {timeout:60_000}, async t => {
   const calls = [];
+  const started=Promise.withResolvers(), disconnected=Promise.withResolvers();
   const fixture = createServer(async (req,res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     calls.push({url:req.url,authorization:req.headers.authorization,body:JSON.parse(raw)});
     if (calls.length === 2) { res.writeHead(503).end("fixture offline"); return; }
+    if (calls.length === 3) {
+      res.once("close",()=>disconnected.resolve());
+      started.resolve();
+      return;
+    }
     res.writeHead(200,{"content-type":"text/event-stream"}).end('data: {"choices":[{"delta":{"content":"검토한 답변"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   });
   fixture.listen(0,"127.0.0.1"); await once(fixture,"listening");
@@ -2970,7 +3000,11 @@ test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연�
   await preview();
   const confirmation = panel.getByRole("region",{name:"모델 호출 확인"});
   assert.equal(await confirmation.locator("pre").textContent(),input);
+  const decline=page.waitForResponse(r=>r.url().endsWith("/invoke") && !r.request().postDataJSON().approved);
   await button("호출 취소").click();
+  const cancelled=await decline;
+  assert.deepEqual(await cancelled.json(),{cancelled:true});
+  assert.equal((await api("POST",new URL(cancelled.url()).pathname,{...cancelled.request().postDataJSON(),approved:true})).status(),409);
   await preview();
   await field("질문").fill(input+"수정");
   assert.equal(await button("확인하고 한 번 호출").count(),0);
@@ -2983,7 +3017,7 @@ test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연�
   assert.equal(calls.length,0);
   await field("질문").fill(input);
   await preview();
-  const invoked = page.waitForResponse(r => r.url().endsWith("/invoke"));
+  const invoked = page.waitForResponse(r => r.url().endsWith("/invoke") && r.request().postDataJSON().approved);
   await button("확인하고 한 번 호출").click();
   const response = await invoked;
   const payload = response.request().postDataJSON();
@@ -3024,7 +3058,18 @@ test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연�
   await propose.click();
   assert.equal(await action.locator("pre").textContent(),"검토한 답변");
   await button("추가 취소").click();
+  await button("새 기록").click();
+  await field("질문").fill("수신 중단 확인");
+  await field("사용할 등록 모델").selectOption({label:"OpenAI · model-fixture"});
+  await preview();
+  const pending=page.waitForRequest(req=>req.url().endsWith("/invoke") && req.postDataJSON().approved);
+  await button("확인하고 한 번 호출").click();
+  await started.promise;
+  const inFlight=(await pending).postDataJSON();
+  assert.equal((await api("POST",apiPath,inFlight)).status(),409);
   await button("질문 검토 노트 닫기").click();
+  await disconnected.promise;
+  assert.equal((await api("POST",apiPath,inFlight)).status(),409);
   assert.equal(await draft.inputValue(),"작성 중인 초안");
   await button("질문 검토 노트").click();
   await button("별도 보관").click();
@@ -3051,7 +3096,7 @@ test("작업실의 등록 모델은 사용자가 확인한 입력만 기존 연�
   await button("질문 검토 노트 닫기").click();
   assert.equal(await draft.inputValue(),saved+"\n\n"+edited);
   assert.equal(sends,0);
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,3);
   assert.equal((await api("GET",apiPath.replace(/\/invoke$/,""))).status(),403);
   assert.deepEqual(pageErrors,[]);
 });

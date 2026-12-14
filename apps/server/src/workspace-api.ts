@@ -270,6 +270,9 @@ export async function workspaceApi(
           action,
           body as Record<string, unknown>,
           privateDir,
+          () => {
+            if (req.socket.destroyed) throw new WorkspaceError(409,"invalid_proposal");
+          },
         ),
       );
     if (action === "state-source") {

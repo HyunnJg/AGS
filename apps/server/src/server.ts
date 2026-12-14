@@ -1,6 +1,6 @@
 import { defaultClaudeOutput } from "../../../packages/providers/src/anthropic.ts";
 import { callStatus } from "../../../packages/providers/src/capture.ts";
-import { WorkspaceApprovals, registeredModels, invokeWorkspaceModel } from "./workspace-models.ts";
+import { WorkspaceApprovals, registeredModels, invokeWorkspaceModel, checkWorkspaceBudget } from "./workspace-models.ts";
 import { runReview } from "./reviews.ts";
 import { type Connections, ConnectionError } from "./connections.ts";
 import { CheckpointService } from "./checkpoints.ts";
@@ -262,7 +262,10 @@ export function createChatServer(
         if (plan.steps.some(step => step.kind === "model-call") && !model) throw new WorkspaceError(409,"workspace_model_changed");
         return json(workflows.start(ticket,plan,body.input,model,extensions.reserveWorkflow(id),scope));
       }
-      return json(workflows.invoke(ticket, "run" in body && body.run, "step" in body && body.step, model,
+      if (Object.keys(body).length !== 3 || !("run" in body) || !("step" in body))
+        throw new WorkspaceError(400,"extension_consent");
+      if (res.destroyed || req.socket.destroyed) return;
+      return json(workflows.invoke(ticket, body.run, body.step, model,
         (input,target,signal,onCapture) => invokeWorkspaceModel(store,providers,{input,target},signal,timeoutMs,"workflow",onCapture),
         action === "resume" ? () => extensions.reserveWorkflow(id) : undefined));
     }
@@ -274,17 +277,22 @@ export function createChatServer(
       const {modelCall} = extensions.requireWorkspace(id,ticket,"models:invoke");
       const choices = registeredModels(providers.options,store.favorites());
       if (!action) return json(choices);
-      if (action === "preview") return json(workspaceApprovals.preview(ticket,body,choices,modelConnection));
-      const paired = body && typeof body === "object" && "approvals" in body;
-      if (paired && modelCall?.targetCount !== 2) throw new WorkspaceError(403,"workspace_permissions");
-      const revision = (m:ModelSelection) => modelConnection(m).revision;
-      const previews = paired ? workspaceApprovals.takePair(ticket,body,choices,revision) : [workspaceApprovals.take(ticket,body,choices,revision)];
+      const paired = modelCall?.targetCount === 2;
+      if (action === "preview") {
+        const previews=workspaceApprovals.preview(ticket,body,choices,modelConnection,paired);
+        return json(paired ? previews : previews[0]);
+      }
+      const previews=workspaceApprovals.take(ticket,body,choices,modelConnection,paired);
+      if (!previews.length) return json({cancelled:true});
+      if (res.destroyed || req.socket.destroyed) return;
       const controller = new AbortController();
       const cancel = () => controller.abort();
       res.once("close",cancel);
       try {
         const results = await extensions.withWorkspaceCall(id,ticket,signal => {
           const deadline = AbortSignal.any([signal,controller.signal,AbortSignal.timeout(totalTimeoutMs)]);
+          // Check both budgets before either provider can receive a potentially billable request.
+          for (const preview of previews) checkWorkspaceBudget(providers,preview);
           return Promise.all(previews.map(async preview => {
             try { return await invokeWorkspaceModel(store,providers,preview,deadline,timeoutMs); }
             catch (error) {

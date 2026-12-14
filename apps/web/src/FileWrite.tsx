@@ -31,6 +31,7 @@ export function FileWrite({
   const [conflicted, setConflicted] = useState(false);
   const [savingCopy, setSavingCopy] = useState(false);
   const active = useRef(true);
+  const submitted = useRef("");
   useEffect(() => {
     active.current = true;
     return () => {
@@ -46,6 +47,16 @@ export function FileWrite({
   const filename = name.slice(name.lastIndexOf("/") + 1);
   const invalidName = creating && (!filename.trim() || invalidCopyName);
   const route = `/api/projects/${project.id}`;
+  // Leaving a preview (edit, save a copy, cancel or close) retires it. Never cancel a submitted save.
+  useEffect(() => {
+    if (!preview) return;
+    return () => {
+      if (submitted.current===preview.id) return;
+      void api(token,`${route}/approve`,"POST",{
+        id:preview.id,approved:false,path:preview.path,root:project.root,
+      }).then(response=>response.json()).catch(()=>{ /* A disconnected server also expires abandoned proposals. */ });
+    };
+  },[token,route,project.root,preview]);
   function beginCopy() {
     const dot = originalName.lastIndexOf(".");
     const stem = dot > 0 ? originalName.slice(0, dot) : originalName;
@@ -148,6 +159,7 @@ export function FileWrite({
   }
   async function approve() {
     if (!preview) return;
+    submitted.current=preview.id;
     setBusy(true);
     setError("");
     try {

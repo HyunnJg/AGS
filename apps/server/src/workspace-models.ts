@@ -16,57 +16,71 @@ export function registeredModels(options: ProviderOption[], favorites: ModelSele
   });
 }
 
-type Pending = WorkspaceCallPreview & {ticket:string; revision:number; timer:NodeJS.Timeout};
+type Connection = (model:ModelSelection)=>{revision:number;destination:string};
+type Pending = {
+  ticket:string; expires:number; timer:NodeJS.Timeout;
+  calls:(WorkspaceCallPreview & {revision:number})[];
+};
+
 export class WorkspaceApprovals {
   private pending = new Map<string,Pending>();
 
-  preview(ticket:string, body:unknown, choices:ModelSelection[], connection:(target:ModelSelection)=>{revision:number; destination:string}) {
-    if (!body || typeof body !== "object" || !("input" in body) || typeof body.input !== "string" ||
-        !body.input.trim() || body.input.length > 4000 || !("target" in body) || !isModelSelection(body.target))
+  // A comparison is one ordered selection. Its two approvals never authorize separate calls.
+  preview(ticket:string, body:unknown, choices:ModelSelection[], connection:Connection, pair=false) {
+    if (!body || typeof body !== "object" || Object.keys(body).length!==2 ||
+        !("input" in body) || typeof body.input !== "string" || !body.input.trim() || body.input.length > 4000)
       throw new WorkspaceError(400,"workspace_call_input");
-    const selected = body.target;
-    const target = choices.find(m => m.provider === selected.provider && m.model === selected.model);
-    if (!target) throw new WorkspaceError(409,"workspace_model_changed");
-    const {destination,revision} = connection(target);
-    const approval = randomUUID();
-    const preview: WorkspaceCallPreview = {approval,target,input:body.input,destination};
-    const timer = setTimeout(() => this.pending.delete(approval),120_000).unref();
-    this.pending.set(approval,{...preview,ticket,revision,timer});
-    // Cap retained inputs even when many tabs abandon previews.
-    if (this.pending.size > 64) {
-      const oldest = this.pending.keys().next().value;
+    const {input}=body;
+    const targets=pair ? "targets" in body && body.targets : "target" in body && [body.target];
+    if (!Array.isArray(targets) || targets.length!==(pair ? 2 : 1)) throw new WorkspaceError(400,"workspace_call_input");
+    const calls=targets.map(selected=>{
+      if (!isModelSelection(selected)) throw new WorkspaceError(400,"workspace_call_input");
+      const target=choices.find(m=>m.provider===selected.provider && m.model===selected.model);
+      if (!target) throw new WorkspaceError(409,"workspace_model_changed");
+      return {approval:randomUUID(),target,input,...connection(target)};
+    });
+    if (pair && calls[0]?.target===calls[1]?.target) throw new WorkspaceError(400,"workspace_call_input");
+    const key=JSON.stringify(calls.map(c=>c.approval));
+    const timer=setTimeout(()=>this.pending.delete(key),120_000).unref();
+    this.pending.set(key,{ticket,calls,timer,expires:Date.now()+120_000});
+    if (this.pending.size>64) {
+      const oldest=this.pending.keys().next().value;
       if (oldest) this.discard(oldest);
     }
-    return preview;
+    return calls.map(({approval,target,input,destination})=>({approval,target,input,destination}));
   }
 
-  private discard(id:string) {
-    clearTimeout(this.pending.get(id)?.timer);
-    this.pending.delete(id);
+  private discard(key:string) {
+    clearTimeout(this.pending.get(key)?.timer);
+    this.pending.delete(key);
   }
 
-  takePair(ticket:string, body:unknown, choices:ModelSelection[], revision:(target:ModelSelection)=>number) {
-    if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true || Object.keys(body).length !== 2 ||
-        !("approvals" in body) || !Array.isArray(body.approvals) || body.approvals.length !== 2) throw new WorkspaceError(400,"workspace_call_approval");
-    const previews = body.approvals.map(approval => this.take(ticket,{approved:true,approval},choices,revision));
-    const [left,right] = previews;
-    if (!left || !right || left.input !== right.input ||
-        (left.target.provider === right.target.provider && left.target.model === right.target.model))
+  take(ticket:string, body:unknown, choices:ModelSelection[], connection:Connection, pair=false) {
+    if (!body || typeof body!=="object" || Object.keys(body).length!==2 || !("approved" in body) || typeof body.approved!=="boolean")
       throw new WorkspaceError(400,"workspace_call_approval");
-    return previews;
-  }
-
-  take(ticket:string, body:unknown, choices:ModelSelection[], revision:(target:ModelSelection)=>number) {
-    if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
-        !("approval" in body) || typeof body.approval !== "string" || Object.keys(body).length !== 2)
+    const ids=pair ? "approvals" in body && body.approvals : "approval" in body && [body.approval];
+    if (!Array.isArray(ids) || ids.length!==(pair ? 2 : 1) || !ids.every(id=>typeof id==="string"))
       throw new WorkspaceError(400,"workspace_call_approval");
-    const pending = this.pending.get(body.approval);
-    if (!pending || pending.ticket !== ticket) throw new WorkspaceError(409,"workspace_call_approval");
-    this.discard(body.approval);
-    if (!choices.some(m => m.provider === pending.target.provider && m.model === pending.target.model) ||
-        revision(pending.target) !== pending.revision) throw new WorkspaceError(409,"workspace_model_changed");
-    return pending;
+    const key=JSON.stringify(ids);
+    const pending=this.pending.get(key);
+    if (!pending || pending.ticket!==ticket) throw new WorkspaceError(409,"workspace_call_approval");
+    this.discard(key);
+    if (!body.approved) return [];
+    if (Date.now()>=pending.expires) throw new WorkspaceError(409,"workspace_call_approval");
+    for (const {target,destination,revision} of pending.calls) {
+      if (!choices.some(m=>m.provider===target.provider && m.model===target.model))
+        throw new WorkspaceError(409,"workspace_model_changed");
+      const current=connection(target);
+      if (revision!==current.revision || destination!==current.destination) throw new WorkspaceError(409,"workspace_model_changed");
+    }
+    return pending.calls;
   }
+}
+
+const maxTokens=1024;
+export function checkWorkspaceBudget(providers:ReturnType<typeof configureProviders>,{input,target}:Pick<WorkspaceCallPreview,"input"|"target">) {
+  const window=providers.contextWindow(target.provider,target.model);
+  if (window && messageCost(input)+maxTokens>window) throw new WorkspaceError(422,"workspace_call_budget");
 }
 
 export type ModelInvocationResult = WorkspaceCallResult & {timedOut?:true};
@@ -75,9 +89,7 @@ export async function invokeWorkspaceModel(db:SessionStore, providers:ReturnType
   {input,target}:Pick<WorkspaceCallPreview, "input" | "target">, signal:AbortSignal, idleMs:number, kind:"workspace" | "workflow" = "workspace",
   onCapture?:(id:string)=>void):Promise<ModelInvocationResult> {
   const messages = [{role:"user" as const,content:input}];
-  const maxTokens = 1024;
-  const window = providers.contextWindow(target.provider,target.model);
-  if (window && messageCost(input) + maxTokens > window) throw new WorkspaceError(422,"workspace_call_budget");
+  checkWorkspaceBudget(providers,{input,target});
   signal.throwIfAborted();
   const capture = db.startCall(kind,target,null);
   if (capture) onCapture?.(capture.id);

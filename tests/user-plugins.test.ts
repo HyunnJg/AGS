@@ -316,6 +316,21 @@ test("순차 처리의 승인과 호출 로그는 시도별로 분리하고 이�
   db.clearCallLogs();
   assert.equal(read(first.id)?.calls[0]?.logId,undefined);
   assert.equal(read(first.id)?.calls[0]?.status,"completed");
+
+  // A synchronous write of the approval can outlast the deadline before the timer fires.
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const slow=runs.start("slow",plan,"입력",model,reserve(),scope);
+  const save=history.save.bind(history);
+  t.mock.method(history,"save",(...args:Parameters<typeof save>)=>{
+    save(...args);
+    if (args[1].status==="running") now+=60_000;
+  });
+  let sent=false;
+  runs.invoke("slow",slow.id,"review",model,async()=>{ sent=true; return {ok:false,error:"unexpected"}; });
+  assert.equal(sent,false);
+  assert.equal(slow.status,"timeout");
+  assert.deepEqual(read(slow.id)?.calls.map(c=>[c.status,c.logId]),[["timeout",undefined]]);
 });
 
 test("실행 이력은 패키지·지문별로 격리하고 최근 100회와 기록 접근 수명을 지킨다", t => {

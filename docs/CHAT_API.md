@@ -80,13 +80,17 @@
 | POST workspaceModels/preview | `{target:{provider,model},input}` | `{approval,target,input,destination}`. 입력은 공백만으로 구성할 수 없으며 최대 4,000자다. 사용자 지정 연결이면 목적지 origin을 함께 표시한다. |
 | POST workspaceModels/invoke | `{approved:true,approval}` | 성공 시 `{ok:true,answer,limited}`, 호출 중 실패 시 `{ok:false,error}`. 로그 기록이 켜져 있으면 해당 호출의 `logId`를 포함한다. |
 
-목록 조회와 미리보기는 로컬에서 처리한다. 확인 후 서버는 해당 작업실의 2분짜리 일회용 승인으로 모델과 연결 버전을 재확인하고, 표시한 입력 하나를 사용자 메시지로 보낸다. 승인이 만료됐거나 모델·연결이 바뀌면 409를 반환한다. 출력 요청 한도는 1,024토큰이다. 사용자가 결과 반영과 기록 저장을 각각 선택한다.
+목록 조회와 미리보기는 로컬에서 처리한다. 서버는 해당 작업실의 2분짜리 일회용 승인을 소비하고 등록 모델·연결 버전·목적지를 재확인한 뒤 표시한 입력을 사용자 메시지로 보낸다. 만료·재사용·대상 변경은 409다. 호출 시 입력이나 모델을 다시 지정하면 400이다. 출력 요청 한도는 1,024토큰이다. 사용자가 결과 반영과 기록 저장을 각각 선택한다.
+
+취소할 때는 같은 `invoke` 경로에 동일한 승인 ID와 `approved:false`를 보낸다. 서버는 호출 없이 승인을 폐기하고 `{cancelled:true}`를 반환한다. 비교도 두 ID를 함께 보낸다. 취소 요청이 도달하지 못한 미리보기는 기한이 지나면 만료된다. 전송 중 작업실을 닫으면 응답 수신을 중단한다. 이미 공급자에 도착한 입력과 비용은 취소를 보장할 수 없다.
 
 #### 두 모델의 결과를 한 기록으로 보관
 
 작업실은 `modelCall.targetCount: 2`를 선언해 같은 입력에 대한 결과 두 개를 나란히 표시할 수 있다. 이 옵션을 생략하면 단일 호출 계약을 사용한다. [설치형 모델 비교 작업실](../examples/extensions/model-comparison.ags.json)에서 제목·질문·채택한 답변·선택 이유의 필드 이름은 패키지가 정한다.
 
-호스트는 서로 다른 두 등록 모델에 대해 같은 입력으로 각각 미리보기를 요청한다. 사용자가 모델 두 개와 원문을 확인하면 `POST workspaceModels/invoke`에 `{approved:true,approvals:[승인1,승인2]}`를 보낸다. 서버는 두 승인 모두의 작업실 티켓·입력·등록 모델·연결 버전을 확인한 뒤 같은 중단 신호 아래 각 모델을 한 번씩 호출한다. 응답은 요청 순서대로 두 개의 기존 호출 결과를 담은 배열이다. 한 모델에서 발생한 공급자 오류는 그 모델의 결과에 담긴다.
+비교 작업실은 `POST workspaceModels/preview`에 `{targets:[모델1,모델2],input}`을 한 번 보낸다. 서로 다른 두 등록 모델을 지정하며 응답은 선택 순서대로 단일 미리보기 두 개를 담은 배열이다. 기존에 두 번 나눠 요청하던 클라이언트도 이 형식으로 전환해야 한다.
+
+사용자가 두 모델과 공통 질문을 확인하면 `POST workspaceModels/invoke`에 `{approved:true,approvals:[승인1,승인2]}`를 보낸다. 한 미리보기의 순서 그대로만 승인할 수 있다. 단독 호출·다른 미리보기와의 조합·순서 변경은 허용하지 않는다. 두 모델 중 하나라도 현재 알려진 컨텍스트 한도에 입력과 출력 예산이 들어가지 않으면 422 `workspace_call_budget`을 반환하고 양쪽 모두 호출하지 않는다. 검사를 통과하면 같은 중단 신호 아래 각 모델을 한 번씩 호출한다. 응답은 요청 순서대로 두 호출 결과를 담은 배열이다. 전송 후 한쪽에서 발생한 공급자 오류는 해당 모델의 결과에 담긴다.
 
 이 모드의 기록은 기존 `id`, `values`와 함께 `comparison: {outcomes:[{target,result},{target,result}], selected}`를 보관한다. `selected`는 성공한 결과의 인덱스(0 또는 1) 또는 미채택을 뜻하는 `null`이다. 출력 필드는 채택한 답변 원문(최대 16,000자) 또는 미채택 시 빈 문자열이어야 한다. 저장한 기록에서는 두 결과와 선택 이유를 다시 읽고, 채택 결정을 보존하면서 초안에 전달할 답변을 따로 고를 수 있다.
 
@@ -121,7 +125,7 @@
 | `GET /api/tasks/approvals` | 지금 전송 승인을 기다리는 순차 처리 단계 목록. 각 항목은 `{title,workflowPath,runId,stepId,index,stepCount}`이며 `index`는 0부터 센다. 현재 실행 메모리에서 조회하며 전송 문구는 포함하지 않는다. 단계 열기는 기존 `GET {workflowPath}`, 실제 승인은 아래 `invoke`를 사용한다. |
 | `GET /api/tasks` | 작업실의 `{approvals,reviews,recoveries}`. `approvals`는 위와 같은 목록이다. `reviews`는 도착 후 확인 대기 중인 독립 검토이며 요청 ID `id`, 요청 대화 ID `requester`, 대화 이름 `sessionTitle`, 요청 첫 줄의 최대 48자 `title`을 반환한다. `recoveries`는 현재 승인된 순차 처리의 복원 가능한 이력을 최근 갱신순으로 반환한다. 항목은 승인 목록과 같은 필드에 `status` (`failed | paused | interrupted`)와 `updated` (Unix 밀리초)를 더한다. 단계 문구와 목적지는 `GET {workflowPath}/history/{runId}`로 열고, `POST {workflowPath}/restore`로 새 승인 대기 실행을 만든다. 실제 전송에는 새 실행 ID로 별도 `invoke` 승인이 필요하다. |
 | `POST {workflowPath}/start` | `{approved:true,input,target?}`. 최대 4,000자 입력으로 시작한다. 모델 단계가 있으면 등록된 대상이 필요하다. 로컬 단계를 처리한 뒤 다음 모델 호출 직전 멈춰 실제 전송 문구와 대상을 반환한다. |
-| `POST {workflowPath}/invoke` | `{approved:true,run,step}`. 현재 실행 ID와 승인 대기 중인 단계 ID가 일치할 때 한 번만 전송한다. 입력·모델은 서버가 보관한 승인 대상에서 읽는다. 연결이 바뀌거나 중복 승인하면 409다. |
+| `POST {workflowPath}/invoke` | `{approved:true,run,step}`. 현재 실행 ID와 승인 대기 중인 단계 ID가 일치할 때 한 번만 전송한다. 실행과 재개 모두 추가 필드는 400이다. 서버가 보관한 입력·모델을 사용하며 승인 기록 저장 중 기한이 지나면 전송 없이 `timeout`으로 끝난다. 연결이 바뀌거나 중복 승인하면 409다. |
 | `POST {workflowPath}/resume` | `{approved:true,run,step}`. 실패 후 2분 안에 실패한 실행·단계 ID를 지정한다. 기존 모델과 연결 버전·목적지를 다시 확인하고 서버에 남은 실제 전송 문구를 한 번 호출한다. 새 시도는 새 실행 ID와 전체 시간 한도를 받는다. 후속 모델 단계는 각각 승인을 기다린다. 오래된 ID, 다른 단계, 만료·중단된 실행은 409다. |
 | `GET {workflowPath}/history` | 현재 패키지 지문에 속한 최근 100회 시도 목록. 최신순으로 `{id,taskId,parent,started,updated,status,index}`를 반환한다. 이전의 문구 발췌 `excerpt`는 목록에서 제외한다. |
 | `GET {workflowPath}/history/{id}` | `{run,canRestore,trace?}`. 해당 시도의 단계 문구 또는 완료 결과와 승인한 모델 호출을 확인한다. |
@@ -290,7 +294,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `DELETE /api/sessions/{id}/references/{refId}` | 해당 대화에서 발췌를 빼고 남은 목록을 반환한다. |
 | `POST /api/projects/{id}/edit` | 승인형 연결에서 `{root,path,version}`으로 원본 전체 텍스트를 연다. version은 file 응답 값이다. |
 | `POST /api/projects/{id}/propose` | `{root,path,version,text}`로 승인 대기안을 만든다. 새 파일은 version이 null이다. 변경 시작 줄(first), removed, added와 수정안 id를 반환한다. |
-| `POST /api/projects/{id}/approve` | `{root,path,id,approved:true}`로 미리 본 변경을 저장한다. 원본이 달라지면 409다. 수정안은 최대 15분 동안 메모리에 보관하며 서버 재시작·폴더 재연결 후에는 다시 비교한다. |
+| `POST /api/projects/{id}/approve` | `{root,path,id,approved:true}`로 미리 본 변경을 저장한다. `approved:false`는 대기 중인 수정안을 폐기하고 `{cancelled:true}`를 반환한다. 반영 직전까지 15분 기한·쓰기 권한·원본을 확인한다. 만료·취소·원본 변경·저장 중 중복 요청은 409다. 미반영 실패·서버 재시작·폴더 재연결 후에는 다시 비교한다. 이미 반영된 요청은 유효 기간 안에 같은 승인으로 재확인해도 파일을 다시 쓰지 않는다. |
 | `GET /api/projects/{id}/activity` | 프로젝트의 조회·생성·수정 활동 최대 100건을 최신순으로 반환한다. time은 Unix 밀리초다. 완료한 요청에는 action·상대 path·해당 시 start/end 줄, 실패한 요청에는 action·오류 코드가 남는다. 승인된 수정은 backup 필드에 직전 원본의 백업 파일명을 남긴다. 검색어·발췌·본문은 저장하지 않는다. |
 | `POST /api/projects/{id}/search` | `{path,query,root?,caseSensitive?}`로 하위 UTF-8 파일에서 1~120자의 한 줄 문구를 찾는다. hits에는 상대 경로·줄 번호·일치 주변 발췌·텍스트 버전이 포함된다. 기존 호출과의 호환을 위해 API는 caseSensitive 생략 시 true이며, 화면은 기본 false를 보낸다. files는 검색한 파일 수, skipped는 읽지 못해 건너뛴 항목 수다. |
 | `POST /api/projects/{id}/file-names` | 현재 연결 경로 `root`와 함께 `query` 또는 `droppedPath` 중 하나를 보낸다. `query`는 빈 문자열부터 255자까지 허용하고 상대 경로의 일부를 대소문자 구분 없이 찾는다. `exact:true`는 파일명 전체가 일치해야 한다. `droppedPath`는 연결 폴더 내부의 단일 파일 절대 경로를 확인한다. 숨김 항목과 `node_modules`, `dist` 폴더를 제외한다. 최대 96개 폴더와 1,500개 항목을 살펴보고 상대 경로 최대 12개를 `{paths,limited,rootKey}`로 반환한다. 파일 본문은 읽지 않는다. 연결이 달라지면 409다. 선택 후 `file` 요청에 같은 `root`와 `rootKey`를 넣는다. |

@@ -9,6 +9,20 @@ import { registeredModels, WorkspaceApprovals } from "../apps/server/src/workspa
 import { inspectPlugin } from "../apps/server/src/user-plugins.ts";
 
 const target = {provider:"openai",model:"registered"} as const;
+test("승인 거절과 기한 만료 후에는 작업실이 같은 내용을 다시 전송할 수 없다", t=>{
+  const approvals=new WorkspaceApprovals();
+  const connection=()=>({revision:7,destination:""});
+  const issue=()=>approvals.preview("work",{target,input:"보낼 문구"},[target],connection)[0]?.approval;
+  const take=(approval:string|undefined,approved=true)=>approvals.take("work",{approval,approved},[target],connection);
+  const denied=issue();
+  assert.deepEqual(take(denied,false),[]);
+  assert.throws(()=>take(denied),/workspace_call_approval/);
+  const expired=issue();
+  const now=Date.now();
+  t.mock.method(Date,"now",()=>now+120_000);
+  assert.throws(()=>take(expired),/workspace_call_approval/);
+});
+
 test("작업실은 연결된 대화 모델의 기본값과 등록값만 조회한다", () => {
   const models = registeredModels([
     {id:"openai",enabled:true,defaultModel:"default"},
@@ -21,31 +35,40 @@ test("작업실은 연결된 대화 모델의 기본값과 등록값만 조회�
 
 test("호출 승인은 작업실·입력·모델·연결에 묶이고 한 번만 소비된다", () => {
   const approvals = new WorkspaceApprovals();
-  const preview = () => approvals.preview("ticket",{target,input:" 첫 줄\n둘째 줄 "},[target],() => ({revision:7,destination:""}));
-  assert.throws(() => approvals.preview("ticket",{target,input:" "},[target],() => ({revision:7,destination:""})), /workspace_call_input/);
-  assert.throws(() => approvals.preview("ticket",{target,input:"질문"},[],() => ({revision:7,destination:""})), /workspace_model_changed/);
-  const approved = {approved:true,approval:preview().approval};
-  assert.throws(() => approvals.take("other",approved,[target],()=>7), /workspace_call_approval/);
-  assert.throws(() => approvals.take("ticket",{...approved,input:"다른 질문"},[target],()=>7), /workspace_call_approval/);
-  assert.throws(() => approvals.take("ticket",{...approved,approved:false},[target],()=>7), /workspace_call_approval/);
-  assert.equal(approvals.take("ticket",approved,[target],()=>7).input," 첫 줄\n둘째 줄 ");
-  assert.throws(() => approvals.take("ticket",approved,[target],()=>7), /workspace_call_approval/);
-  assert.throws(() => approvals.take("ticket",{...approved,approval:preview().approval},[target],()=>8), /workspace_model_changed/);
-  assert.throws(() => approvals.take("ticket",{...approved,approval:preview().approval},[],()=>7), /workspace_model_changed/);
+  const connection=()=>({revision:7,destination:""});
+  const preview = () => approvals.preview("ticket",{target,input:" 첫 줄\n둘째 줄 "},[target],connection)[0]?.approval;
+  assert.throws(() => approvals.preview("ticket",{target,input:" "},[target],connection), /workspace_call_input/);
+  assert.throws(() => approvals.preview("ticket",{target,input:"질문"},[],connection), /workspace_model_changed/);
+  const approved = {approved:true,approval:preview()};
+  assert.throws(() => approvals.take("other",approved,[target],connection), /workspace_call_approval/);
+  assert.throws(() => approvals.take("ticket",{...approved,input:"다른 질문"},[target],connection), /workspace_call_approval/);
+  assert.equal(approvals.take("ticket",approved,[target],connection)[0]?.input," 첫 줄\n둘째 줄 ");
+  assert.throws(() => approvals.take("ticket",approved,[target],connection), /workspace_call_approval/);
+  for (const current of [{revision:8,destination:""},{revision:7,destination:"https://changed.invalid"}])
+    assert.throws(()=>approvals.take("ticket",{...approved,approval:preview()},[target],()=>current),/workspace_model_changed/);
+  assert.throws(() => approvals.take("ticket",{...approved,approval:preview()},[],connection), /workspace_model_changed/);
 });
 
-test("두 모델 실행에는 서로 다른 등록 모델에 대한 같은 원문의 일회용 승인이 필요하다", () => {
+test("두 모델은 같은 미리보기의 순서와 대상을 유지하고 하나라도 바뀌면 두 승인 모두 만료된다", () => {
   const approvals = new WorkspaceApprovals();
   const other = {...target,model:"other"};
   const choices = [target,other];
-  const issue = (model:typeof target | typeof other,input = "질문") =>
-    approvals.preview("work",{target:model,input},choices,() => ({revision:0,destination:""})).approval;
-  const take = (tokens:string[]) => approvals.takePair("work",{approved:true,approvals:tokens},choices,()=>0);
-  assert.throws(() => take([issue(target),issue(other,"편집한 질문")]),/workspace_call_approval/);
-  assert.throws(() => take([issue(other),issue(other)]),/workspace_call_approval/);
-  const tokens = [issue(other),issue(target)];
-  assert.deepEqual(take(tokens).map(p => p.target),[other,target]);
-  assert.throws(() => take(tokens),/workspace_call_approval/);
+  const connection=()=>({revision:0,destination:""});
+  const pair=()=>approvals.preview("work",{targets:choices,input:"질문"},choices,connection,true).map(p=>p.approval);
+  const take=(tokens:unknown[],approved=true)=>approvals.take("work",{approved,approvals:tokens},choices,connection,true);
+  assert.throws(()=>approvals.preview("work",{target,input:"질문"},choices,connection,true),/workspace_call_input/);
+  assert.throws(()=>approvals.preview("work",{targets:[other,other],input:"질문"},choices,connection,true),/workspace_call_input/);
+  const tokens=pair(), more=pair();
+  assert.throws(()=>take([tokens[0],more[1]]),/workspace_call_approval/);
+  assert.throws(()=>take(tokens.toReversed()),/workspace_call_approval/);
+  assert.throws(()=>approvals.take("work",{approved:true,approval:tokens[0]},choices,connection),/workspace_call_approval/);
+  assert.deepEqual(take(tokens).map(p=>p.target),choices);
+  assert.throws(()=>take(tokens),/workspace_call_approval/);
+  assert.deepEqual(take(more,false),[]);
+  assert.throws(()=>take(more),/workspace_call_approval/);
+  const changed=pair();
+  assert.throws(()=>approvals.take("work",{approved:true,approvals:changed},[other],connection,true),/workspace_model_changed/);
+  assert.throws(()=>take(changed),/workspace_call_approval/);
   const source = JSON.parse(readFileSync("examples/extensions/model-comparison.ags.json","utf8"));
   assert.equal(inspectPlugin(JSON.stringify(source)).manifest.modelCall?.targetCount,2);
   source.modelCall.targetCount = 3;

@@ -39,7 +39,7 @@ function plansFor(store: SessionStore) {
     plans = new Map();
     plansByStore.set(store, plans);
   }
-  for (const [id, plan] of plans) if (!plan.busy && plan.expires < Date.now()) plans.delete(id);
+  for (const [id, plan] of plans) if (!plan.busy && plan.expires <= Date.now()) plans.delete(id);
   return plans;
 }
 function conflict(): never {
@@ -134,18 +134,23 @@ export async function workspaceWrite(
   if (action === "approve") {
     const plan = typeof body.id === "string" ? plans.get(body.id) : undefined;
     if (
-      body.approved !== true ||
+      typeof body.approved !== "boolean" || Object.keys(body).length !== 4 ||
       !plan ||
       plan.project !== project ||
       plan.path !== path ||
       plan.grant !== grant
     )
       throw new WorkspaceError(409, "invalid_proposal");
+    if (plan.busy) throw new WorkspaceError(409, "write_busy");
+    if (!body.approved) {
+      if (plan.published) throw new WorkspaceError(409,"invalid_proposal");
+      plans.delete(plan.id);
+      return {cancelled:true};
+    }
     if (plan.published) {
       store.finishApprovedWrite(plan.published.receipt, null, plan.published.backup);
       return { path };
     }
-    if (plan.busy) throw new WorkspaceError(409, "write_busy");
     plan.busy = true;
     const operation = plan.originalId ? "write" : "create";
     let receipt: number | bigint | undefined;
@@ -158,6 +163,9 @@ export async function workspaceWrite(
       checkGrant(store, project, grant, root);
       const target = join(parent.target, name);
       const verify = () => {
+        beforePublish?.();
+        checkGrant(store,project,grant,root);
+        if (Date.now() >= plan.expires) throw new WorkspaceError(409,"invalid_proposal");
         if (
           getStamp(root.path).id !== root.identity ||
           relative(parent.target, realpathSync(parent.target)) !== "" ||
@@ -188,7 +196,6 @@ export async function workspaceWrite(
           closeSync(fd);
         }
       }
-      beforePublish?.();
       // No event-loop yield during the final check and publication, including across projects sharing a folder.
       const temp = join(parent.target, `.ags-stage-${randomUUID()}`);
       receipt = store.beginApprovedWrite(project, operation, path);
@@ -234,6 +241,7 @@ export async function workspaceWrite(
           }
         }
         plan.published = { receipt, backup: backupName };
+        plan.bytes = Buffer.alloc(0);
       } finally {
         if (exists(temp) && getStamp(temp).id === `${tempStat.dev}:${tempStat.ino}`) unlinkSync(temp);
       }
@@ -246,6 +254,8 @@ export async function workspaceWrite(
       throw e;
     } finally {
       plan.busy = false;
+      // Only a published receipt may be retried. A failed proposal must be compared again.
+      if (!plan.published) plans.delete(plan.id);
     }
   }
   const creating = body.version === null;
