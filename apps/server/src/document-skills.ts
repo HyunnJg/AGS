@@ -37,8 +37,13 @@ function inspect(source:unknown, origin:Saved["origin"]):SkillPreview {
   const steps:SkillPreview["steps"]=[];
   while (index<content.length) {
     if (steps.length>=20) throw invalid();
-    steps.push({title:field("## ",100),input:field("- **입력** ",400),
-      output:field("- **결과** ",400),permission:field("- **권한** ",240)});
+    const step={title:field("## ",100),input:field("- **입력** ",400),
+      output:field("- **결과** ",400),permission:field("- **권한** ",240)};
+    if (content[index]?.startsWith("- **화면** ")) {
+      const destination=field("- **화면** ",6);
+      if (destination!=="image" && destination!=="video" && destination!=="review") throw invalid();
+      steps.push({...step,destination});
+    } else steps.push(step);
   }
   if (!steps.length || new Set(steps.map(step=>step.title.normalize("NFC"))).size!==steps.length) throw invalid();
   return {name,title,description,origin,digest:createHash("sha256").update(source).digest("hex"),steps};

@@ -35,7 +35,8 @@ type StudioProps = {
   onOptions: (items: ProviderOption[]) => void;
 };
 
-export function MediaStudio({changeKind, close, initialResult, ...props}: StudioProps & {
+export function MediaStudio({changeKind, close, initialResult, fromSkill, ...props}: StudioProps & {
+  fromSkill:boolean;
   initialResult: string | undefined;
   changeKind: (kind: MediaKind) => void;
   close: () => void;
@@ -51,7 +52,7 @@ export function MediaStudio({changeKind, close, initialResult, ...props}: Studio
   function change(patch: Partial<StudioView>) {
     setViews(all => ({...all, [kind]:{...all[kind],...patch}}));
   }
-  return <ChatDialog title="미디어 작업실"
+  return <ChatDialog title="미디어 작업실" closeLabel={fromSkill ? "작업 절차로 돌아가기" : undefined}
     close={close} pending={pending} className="image-studio">
     <div className="studio-bar">
       <div role="tablist" aria-label="미디어 종류">

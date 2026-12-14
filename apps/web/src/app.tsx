@@ -1,7 +1,7 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { WorkspaceRail } from "./WorkspaceRail.tsx";
 import { CommandPalette, type Destination } from "./CommandPalette.tsx";
-import { SkillReader } from "./DocumentSkills.tsx";
+import { SkillReader, type SkillPosition } from "./DocumentSkills.tsx";
 import { availableShortcuts, useRail, type Shortcut } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { ThemeDialog } from "./ThemeSetting.tsx";
@@ -140,6 +140,7 @@ const closedPanel: {
   collapsed?: boolean;
   destination?: ProjectDestination | undefined;
   reviewId?: string | undefined;
+  fromSkill?: SkillPosition | undefined;
 } = {
   projectPage: null, tool: null, side: true,
 };
@@ -179,6 +180,7 @@ function Conversation({
   headerActions,
   panelTool,
   reviewId,
+  returnToSkill,
   side,
   toggleSide,
   openTool,
@@ -208,6 +210,7 @@ function Conversation({
   headerActions: ReactNode;
   panelTool: ConversationTool | null;
   reviewId?: string | undefined;
+  returnToSkill?: () => void;
   side: boolean;
   toggleSide: () => void;
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
@@ -752,6 +755,7 @@ function Conversation({
         "독립 검토":reviewOpen ? null : () => openTool("review"),
         "구간 요약":session.sectionId ? checkpointOpen ? null : () => openTool("checkpoint") : undefined,
         "인수인계 노트":handoffEnabled ? handoffOpen ? null : () => openTool("handoff") : undefined}}>
+      {reviewOpen && returnToSkill && <button type="button" className="skill-return" onClick={returnToSkill}>작업 절차로 돌아가기</button>}
       {handoffEnabled && visible && <HandoffNotes open={handoffOpen} token={token} session={session.id} title={session.title} turns={turns}
         toChat={newHandoffChat} toReview={value => {
           if (!reviewDraft.current?.prepare(value)) return false;
@@ -911,10 +915,10 @@ function Workspace({ token }: { token: string }) {
     closePanel();
   }
   const toggleSide = () => setPanel(previous => ({ ...previous, side: !previous.side }));
-  function openTool(tool: ConversationTool, opener?: HTMLElement) {
+  function openTool(tool: ConversationTool, opener?: HTMLElement, fromSkill?:SkillPosition) {
     if (opener || !activePage) panelOpener.current = opener ?? null;
     rememberPanelPage(id, tool);
-    setPanel(previous => ({ ...previous, tool, reviewId: undefined }));
+    setPanel(previous => ({ ...previous, tool, reviewId: undefined, fromSkill }));
   }
   function showProject(page: ProjectPage, destination?: ProjectDestination) {
     rememberPanelPage(id, page);
@@ -985,7 +989,7 @@ function Workspace({ token }: { token: string }) {
   }
   const [settings, setSettings] = useState<string>();
   const [themeOpen,setThemeOpen] = useState(false);
-  const [skillId,setSkillId] = useState<string>();
+  const [skill,setSkill] = useState<SkillPosition>();
   const rail = useRail();
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
@@ -1091,11 +1095,18 @@ function Workspace({ token }: { token: string }) {
   const [paletteOrigin,setPaletteOrigin] = useState<HTMLElement>();
   const dialogOrigin = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (settings || skillId || themeOpen || records || workListOpen || !dialogOrigin.current) return;
+    if (settings || skill || themeOpen || records || workListOpen || !dialogOrigin.current) return;
     const opener = dialogOrigin.current;
     dialogOrigin.current = null;
     if (!mediaKind && opener.checkVisibility()) opener.focus({preventScroll:true});
-  },[settings,skillId,themeOpen,records,workListOpen,mediaKind]);
+  },[settings,skill,themeOpen,records,workListOpen,mediaKind]);
+  function openSkillReview(position:SkillPosition) {
+    if (!currentSession) return;
+    focusAfterOpen.current=true;
+    openTool("review",dialogOrigin.current ?? undefined,position);
+    dialogOrigin.current=null;
+    setSkill(undefined);
+  }
   const onPanelShortcut = useEffectEvent((event: KeyboardEvent) => {
     if ((event.key.toLowerCase() === "k" || event.code === "KeyK") && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
         ready && !locked && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
@@ -1267,7 +1278,7 @@ function Workspace({ token }: { token: string }) {
     const opener = paletteOrigin.checkVisibility() ? paletteOrigin : sidebarLauncher.current ?? paletteOrigin;
     switch (target.type) {
       case "panel": goToTool(target.id,opener,false); return;
-      case "skill": dialogOrigin.current=opener; setSkillId(target.id); return;
+      case "skill": dialogOrigin.current=opener; setSkill({id:target.id}); return;
       case "file": launcher.current?.file(target.file,opener); return;
       case "session": setShowArchived(false); select(target.id); return;
       case "plugin": {
@@ -1393,7 +1404,15 @@ function Workspace({ token }: { token: string }) {
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
       {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
-      {skillId && <SkillReader token={token} id={skillId} close={()=>setSkillId(undefined)}/>}
+      {skill && !mediaKind && <SkillReader token={token} position={skill} hasChat={!!currentSession}
+        close={()=>setSkill(undefined)} navigate={(destination,index)=>{
+          const position={id:skill.id,index};
+          if (destination==="review") openSkillReview(position);
+          else {
+            setSkill(position);
+            openMedia(destination,null);
+          }
+        }}/>}
       {workListOpen && <WorkList token={token} returnToChat={task=>{
         const owner=sessions.find(row=>row.id===task.session && row.sectionId===task.section);
         if(!owner) return false;
@@ -1428,13 +1447,14 @@ function Workspace({ token }: { token: string }) {
         setPanel({projectPage:null, tool:"review", side:panel.side, reviewId:item.id});
         setWorkListOpen(false);
       }}/>}
-      {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={selectMediaTab} token={token}
+      {mediaKind && mediaKey && <MediaStudio kind={mediaKind} changeKind={selectMediaTab} token={token} fromSkill={!!skill}
         attachImage={attachImage}
         initialResult={mediaResult} reviewMedia={media => {
           if (!mediaReview.current?.prepare("이 결과의 장점과 수정할 점을 근거와 함께 알려 주세요.",undefined,media)) return;
           mediaOpener.current = null;
           setMediaKind(undefined); setMediaResult(undefined);
-          openTool("review");
+          if (skill) openSkillReview(skill);
+          else openTool("review");
           if (window.matchMedia("(width < 768px)").matches) setPanel(previous=>({...previous,side:false}));
         }}
         current={currentSession} sessions={sessions} catalog={sidebarCatalog} onOptions={setOptions}
@@ -1527,6 +1547,11 @@ function Workspace({ token }: { token: string }) {
             </>}
             panelTool={current.id === id ? panel.tool : null}
             reviewId={current.id === id ? panel.reviewId : undefined}
+            returnToSkill={panel.fromSkill ? ()=>{
+              dialogOrigin.current=panelOpener.current;
+              setSkill(panel.fromSkill);
+              closePanel();
+            } : undefined}
             side={panel.side}
             toggleSide={toggleSide}
             openTool={openTool}

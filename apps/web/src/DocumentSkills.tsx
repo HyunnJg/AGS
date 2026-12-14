@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { skillByteLimit, type InstalledSkill, type SkillPreview, type SkillSource, type SkillSummary } from "../../../packages/contracts/src/document-skills.ts";
+import { useEffect, useRef, useState } from "react";
+import { skillByteLimit, type InstalledSkill, type SkillDestination, type SkillPreview, type SkillSource, type SkillSummary } from "../../../packages/contracts/src/document-skills.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import "./document-skills.css";
@@ -33,12 +33,24 @@ function Introduction({skill}:{skill:SkillSummary}) {
   </div>;
 }
 
-function Steps({skill}:{skill:SkillPreview}) {
-  const [index,setIndex]=useState(0);
+const destinations:Record<SkillDestination,string>={
+  image:"미디어 작업실 · 이미지",video:"미디어 작업실 · 영상",review:"독립 검토",
+};
+export type SkillPosition={id:string; index?:number};
+type Navigate=(destination:SkillDestination,index:number)=>void;
+
+function Steps({skill,initial,hasChat,busy,open}:{
+  skill:SkillPreview; initial?:number; hasChat?:boolean; busy?:boolean; open?:Navigate;
+}) {
+  const [index,setIndex]=useState(initial ?? 0);
   const step=skill.steps[index];
+  const destination=step.destination;
+  const needsChat=destination==="review" && !hasChat;
+  const selected=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{ if (initial!==undefined) selected.current?.focus(); },[initial]);
   return <section aria-label="단계 미리보기" className="skill-steps">
     <ol>{skill.steps.map((row,i)=><li key={row.title}>
-      <button type="button" aria-pressed={i===index} onClick={()=>setIndex(i)}>
+      <button type="button" ref={i===index ? selected : null} disabled={busy} aria-pressed={i===index} onClick={()=>setIndex(i)}>
         <span>{i+1}</span>{row.title}
       </button>
     </li>)}</ol>
@@ -48,27 +60,54 @@ function Steps({skill}:{skill:SkillPreview}) {
         <dt>입력</dt><dd>{step.input}</dd>
         <dt>예상 결과</dt><dd>{step.output}</dd>
         <dt>문서에 적힌 필요 권한</dt><dd>{step.permission}</dd>
+        {destination && !open && <><dt>연결 화면</dt><dd>{destinations[destination]}</dd></>}
       </dl>
+      {destination && open && <>
+        <button type="button" className="primary" disabled={busy || needsChat}
+          onClick={()=>open(destination,index)}>{destinations[destination]} 열기</button>
+        {needsChat && <small>대화를 먼저 열어 주세요.</small>}
+      </>}
     </div>
   </section>;
 }
 
-export function SkillReader({token,id,close}:{token:string; id:string; close:()=>void}) {
+export function SkillReader({token,position,hasChat,navigate,close}:{
+  token:string; position:SkillPosition; hasChat:boolean; navigate:Navigate; close:()=>void;
+}) {
+  const {id,index}=position;
   const [skill,setSkill]=useState<SkillPreview>();
   const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  const checking=useRef<AbortController | null>(null);
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
     api(token,path+"/"+id,"GET",undefined,signal).then(response=>response.json())
       .then(data=>{ if (!signal.aborted) setSkill(data); })
       .catch(error=>{ if (!signal.aborted) setError(message(error)); });
-    return ()=>controller.abort();
+    return ()=>{ controller.abort(); checking.current?.abort(); };
   },[token,id]);
+  async function open(destination:SkillDestination,step:number) {
+    if (!skill || checking.current) return;
+    const controller=new AbortController();
+    checking.current=controller;
+    setBusy(true);
+    try {
+      // The document may have been disabled, replaced or removed since the preview opened.
+      const current:SkillPreview=await (await api(token,path+"/"+id,"GET",undefined,controller.signal)).json();
+      if (controller.signal.aborted) return;
+      if (current.digest!==skill.digest || current.steps[step]?.destination!==destination)
+        throw new Error("절차가 바뀌었습니다. 명령 팔레트에서 다시 선택하세요.");
+      navigate(destination,step);
+    } catch(error) {
+      if (!controller.signal.aborted) setError(message(error));
+    } finally { checking.current=null; setBusy(false); }
+  }
   return <ChatDialog title="작업 절차" className="skill-reader" close={close}>
     {error ? <p role="alert">{error}</p> : skill ? <>
       <Introduction skill={skill}/>
-      <p className="skill-note">미리보기 · 도구 실행과 외부 전송 없음</p>
-      <Steps skill={skill}/>
+      <p className="skill-note">화면만 엽니다. 생성과 전송은 별도로 승인하세요.</p>
+      <Steps skill={skill} initial={index} hasChat={hasChat} busy={busy} open={open}/>
     </> : <output>절차를 불러오는 중…</output>}
   </ChatDialog>;
 }
