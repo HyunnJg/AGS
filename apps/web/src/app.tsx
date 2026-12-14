@@ -39,7 +39,7 @@ import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
 import { ResumeWelcome } from "./SectionResume.tsx";
 import { staleStateMessage, memoryUseLabel } from "../../../packages/contracts/src/context.ts";
-import { AttachedReferences, AttachmentSummary, useFileReferences } from "./FileReferences.tsx";
+import { AttachedReferences, AttachmentSummary, confirmReferenceChange, useFileReferences } from "./FileReferences.tsx";
 import { type FileStart, type ProjectDestination, type ProjectPage, ProjectExcerptPicker, ProjectWorkspace } from "./ProjectWorkspace.tsx";
 import { type ConversationTool, forgetPanelPage, isProjectPage, lastPanelPage, panelNames, rememberPanelPage } from "./panelHistory.ts";
 import { forgetReadingPositions } from "./usePanelReadingPosition.ts";
@@ -515,7 +515,10 @@ function Conversation({
   const handoffOpen = panelTool === "handoff";
   const panelTitle = handoffOpen ? "작업 인수인계 노트" : checkpointOpen ? "구간 요약" : referencesOpen ? "첨부 자료" : "독립 검토";
   const reviewDraft = useRef<ReviewDraftHandle>(null);
-  useImperativeHandle(mediaReview, () => ({prepare: (...args) => reviewDraft.current?.prepare(...args) ?? false}));
+  useImperativeHandle(mediaReview, () => ({
+    prepare: (...args) => reviewDraft.current?.prepare(...args) ?? false,
+    selectReferences: ids => reviewDraft.current?.selectReferences(ids) ?? false,
+  }));
   const [production,setProduction] = useState<{reply:string; excerpt:string; opener:HTMLButtonElement}>();
   const actionItem = action && replyActions.find(item => item.activation === action.activation);
   function turnActions(t: Turn) {
@@ -943,6 +946,17 @@ function Workspace({ token }: { token: string }) {
     setMediaResult(result);
     setMediaKind(kind);
   }
+  function openSkillMedia(kind:MediaKind,position:SkillPosition,ids:string[]) {
+    if (ids.length) {
+      const key=mediaDraftKey(kind,id);
+      const draft=readMediaDraft(kind,drafts[key]?.text ?? "");
+      if (!draft) throw new Error("작업실에서 기존 초안을 확인한 뒤 발췌를 선택하세요.");
+      if (!confirmReferenceChange(draft.references,ids)) return;
+      saveDraft(key,JSON.stringify({...draft,references:ids}));
+    }
+    setSkill(position);
+    openMedia(kind,null);
+  }
   // Only an explicit tab selection changes the next sidebar destination.
   function selectMediaTab(kind:MediaKind) {
     setMediaKind(kind);
@@ -1100,8 +1114,9 @@ function Workspace({ token }: { token: string }) {
     dialogOrigin.current = null;
     if (!mediaKind && opener.checkVisibility()) opener.focus({preventScroll:true});
   },[settings,skill,themeOpen,records,workListOpen,mediaKind]);
-  function openSkillReview(position:SkillPosition) {
+  function openSkillReview(position:SkillPosition,ids:string[]=[]) {
     if (!currentSession) return;
+    if (ids.length && !mediaReview.current?.selectReferences(ids)) return;
     focusAfterOpen.current=true;
     openTool("review",dialogOrigin.current ?? undefined,position);
     dialogOrigin.current=null;
@@ -1404,14 +1419,11 @@ function Workspace({ token }: { token: string }) {
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
       {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
-      {skill && !mediaKind && <SkillReader token={token} position={skill} hasChat={!!currentSession}
-        close={()=>setSkill(undefined)} navigate={(destination,index)=>{
+      {skill && !mediaKind && <SkillReader key={currentSession?.id} token={token} position={skill} session={currentSession?.id ?? ""}
+        close={()=>setSkill(undefined)} navigate={(destination,index,ids)=>{
           const position={id:skill.id,index};
-          if (destination==="review") openSkillReview(position);
-          else {
-            setSkill(position);
-            openMedia(destination,null);
-          }
+          if (destination==="review") openSkillReview(position,ids);
+          else openSkillMedia(destination,position,ids);
         }}/>}
       {workListOpen && <WorkList token={token} returnToChat={task=>{
         const owner=sessions.find(row=>row.id===task.session && row.sectionId===task.section);
