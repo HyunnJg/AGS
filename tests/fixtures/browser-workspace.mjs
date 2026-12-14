@@ -156,7 +156,14 @@ export async function openBrowserWorkspace(t, providerPort, extensionPython = ""
   page.on("pageerror", (e) => pageErrors.push(e.message));
   await page.goto(base);
   await page.getByLabel("로컬 인증 토큰").fill(token);
-  await page.getByRole("button", { name: "작업실 열기" }).click();
+  // The empty state appears before the workspace is ready. Some tests stop the
+  // server immediately to seed the database, so finish the first task list read.
+  const [tasks] = await Promise.all([
+    page.waitForResponse(base + "/api/tasks"),
+    page.getByRole("button", { name: "작업실 열기" }).click(),
+  ]);
+  assert.equal(tasks.status(), 200, "Initial task list");
+  await tasks.json();
   await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
   return { dir, token, start, stop, base, context, page, pageErrors };
 }
