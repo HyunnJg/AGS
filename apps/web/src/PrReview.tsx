@@ -1,18 +1,31 @@
 import { useEffect, useState } from "react";
-import { prStates, pullRequest, reviewing, verdicts, type PrRecord, type PrPreview } from "../../../packages/contracts/src/pr-review.ts";
+import { canInterrupt, prStates, pullRequest, reviewing, verdicts, type PrRecord, type PrPreview } from "../../../packages/contracts/src/pr-review.ts";
 import { api } from "./api.ts";
 
-function Evidence({row}:{row:PrRecord}) {
+function Evidence({row,pending,interrupt}:{row:PrRecord;pending:boolean;interrupt:()=>void}) {
+  const [confirming,setConfirming]=useState(false);
   const {result}=row;
   return <section className="pr-evidence">
-    {reviewing(row.status) && <output>이 창을 닫아도 작업 목록에서 진행 상황을 확인할 수 있습니다.</output>}
+    {canInterrupt(row.status) && (confirming ? <>
+      <p>커밋 <code>{row.head.slice(0,10)}</code> 검토를 중단할까요?</p>
+      <p>이미 전송된 요청은 사용량이 차감될 수 있습니다. 검토가 먼저 끝나면 결과가 저장됩니다.</p>
+      <div className="web-actions">
+        <button type="button" disabled={pending} onClick={()=>setConfirming(false)}>검토 계속</button>
+        <button type="button" disabled={pending} onClick={interrupt}>중단 요청</button>
+      </div>
+    </> : <div className="web-heading">
+      <output>이 창을 닫아도 작업 목록에서 진행 상황을 확인할 수 있습니다.</output>
+      <button type="button" disabled={pending} onClick={()=>setConfirming(true)}>검토 중단</button>
+    </div>)}
+    {row.status==="stopping" && <output>Codex의 중단 응답을 기다리고 있습니다.</output>}
+    {row.status==="checking" && <output>검토 종료 상태와 결과를 확인하고 있습니다.</output>}
     {result && <>
       <strong>{verdicts[result.verdict]}</strong>
       <p>{result.summary}</p>
       {[...new Set(result.findings)].map(item=><p key={item}>• {item}</p>)}
       <p>확인 한계 · {result.limitations}</p>
     </>}
-    {row.status==="unknown" && <p>연결이 끊겨 결과를 확인하지 못했습니다. 자동으로 다시 보내지 않습니다. 중복 요청에 유의하세요.</p>}
+    {row.status==="unknown" && <p>검토가 어떻게 끝났는지 확인하지 못했습니다. 자동으로 다시 보내지 않습니다. 중복 요청에 유의하세요.</p>}
     {row.status==="changed" && <p>검토 대상 또는 연결이 바뀌었습니다. 변경분을 다시 확인하세요.</p>}
     {row.status==="failed" && <p>Codex CLI 설치·로그인과 읽기 전용 설정을 확인하세요. 기존 CLI 검토도 사용할 수 있습니다.</p>}
     {row.status==="interrupted" && <p>검토가 중단되어 판정이 없습니다.</p>}
@@ -47,10 +60,15 @@ export function PrReview({token,path,url,label,back,source,task}:Props) {
     void load();
     return ()=>{controller.abort();clearTimeout(timer);};
   },[token,path,pending]);
-  async function submit() {
-    if(!source || pending) return;
+  async function submit(run?:string) {
+    if((!source && !run) || pending) return;
     setError("");setPending(true);
     try {
+      if(run){
+        await api(token,path,"POST",{interrupt:true,run});
+        setRecords(rows=>rows?.map(row=>row.id===run ? {...row,status:"stopping"} : row));
+        return;
+      }
       const body=preview ? {approved:true,ticket:preview.ticket} : {preview:true,...source};
       const value=await (await api(token,path,"POST",body)).json();
       if(!preview) setPreview(value);
@@ -88,7 +106,7 @@ export function PrReview({token,path,url,label,back,source,task}:Props) {
     {rows?.length===0 && <p>{task?"이 검토 기록을 찾을 수 없습니다.":"아직 검토 기록이 없습니다."}</p>}
     {rows?.map((row,i)=><details key={row.id} open={i===0}>
       <summary>{prStates[row.status]} · {row.head.slice(0,10)} · {new Date(row.created).toLocaleString()}</summary>
-      <Evidence row={row}/>
+      <Evidence row={row} pending={pending} interrupt={()=>void submit(row.id)}/>
     </details>)}
     {source && !preview && <small>연결할 수 없으면 사용 설명서의 ‘공식 Codex CLI에 PR 검토 맡기기’를 이용하세요.</small>}
   </div>;

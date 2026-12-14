@@ -242,7 +242,10 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 - `GET`은 링크별 최근 10건의 진행 상태와 저장된 결과를 반환한다. 완료 판정은 `result`의 `head,verdict,summary,findings,limitations`로 구성한다. 링크 변경·삭제로 이전 주소의 검토 기록을 분리한다.
 - `POST`에 `{preview:true,revision,session,sectionRevision}`을 보내면 공개 GitHub PR의 `{url,base,head,diff,digest,version,ticket}`을 반환한다. 두 커밋으로 고정한 텍스트 변경분의 상한은 256 KiB이며 digest는 SHA-256이다. 저장된 연결 키를 사용하지 않는다.
 - 같은 주소에 `{approved:true,ticket}`만 보내면 승인 한 건을 소비하고 202와 `{id}`를 반환한다. 승인은 5분 뒤 만료되며 같은 링크의 새 미리보기가 이전 승인을 대체한다. 재사용·소속 변경은 409다. 링크당 1건, 서버당 2건까지 동시 실행한다.
-- `GET /api/tasks?include=media`는 검토 본문 없이 `prReviews`에 진행 중 우선 최근 10건을 함께 반환한다. 상태는 `connecting`, `reviewing`, `writing`, `completed`, `interrupted`, `failed`, `unknown`, `changed`다. 일반 `GET /api/tasks`와 배지 수에는 포함하지 않는다.
+- 같은 주소에 `POST`로 `{interrupt:true,run}`을 보낸다. `run`은 AGS가 이 링크의 실행에 발급한 `id`다. 수락하면 202와 `{id}`를 반환한다. 다른 링크의 실행, 이미 종료됐거나 중단 요청·확인 중인 실행은 409다. CLI 스레드·턴 ID 등 추가 필드는 400이다.
+- `connecting`에서 취소하면 변경분을 전송하지 않고 `interrupted`로 끝난다. `reviewing`과 `writing`에서는 `stopping`으로 바꾼 뒤 해당 턴에 중단을 요청한다. 스레드가 유휴 상태이거나 완료 판정을 검증할 때는 `checking`으로 표시한다. 두 상태 모두 진행 중으로 간주한다.
+- 실제 종료 상태는 같은 주소의 `GET`에서 확인한다. `completed`, `interrupted`, `failed`, `unknown`, `changed` 중 검증된 `completed`에만 판정이 있다. 전송 후 중단 요청에서 12초 안에 종료를 확인하지 못하거나 도중에 연결이 끊기면 `unknown`으로 남기고 재전송하지 않는다.
+- `GET /api/tasks?include=media`는 검토 본문 없이 `prReviews`에 진행 중 우선 최근 10건을 함께 반환한다. 일반 `GET /api/tasks`와 배지 수에는 포함하지 않는다.
 
 ### 프로젝트와 읽기 전용 파일
 

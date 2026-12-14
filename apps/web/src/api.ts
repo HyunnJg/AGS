@@ -41,6 +41,7 @@ const workspaceMessages: Record<string, string> = {
   github_unavailable: "GitHub에 연결하지 못했습니다. 저장된 링크는 그대로 사용할 수 있습니다.",
   pr_changed: "대상이 바뀌었거나 승인이 만료됐습니다. 변경분을 다시 확인하세요.",
   pr_busy: "검토가 이미 진행 중입니다. 작업 목록에서 확인하세요.",
+  pr_not_active: "이미 종료됐거나 중단을 요청한 검토입니다. 최신 상태를 확인하세요.",
   pr_unavailable: "공개 PR과 GitHub 조회 한도를 확인하세요. 비공개 PR은 기존 CLI 검토를 이용하세요.",
   pr_diff_invalid: "비어 있거나 256 KiB를 넘는 변경분 또는 지원하지 않는 형식입니다.",
   codex_missing: "Codex CLI 실행 파일을 찾을 수 없습니다. 설치 경로나 AGS_CODEX_PATH 설정을 확인하세요.",

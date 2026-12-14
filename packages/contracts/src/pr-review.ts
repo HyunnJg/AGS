@@ -6,6 +6,7 @@ export function pullRequest(url:string) {
 export const verdicts = {no_findings:"지적 사항 없음",changes_requested:"수정 권고",inconclusive:"판단 보류"};
 export const prStates = {
   connecting:"Codex 연결 중", reviewing:"변경분 검토 중", writing:"검토 의견 작성 중",
+  stopping:"중단 요청 중", checking:"검토 결과 확인 중",
   completed:"검토 완료", interrupted:"중단됨", failed:"검토 실패", unknown:"결과 미확인", changed:"대상 변경됨",
 };
 export type PrState = keyof typeof prStates;
@@ -17,6 +18,9 @@ export type PrTask = PrTarget & {
 };
 export type PrRecord = PrTask & {result?:PrResult};
 
-export function reviewing(status:PrState) {
+export function canInterrupt(status:PrState) {
   return status==="connecting" || status==="reviewing" || status==="writing";
+}
+export function reviewing(status:PrState) {
+  return canInterrupt(status) || status==="stopping" || status==="checking";
 }

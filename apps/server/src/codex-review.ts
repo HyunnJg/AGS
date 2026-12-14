@@ -103,6 +103,41 @@ export async function codexVersion() {
 }
 
 const disabled=["apps","hooks","plugins","shell_tool","browser_use","multi_agent","memories","unified_exec","code_mode"];
+type Send=(method:string,params:object,id:number)=>void;
+
+// Only consume replies to our control requests. Server requests (including approvals)
+// must still go through reviewTurn, which rejects them without granting permissions.
+export function interruptControl(threadId:string,turnId:string,send:Send,checking:()=>void) {
+  const cancelId=5,readId=6;
+  let phase:"running"|"sent"|"reading"|"read"="running";
+  return {
+    stop(){
+      if(phase!=="running") return;
+      phase="sent";
+      send("turn/interrupt",{threadId,turnId},cancelId);
+    },
+    consume(event:Record<string,unknown>){
+      if(phase==="running" || "method" in event) return false;
+      if(event.id===cancelId){
+        if(phase!=="sent") return true;
+        // A rejected interrupt can race a normal completion. Never retry the turn.
+        phase="reading";
+        send("thread/read",{threadId,includeTurns:false},readId);
+      } else if(event.id===readId && phase!=="sent"){
+        if(phase==="read") return true;
+        phase="read";
+        if(!event.error){
+          const snapshot=object(object(event.result).thread);
+          requireProtocol(snapshot.id===threadId && snapshot.ephemeral===true);
+          // Ephemeral metadata cannot distinguish interrupted from completed.
+          if(object(snapshot.status).type==="idle") checking();
+        }
+      } else return false;
+      return true;
+    },
+  };
+}
+
 async function* messages(stream:NodeJS.ReadableStream) {
   let size=0,buffer="";
   const decoder=new TextDecoder("utf-8",{fatal:true});
@@ -119,7 +154,7 @@ async function* messages(stream:NodeJS.ReadableStream) {
 }
 
 export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
-  progress:(state:PrState)=>void,confirm:()=>Promise<void>):Promise<Finish> {
+  progress:(state:PrState)=>void,confirm:()=>Promise<void>,interrupt:AbortSignal):Promise<Finish> {
   const cwd=await mkdtemp(join(tmpdir(),"ags-pr-"));
   let servers:string[]=[];
   try {
@@ -176,15 +211,25 @@ export async function runCodex(file:string,review:PrPreview,signal:AbortSignal,
           review.url,"base "+review.base,"head "+review.head,review.diff].join("\n");
         progress("reviewing");
         send("turn/start",{threadId,input:[{type:"text",text}],outputSchema:schema},4);
-        const turn=object((await reply(4)).turn);
+        const turnId=identifier(object((await reply(4)).turn).id);
         let writing=false;
-        const update=reviewTurn(threadId,identifier(turn.id),review.head,()=>{
-          if(!writing) progress("writing");
+        const update=reviewTurn(threadId,turnId,review.head,()=>{
+          if(!writing && !interrupt.aborted) progress("writing");
           writing=true;
         });
         for(const event of early){const finish=update(event);if(finish)return finish;}
-        for await(const event of input){const finish=update(event);if(finish)return finish;}
-        throw new Error("disconnected");
+        // A stop may arrive before turn/start replies. Only target the ID returned for this run.
+        const {stop,consume}=interruptControl(threadId,turnId,send,()=>progress("checking"));
+        if(interrupt.aborted) stop();
+        else interrupt.addEventListener("abort",stop,{once:true});
+        try {
+          for await(const event of input){
+            if(consume(event)) continue;
+            const finish=update(event);
+            if(finish)return finish;
+          }
+          throw new Error("disconnected");
+        } finally {interrupt.removeEventListener("abort",stop);}
       } finally {
         proc.stdin.end();
         proc.kill();
