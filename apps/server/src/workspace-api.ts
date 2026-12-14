@@ -90,6 +90,9 @@ export async function workspaceApi(
             store.prReviews.decline(link,body.run,body.decline);
             return json({id:body.run},202);
           }
+          if ("refresh" in body && body.refresh===true && "run" in body &&
+              typeof body.run==="string" && /^[a-f0-9-]{36}$/.test(body.run) && Object.keys(body).length===2)
+            return json(await store.prReviews.refresh(link,body.run));
           if ("interrupt" in body && body.interrupt===true && "run" in body &&
               typeof body.run==="string" && /^[a-f0-9-]{36}$/.test(body.run) && Object.keys(body).length===2) {
             store.prReviews.interrupt(link,body.run);

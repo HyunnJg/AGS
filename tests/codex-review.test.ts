@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pullRequest } from "../packages/contracts/src/pr-review.ts";
-import { interruptControl, reviewTurn } from "../apps/server/src/codex-review.ts";
+import { interruptControl, reviewTurn, threadMonitor } from "../apps/server/src/codex-review.ts";
 
 const head="a".repeat(40);
 const result = {head, verdict:"no_findings", summary:"확인 완료", findings:[], limitations:"변경분만 확인"};
@@ -57,4 +57,48 @@ test("중단 응답·임시 스레드 재조회는 한 번씩만 처리하며 �
   other.stop();
   other.consume({id:5,result:{}});
   assert.throws(()=>other.consume(idle));
+});
+
+test("재접속은 같은 임시 스레드의 상태만 읽고 승인 요청·중단 응답과 구분한다",async()=>{
+  const calls:unknown[]=[];
+  const monitor=threadMonitor("t",(...args)=>calls.push(args));
+  const first=monitor.read(),second=monitor.read();
+  assert.deepEqual(calls,[["thread/read",{threadId:"t",includeTurns:false},7]]);
+  assert.equal(monitor.consume({id:7,method:"item/permissions/requestApproval",params:{}}),false);
+  assert.equal(monitor.consume({id:6,result:{}}),false);
+  const snapshot=(id:number,type:string,thread="t",ephemeral=true)=>({id,result:{
+    thread:{id:thread,ephemeral,status:{type,activeFlags:[]},preview:"private"}
+  }});
+  assert.ok(monitor.consume(snapshot(7,"active")));
+  assert.deepEqual(await Promise.all([first,second]),["active","active"]);
+  const next=monitor.read();
+  assert.ok(monitor.consume(snapshot(7,"idle")));
+  assert.ok(monitor.consume(snapshot(8,"active","other")));
+  assert.equal(await next,"unavailable");
+  for(const reply of [snapshot(9,"active","t",false),snapshot(10,"systemError"),{id:11,error:{message:"private"}}]){
+    const read=monitor.read();
+    assert.ok(monitor.consume(reply));
+    assert.equal(await read,"unavailable");
+  }
+  const idle=monitor.read();
+  monitor.consume(snapshot(12,"idle"));
+  assert.equal(await idle,"idle");
+  const last=monitor.read();
+  monitor.close();
+  assert.ok(monitor.consume(snapshot(13,"active")));
+  assert.equal(await last,"unavailable");
+  assert.equal(await monitor.read(),"unavailable");
+  assert.equal(calls.length,7);
+});
+
+test("누락된 상태 응답은 만료시키고 뒤늦은 응답이 새 조회를 덮지 않는다",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const monitor=threadMonitor("t",()=>{});
+  const first=monitor.read();
+  t.mock.timers.tick(4000);
+  assert.equal(await first,"unavailable");
+  const second=monitor.read();
+  assert.ok(monitor.consume({id:7,result:{thread:{id:"t",ephemeral:true,status:{type:"idle"}}}}));
+  assert.ok(monitor.consume({id:8,result:{thread:{id:"t",ephemeral:true,status:{type:"active",activeFlags:[]}}}}));
+  assert.equal(await second,"active");
 });

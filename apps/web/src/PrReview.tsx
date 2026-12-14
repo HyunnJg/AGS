@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { canInterrupt, prScopeLabels, prStates, pullRequest, reviewing, verdicts, type PrRecord, type PrPreview } from "../../../packages/contracts/src/pr-review.ts";
 import { api } from "./api.ts";
 
@@ -51,30 +51,71 @@ function Evidence({row,pending,interrupt,decline}:{row:PrRecord;pending:boolean;
 
 type Props={token:string;path:string;url:string;label:string;back:()=>void;
   source?:{session:string;sectionRevision:number;revision:number};task?:string};
+const remoteLabel={
+  unchecked:"검토 요청 전송됨",active:"Codex 검토 중",
+  idle:"Codex가 대기 중입니다. 검토 종료 응답을 기다립니다.",
+  unavailable:"Codex 상태를 확인하지 못했습니다. 검토를 다시 보내지 않았습니다.",
+};
+const disconnected="연결이 끊겼습니다. 검토를 다시 보내지 않고 상태만 확인합니다.";
 export function PrReview({token,path,url,label,back,source,task}:Props) {
   const [records,setRecords]=useState<PrRecord[]>();
   const [preview,setPreview]=useState<PrPreview>();
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
+  const [readError,setReadError]=useState("");
+  const [checking,setChecking]=useState(false);
+  const [revision,setRevision]=useState(0);
+  const checked=useRef(-1);
+  const retry=useCallback(()=>setRevision(value=>value+1),[]);
   useEffect(()=>{
+    const show=()=>{if(!document.hidden) retry();};
+    window.addEventListener("online",show);
+    document.addEventListener("visibilitychange",show);
+    return ()=>{
+      window.removeEventListener("online",show);
+      document.removeEventListener("visibilitychange",show);
+    };
+  },[retry]);
+  useEffect(()=>{
+    setChecking(false);
     if(pending) return;
     const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{
+      if(document.hidden) return;
+      const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]);
       try {
-        const rows:PrRecord[]=await (await api(token,path,"GET",undefined,controller.signal)).json();
+        let rows:PrRecord[]=await (await api(token,path,"GET",undefined,signal)).json();
         if(controller.signal.aborted) return;
+        const live=rows.find(row=>row.url===url && (!task || row.id===task) && reviewing(row.status));
+        if(live) setPreview(undefined);
+        if(!live) checked.current=revision;
+        if(checked.current!==revision && live?.remote){
+          setChecking(true);
+          setRecords(rows);
+          rows=await (await api(token,path,"POST",{refresh:true,run:live.id},signal)).json();
+          if(controller.signal.aborted) return;
+          checked.current=revision;
+        }
+        setChecking(false);
+        setReadError("");
         setRecords(rows);
-        if(rows.some(row=>reviewing(row.status))) timer=setTimeout(load,1500);
+        if(rows.some(row=>(!task || row.id===task) && reviewing(row.status))) timer=setTimeout(load,1500);
       } catch(e) {
-        if(!controller.signal.aborted) setError(e instanceof Error ? e.message : "기록을 불러오지 못했습니다.");
+        if(controller.signal.aborted) return;
+        checked.current=-1;
+        setChecking(false);
+        const transient=e instanceof TypeError || signal.aborted;
+        setReadError(transient ? disconnected :
+          e instanceof Error ? e.message : "기록을 불러오지 못했습니다.");
+        if(transient) timer=setTimeout(load,3000);
       }
     };
     void load();
     return ()=>{controller.abort();clearTimeout(timer);};
-  },[token,path,pending]);
+  },[token,path,url,task,pending,revision]);
   async function submit(run?:string,decline?:string) {
-    if((!source && !run) || pending) return;
+    if((!source && !run) || pending || readError) return;
     setError("");setPending(true);
     try {
       if(run && decline){
@@ -93,18 +134,29 @@ export function PrReview({token,path,url,label,back,source,task}:Props) {
       if(!preview) setPreview(value);
       else {setRecords(undefined);setPreview(undefined);}
     } catch(e) {
-      setError(e instanceof Error ? e.message : "검토를 준비하지 못했습니다.");
+      if(e instanceof TypeError){
+        checked.current=-1;
+        setReadError(disconnected);
+      }else setError(e instanceof Error ? e.message : "검토를 준비하지 못했습니다.");
       setPreview(undefined);
     } finally {setPending(false);}
   }
   const target=pullRequest(url);
   const rows=records?.filter(row=>row.url===url && (!task || row.id===task));
   const running=records?.some(row=>reviewing(row.status));
+  const remote=rows?.find(row=>row.remote)?.remote;
   return <div className="pr-review">
     <div className="web-heading"><strong>{label}</strong>
       <button type="button" onClick={back}>{source?"자료 모음으로":"작업 목록으로"}</button></div>
     {target && <a href={url} target="_blank" rel="noopener noreferrer">{target.repo} #{target.number} ↗</a>}
-    {source && !running && records && <section className="pr-proposal">
+    {readError ? <div className="web-heading">
+      <span role="alert">{readError}</span>
+      <button type="button" disabled={checking} onClick={retry}>상태 다시 확인</button>
+    </div> : remote && <div className="web-heading">
+      <output>{checking?"Codex 상태 확인 중…":remoteLabel[remote]}</output>
+      <button type="button" disabled={checking || pending} onClick={retry}>상태 다시 확인</button>
+    </div>}
+    {source && !running && records && !readError && <section className="pr-proposal">
       {preview ? <>
         <strong>{preview.version} · 읽기 전용</strong>
         <p className="pr-refs"><span>기준 {preview.base.slice(0,10)}</span><span>검토 {preview.head.slice(0,10)}</span></p>
@@ -121,12 +173,12 @@ export function PrReview({token,path,url,label,back,source,task}:Props) {
       {pending && <output>{preview?"검토 요청 중…":"변경분 확인 중…"}</output>}
     </section>}
     {error && <p role="alert">{error}</p>}
-    {!rows && !error && <output>검토 기록을 불러오는 중…</output>}
+    {!rows && !error && !readError && <output>검토 기록을 불러오는 중…</output>}
     {rows?.length===0 && <p>{task?"이 검토 기록을 찾을 수 없습니다.":"아직 검토 기록이 없습니다."}</p>}
     {rows?.map((row,i)=><details key={row.id} open={i===0}>
       <summary>{prStates[row.status]} · {row.head.slice(0,10)} · {new Date(row.created).toLocaleString()}</summary>
-      <Evidence row={row} pending={pending} interrupt={()=>void submit(row.id)} decline={id=>void submit(row.id,id)}/>
+      <Evidence row={row} pending={pending || !!readError} interrupt={()=>void submit(row.id)} decline={id=>void submit(row.id,id)}/>
     </details>)}
-    {source && !preview && <small>연결할 수 없으면 사용 설명서의 ‘공식 Codex CLI에 PR 검토 맡기기’를 이용하세요.</small>}
+    {source && !preview && !running && !readError && <small>연결할 수 없으면 사용 설명서의 ‘공식 Codex CLI에 PR 검토 맡기기’를 이용하세요.</small>}
   </div>;
 }

@@ -247,6 +247,8 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 - 실제 종료 상태는 같은 주소의 `GET`에서 확인한다. `completed`, `interrupted`, `failed`, `unknown`, `changed` 중 검증된 `completed`에만 판정이 있다. 전송 후 중단 요청에서 12초 안에 종료를 확인하지 못하거나 도중에 연결이 끊기면 `unknown`으로 남기고 재전송하지 않는다.
 - 추가 권한 요청이 있을 때만 링크별 `GET`의 해당 기록에 `requests: [{id,number,scopes}]`가 붙는다. `id`는 AGS가 발급한 일회용 요청 ID이고 `number`는 해당 실행 안에서의 표시 순번이다. 범위는 `command`, `terminal`, `fileChange`, `network`, `read`, `write` 중 하나 이상이다. 원격 ID·명령·경로·사유는 반환하지 않는다.
 - 같은 주소에 `POST`로 `{run,decline}`을 보내면 해당 요청 한 건을 거절하고 202와 `{id}`를 반환한다. `run`은 실행 ID이고 `decline`은 요청 ID다. 다른 링크·실행, 이미 처리됐거나 종료된 요청은 409다. 권한 부여나 임의 응답을 지정하는 필드는 400이다. 검토 전체를 중단하려면 기존 `interrupt`를 사용한다.
+- 같은 주소에 `POST`로 `{refresh:true,run}`만 보내면 해당 실행의 현재 상태를 확인한 뒤 링크별 `GET`과 같은 형식으로 기록을 반환한다. 다른 링크의 실행은 409, 원격 ID나 추가 필드는 400이다. 이미 끝났거나 서버 재시작으로 연결을 잃은 실행은 저장된 기록만 읽는다. 새 검토나 GitHub 조회를 시작하지 않는다.
+- 살아 있는 턴에만 `remote`가 붙는다. 값은 `unchecked`(조회 전), `active`(진행 중), `idle`(유휴), `unavailable`(응답 오류·불일치 또는 3초 내 미응답) 중 하나다. 이 값은 마지막 상태 조회 결과다. 검토 판정은 기존 `status`와 `result`로만 확인한다. 원격 응답 원문은 보내지 않는다.
 - `GET /api/tasks?include=media`는 검토 본문 없이 `prReviews`에 진행 중 우선 최근 10건을 함께 반환한다. 대기 요청이 있으면 해당 실행에 `requestCount`를 붙인다. 일반 `GET /api/tasks`는 검토 목록을 생략한다. 두 응답 모두 대기 중인 권한 요청이 있을 때만 `prApprovalCount`를 반환한다. 배지에는 이 건수만 더한다.
 
 ### 프로젝트와 읽기 전용 파일

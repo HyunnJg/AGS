@@ -22,7 +22,8 @@ export type PrTask = PrTarget & {
   id:string; section:string; label:string; project:string; link:string; session:string|null; created:number; status:PrState;
   requestCount?:number;
 };
-export type PrRecord = PrTask & {result?:PrResult;requests?:PrApproval[]};
+export type PrRemote = "active"|"idle"|"unavailable";
+export type PrRecord = PrTask & {result?:PrResult;requests?:PrApproval[];remote?:PrRemote|"unchecked"};
 
 export function canInterrupt(status:PrState) {
   return status==="connecting" || status==="reviewing" || status==="writing";
