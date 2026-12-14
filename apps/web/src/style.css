@@ -1576,8 +1576,8 @@ header h2 {
 @media (max-width: 480px) {
   .chat-dialog.excerpt-picker { padding: var(--space-3); }
   .excerpt-picker .dialog-top { margin-bottom: var(--space-2); }
-  .excerpt-picker .dialog-top h2 { font-size: 1.125rem; word-break: keep-all; }
-  .excerpt-picker .dialog-top button { flex: none; min-height: 44px; }
+  :is(.excerpt-picker, .extension-action) .dialog-top h2 { font-size: 1.125rem; word-break: keep-all; }
+  :is(.excerpt-picker, .extension-action) .dialog-top button { flex: none; min-height: 44px; }
   .excerpt-picker .project-body { padding: 0; }
 }
 .comparison-results { display: grid; gap: var(--space-4); margin-top: var(--space-5); }
@@ -1586,6 +1586,8 @@ header h2 {
 .embedding-compare blockquote { margin: var(--space-1) 0; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border); white-space: pre-wrap; }
 .developer-api { display: grid; gap: var(--space-4); max-width: 52rem; overflow-wrap: anywhere; }
 .developer-api :is(h4,p) { margin: 0; }
+.mcp-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.mcp-controls output { color: var(--text-muted); font-size: .875rem; }
 .developer-api fieldset, .developer-api section { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-4); border: 1px solid var(--border-control); border-radius: .6rem; }
 .developer-api label { display: grid; gap: var(--space-1); }
 .developer-api .match-case { display: flex; align-items: center; }

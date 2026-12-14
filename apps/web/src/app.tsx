@@ -488,7 +488,7 @@ function Conversation({
   }
   const [speechTurn, setSpeechTurn] = useState<string>();
   const speech = visible && speechTurn && turns.find(t => t.id === speechTurn && t.status === "completed");
-  const [action, setAction] = useState<{turn: string; extension: string}>();
+  const [action, setAction] = useState<{turn: string; activation: string}>();
   const reviewOpen = panelTool === "review";
   const referencesOpen = panelTool === "references";
   const checkpointOpen = panelTool === "checkpoint";
@@ -513,7 +513,7 @@ function Conversation({
   const reviewDraft = useRef<ReviewDraftHandle>(null);
   useImperativeHandle(mediaReview, () => ({prepare: (...args) => reviewDraft.current?.prepare(...args) ?? false}));
   const [production,setProduction] = useState<{reply:string; excerpt:string; opener:HTMLButtonElement}>();
-  const actionItem = replyActions.find(item => item.id === action?.extension);
+  const actionItem = action && replyActions.find(item => item.activation === action.activation);
   function turnActions(t: Turn) {
     if (t.status !== "completed" || !t.reply.trim()) return null;
     return <>
@@ -526,7 +526,7 @@ function Conversation({
       {visible && <ReplyExcerptButton label="미디어 제작" open={(excerpt,opener) => setProduction({reply:t.reply,excerpt,opener})} />}
       {replyActions.map(item =>
         <button key={item.id} type="button" aria-haspopup="dialog"
-          onClick={() => setAction({turn: t.id, extension: item.id})}>{item.name}</button>)}
+          onClick={() => { if (item.activation) setAction({turn:t.id,activation:item.activation}); }}>{item.name}</button>)}
     </>;
   }
   const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
@@ -662,7 +662,7 @@ function Conversation({
       </ChatDialog>}
       {speech && <AnswerSpeech key={speech.id} token={token} session={session.id} turn={speech.id} reply={speech.reply}
         close={() => setSpeechTurn(undefined)} />}
-      {visible && actionItem && actionTurn && <ChatDialog title={`답변에서 ${actionItem.name}`} close={() => setAction(undefined)}>
+      {visible && actionItem && actionTurn && <ChatDialog className="extension-action" title={`답변에서 ${actionItem.name}`} close={() => setAction(undefined)}>
         <ExtensionForm key={actionTurn.id + actionItem.digest} token={token} session={session.id} item={actionItem}
           refs={references.refs} initialInput={actionTurn.reply} />
         {references.error && <p role="alert">{references.error}</p>}
@@ -1024,7 +1024,7 @@ function Workspace({ token }: { token: string }) {
   }, [handoffEnabled]);
   const displayExtensions = useMemo(() => extensions.items.filter(item => item.enabled && item.available &&
     (item.displayFrame || item.displayScript) && item.slots.includes("display") && item.permissions.includes("reply-display:read")), [extensions.items]);
-  const replyActions = extensions.items.filter(item => item.enabled && item.available && item.slots.includes("message-action"));
+  const replyActions = extensions.items.filter(item => item.activation && item.slots.includes("message-action"));
   const [displayRules, setDisplayRules] = useState<DisplayRule[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPresetSummary[]>([]);
   const presetRevision = useRef(0);

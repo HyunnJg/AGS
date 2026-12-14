@@ -102,11 +102,13 @@ export function ExtensionManager({ token, catalog }: {
     } catch (e) { catalog.setError(e instanceof Error ? e.message : "플러그인을 삭제하지 못했습니다."); }
     finally { setBusy(false); }
   }
-  async function toggle(item: LocalExtension) {
+  async function toggle(item: LocalExtension, connection = false) {
     setBusy(true); catalog.setError("");
     try {
-      const response = await api(token, `${path}/${item.id}`, "PUT", {
-        enabled: !item.enabled, approved: !item.enabled, digest: item.digest,
+      const response = await api(token, `${path}/${item.id}${connection ? "/connection" : ""}`, "PUT", connection ? {
+        connected: !item.connection, digest:item.digest,
+      } : {
+        enabled: !item.enabled, approved: !item.enabled, digest: item.digest, connection:item.connection,
       });
       catalog.setItems(await response.json());
     } catch (e) { catalog.setError(e instanceof Error ? e.message : "설정을 저장하지 못했습니다."); }
@@ -120,13 +122,26 @@ export function ExtensionManager({ token, catalog }: {
       <p>{item.description}</p>
       <details><summary>배포본 확인 정보</summary><p>{item.id.startsWith("user-") ? "사용자 파일" : "AGS 동봉본"} v{item.version} · {item.slots.map(slot => slotNames[slot]).join(", ")} · {item.id}</p>
         <p>승인 대상 SHA-256</p><code>{item.digest}</code></details>
-      <p>허용 범위 · {item.permissions.map(permission => permissionNames[permission]).join(", ")}</p>
+      {item.runtime==="MCP" ? <>
+        <p>{item.connection ? "허용 범위 · 이 PC에서 실행할 때마다 확인한 문구와 선택한 발췌 본문만 읽습니다." :
+          "연결하면 이 PC에 동봉된 도구 목록만 확인합니다. 대화와 발췌는 읽지 않습니다."}</p>
+        {item.connection && <small>연결을 해제하거나 서버를 다시 시작하면 권한이 사라집니다.</small>}
+      </> : <p>허용 범위 · {item.permissions.map(permission => permissionNames[permission]).join(", ")}</p>}
       {item.slots.includes("display") && <p>켜면 기존 답변과 새로 완료된 답변에 자동 적용됩니다. 끄면 이전 표시로 돌아갑니다.</p>}
       {item.args.length > 0 && <ExtensionPreferences key={item.digest} token={token} item={item} update={catalog.setItems} />}
       {!item.available && <output>배포 파일을 확인하세요.{item.runtime === "Python" && " 서버의 AGS_EXTENSION_PYTHON에 Python 3 실행 파일의 절대 경로가 필요합니다."}</output>}
-      <button type="button" disabled={busy || (!item.available && !item.enabled)} onClick={() => void toggle(item)}>
-        {item.title} {item.enabled ? "끄기" : "권한 확인하고 켜기"}
-      </button>
+      <div className={item.runtime==="MCP" ? "mcp-controls" : undefined}>
+        {(item.runtime!=="MCP" || item.connection) &&
+          <button type="button" disabled={busy || (!item.available && !item.enabled)} onClick={() => void toggle(item)}>
+            {item.title} {item.enabled ? "끄기" : "권한 확인하고 켜기"}
+          </button>}
+        {item.runtime==="MCP" && <>
+          <button type="button" disabled={busy || (!item.available && !item.connection)} onClick={()=>void toggle(item,true)}>
+            {item.connection ? "MCP 연결 해제" : "로컬 MCP 연결하고 도구 확인"}
+          </button>
+          <output>{item.connection ? item.enabled ? "연결됨 · 켜짐" : "연결됨 · 꺼짐" : "연결 안 됨"}</output>
+        </>}
+      </div>
       {item.id.startsWith("user-") && (removing === item.digest ? <div>
         <p>{(item.workflow || item.fields || !item.available) ? "등록 사본과 이 플러그인에 저장한 설정·기록을 모두 삭제합니다." : "작업실에 등록한 사본과 전역 설정을 삭제합니다."} 선택했던 원본 파일은 보관됩니다.</p>
         <button type="button" disabled={busy} onClick={() => void remove(item)}>등록 사본 삭제 확인</button>
@@ -146,12 +161,12 @@ export function RankerActions(props: RunProps) {
   const {items, error} = useLocalExtensions(props.token);
   const permission = props.memory ? "selected-summaries:read" : "selected-excerpts:read";
   const selected = props.memory?.candidates ?? props.refs ?? [];
-  const rankers = items.filter(item => item.enabled && item.available && item.slots.includes("ranker") && item.permissions.includes(permission));
+  const rankers = items.filter(item => item.activation && item.slots.includes("ranker") && item.permissions.includes(permission));
   if (error) return <p role="alert">{error}</p>;
   if (!rankers.length) return null;
   return <section aria-label="로컬 확장 순위"><h3>로컬 확장 순위</h3>
     <small>선택한 자료로 이 PC에서 계산합니다. 임베딩 모델 없이 사용할 수 있습니다.</small>
-    {rankers.map(item => <ExtensionRun key={JSON.stringify([item.id,item.digest,item.revision,props.session,props.input,props.memory?.scope,selected.map(r => r.id)])}
+    {rankers.map(item => <ExtensionRun key={JSON.stringify([item.id,item.activation,item.revision,props.session,props.input,props.memory?.scope,selected.map(r => r.id)])}
       {...props} item={item} />)}
   </section>;
 }
@@ -173,20 +188,24 @@ export function ExtensionRun({token, session, item, input, refs = [], memory}: R
     request.current = controller;
     setBusy(true); setError(""); setResult(undefined); setOpened("");
     try {
-      const response = await api(token, `/api/sessions/${session}/extensions/${item.id}${memory ? "/memory-rank" : ""}`, "POST",
-        {approved: true, digest: item.digest, input, ids, ...(memory && {scope: memory.scope})}, controller.signal);
+      const endpoint=`/api/sessions/${session}/extensions/${item.id}${memory ? "/memory-rank" : ""}`;
+      const plan={digest:item.digest,activation:item.activation,input,ids,...(memory && {scope:memory.scope})};
+      const {ticket}=await (await api(token,endpoint+"/prepare","POST",plan,controller.signal)).json();
+      const response = await api(token,endpoint,"POST",{...plan,ticket,approved:true},controller.signal);
       const data = await response.json();
       if (!controller.signal.aborted) setResult(data);
     } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "실행하지 못했습니다."); }
     finally { if (!controller.signal.aborted) setBusy(false); request.current = null; }
   }
   return <section>
-    <button type="button" disabled={busy || !input.trim() || input.length > 2000 || !ids.length || !item.available} onClick={() => void run()}>
-      {busy ? "실행 중…" : `선택한 ${memory ? "요약으로" : "발췌로"} ${item.title} 실행`}
+    {item.runtime==="MCP" && <small>실행하면 위 문구와 선택한 발췌 본문 {ids.length}건을 이 PC의 MCP 도구가 한 번 읽습니다.</small>}
+    <button type="button" disabled={busy || !input.trim() || input.length > 2000 || !ids.length || !item.activation} onClick={() => void run()}>
+      {busy ? "실행 중…" : item.runtime==="MCP" ? "선택한 발췌로 한 번 실행" : `선택한 ${memory ? "요약으로" : "발췌로"} ${item.title} 실행`}
     </button>
     {error && <p role="alert">{error}</p>}
     {result && <div aria-live="polite">
-      {item.slots.includes("message-action") && <strong>{result.rows.length ? "원문과 일치" : "선택한 발췌에 일치하는 문구가 없습니다."}</strong>}
+      {item.slots.includes("message-action") && <strong>{result.rows.length ?
+        (item.runtime==="MCP" ? "공백을 제외하고 일치" : "원문과 일치") : "선택한 발췌에 일치하는 문구가 없습니다."}</strong>}
       <ol>{result.rows.map(row => {
         if (memory) {
           const summary = memory.candidates.find(candidate => candidate.id === row.id);
@@ -244,7 +263,7 @@ export function ExtensionForm({token, session, item, refs, initialInput = ""}: {
         {ref.project} / {ref.path} · {ref.start}–{ref.end}줄{ref.paused && " · 참조 꺼짐"}</label>
       {ids.includes(ref.id) && <pre>{ref.text}</pre>}
     </div>)}</fieldset> : <p>현재 대화에 검사할 파일 구간을 첨부하세요.</p>}
-    {session && <ExtensionRun key={JSON.stringify([input,selected.map(ref => ref.id),item.revision])} token={token} session={session} item={item}
+    {session && <ExtensionRun key={JSON.stringify([session,item.activation,input,selected.map(ref => ref.id),item.revision])} token={token} session={session} item={item}
       input={input} refs={selected} />}
   </div>;
 }

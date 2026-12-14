@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { LocalExtensions, verifiedSource } from "../apps/server/src/local-extensions.ts";
+import { verifyQuoteTools } from "../apps/server/src/mcp-quote.ts";
 import type { FileReference } from "../packages/contracts/src/workspace.ts";
 
 test("배포 스크립트의 변경과 누락을 차단하고 줄바꿈 형식만 허용한다", t => {
@@ -29,11 +30,15 @@ test("JS 확장은 승인한 배포본과 가동 중인 발췌만 처리하며 �
   const refs: FileReference[] = ["북쪽", "남쪽 정원"].map((text,i) => ({
     id: String(i), project:"예시", path:"sample.md", start:i+1, end:i+1, kind:"file", version:"v1", paused:false, text,
   }));
-  const input = {ids:["0","1"], input:"정원", approved:true, digest:item.digest};
-  const run = () => host.run(item.id, input, () => refs, new AbortController().signal);
+  const input = {ids:["0","1"], input:"정원", digest:item.digest};
+  const run = async () => {
+    const plan = {...input, activation:host.list().find(r=>r.id===item.id)?.activation};
+    const ticket = host.prepare(item.id,"chat",plan,false);
+    return host.run(item.id,{...plan,...ticket,approved:true},()=>refs,new AbortController().signal,"chat");
+  };
   await assert.rejects(run(), /extension_disabled/);
   assert.throws(() => host.configure(item.id, {enabled:true,approved:true,digest:"old"}), /extension_consent/);
-  const enable = () => host.configure(item.id, {...input, enabled:true});
+  const enable = () => host.configure(item.id, {digest:item.digest,approved:true,enabled:true});
   enable();
   assert.equal(new LocalExtensions(root, "").list().find(row => row.id === item.id)?.enabled, true);
   assert.deepEqual(await run(), {protocol:1,rows:[{id:"1",value:1},{id:"0",value:0}]});
@@ -84,15 +89,118 @@ test("요약은 허용된 순위 확장만 읽으며 결과 공개 전에도 선
   const [citation, ranker] = host.list();
   assert.ok(citation && ranker);
   for (const item of [citation, ranker]) host.configure(item.id, {enabled:true, approved:true, digest:item.digest});
-  const request = {ids:["one"], input:"정원", approved:true};
+  const request = {ids:["one"], input:"정원", scope:"summary"};
   let reads = 0;
   const source = {summaries: async () => {
     if (++reads > 1) throw new Error("memory_candidates_changed");
     return [{id:"one",text:"정원"}];
   }};
-  const run = (item: typeof ranker) => host.run(item.id, {...request, digest:item.digest}, source, new AbortController().signal);
+  const run = async (item: typeof ranker) => {
+    const plan={...request,digest:item.digest,activation:host.list().find(row=>row.id===item.id)?.activation};
+    const ticket=host.prepare(item.id,"chat",plan,true);
+    return host.run(item.id,{...plan,...ticket,approved:true},source,new AbortController().signal,"chat");
+  };
   await assert.rejects(run(citation), /extension_scope/);
   assert.equal(reads,0);
   await assert.rejects(run(ranker), /memory_candidates_changed/);
   assert.equal(reads,2);
+});
+
+test("수동 도구는 대화·설정·입력·선택에 묶인 승인만 한 번 사용하고 끄면 예전 요청을 버린다",async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ags-grant-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const host=new LocalExtensions(root,"");
+  const id="word-rank";
+  const item=()=>host.list().find(row=>row.id===id);
+  const initial=item();
+  assert.ok(initial && !initial.activation);
+  const enable=()=>host.configure(id,{enabled:true,approved:true,digest:initial.digest});
+  enable();
+  const plan={digest:initial.digest,activation:item()?.activation,input:"정원",ids:["one"]};
+  const prepare=()=>({...plan,...host.prepare(id,"chat",plan,false),approved:true});
+  const run=(body:unknown,session="chat")=>host.run(id,body,()=>[],new AbortController().signal,session);
+  assert.throws(()=>host.prepare(id,"chat",{...plan,permissions:["write"]},false),/extension_consent/);
+  await assert.rejects(run({...plan,approved:true}),/extension_approval/);
+  await assert.rejects(run(prepare(),"other"),/extension_approval/);
+  for(const change of [{input:"다른 문구"},{ids:["two"]},{approved:false}]){
+    const request=prepare();
+    await assert.rejects(run({...request,...change}),/extension_approval/);
+    await assert.rejects(run(request),/extension_approval/);
+  }
+  const beforeSettings=prepare();
+  host.saveArgs(id,{revision:initial.revision,digest:initial.digest,values:{...initial.values,minWordLength:3}});
+  await assert.rejects(run(beforeSettings),/extension_approval/);
+  assert.throws(prepare,/extension_approval/);
+  plan.activation=item()?.activation;
+  const stale=prepare();
+  host.configure(id,{enabled:false});
+  assert.equal(item()?.activation,undefined);
+  await assert.rejects(run(stale),/extension_disabled/);
+  enable();
+  assert.notEqual(item()?.activation,plan.activation);
+  assert.throws(prepare,/extension_approval/);
+  await assert.rejects(run(stale),/extension_approval/);
+  const now=Date.now();
+  const pending=host.prepare(id,"chat",{...plan,activation:item()?.activation},false);
+  t.mock.method(Date,"now",()=>now+300_000);
+  await assert.rejects(run({...plan,activation:item()?.activation,...pending,approved:true}),/extension_approval/);
+});
+
+test("MCP 목록에서 미등록 도구, 권한 추가, 인자 변경과 불완전한 목록을 거부한다",()=>{
+  const tool={name:"find_quote",inputSchema:{
+    type:"object",additionalProperties:false,required:["input","excerpts"],
+    properties:{input:{type:"string"},excerpts:{type:"array",items:{type:"string"}}},
+  }};
+  verifyQuoteTools({tools:[tool]});
+  for(const list of [{tools:[]},{tools:[tool,{name:"other"}]},{tools:[{...tool,permissions:["write"]}]},
+    {tools:[{...tool,inputSchema:{...tool.inputSchema,additionalProperties:true}}]},{tools:[tool],nextCursor:"more"}]){
+    assert.throws(()=>verifyQuoteTools(list),/extension_scope/);
+  }
+});
+
+test("동봉 MCP 도구는 연결·활성화·실행을 구분하며 연결 해제 후 재승인해야 한다",async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ags-mcp-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const host=new LocalExtensions(root,"");
+  const id="mcp-quote";
+  const item=()=>host.list().find(row=>row.id===id);
+  const plugin=item();
+  assert.ok(plugin && !plugin.enabled && !plugin.connection && !plugin.activation);
+  const {digest}=plugin;
+  const signal=new AbortController().signal;
+  const connect=()=>host.connect({connected:true,digest},signal);
+  const enable=(connection?:string)=>host.configure(id,{enabled:true,approved:true,digest,connection});
+  assert.throws(()=>enable(),/extension_connection/);
+  await assert.rejects(host.connect({connected:true,digest,command:"invalid"},signal),/extension_consent/);
+  await connect();
+  const connection=item()?.connection;
+  assert.ok(connection && !item()?.enabled && !item()?.activation);
+  enable(connection);
+  const plan={digest,activation:item()?.activation,input:"개장일은금요일",ids:["source"]};
+  assert.ok(plan.activation);
+  assert.throws(()=>host.prepare(id,"chat",{...plan,scope:"memory"},true),/extension_scope/);
+  const approve=()=>({...plan,...host.prepare(id,"chat",plan,false),approved:true});
+  const refs:FileReference[]=[{id:"source",project:"예시",path:"원문.md",kind:"file",version:"v1",paused:false,
+    start:1,end:2,text:"일정표\n개장일은 금요일이다."}];
+  const run=(body:unknown)=>host.run(id,body,()=>refs,signal,"chat");
+  const request=approve();
+  assert.deepEqual(await run(request),{protocol:1,rows:[{id:"source",value:1}]});
+  await assert.rejects(run(request),/extension_approval/);
+  let reads=0;
+  await assert.rejects(host.run(id,approve(),()=>++reads===1 ? refs : [],signal,"chat"),/extension_selection/);
+  assert.equal(reads,2);
+  assert.equal(new LocalExtensions(root,"").list().find(row=>row.id===id)?.enabled,false);
+  const stale=approve();
+  const pending=assert.rejects(run(approve()),/extension_stopped|extension_disabled/);
+  await host.connect({connected:false},signal);
+  await pending;
+  assert.equal(item()?.connection,undefined);
+  assert.equal(item()?.activation,undefined);
+  await assert.rejects(run(stale),/extension_disabled/);
+  await connect();
+  assert.throws(()=>enable(connection),/extension_connection/);
+  enable(item()?.connection);
+  await assert.rejects(run(stale),/extension_approval/);
+  host.stop();
+  assert.equal(item()?.connection,undefined);
 });

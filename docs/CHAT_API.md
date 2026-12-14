@@ -151,10 +151,14 @@
 | 요청 | 본문과 응답 |
 |---|---|
 | `GET /api/settings/extensions` | 동봉 확장과 등록된 사용자 플러그인 목록. 각 항목에 `id, name, title, description, inputLabel, version, runtime, slots, permissions, args, sourceDigest`, 승인용 매니페스트 지문 `digest`, 실행 환경 상태 `available`, 승인 상태 `enabled`, 전역 설정 `values`와 설정 수정용 `revision`이 있다. `title`은 기존 클라이언트용 이름이다. |
-| `PUT /api/settings/extensions/{id}` | 켜려면 `{enabled:true, approved:true, digest}`, 끄려면 `{enabled:false}`. 끄기는 실행 중인 작업도 중단한다. 응답은 갱신된 목록이다. |
+| `PUT /api/settings/extensions/mcp-quote/connection` | `{connected:true,digest}`로 동봉 도구를 조회한다. 연결에 성공하면 목록에 `connection`이 생기고 도구는 꺼진 상태다. `{connected:false}`로 해제하면 실행과 권한도 회수된다. 임의 주소·실행 명령을 받지 않는다. |
+| `PUT /api/settings/extensions/{id}` | 켜려면 `{enabled:true, approved:true, digest}`, MCP는 현재 `connection`도 필요하다. 끄려면 `{enabled:false}`를 보낸다. 끄기는 실행 중인 작업도 중단한다. 응답은 갱신된 목록이다. |
 | `PUT /api/settings/extensions/{id}/args` | `{digest, revision, values}`로 그 확장의 설정 전체를 저장한다. 예를 들어 인용 검증기의 `values`는 `{"caseSensitive":false,"occurrence":"last"}`이다. 응답은 갱신된 목록이다. 설정 저장과 실행 승인은 독립적이다. |
-| `POST /api/sessions/{sessionId}/extensions/{id}/memory-rank` | `{approved:true, digest, input, scope, ids}`. `scope`와 1~8개의 요약 ID는 같은 세션의 `GET /api/sessions/{sessionId}/memory-comparison`에서 받는다. 서버가 실행 전후에 섹션·폴더 등록·기억 참조 상태·선택한 요약 파일의 버전을 확인한다. 확장은 이번 요청의 임시 ID와 요약 본문을 받고, 클라이언트에는 원래 요약 ID와 0~1 점수의 `rows`, `protocol:1`, 빈 `sources`가 돌아온다. 슬롯 또는 요약 권한이 없으면 403, 기억 범위·버전이 바뀌면 409다. |
-| `POST /api/sessions/{sessionId}/extensions/{id}` | `{approved:true, digest, input, ids}`. 문구는 공백 제외 내용이 있는 최대 2,000자, 발췌 ID는 중복 없이 1~8개다. 응답은 `{protocol:1, rows:[{id,value}]}`다. 인용 결과는 선택한 발췌 안에서 0부터 센 줄 위치, 순위 결과는 0~1 사이의 낱말 일치 비율이다. |
+| `POST /api/sessions/{sessionId}/extensions/{id}/prepare` | 목록에서 실행 가능한 수동 도구에만 있는 `activation`으로 `{activation,digest,input,ids}`를 보낸다. 요약은 `/{id}/memory-rank/prepare`에 `scope`를 추가한다. 도구를 실행하지 않고 `{ticket}`을 반환한다. |
+| `POST /api/sessions/{sessionId}/extensions/{id}/memory-rank` | 준비 요청과 같은 본문에 `approved:true`와 `ticket`을 추가한다. `scope`와 1~8개의 요약 ID는 같은 세션의 `GET /api/sessions/{sessionId}/memory-comparison`에서 받는다. 서버가 실행 전후에 섹션·폴더 등록·기억 참조 상태·선택한 요약 파일의 버전을 확인한다. 확장은 이번 요청의 임시 ID와 요약 본문을 받고, 클라이언트에는 원래 요약 ID와 0~1 점수의 `rows`, `protocol:1`, 빈 `sources`가 돌아온다. 슬롯 또는 요약 권한이 없으면 403, 기억 범위·버전이 바뀌면 409다. |
+| `POST /api/sessions/{sessionId}/extensions/{id}` | `{approved:true,ticket,activation,digest,input,ids}`. 문구는 공백 제외 내용이 있는 최대 2,000자, 발췌 ID는 중복 없이 1~8개다. 응답은 `{protocol:1, rows:[{id,value}],sources}`다. 인용 결과는 선택한 발췌 안에서 0부터 센 줄 위치, 순위 결과는 0~1 사이의 낱말 일치 비율이다. |
+
+수동 도구의 기존 단일 POST 호출은 준비와 실행 두 요청으로 바뀐다. 대화·도구·설정 버전·자료 유형·입력·선택 순서를 결합한 일회용 승인은 60초간 유효하며 서버당 최대 64개다. 실행 요청에 사용한 티켓은 거절되거나 대상이 달라도 소비한다. 누락·재사용·만료는 409 `extension_approval`, 이전 연결의 활성화 요청은 409 `extension_connection`이다. 설정을 저장하거나 껐다 켰다면 목록에서 새 `activation`을 받는다.
 
 `args`의 각 항목에는 키, 라벨, 설명, 자료형과 기본값이 들어 있다. `number`는 `min`~`max` 사이 정수, `string`은 `maxLength` 이하 문자열, `select`는 선언한 선택지의 값, `boolean`은 JSON 참·거짓을 받는다. 서버는 현재 확장에 저장된 값만 실행 입력으로 사용한다. 실행이 끝나면 선택한 발췌가 여전히 유효한지 확인한다.
 
