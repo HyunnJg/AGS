@@ -6,14 +6,15 @@ import type { FileStart } from "./ProjectWorkspace.tsx";
 import { fileCandidates } from "./ComposerFiles.tsx";
 import { railLabels, type Shortcut } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
+import { originLabel, useSkillList } from "./DocumentSkills.tsx";
 
-const groups = ["전체","명령","작업실","대화","파일","설정","플러그인"] as const;
+const groups = ["전체","명령","작업실","대화","파일","설정","플러그인","절차"] as const;
 type Group = typeof groups[number];
 type Action = "new" | "tasks" | "records" | "studio" | "image" | "video" | "theme";
 export type Destination =
   | {type:"action"; id:Action}
   | {type:"panel"; id:Shortcut}
-  | {type:"session" | "settings" | "plugin"; id:string}
+  | {type:"session" | "settings" | "plugin" | "skill"; id:string}
   | {type:"file"; file:FileStart};
 type Entry = {group:Group; label:string; detail?:string; target:Destination};
 const fixed:Entry[] = [
@@ -24,7 +25,7 @@ const fixed:Entry[] = [
   {group:"작업실",label:"이미지",target:{type:"action",id:"image"}},
   {group:"작업실",label:"영상",target:{type:"action",id:"video"}},
 ];
-const sections = ["AI 제공자","작업 바로가기","대화 설정","기억·지식 검색","확장 관리","독립 검토","개발자 API","고급 기능"];
+const sections = ["AI 제공자","작업 바로가기","대화 설정","기억·지식 검색","확장 관리","작업 절차","독립 검토","개발자 API","고급 기능"];
 const normalize = (text:string) => text.trim().normalize("NFC").toLowerCase();
 
 function useFiles(token:string, project:Project | undefined, query:string) {
@@ -69,6 +70,7 @@ export function CommandPalette({token,available,sessions,project,extensions,choo
   const query = text.trim();
   const fileQuery = (group === "전체" || group === "파일") && !composing ? query : "";
   const answer = useFiles(token,project,fileQuery);
+  const skills = useSkillList(token,true);
   const entries:Entry[] = [...fixed];
   for (const id of available) entries.push({group:"명령",label:railLabels[id],target:{type:"panel",id}});
   for (const id of sections) entries.push({group:"설정",label:id,target:{type:"settings",id}});
@@ -80,6 +82,10 @@ export function CommandPalette({token,available,sessions,project,extensions,choo
     const alias = studio && isWorkspaceShortcut(item.values) && item.values.label.trim();
     entries.push({group:"플러그인",label:item.title,detail:studio ? alias || "작업실" : "설정",
       target:{type:studio ? "plugin" : "settings", id:item.id}});
+  }
+  for (const skill of skills.items ?? []) {
+    entries.push({group:"절차",label:skill.title,detail:`${originLabel(skill)} · ${skill.name} · ${skill.description}`,
+      target:{type:"skill",id:skill.id}});
   }
   for (const chat of sessions) {
     if (!chat.archived) entries.push({group:"대화",label:chat.title,detail:chat.sectionLabel || "미소속",target:{type:"session",id:chat.id}});
@@ -147,6 +153,7 @@ export function CommandPalette({token,available,sessions,project,extensions,choo
         <small>{row.group}</small>
       </button>)}
     </div>
-    <output>{fileNotice || (!current ? "일치하는 항목이 없습니다." : `${results.length}개 · ↑ ↓ 이동 · Enter 열기 · Esc 닫기`)}</output>
+    <output>{fileNotice || (group==="절차" && (skills.error || (!skills.items && "절차를 찾는 중…"))) ||
+      (!current ? "일치하는 항목이 없습니다." : `${results.length}개 · ↑ ↓ 이동 · Enter 열기 · Esc 닫기`)}</output>
   </dialog>;
 }

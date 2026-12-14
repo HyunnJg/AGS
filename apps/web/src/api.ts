@@ -172,10 +172,15 @@ export async function api(
         throw new Error("이미 삭제된 대화입니다.");
       }
     }
-    if (path.includes("/extensions") || path.startsWith("/api/settings/plugins")) {
+    if (path.includes("/extensions") || path.startsWith("/api/settings/plugins") || path.startsWith("/api/settings/skills")) {
       const { error } = await res.json().catch(() => ({}));
       const messages: Record<string, string> = {
         workflow_changed: "실행 상태가 바뀌었습니다. 최신 단계를 확인하세요.",
+        skill_format: "SKILL.md의 이름·설명과 단계별 입력·결과·권한 형식을 확인하세요.",
+        skill_storage: "작업 절차 파일을 읽거나 저장할 수 없습니다.",
+        skill_changed: "문서나 사용 상태가 바뀌었습니다. 작업 절차 목록을 다시 여세요.",
+        skill_duplicate: "같은 이름의 작업 절차가 이미 설치되어 있습니다.",
+        skill_limit: "작업 절차는 최대 32개까지 설치할 수 있습니다.",
         plugin_manifest: "플러그인 선언과 파일 형식을 확인하세요.",
         workspace_model_changed: "모델 등록 또는 연결이 변경됐습니다. 모델 목록을 새로고침하고 다시 선택하세요.",
         workspace_call_approval: "사용할 수 없는 확인 요청입니다. 모델과 입력을 다시 확인하세요.",

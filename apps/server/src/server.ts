@@ -1,4 +1,5 @@
 import { defaultClaudeOutput } from "../../../packages/providers/src/anthropic.ts";
+import { DocumentSkills } from "./document-skills.ts";
 import { callStatus } from "../../../packages/providers/src/capture.ts";
 import { WorkspaceApprovals, registeredModels, invokeWorkspaceModel, checkWorkspaceBudget } from "./workspace-models.ts";
 import { runReview } from "./reviews.ts";
@@ -101,6 +102,7 @@ export function createChatServer(
     };
   let pickerOpen = false;
   const extensions = new LocalExtensions(stateDirectory,undefined,store?.workflowHistory);
+  const skills = new DocumentSkills(stateDirectory);
   const workflows = new WorkflowRuns(totalTimeoutMs,store?.workflowHistory);
   const workspaceApprovals = new WorkspaceApprovals();
   const authorization = Buffer.from(`Bearer ${token}`);
@@ -219,6 +221,19 @@ export function createChatServer(
       return json({approvals:workflows.pendingApprovals(),reviews:store.arrivedReviews(),
         recoveries:extensions.recoveryTasks(),media,prReviews:media ? store.prReviews.tasks() : undefined,
         prApprovalCount:store.prReviews.requestCount() || undefined});
+    }
+    const skillRoute = /^\/api\/settings\/skills(?:\/(preview|[a-f0-9-]{36})|(\?enabled=1))?$/.exec(path);
+    if (store && skillRoute) {
+      const [,id,enabledOnly] = skillRoute;
+      if (id==="preview") return req.method==="POST" ? json(skills.preview(await readBody(req,40_000))) : allow("POST");
+      if (!id) {
+        if (req.method==="GET") return json(skills.list(!!enabledOnly));
+        if (!enabledOnly && req.method==="POST") return json(skills.install(await readBody(req,40_000)),201);
+        return allow(enabledOnly ? "GET" : "GET, POST");
+      }
+      if (req.method==="GET") return json(skills.open(id));
+      if (req.method!=="PUT" && req.method!=="DELETE") return allow("GET, PUT, DELETE");
+      return json(skills.update(id,req.method==="DELETE",await readBody(req,256)));
     }
     if (store && path === "/api/settings/extensions")
       return req.method === "GET" ? json(extensions.list()) : allow("GET");

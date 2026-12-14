@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, statSync } from "node:fs";
+import { atomicWrite } from "./private-settings.ts";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
@@ -108,12 +109,6 @@ function validatedValues(args: ExtensionArg[], input: unknown): ExtensionValues 
     return [arg.key, value] as const;
   });
   return Object.fromEntries(entries);
-}
-
-function atomicWrite(path: string, data: string) {
-  const temporary = `${path}.${randomUUID()}`;
-  try { writeFileSync(temporary, data, {mode: 0o600, flag: "wx"}); renameSync(temporary, path); }
-  finally { rmSync(temporary, {force: true}); }
 }
 
 const workspaceRecordId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;

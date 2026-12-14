@@ -55,7 +55,8 @@ try {
     await copyFile(join(root, "apps/desktop", name), join(app, name));
   }
   await copyFile(process.execPath, join(app, "node.exe"));
-  for (const name of ["dist/apps/server", "dist/packages", "dist/web", "examples/P2-workspace", "examples/extensions"]) {
+  for (const name of ["dist/apps/server", "dist/packages", "dist/web", "examples/P2-workspace", "examples/extensions",
+    "examples/skills/exhibition-promo/SKILL.md"]) {
     await cp(join(root, name), join(app, name), { recursive: true });
   }
   const licenses = join(stage, "licenses");

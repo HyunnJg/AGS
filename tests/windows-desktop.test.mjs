@@ -145,6 +145,8 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   }
   const page = await open();
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
+  const example=await api(page,"POST","/api/settings/skills/preview",{example:true});
+  assert.deepEqual(example.steps.map(step=>step.title),["포스터 선택","세로 영상 초안","독립 검토","채택 기록"]);
   const input = page.getByRole("textbox", { name: "메시지", exact: true });
   await input.fill("이어서 쓸 내용");
   assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\/$/);
