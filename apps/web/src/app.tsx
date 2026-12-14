@@ -1,6 +1,7 @@
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
 import { WorkspaceRail } from "./WorkspaceRail.tsx";
 import { CommandPalette, type Destination } from "./CommandPalette.tsx";
+import { SkillReader } from "./DocumentSkills.tsx";
 import { availableShortcuts, useRail, type Shortcut } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { ThemeDialog } from "./ThemeSetting.tsx";
@@ -984,6 +985,7 @@ function Workspace({ token }: { token: string }) {
   }
   const [settings, setSettings] = useState<string>();
   const [themeOpen,setThemeOpen] = useState(false);
+  const [skillId,setSkillId] = useState<string>();
   const rail = useRail();
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
@@ -1089,11 +1091,11 @@ function Workspace({ token }: { token: string }) {
   const [paletteOrigin,setPaletteOrigin] = useState<HTMLElement>();
   const dialogOrigin = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (settings || themeOpen || records || workListOpen || !dialogOrigin.current) return;
+    if (settings || skillId || themeOpen || records || workListOpen || !dialogOrigin.current) return;
     const opener = dialogOrigin.current;
     dialogOrigin.current = null;
     if (!mediaKind && opener.checkVisibility()) opener.focus({preventScroll:true});
-  },[settings,themeOpen,records,workListOpen,mediaKind]);
+  },[settings,skillId,themeOpen,records,workListOpen,mediaKind]);
   const onPanelShortcut = useEffectEvent((event: KeyboardEvent) => {
     if ((event.key.toLowerCase() === "k" || event.code === "KeyK") && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
         ready && !locked && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
@@ -1265,6 +1267,7 @@ function Workspace({ token }: { token: string }) {
     const opener = paletteOrigin.checkVisibility() ? paletteOrigin : sidebarLauncher.current ?? paletteOrigin;
     switch (target.type) {
       case "panel": goToTool(target.id,opener,false); return;
+      case "skill": dialogOrigin.current=opener; setSkillId(target.id); return;
       case "file": launcher.current?.file(target.file,opener); return;
       case "session": setShowArchived(false); select(target.id); return;
       case "plugin": {
@@ -1390,6 +1393,7 @@ function Workspace({ token }: { token: string }) {
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
       {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
+      {skillId && <SkillReader token={token} id={skillId} close={()=>setSkillId(undefined)}/>}
       {workListOpen && <WorkList token={token} returnToChat={task=>{
         const owner=sessions.find(row=>row.id===task.session && row.sectionId===task.section);
         if(!owner) return false;

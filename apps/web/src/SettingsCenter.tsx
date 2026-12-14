@@ -26,8 +26,9 @@ import {
   type ProviderOption,
 } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
+import { SkillManager } from "./DocumentSkills.tsx";
 
-const featurePages = ["확장 관리", "독립 검토", "개발자 API"];
+const featurePages = ["확장 관리", "작업 절차", "독립 검토", "개발자 API"];
 
 function ModelList({
   token,
@@ -405,6 +406,8 @@ export function SettingsCenter({
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>
           ) : section === "확장 관리" ? (
             <ExtensionManager token={token} catalog={extensions} />
+          ) : section === "작업 절차" ? (
+            <SkillManager token={token}/>
           ) : extension?.workflow && extension.workflowPath ? (
             <WorkflowPanel key={extension.workflowPath} token={token} path={extension.workflowPath} workflow={extension.workflow}/>
           ) : extension?.slots.includes("handoff") ? (
