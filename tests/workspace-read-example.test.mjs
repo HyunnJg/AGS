@@ -1298,8 +1298,8 @@ test("작업 절차는 선택한 대화 발췌만 전달하고 거절·삭제·�
   await message.fill("일정을 확인해 줘");
   await review.getByRole("checkbox",{name:/2–2줄/}).check();
   await page.getByRole("textbox",{name:"메시지",exact:true}).focus();
-  const writes=[];
-  page.on("request",r=>{ if (r.method()!=="GET") writes.push(new URL(r.url()).pathname); });
+  const requests=[];
+  page.on("request",r=>{ if (r.method()!=="GET") requests.push(r); });
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox",{name:"명령 검색"}).fill("exhibition-promo");
   await page.getByRole("option",{name:/전시 홍보물 제작/}).click();
@@ -1363,7 +1363,12 @@ test("작업 절차는 선택한 대화 발췌만 전달하고 거절·삭제·�
   assert.match(preview,/12월 14일 개막/);
   assert.doesNotMatch(preview,/비공개 메모|포스터는 세로/);
   assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(sessionStorage)),/12월 14일 개막|비공개 메모|전시.md/);
-  assert.deepEqual(writes,[]);
+  // The composer can finish its debounced local estimate after the procedure opens.
+  for (const r of requests) {
+    assert.equal(r.method(),"POST");
+    assert.equal(r.url(),base+chat+"/context-preview");
+    assert.deepEqual(r.postDataJSON(),{message:"",summaryOnly:true});
+  }
   const request=page.waitForRequest(r=>r.method()==="POST" && r.url()===base+chat+"/review");
   await button("승인하고 검토 요청").click();
   assert.deepEqual((await request).postDataJSON().referenceIds,[refs[0].id]);
