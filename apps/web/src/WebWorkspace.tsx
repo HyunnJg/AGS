@@ -8,6 +8,8 @@ import { githubDocument, type GitHubDocument } from "../../../packages/contracts
 import { GitHubCompare } from "./GitHubCompare.tsx";
 import { GitHubConnection } from "./GitHubConnection.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
+import { pullRequest } from "../../../packages/contracts/src/pr-review.ts";
+import { PrReview } from "./PrReview.tsx";
 
 type Page = { kind: "edit"; link?: WebLink } | { kind: "delete" | "excerpt" | "preview" | "github"; link: WebLink };
 const accessLabels = { cli:"GitHub CLI", connected:"비공개 연결됨", temporary:"이번 실행만 연결됨", rejected:"재인증 필요", disconnected:"연결 해제됨" };
@@ -81,6 +83,7 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
   const path = `/api/projects/${session.projectId}/sections/${session.sectionId}/web-links`;
   const [links, setLinks] = useState<WebLink[]>();
   const [page, setPage] = useState<Page>();
+  const [review,setReview]=useState<WebLink>();
   const [comparison, setComparison] = useState<{link: WebLink; document: GitHubDocument}>();
   const [excerpt, setExcerpt] = useState("");
   const [citation, setCitation] = useState("");
@@ -91,7 +94,7 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
   const preview = source ? `${excerpt.trim()}\n출처 · ${source.name}\n${source.url}` : "";
 
   useEffect(() => {
-    if (page || comparison) {
+    if (page || comparison || review) {
       active.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
       return;
     }
@@ -100,9 +103,10 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
       if (!controller.signal.aborted) setLinks(rows);
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [token, path, page, comparison]);
+  }, [token, path, page, comparison, review]);
 
   function back() {
+    setReview(undefined);
     setComparison(undefined);
     setCitation("");
     setPage(undefined);
@@ -150,6 +154,11 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
       setError(e instanceof Error ? e.message : "자료 모음을 확인할 수 없습니다.");
     } finally { setPending(false); }
   }
+  if (review) return <ChatDialog title="Codex PR 검토" className="web-workspace comparing" close={close}>
+    <div ref={active}><PrReview token={token} path={path+"/"+review.id+"/codex"} url={review.url}
+      label={session.sectionLabel ?? session.title} back={back}
+      source={{session:session.id,sectionRevision:session.sectionRevision ?? 0,revision:review.revision}}/></div>
+  </ChatDialog>;
   if (comparison) {
     const cancel = () => { setCitation(""); setError(""); };
     return <>
@@ -193,6 +202,7 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
             onClick={() => setComparison({link, document:doc})}>최신본 대조</button>}
           {doc && <button type="button" onClick={() => setPage({kind:"github",link})}>
             {connected(link) ? "연결 관리" : "비공개 연결"}</button>}
+          {pullRequest(link.url) && <button type="button" onClick={()=>setReview(link)}>Codex 검토</button>}
           {!doc && <button type="button" onClick={() => setPage({kind:"excerpt", link})}>발췌 가져오기</button>}
           <LinkOptions link={link} github={!!doc} choose={setPage} />
         </div>
@@ -219,6 +229,7 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
             <label>HTTPS 주소<input name="url" type="url" required maxLength={2048} defaultValue={source?.url}
               placeholder="https://" autoComplete="off" spellCheck={false} /></label>
             <p>주소는 작업실과 백업에 저장됩니다. 인증 정보와 비공개 접근 키가 든 링크는 넣지 마세요.</p>
+            {source && pullRequest(source.url) && <p>PR 주소를 변경하면 이 링크의 Codex 검토 기록도 삭제됩니다.</p>}
             <p>GitHub 문서에서 <kbd>y</kbd>를 눌러 고정 링크를 등록하세요. 비공개 문서는 등록 후 ‘비공개 연결’을 선택하세요.</p>
             {source?.github && <p>주소를 변경하면 비공개 연결이 해제됩니다.</p>}
           </> : page.kind === "preview" ? <>
@@ -226,7 +237,7 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
             <pre>{preview}</pre>
           </> : <>
             <p><strong>{page.link.name}</strong><small>{page.link.url}</small></p>
-            {page.kind === "delete" ? <p>이 섹션의 목록에서 링크를 삭제할까요? 기존 초안과 원본 페이지에는 영향이 없습니다.</p>
+            {page.kind === "delete" ? <p>이 섹션의 목록에서 링크를 삭제할까요? {pullRequest(page.link.url) && "이 링크의 Codex 검토 기록도 삭제됩니다. "}기존 초안과 원본 페이지에는 영향이 없습니다.</p>
               : <label>선택한 발췌<textarea required rows={7} value={excerpt} onChange={event => setExcerpt(event.target.value)}
                 placeholder="브라우저에서 직접 고른 문장을 붙여 넣으세요." /></label>}
           </>}

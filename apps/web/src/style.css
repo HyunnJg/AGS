@@ -1322,6 +1322,17 @@ header h2 {
 .chat-dialog.web-workspace { width: min(900px, calc(100vw - 24px)); max-height: 90dvh; overflow-wrap: anywhere; }
 .chat-dialog.web-workspace.comparing { width: min(1040px, calc(100vw - 24px)); padding-top: 0; }
 .web-workspace.comparing .dialog-top { padding-top: var(--space-4); }
+.pr-review { display: grid; gap: var(--space-3); grid-template-columns: minmax(0,1fr); margin-block: var(--space-3); }
+.pr-review > details { border-top: 1px solid var(--border); padding-block: var(--space-2); }
+.pr-review summary { cursor: pointer; padding-block: var(--space-1); }
+.pr-review .pr-proposal, .pr-review .pr-evidence { padding: var(--space-3); background: var(--surface-subtle); border-radius: var(--radius-control); }
+.pr-review textarea { width: 100%; max-height: 36dvh; font-family: monospace; }
+.pr-review .web-heading { flex-wrap: wrap; gap: var(--space-2); }
+.pr-refs { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+@media (max-width: 480px) {
+  .pr-review textarea { max-height: 20dvh; }
+  .pr-review .pr-proposal p { margin-block: var(--space-2); }
+}
 .github-compare h3 { margin-bottom: 0; }
 .github-compare strong { color: var(--text); }
 .github-versions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-4); }

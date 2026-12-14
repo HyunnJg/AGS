@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+import { prStates, pullRequest, reviewing, verdicts, type PrRecord, type PrPreview } from "../../../packages/contracts/src/pr-review.ts";
+import { api } from "./api.ts";
+
+function Evidence({row}:{row:PrRecord}) {
+  const {result}=row;
+  return <section className="pr-evidence">
+    {reviewing(row.status) && <output>이 창을 닫아도 작업 목록에서 진행 상황을 확인할 수 있습니다.</output>}
+    {result && <>
+      <strong>{verdicts[result.verdict]}</strong>
+      <p>{result.summary}</p>
+      {[...new Set(result.findings)].map(item=><p key={item}>• {item}</p>)}
+      <p>확인 한계 · {result.limitations}</p>
+    </>}
+    {row.status==="unknown" && <p>연결이 끊겨 결과를 확인하지 못했습니다. 자동으로 다시 보내지 않습니다. 중복 요청에 유의하세요.</p>}
+    {row.status==="changed" && <p>검토 대상 또는 연결이 바뀌었습니다. 변경분을 다시 확인하세요.</p>}
+    {row.status==="failed" && <p>Codex CLI 설치·로그인과 읽기 전용 설정을 확인하세요. 기존 CLI 검토도 사용할 수 있습니다.</p>}
+    {row.status==="interrupted" && <p>검토가 중단되어 판정이 없습니다.</p>}
+    <details><summary>검토 근거 · {row.head.slice(0,10)}</summary>
+      <p>{row.version}</p><p>기준 커밋 <code>{row.base}</code></p>
+      <p>검토 커밋 <code>{row.head}</code></p><p>변경분 SHA-256 <code>{row.digest}</code></p>
+    </details>
+  </section>;
+}
+
+type Props={token:string;path:string;url:string;label:string;back:()=>void;
+  source?:{session:string;sectionRevision:number;revision:number};task?:string};
+export function PrReview({token,path,url,label,back,source,task}:Props) {
+  const [records,setRecords]=useState<PrRecord[]>();
+  const [preview,setPreview]=useState<PrPreview>();
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    if(pending) return;
+    const controller=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    const load=async()=>{
+      try {
+        const rows:PrRecord[]=await (await api(token,path,"GET",undefined,controller.signal)).json();
+        if(controller.signal.aborted) return;
+        setRecords(rows);
+        if(rows.some(row=>reviewing(row.status))) timer=setTimeout(load,1500);
+      } catch(e) {
+        if(!controller.signal.aborted) setError(e instanceof Error ? e.message : "기록을 불러오지 못했습니다.");
+      }
+    };
+    void load();
+    return ()=>{controller.abort();clearTimeout(timer);};
+  },[token,path,pending]);
+  async function submit() {
+    if(!source || pending) return;
+    setError("");setPending(true);
+    try {
+      const body=preview ? {approved:true,ticket:preview.ticket} : {preview:true,...source};
+      const value=await (await api(token,path,"POST",body)).json();
+      if(!preview) setPreview(value);
+      else {setRecords(undefined);setPreview(undefined);}
+    } catch(e) {
+      setError(e instanceof Error ? e.message : "검토를 준비하지 못했습니다.");
+      setPreview(undefined);
+    } finally {setPending(false);}
+  }
+  const target=pullRequest(url);
+  const rows=records?.filter(row=>row.url===url && (!task || row.id===task));
+  const running=records?.some(row=>reviewing(row.status));
+  return <div className="pr-review">
+    <div className="web-heading"><strong>{label}</strong>
+      <button type="button" onClick={back}>{source?"자료 모음으로":"작업 목록으로"}</button></div>
+    {target && <a href={url} target="_blank" rel="noopener noreferrer">{target.repo} #{target.number} ↗</a>}
+    {source && !running && records && <section className="pr-proposal">
+      {preview ? <>
+        <strong>{preview.version} · 읽기 전용</strong>
+        <p className="pr-refs"><span>기준 {preview.base.slice(0,10)}</span><span>검토 {preview.head.slice(0,10)}</span></p>
+        <textarea readOnly aria-label="전송할 PR 변경분" value={preview.diff} rows={Math.min(12,Math.max(4,preview.diff.split("\n").length))}/>
+        <p>PR 주소와 두 커밋, 변경분을 Codex로 보냅니다. 계정 사용량이 차감될 수 있습니다. 5분 안에 한 번만 요청할 수 있습니다.</p>
+        <div className="web-actions">
+          <button type="button" disabled={pending} onClick={()=>setPreview(undefined)}>취소</button>
+          <button type="button" className="primary" disabled={pending} onClick={()=>void submit()}>한 번 검토 요청</button>
+        </div>
+      </> : <>
+        <p>공개 PR의 변경분을 GitHub에서 읽어 먼저 보여 줍니다. 검토를 요청하기 전에는 Codex에 보내지 않습니다.</p>
+        <button type="button" disabled={pending} onClick={()=>void submit()}>변경분 확인</button>
+      </>}
+      {pending && <output>{preview?"검토 요청 중…":"변경분 확인 중…"}</output>}
+    </section>}
+    {error && <p role="alert">{error}</p>}
+    {!rows && !error && <output>검토 기록을 불러오는 중…</output>}
+    {rows?.length===0 && <p>{task?"이 검토 기록을 찾을 수 없습니다.":"아직 검토 기록이 없습니다."}</p>}
+    {rows?.map((row,i)=><details key={row.id} open={i===0}>
+      <summary>{prStates[row.status]} · {row.head.slice(0,10)} · {new Date(row.created).toLocaleString()}</summary>
+      <Evidence row={row}/>
+    </details>)}
+    {source && !preview && <small>연결할 수 없으면 사용 설명서의 ‘공식 Codex CLI에 PR 검토 맡기기’를 이용하세요.</small>}
+  </div>;
+}

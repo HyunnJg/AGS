@@ -1,10 +1,25 @@
 // Preloaded only in the browser test's server process. All provider traffic stays on its fixture port.
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+// Never discover real Codex installations or logins from a browser test.
+const codex=fileURLToPath(new URL("./read-only-codex.mjs",import.meta.url));
+process.env.AGS_CODEX_PATH=codex;
+const spawn=childProcess.spawn;
+childProcess.spawn=(file,args,options)=>{
+  if(file!==codex) return spawn(file,args,options);
+  return spawn(process.execPath,[codex,...args],options);
+};
 
 // Never use the machine's signed-in GitHub account in browser tests.
 const run = childProcess.execFile;
 childProcess.execFile = (file, ...rest) => {
+  if(file===codex) {
+    const [args,,done]=rest;
+    if(args.join()!=="--version") throw new Error("Unexpected Codex arguments");
+    return done(null,{stdout:"codex-cli 0.177.4"});
+  }
   if (!/(^|[/\\])gh(\.exe)?$/i.test(file)) return run(file,...rest);
   const [args,,done] = rest;
   const path = args.at(-1);

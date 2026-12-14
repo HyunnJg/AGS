@@ -235,6 +235,15 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 
 인증된 `GET /api/settings/display-rules`는 작업실 공통 설정 `{revision,rules}`를 반환한다. 기본 규칙은 빈 배열이다. `PUT`으로 읽은 revision과 규칙 배열을 보내면 순서대로 저장하고 새 revision을 반환한다. 각 규칙은 `{id,name,enabled,pattern,flags,replacement}`로 구성한다. 문법 오류·중복 ID·개수 초과는 400, 동시 편집 충돌은 409다. 브라우저는 응답이 끝난 뒤 표시할 때만 치환한다.
 
+### 섹션의 공개 PR 검토
+
+로컬 작업실 인증이 필요한 `/api/projects/{id}/sections/{section}/web-links/{link}/codex`에서 처리한다. 외부 앱용 개발자 키에 실행 권한을 추가하지 않는다.
+
+- `GET`은 링크별 최근 10건의 진행 상태와 저장된 결과를 반환한다. 완료 판정은 `result`의 `head,verdict,summary,findings,limitations`로 구성한다. 링크 변경·삭제로 이전 주소의 검토 기록을 분리한다.
+- `POST`에 `{preview:true,revision,session,sectionRevision}`을 보내면 공개 GitHub PR의 `{url,base,head,diff,digest,version,ticket}`을 반환한다. 두 커밋으로 고정한 텍스트 변경분의 상한은 256 KiB이며 digest는 SHA-256이다. 저장된 연결 키를 사용하지 않는다.
+- 같은 주소에 `{approved:true,ticket}`만 보내면 승인 한 건을 소비하고 202와 `{id}`를 반환한다. 승인은 5분 뒤 만료되며 같은 링크의 새 미리보기가 이전 승인을 대체한다. 재사용·소속 변경은 409다. 링크당 1건, 서버당 2건까지 동시 실행한다.
+- `GET /api/tasks?include=media`는 검토 본문 없이 `prReviews`에 진행 중 우선 최근 10건을 함께 반환한다. 상태는 `connecting`, `reviewing`, `writing`, `completed`, `interrupted`, `failed`, `unknown`, `changed`다. 일반 `GET /api/tasks`와 배지 수에는 포함하지 않는다.
+
 ### 프로젝트와 읽기 전용 파일
 
 모든 경로는 로컬 토큰을 요구한다. 프로젝트와 섹션 ID는 서버가 발급한다.

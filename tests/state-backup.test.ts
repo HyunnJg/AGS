@@ -17,6 +17,35 @@ import test from "node:test";
 import { Connections } from "../apps/server/src/connections.ts";
 import { SessionStore, sessionSchemaVersion } from "../apps/server/src/sessions.ts";
 
+test("백업에서 PR 검토 근거와 판정을 복원하며 주소를 바꾸면 이전 판정을 분리한다", t=>{
+  const root=mkdtempSync(join(tmpdir(),"ags-backup-pr-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const source=join(root,"source"), target=join(root,"restored"), backup=join(root,"work.ags-backup");
+  mkdirSync(source);
+  const dbPath=join(source,"sessions.sqlite");
+  const store=new SessionStore(dbPath);
+  const section=store.addSection(store.addProject("준비"),"검토");
+  const link=store.addWebLink(section,{name:"검토",url:"https://github.com/team/demo/pull/42"});
+  store.close();
+  const db=new DatabaseSync(dbPath);
+  const head="a".repeat(40),digest="f".repeat(64);
+  const result={head,verdict:"inconclusive",summary:"판단 보류",findings:[],limitations:"자료 부족"};
+  db.prepare("INSERT INTO pr_reviews(id,link,base,head,digest,version,created,status,result) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run(randomUUID(),link.id,"b".repeat(40),head,digest,"codex-cli 0.177.4",1,"completed",JSON.stringify(result));
+  db.close();
+  for (const args of [["export",backup],["restore",backup,target]]) {
+    const run=spawnSync(process.execPath,["scripts/state-backup.ts",...args],{env:{...process.env,AGS_STATE_DIR:source}});
+    assert.equal(run.status,0,run.stderr.toString());
+  }
+  const reopened=new SessionStore(join(target,"sessions.sqlite"));
+  try {
+    assert.equal(reopened.prReviews.tasks()[0]?.digest,digest);
+    assert.deepEqual(reopened.prReviews.records(link.id)[0]?.result,result);
+    reopened.changeWebLink(section,link.id,link.revision,{name:"다른 검토",url:"https://github.com/team/demo/pull/44"});
+    assert.deepEqual(reopened.prReviews.tasks(),[]);
+  } finally {reopened.close();}
+});
+
 test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설정·원본 사본을 복원한다", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ags-backup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -209,7 +238,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const preMediaReviews = payload.replace(/^\["table","media_reviews",.*\n(?:\["row",.*\n)*/m, "");
+  const prePrReviews = payload.replace(/^\["table","pr_reviews",.*\n(?:\["row",.*\n)*/m, "");
+  const v30 = prePrReviews.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,30]');
+  const preMediaReviews = prePrReviews.replace(/^\["table","media_reviews",.*\n(?:\["row",.*\n)*/m, "");
   const v29 = preMediaReviews.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,29]');
   const preDetails = preMediaReviews.replace(/^\["table","media_details",.*\n(?:\["row",.*\n)*/m, "");
   const v28 = preDetails.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,28]');
@@ -272,7 +303,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28], [29, v29]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28], [29, v29], [30, v30]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);

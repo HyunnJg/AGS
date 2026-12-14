@@ -1,0 +1,134 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { pullRequest, type PrTask, type PrRecord, type PrPreview, type PrState, type PrResult } from "../../../packages/contracts/src/pr-review.ts";
+import { boundedText, boundedJson } from "../../../packages/providers/src/bounded-json.ts";
+import { codexVersion, runCodex, validatedResult } from "./codex-review.ts";
+import { WorkspaceError } from "./workspace-files.ts";
+
+const changed=()=>new WorkspaceError(409,"pr_changed");
+const invalid=()=>new WorkspaceError(400,"invalid_pr_review");
+const sha=/^[0-9a-f]{40}$/;
+
+async function github(path:string,diff=false) {
+  const response=await fetch("https://api.github.com/repos/"+path,{
+    headers:{Accept:diff?"application/vnd.github.diff":"application/vnd.github+json","User-Agent":"AGS-PR-review"},
+    credentials:"omit",redirect:"error",signal:AbortSignal.timeout(15000),
+  }).catch(()=>{throw new WorkspaceError(503,"github_unavailable");});
+  if (!response.ok) {
+    await response.body?.cancel().catch(()=>{});
+    throw new WorkspaceError(422,"pr_unavailable");
+  }
+  return response;
+}
+async function refs(url:string) {
+  const target=pullRequest(url);
+  if(!target) throw invalid();
+  const response=await github(target.repo+"/pulls/"+target.number);
+  const pr=await boundedJson(response,1024*1024).catch(()=>null);
+  const head=pr?.head?.sha, base=pr?.base?.sha;
+  if(typeof head!=="string" || typeof base!=="string" || !sha.test(head) || !sha.test(base))
+    throw new WorkspaceError(422,"pr_unavailable");
+  return {...target,head,base};
+}
+
+type Ticket = {link:string;revision:number;session:string;sectionRevision:number;expires:number;preview:PrPreview;file:string};
+
+const projection=`r.id,r.link,r.session,r.created,r.status,r.base,r.head,r.digest,r.version,
+  l.url,s.id AS section,p.id AS project,p.name || ' / ' || s.name AS label`;
+const sources=`FROM pr_reviews r JOIN section_web_links l ON r.link=l.id JOIN sections s ON s.id=l.section
+  JOIN projects p ON p.id=s.projectId`;
+
+export class PrReviews {
+  private db:DatabaseSync;
+  private tickets=new Map<string,Ticket>();
+  private runs=new Map<string,AbortController>();
+  constructor(db:DatabaseSync) {this.db=db;}
+  close() {
+    this.tickets.clear();
+    for(const controller of this.runs.values()) controller.abort();
+    this.runs.clear();
+  }
+  private target(link:string,revision:number,session:string,sectionRevision:number) {
+    const row=this.db.prepare(`SELECT l.url FROM section_web_links l JOIN sessions s ON s.sectionId=l.section
+      WHERE l.id=? AND l.revision=? AND s.id=? AND s.sectionRevision=?`).get(link,revision,session,sectionRevision);
+    if(!row || typeof row.url!=="string") throw changed();
+    return row.url;
+  }
+  async preview(link:string,revision:number,session:string,sectionRevision:number):Promise<PrPreview> {
+    const url=this.target(link,revision,session,sectionRevision);
+    if(!pullRequest(url)) throw invalid();
+    const {file,version}=await codexVersion();
+    const {repo,base,head}=await refs(url);
+    const response=await github(repo+"/compare/"+base+"..."+head,true);
+    const diff=await boundedText(response,256*1024).catch(()=>"");
+    if (!diff.startsWith("diff --git ") || diff.includes("\u0000") || diff.includes("\uFFFD"))
+      throw new WorkspaceError(422,"pr_diff_invalid");
+    if(this.target(link,revision,session,sectionRevision)!==url) throw changed();
+    const ticket=randomUUID();
+    const preview={ticket,url,head,base,version,diff,digest:createHash("sha256").update(diff).digest("hex")};
+    for(const [id,row] of this.tickets) if(row.expires<=Date.now() || row.link===link) this.tickets.delete(id);
+    if(this.tickets.size>=8) throw new WorkspaceError(409,"pr_busy");
+    this.tickets.set(ticket,{link,revision,session,sectionRevision,expires:Date.now()+300000,preview,file});
+    setTimeout(()=>this.tickets.delete(ticket),300000).unref();
+    return preview;
+  }
+
+  start(link:string,ticket:string) {
+    const offer=this.tickets.get(ticket);
+    if(!offer || offer.link!==link || offer.expires<=Date.now()) throw changed();
+    this.tickets.delete(ticket);
+    const {preview,session,revision,sectionRevision}=offer;
+    if(this.target(link,revision,session,sectionRevision)!==preview.url) throw changed();
+    if(this.runs.size>=2 || this.db.prepare("SELECT 1 FROM pr_reviews WHERE link=? AND status IN ('connecting','reviewing','writing')").get(link))
+      throw new WorkspaceError(409,"pr_busy");
+    const id=randomUUID();
+    this.db.prepare(`INSERT INTO pr_reviews(id,link,session,base,head,digest,version,created,status)
+      VALUES(?,?,?,?,?,?,?,?,'connecting')`).run(id,link,session,preview.base,preview.head,preview.digest,preview.version,Date.now());
+    const controller=new AbortController();
+    this.runs.set(id,controller);
+    void this.execute(id,offer,controller);
+    return id;
+  }
+  private async execute(id:string,offer:Ticket,controller:AbortController) {
+    const {link,preview,session,revision,sectionRevision,file}=offer;
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(600000)]);
+    let sent=false;
+    const confirm=async()=>{
+      signal.throwIfAborted();
+      if(this.target(link,revision,session,sectionRevision)!==preview.url) throw changed();
+      const current=await refs(preview.url);
+      signal.throwIfAborted();
+      if(current.head!==preview.head || current.base!==preview.base ||
+        this.target(link,revision,session,sectionRevision)!==preview.url) throw changed();
+    };
+    const update=(status:PrState,result?:PrResult)=>{
+      if(!this.runs.has(id)) return;
+      if(status==="reviewing") sent=true;
+      this.db.prepare("UPDATE pr_reviews SET status=?,result=? WHERE id=?")
+        .run(status,result ? JSON.stringify(result):null,id);
+    };
+    try {
+      const cli=await codexVersion();
+      if(cli.file!==file || cli.version!==preview.version) throw changed();
+      const finish=await runCodex(file,preview,signal,update,confirm);
+      if(finish.status==="completed") {
+        await confirm();
+        update("completed",finish.result);
+      } else update(finish.status);
+    } catch(error) {
+      update(error instanceof WorkspaceError && error.message==="pr_changed" ? "changed" : sent ? "unknown" : "failed");
+    } finally { this.runs.delete(id); }
+  }
+
+  tasks():PrTask[] {
+    const tasks=this.db.prepare(`SELECT ${projection} ${sources}
+      ORDER BY r.status IN ('connecting','reviewing','writing') DESC,r.rowid DESC LIMIT 10`).all() as unknown as PrTask[];
+    return tasks.filter(task=>pullRequest(task.url));
+  }
+  records(link:string):PrRecord[] {
+    const rows=this.db.prepare(`SELECT ${projection},r.result ${sources}
+      WHERE r.link=? ORDER BY r.rowid DESC LIMIT 10`).all(link);
+    return rows.map(({result,...row})=>({...row,...(typeof result==="string" &&
+      {result:validatedResult(result,String(row.head))})})) as PrRecord[];
+  }
+}
