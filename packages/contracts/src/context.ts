@@ -4,6 +4,7 @@ export interface ContextLimits {
   turns: number;
   inputBudget: number | null;
   outputBudget: number | null;
+  logKeepTurns?: 1 | 2 | 4;
 }
 export const defaultLimits: ContextLimits = { turns: 12, inputBudget: null, outputBudget: null };
 export const maxTurns = 64;
@@ -17,6 +18,7 @@ export function isLimits(value: unknown): value is ContextLimits {
   return (
     "turns" in value &&
     inRange(value.turns, 0, maxTurns) &&
+    (!("logKeepTurns" in value) || value.logKeepTurns === 1 || value.logKeepTurns === 2 || value.logKeepTurns === 4) &&
     "inputBudget" in value &&
     (value.inputBudget === null || inRange(value.inputBudget, 1, maxBudget)) &&
     "outputBudget" in value &&
@@ -93,7 +95,7 @@ export interface ContextBudget {
   blockUsage: BlockUsage[];
 }
 // Raw costs refer to the original completed turns. Only the included history block
-// reflects the local workspace reply substitution used in the outgoing messages.
+// reflects the workspace reply substitution and repeated log folding.
 export interface HistoryPlan {
   totalTurns: number;
   latestId: string | null;
@@ -105,8 +107,16 @@ export interface HistoryPlan {
   includedToolReplies: number;
   largestToolReply?: { turn: number; estimatedTokens: number };
 }
+export interface LogFold {
+  fromLatest: number;
+  hiddenLines: number;
+  savedTokens: number;
+}
 export interface ContextPreview extends ContextBudget {
   historyPlan?: HistoryPlan;
+  logFolds?: LogFold[];
+  foldedLogLines?: number;
+  omittedCheckpoints?: { version: string; recentRank: number }[];
   referenceUsage: { saved: number; included: number; paused: number; omitted: number };
   checkpointSources?: { messageIndex: number; version: string; recentRank: number }[];
   memoryUse?: MemoryUse;
@@ -120,7 +130,7 @@ export interface ContextPreview extends ContextBudget {
   outputBudget: number | null;
 }
 
-export type ContextSummary = Pick<ContextPreview, "blockUsage" | "includedTurns" | "estimatedInput" | "fits">;
+export type ContextSummary = Pick<ContextPreview, "blockUsage" | "includedTurns" | "estimatedInput" | "fits" | "foldedLogLines">;
 
 export const blockNames = {
   memory: "기억",

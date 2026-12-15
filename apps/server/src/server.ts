@@ -161,6 +161,9 @@ export function createChatServer(
         const recentRank = refs.findIndex(ref => ref.path === summary.path) + 1;
         return messageIndex < 0 ? [] : [{ messageIndex, version: summary.version, recentRank }];
       }),
+      omittedCheckpoints: pinned.filter(s => s.text && !included.has(s.text)).map(s => ({
+        version: s.version, recentRank: refs.findIndex(ref => ref.path === s.path) + 1,
+      })),
       stateStale: !!current?.stale,
       memoryUse: {
         enabled,
@@ -1010,8 +1013,8 @@ export function createChatServer(
       const effective = limits ?? store.limits(latest.id);
       const preview = contextFor(store, latest, body.message, state, effective);
       if ("summaryOnly" in body && body.summaryOnly) {
-        const { blockUsage, includedTurns, estimatedInput, fits } = preview;
-        return json({ blockUsage, includedTurns, estimatedInput, fits });
+        const { blockUsage, includedTurns, estimatedInput, fits, foldedLogLines } = preview;
+        return json({ blockUsage, includedTurns, estimatedInput, fits, foldedLogLines });
       }
       return json({ ...preview, historyPlan: store.historyPlan(latest.id, effective.turns, preview.includedTurns) });
     }

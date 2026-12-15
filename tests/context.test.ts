@@ -7,6 +7,7 @@ import { SessionStore } from "../apps/server/src/sessions.ts";
 import { assembleContext } from "../apps/server/src/context.ts";
 import {
   defaultLimits,
+  emptySources,
   isLimits,
   systemPolicy,
   presetsText,
@@ -90,6 +91,59 @@ test("구간 요약은 최신 것부터 예산을 확보하고 채택한 요약�
   assert.deepEqual(memory(limited), [...prefix, "초기 제안", "최종 결정"]);
   assert.equal(limited.blockUsage.find(row => row.block === "memory")?.omittedMessages, 1);
   assert.deepEqual(memory(make(summaries, make(["최종 결정"]).estimatedInput)), [...prefix, "최종 결정"]);
+});
+
+test("반복 로그는 보호 범위 밖에서만 접고 승인 요약과 근거에 쓰던 예산을 지킨다", () => {
+  const line = "[INFO] 배포 대기 중…";
+  const log = (line + "\r\n").repeat(25);
+  const proposal = "초안 · 토요일 개막";
+  const record = "승인 결정 · 일요일 개막\n근거 · 일정.md 7–8줄\n남은 일 · 공지 확인";
+  const question = proposal + "\r\n" + log + "질문";
+  const reply = log + "[INFO] 상태 변경\r\n" + record;
+  const pair: Message[] = [{role:"user", content:question}, {role:"assistant", content:reply}];
+  const history: Message[] = [{role:"user", content:"더 오래된 요청"}, {role:"assistant", content:"x".repeat(1300)},
+    ...pair, ...pair];
+  const refs = [{id:"f", project:"일정", path:"일정.md", version:"a", start:7, end:8,
+    kind:"file" as const, paused:false, text:"근거 원문"}];
+  const build = (limits: typeof defaultLimits) => assembleContext("general", "", limits, history, question, null,
+    ["history", "retrieval", "memory", "input"], emptySources, refs, "", [record]);
+  const baseline = build({...defaultLimits, turns:2});
+  const limits = {...defaultLimits, inputBudget:baseline.estimatedInput};
+  assert.deepEqual(build(limits).messages, baseline.messages);
+  const folded = build({...limits, logKeepTurns:1});
+  assert.equal(folded.includedTurns, 2);
+  assert.deepEqual(folded.messages.slice(3), baseline.messages.slice(3));
+  assert.equal(folded.referenceUsage.included, 1);
+  assert.ok(folded.messages.some(m=>m.content===record));
+  assert.equal(folded.messages.at(-1)?.content, question);
+  assert.ok(folded.messages[1]?.content.startsWith(proposal+"\r\n"+line+"\r\n[동일 로그 23줄 생략]\r\n"+line));
+  assert.ok(folded.messages[2]?.content.endsWith("[INFO] 상태 변경\r\n"+record));
+  const saved = baseline.estimatedInput-folded.estimatedInput;
+  assert.ok(saved > 0);
+  assert.deepEqual(folded.logFolds,[{fromLatest:2, hiddenLines:46, savedTokens:saved}]);
+  assert.deepEqual(build({...limits, logKeepTurns:2}), build(limits));
+  assert.deepEqual(build({...limits, logKeepTurns:1, inputBudget:1}).logFolds, undefined);
+  assert.deepEqual(build({...limits, logKeepTurns:1, turns:0}).logFolds, undefined);
+  for (const logKeepTurns of [null, 0, 3, 1.5, -1, "1", true]) assert.equal(isLimits({...limits,logKeepTurns}),false);
+});
+
+test("반복 로그를 먼저 줄이면 예산에 밀린 결정을 복구하고 일반 문장과 서로 다른 로그는 유지한다", () => {
+  const original = "WARN: retry\n".repeat(40)+"결정 보류";
+  const literal = "결정 보류\n".repeat(20)+"INFO 1\nINFO 2\nINFO 3\n"+"WARN x\n".repeat(3);
+  const history: Message[] = [{role:"user",content:literal},{role:"assistant",content:original},
+    {role:"user",content:"최근"},{role:"assistant",content:"그대로"}];
+  const limits = {...defaultLimits, logKeepTurns:1 as const};
+  const build = (options: typeof defaultLimits) => assembleContext("general","",options,history,"현재");
+  const exact = build(limits).estimatedInput;
+  assert.equal(build({...defaultLimits,inputBudget:exact}).includedTurns,1);
+  const compact = build({...limits,inputBudget:exact});
+  assert.equal(compact.includedTurns,2);
+  assert.equal(compact.messages[1]?.content,literal);
+  assert.ok(compact.messages[2]?.content.endsWith("결정 보류"));
+  assert.deepEqual(compact.excluded,[]);
+  assert.equal(compact.blockUsage.find(row=>row.block==="history")?.omittedMessages,0);
+  assert.equal(build({...limits,inputBudget:exact-1}).logFolds,undefined);
+  assert.equal(history[1]?.content,original);
 });
 
 test("공용 지침과 대화별 예산은 재시작 뒤에도 복원된다", () => {

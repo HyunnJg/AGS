@@ -384,6 +384,91 @@ test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 
   assert.deepEqual(pageErrors, []);
 });
 
+test("반복 로그를 접고 재시작한 뒤 새 대화에서 예산 밖 승인 요약과 원문을 다시 연다", {timeout:60_000}, async t => {
+  const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(), "ags-log-fold-"));
+  t.after(() => rm(folder, {recursive:true, force:true}));
+  const headers = {authorization:"Bearer "+token};
+  async function api(method, path, data) {
+    const response = await page.request.fetch(base+"/api/"+path, {headers, method, data});
+    assert.ok(response.ok(), path+" "+response.status());
+    return response.json();
+  }
+  const project = await api("POST", "projects", {name:"개막일"});
+  await api("PUT", "projects/"+project.id+"/root", {previous:null, path:folder, writable:true});
+  const sectionId = (await api("GET", "projects")).sections.find(s=>s.projectId===project.id).id;
+  const chat = await api("POST", "sessions", {sectionId});
+  const path = "sessions/"+chat.id;
+  const record = "초안 · 토요일(미채택)\n승인 결정 · 일요일 개막\n근거 · 일정.md 7–8줄\n남은 일 · 공지 확인";
+  const original = "개막일 검토\n"+"[INFO] 확인 대기 중\n".repeat(12)+record;
+  for (const message of [original, "공지 문구 초안"]) {
+    const sent = await page.request.post(base+"/api/"+path+"/chat", {headers, data:{message}});
+    assert.match(await sent.text(), /event: done/);
+  }
+  const checkpoint = await api("POST",path+"/checkpoint",{action:"draft", provider:"mock", model:""});
+  await api("POST",path+"/checkpoint",{...checkpoint, action:"save", approved:true, summary:record});
+  const open = async id => {
+    await page.evaluate(value => sessionStorage.setItem("ags-session",value), id);
+    await page.reload();
+    await page.getByRole("button",{name:"섹션 설정", exact:true}).click();
+  };
+  await open(chat.id);
+  const options = page.getByRole("dialog",{name:"섹션 설정",exact:true});
+  const setting = options.getByLabel("반복 로그 자동 정리");
+  await setting.selectOption("1");
+  await options.getByRole("button",{name:"전송 미리보기"}).click();
+  await options.getByText(/반복 로그 정리 · 약/).waitFor();
+  assert.equal((await api("GET",path+"/context")).logKeepTurns,undefined);
+  const saved = page.waitForResponse(r=>r.url().endsWith("/context") && r.request().method()==="PUT" && r.ok());
+  await options.getByRole("button",{name:"저장",exact:true}).click();
+  await saved;
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width:360,height:740});
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("쓰던 공지");
+  const trigger = page.getByRole("button",{name:/^이번 전송 구성.*반복 로그 20줄 접음/});
+  await trigger.click();
+  const dialog = page.getByRole("dialog",{name:"이번 전송 구성"});
+  await dialog.getByText(/반복 로그 정리 · 약/).click();
+  const read = dialog.getByRole("button",{name:"반복 로그 · 1턴 원문 열기"});
+  await read.click();
+  const source = page.getByRole("dialog",{name:"이전 대화 원문"});
+  assert.equal(await source.locator("pre").first().textContent(),original);
+  await page.keyboard.press("Escape");
+  await read.and(page.locator(":focus")).waitFor();
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(),"쓰던 공지");
+  await stop();
+  await start(new URL(base).port);
+  assert.equal((await api("GET",path+"/context")).logKeepTurns,1);
+  const fresh = await api("POST","sessions",{sectionId});
+  const freshPath = "sessions/"+fresh.id;
+  assert.equal((await api("GET",freshPath+"/context")).logKeepTurns,undefined);
+  const normal = await api("POST",freshPath+"/context-preview",{message:"다음"});
+  assert.ok(normal.messages.some(m=>m.content.includes(record)));
+  const omitted = await api("POST",freshPath+"/context-preview",{
+    message:"다음",limits:{turns:12,inputBudget:normal.estimatedInput-1,outputBudget:null},
+  });
+  assert.ok(omitted.fits);
+  assert.deepEqual(omitted.omittedCheckpoints,[{version:normal.checkpointSources[0].version,recentRank:1}]);
+  assert.doesNotMatch(JSON.stringify(omitted),/미채택|승인 결정|일정\.md|공지 확인/);
+  await open(fresh.id);
+  await options.getByLabel("입력 예산 (추정 토큰)").fill("1");
+  await options.getByRole("button",{name:"전송 미리보기"}).click();
+  await options.getByText("예산으로 빠진 승인 요약 1건").click();
+  const restore = options.getByRole("button",{name:"최근 1번째 요약과 원문 열기"});
+  await restore.click();
+  const reader = page.getByRole("dialog",{name:"요약의 원본 대화"});
+  await reader.getByRole("heading",{name:"승인한 구간 요약"}).waitFor();
+  assert.equal(await reader.locator("pre").first().textContent(),record);
+  assert.equal(await reader.locator("pre").nth(1).textContent(),original);
+  await page.keyboard.press("Escape");
+  await restore.and(page.locator(":focus")).waitFor();
+  assert.deepEqual((await api("POST",freshPath+"/context-preview",{message:"다음"})).messages,normal.messages);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만 결정과 근거를 복원한다", { timeout: 60_000 }, async t => {
   const { page, token, base, stop, start } = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(), "ags-long-checkpoint-"));

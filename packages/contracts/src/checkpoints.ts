@@ -13,6 +13,7 @@ export const maxSummary = 2400;
 export const maxCheckpointTurns = 8;
 
 export interface CheckpointSource {
+  summary: string;
   turns: { id: string; message: string; reply: string }[];
 }
 

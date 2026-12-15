@@ -70,6 +70,7 @@ export function ContextSettings({
   const changed =
     saved &&
     (saved.turns !== limits.turns ||
+      saved.logKeepTurns !== limits.logKeepTurns ||
       saved.inputBudget !== limits.inputBudget ||
       saved.outputBudget !== limits.outputBudget);
   return (
@@ -118,6 +119,22 @@ export function ContextSettings({
             />
           </label>
         ))}
+        <label className="log-cleanup">
+          <span>반복 로그 자동 정리</span>
+          <select value={limits.logKeepTurns ?? ""} aria-label="반복 로그 자동 정리"
+            onChange={e => {
+              const { logKeepTurns: _, ...rest } = limits;
+              const keep = Number(e.target.value);
+              setLimits(keep === 1 || keep === 2 || keep === 4 ? { ...rest, logKeepTurns: keep } : rest);
+              setPreview(undefined);
+            }}>
+            <option value="">끄기</option>
+            {[1, 2, 4].map(n => <option value={n} key={n}>최근 {n}턴 보호</option>)}
+          </select>
+          <small>오래된 대화에서 INFO·WARN 등 같은 로그가 이어지면 첫 줄과 끝 줄만 남깁니다. 원문과 승인 요약은 유지됩니다.</small>
+          {limits.logKeepTurns && limits.turns > limits.logKeepTurns && <small>절약한 예산으로 최근 {limits.turns}턴 안에서 이전 대화가 더 포함될 수 있습니다.</small>}
+          {limits.logKeepTurns && limits.turns <= limits.logKeepTurns && <small>현재 설정에서는 정리할 이전 턴이 없습니다.</small>}
+        </label>
       </fieldset>
       <SourceEditor token={token} id={session.id} onSaved={() => setPreview(undefined)} />
       <footer>
