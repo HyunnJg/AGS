@@ -38,7 +38,7 @@ import { streamMock } from "../../../packages/providers/src/mock.ts";
 import type { SessionStore } from "./sessions.ts";
 import { serveWeb } from "./web.ts";
 
-import { isMediaRequest } from "../../../packages/contracts/src/media.ts";
+import { isAdoptionRequest, isMediaRequest } from "../../../packages/contracts/src/media.ts";
 import { pipeline } from "node:stream/promises";
 import { maxSpeechText } from "../../../packages/contracts/src/speech.ts";
 
@@ -719,9 +719,16 @@ export function createChatServer(
         image => store.images.checkedInput(store.requireSession(body.session),{kind:"image",...image},"media_image_unavailable").data);
       return json({ id: body.id }, 202);
     }
-    const mediaDetail = /^\/api\/(images|videos)\/([a-f0-9-]{36})\/(settings|selection|reviews)$/.exec(path);
+    const mediaDetail = /^\/api\/(images|videos)\/([a-f0-9-]{36})\/(settings|selection|reviews|adoptions)$/.exec(path);
     if (store && mediaDetail?.[2]) {
       const jobs = mediaDetail[1] === "images" ? store.images : store.videos;
+      if (mediaDetail[3] === "adoptions") {
+        if (req.method==="GET") return json(jobs.adoptions(mediaDetail[2]));
+        if (req.method!=="POST") return allow("GET, POST");
+        const body=await readBody(req,16_384);
+        if (!isAdoptionRequest(body)) throw new RequestError(400,"invalid_adoption");
+        return json(jobs.recordAdoption(mediaDetail[2],body,store.requireSession(body.session),skills.open(body.skillId)));
+      }
       if (mediaDetail[3] === "reviews")
         return req.method === "GET" ? json(jobs.reviews(mediaDetail[2])) : allow("GET");
       if (mediaDetail[3] === "settings") {

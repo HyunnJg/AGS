@@ -5,7 +5,9 @@ import { imageModels, inMediaScope, isReferenceImage, isRetiredMediaModel, media
 import { closeSync, createReadStream, readSync } from "node:fs";
 import type { ReviewEvidence, ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
-import { discardVideo, openVideo, saveVideo } from "./video-files.ts";
+import { discardVideo, maxVideoBytes, openVideo, saveVideo } from "./video-files.ts";
+import type { AdoptionRequest, MediaAdoption } from "../../../packages/contracts/src/media.ts";
+import type { SkillPreview } from "../../../packages/contracts/src/document-skills.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import type { Connections } from "./connections.ts";
 import { WorkspaceError } from "./workspace-files.ts";
@@ -65,8 +67,33 @@ export class MediaJobs {
       WHERE m.kind=? AND m.jobId=? AND t.status='completed' ORDER BY m.rowid DESC`)
       .all(this.kind,id) as unknown as ReviewEvidence[];
   }
+  adoptions(id:string) {
+    return this.db.prepare(`SELECT id,skill,digest,step,sha256,reviewId,reason,remaining,created
+      FROM media_adoptions WHERE kind=? AND jobId=? ORDER BY rowid DESC`)
+      .all(this.kind,id) as unknown as MediaAdoption[];
+  }
+  recordAdoption(id:string, request:AdoptionRequest, chat:Session, skill:SkillPreview) {
+    const {digest,step,sha256,reviewId}=request;
+    if (skill.digest!==digest || skill.steps[step]?.destination!=="record") throw new WorkspaceError(409,"skill_changed");
+    const marked=this.db.prepare("SELECT adopted FROM media_details WHERE kind=? AND jobId=?").get(this.kind,id);
+    if (marked?.adopted!==1) throw new WorkspaceError(409,"adoption_changed");
+    if (reviewId && !this.db.prepare(`SELECT 1 FROM media_reviews r JOIN turns t ON t.id=r.reviewId
+      WHERE r.kind=? AND r.jobId=? AND r.reviewId=? AND r.sha256=? AND t.status='completed'`)
+      .get(this.kind,id,reviewId,sha256)) throw new WorkspaceError(409,"adoption_changed");
+    // Local verification may cover a full video. No base64 payload or model call is needed.
+    this.checkedBytes(chat,{kind:this.kind,id,sha256},"adoption_changed",maxVideoBytes);
+    const values=[this.kind,id,sha256,skill.name,digest,step,reviewId,request.reason.trim(),request.remaining.trim()];
+    const key=createHash("sha256").update(JSON.stringify(values)).digest("hex");
+    this.db.prepare(`INSERT INTO media_adoptions(id,kind,jobId,sha256,skill,digest,step,reviewId,reason,remaining,created)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(key,...values,Date.now());
+    return this.adoptions(id);
+  }
   // Keep scope, byte verification and request reservation in the same synchronous turn.
   checkedInput(chat: Session, media: ReviewMedia, errorCode: "review_media_unavailable" | "media_image_unavailable") {
+    const bytes=this.checkedBytes(chat,media,errorCode,mediaInputLimit);
+    return {mimeType:this.kind==="image" ? "image/png" as const : "video/mp4" as const, data:bytes.toString("base64")};
+  }
+  private checkedBytes(chat:Session,media:ReviewMedia,errorCode:string,limit:number) {
     const {id,sha256} = media;
     const origin = this.db.prepare("SELECT sessionId,sectionId FROM media_origins WHERE kind=? AND jobId=?")
       .get(this.kind,id) as unknown as Pick<MediaJob,"sessionId"|"sectionId"> | undefined;
@@ -77,7 +104,7 @@ export class MediaJobs {
       if (image) bytes = this.result(id);
       else {
         const size = this.db.prepare("SELECT bytes FROM video_jobs WHERE id=? AND status='completed'").get(id)?.bytes;
-        if (typeof size !== "number" || size > mediaInputLimit) throw new Error();
+        if (typeof size !== "number" || size > limit) throw new Error();
         const fd = openVideo(this.directory,id,size);
         try {
           bytes = Buffer.alloc(size);
@@ -89,9 +116,9 @@ export class MediaJobs {
         } finally { closeSync(fd); }
       }
     } catch { throw new WorkspaceError(409,errorCode); }
-    if (!bytes.length || bytes.length > mediaInputLimit || createHash("sha256").update(bytes).digest("hex") !== sha256)
+    if (!bytes.length || bytes.length > limit || createHash("sha256").update(bytes).digest("hex") !== sha256)
       throw new WorkspaceError(409,errorCode);
-    return {mimeType:image ? "image/png" as const : "video/mp4" as const, data:bytes.toString("base64")};
+    return bytes;
   }
   settings(id: string): MediaSettings {
     const raw = this.db.prepare(`SELECT d.settings FROM media_details d JOIN ${this.table} j ON j.id=d.jobId

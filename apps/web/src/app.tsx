@@ -1420,6 +1420,7 @@ function Workspace({ token }: { token: string }) {
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
       {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
       {skill && !mediaKind && <SkillReader key={currentSession?.id} token={token} position={skill} session={currentSession?.id ?? ""}
+        sectionId={currentSession?.sectionId ?? null}
         close={()=>setSkill(undefined)} navigate={(destination,index,ids)=>{
           const position={id:skill.id,index};
           if (destination==="review") openSkillReview(position,ids);

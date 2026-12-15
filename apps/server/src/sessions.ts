@@ -37,7 +37,7 @@ import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/h
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
 import { activePrStates, PrReviews } from "./pr-reviews.ts";
-export const sessionSchemaVersion = 31;
+export const sessionSchemaVersion = 32;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -364,6 +364,16 @@ export class SessionStore {
           CREATE TRIGGER IF NOT EXISTS detach_pr_reviews AFTER UPDATE OF url ON section_web_links
           WHEN NEW.url<>OLD.url BEGIN DELETE FROM pr_reviews WHERE link=OLD.id; END;
           PRAGMA user_version=31`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 31) {
+        // Decisions belong to the result even when the installation or a review is removed.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS media_adoptions(
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL, jobId TEXT NOT NULL, sha256 TEXT NOT NULL,
+          skill TEXT NOT NULL, digest TEXT NOT NULL, step INTEGER NOT NULL, reviewId TEXT,
+          reason TEXT NOT NULL, remaining TEXT NOT NULL, created INTEGER NOT NULL,
+          FOREIGN KEY(kind,jobId) REFERENCES media_details(kind,jobId));
+          CREATE INDEX IF NOT EXISTS media_adoption_job ON media_adoptions(kind,jobId);
+          PRAGMA user_version=32`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");

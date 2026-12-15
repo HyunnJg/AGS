@@ -5,6 +5,7 @@ import type { AssetFingerprint } from "./MediaAsset.tsx";
 import { createdAt } from "./MediaHistory.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { api } from "./api.ts";
+import { AdoptionHistory } from "./MediaAdoptions.tsx";
 
 export function mediaSize(bytes:number) {
   const mib = bytes / (1024 * 1024);
@@ -20,6 +21,7 @@ export function MediaInfo({job,kind,token,allowed,comparison,asset,attempts}: {
 }) {
   const id = useId();
   const [items,setItems] = useState<ReviewEvidence[]>([]);
+  const [shown,setShown]=useState(false);
   const [error,setError] = useState("");
   const path = mediaTypes[kind].path+"/"+job.id+"/reviews";
   useEffect(() => {
@@ -40,6 +42,7 @@ export function MediaInfo({job,kind,token,allowed,comparison,asset,attempts}: {
     </button>
     <dialog id={id} popover="auto" className="media-popover media-reviews" aria-label="생성 정보"
       onToggle={e=>{
+        setShown(e.currentTarget.matches(":popover-open"));
         if (e.currentTarget.matches(":popover-open")) e.currentTarget.querySelector("button")?.focus({preventScroll:true});
       }}>
       <div className="studio-meter">
@@ -56,6 +59,8 @@ export function MediaInfo({job,kind,token,allowed,comparison,asset,attempts}: {
         job.sessionId ? "제작 당시의 무소속 대화에서 독립 검토를 열 수 있습니다." : "연결된 대화가 없어 독립 검토를 사용할 수 없습니다."}</small>}
       {!job.hasSettings && <small>저장된 설정이 없습니다. 이전 기록의 제목은 그대로 유지합니다.</small>}
       {attempts}
+      {shown && !comparison && <AdoptionHistory key={path} token={token} path={mediaTypes[kind].path+"/"+job.id}
+        reviews={items} asset={asset}/>}
       {error && <p role="alert">{error}</p>}
       {items.length > 0 && <details>
         <summary>검토 근거 {items.length}건</summary>

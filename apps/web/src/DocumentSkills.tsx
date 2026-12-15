@@ -3,6 +3,7 @@ import { skillByteLimit, type InstalledSkill, type SkillDestination, type SkillP
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { SkillAdoption } from "./MediaAdoptions.tsx";
 import { useFileReferences } from "./FileReferences.tsx";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 import "./document-skills.css";
@@ -37,11 +38,13 @@ function Introduction({skill}:{skill:SkillSummary}) {
 }
 
 const destinations:Record<SkillDestination,string>={
-  image:"미디어 작업실 · 이미지",video:"미디어 작업실 · 영상",review:"독립 검토",
+  image:"미디어 작업실 · 이미지",video:"미디어 작업실 · 영상",review:"독립 검토",record:"채택 기록",
 };
 export type SkillPosition={id:string; index?:number};
-type Navigate=(destination:SkillDestination,index:number,ids:string[])=>void;
-type Reader={token:string; session:string; busy:boolean; open:(destination:SkillDestination,index:number,ids:string[])=>Promise<void>};
+type Editor=Exclude<SkillDestination,"record">;
+type Navigate=(destination:Editor,index:number,ids:string[])=>void;
+type Reader={token:string; session:string; busy:boolean;
+  open:(destination:SkillDestination,index:number,ids:string[])=>Promise<void>};
 
 function StepActions({reader,destination,index,children}:{
   reader:Reader; destination:SkillDestination; index:number; children:ReactNode;
@@ -55,7 +58,8 @@ function StepActions({reader,destination,index,children}:{
   useEffect(()=>{
     if (picking && (loaded || error)) picker.current?.focus();
   },[picking,loaded,error]);
-  const needsChat=destination==="review" && !session;
+  const recording=destination==="record";
+  const needsChat=(destination==="review" || recording) && !session;
   const chosen=refs.filter(ref=>!ref.paused && ids.includes(ref.id));
   const missing=chosen.length!==ids.length;
   async function enter() {
@@ -85,9 +89,9 @@ function StepActions({reader,destination,index,children}:{
     {notice && <p role="alert">{notice}</p>}
     <div className="skill-actions">
       <button type="button" className="primary" disabled={busy || needsChat || (picking && (!!error || missing || !ids.length))}
-        onClick={enter}>{!picking ? destinations[destination]+" 열기" :
+        onClick={enter}>{recording ? "채택작 고르기" : !picking ? destinations[destination]+" 열기" :
           ids.length ? `발췌 ${ids.length}개로 열기` : "선택한 발췌로 열기"}</button>
-      {session && <button type="button" disabled={busy} onClick={()=>{
+      {session && !recording && <button type="button" disabled={busy} onClick={()=>{
         setPicking(!picking); setIds([]); setNotice("");
       }}>{picking ? "선택 취소" : "대화 발췌 선택"}</button>}
     </div>
@@ -102,7 +106,10 @@ function Steps({skill,initial,reader}:{
   const step=skill.steps[index];
   const destination=step.destination;
   const selected=useRef<HTMLButtonElement>(null);
-  useEffect(()=>{ if (initial!==undefined) selected.current?.focus(); },[initial]);
+  useEffect(()=>{
+    // On return from the record editor, the parent dialog opens in its own effect.
+    if (initial!==undefined) queueMicrotask(()=>selected.current?.focus());
+  },[initial]);
   const info=<dl>
     <dt>입력</dt><dd>{step.input}</dd>
     <dt>예상 결과</dt><dd>{step.output}</dd>
@@ -117,20 +124,19 @@ function Steps({skill,initial,reader}:{
     </li>)}</ol>
     <div aria-live="polite">
       <h4>{step.title}</h4>
-      {destination && reader
-        ? <StepActions key={index} reader={reader} destination={destination} index={index}>{info}</StepActions>
-        : info}
+      {destination && reader ? <StepActions key={index} reader={reader} destination={destination} index={index}>{info}</StepActions> : info}
     </div>
   </section>;
 }
 
-export function SkillReader({token,position,session,navigate,close}:{
-  token:string; position:SkillPosition; session:string; navigate:Navigate; close:()=>void;
+export function SkillReader({token,position,session,sectionId,navigate,close}:{
+  token:string; position:SkillPosition; session:string; sectionId:string|null; navigate:Navigate; close:()=>void;
 }) {
   const {id,index}=position;
   const [skill,setSkill]=useState<SkillPreview>();
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
+  const [record,setRecord]=useState<{step:number;open:boolean}>();
   const checking=useRef<AbortController | null>(null);
   useEffect(()=>{
     const controller=new AbortController();
@@ -151,6 +157,7 @@ export function SkillReader({token,position,session,navigate,close}:{
       if (controller.signal.aborted) return;
       if (current.digest!==skill.digest || current.steps[step]?.destination!==destination)
         throw new Error("절차가 바뀌었습니다. 명령 팔레트에서 다시 선택하세요.");
+      if (destination==="record") { setRecord({step,open:true}); return; }
       if (ids.length) {
         const refs:FileReference[]=await (await api(token,`/api/sessions/${session}/references`,"GET",undefined,controller.signal)).json();
         if (controller.signal.aborted) return;
@@ -162,11 +169,13 @@ export function SkillReader({token,position,session,navigate,close}:{
       if (!controller.signal.aborted) throw error;
     } finally { checking.current=null; setBusy(false); }
   }
+  if (record?.open && skill) return <SkillAdoption token={token} session={session} sectionId={sectionId}
+    skillId={id} step={record.step} digest={skill.digest} close={()=>setRecord({...record,open:false})}/>;
   return <ChatDialog title="작업 절차" className="skill-reader" close={close}>
     {error ? <p role="alert">{error}</p> : skill ? <>
       <Introduction skill={skill}/>
       <p className="skill-note">초안은 유지됩니다. 생성·전송은 별도로 승인하세요.</p>
-      <Steps skill={skill} initial={index} reader={{token,session,busy,open}}/>
+      <Steps skill={skill} initial={record?.step ?? index} reader={{token,session,busy,open}}/>
     </> : <output>절차를 불러오는 중…</output>}
   </ChatDialog>;
 }
