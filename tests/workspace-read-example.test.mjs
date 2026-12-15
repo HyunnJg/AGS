@@ -5491,7 +5491,9 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("최종 채택").and(page.locator('[aria-pressed="true"]')).waitFor();
   await button("미디어 작업실 닫기").click();
   await button("검토한 결과 열기").and(page.locator(":focus")).waitFor();
-  await button("대화로 돌아가기").click();
+  await page.setViewportSize({width:1280,height:800});
+  await button("대화와 나란히 보기").click();
+  await page.locator(".workspace-panel[open]:not(:modal)").waitFor();
   const draft=page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.focus();
   await page.keyboard.press("Control+k");
@@ -5509,6 +5511,12 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   assert.equal(await saveRecord.isEnabled(),false);
   await skill.getByLabel("선택 이유").fill("일정과 제목이 잘 보입니다.");
   await skill.getByLabel("남은 일").fill("인쇄소 전달");
+  await page.setViewportSize({width:360,height:740});
+  // Allow the panel's matchMedia change and any deferred modal layout to run.
+  await skill.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  assert.ok(await skill.evaluate(el=>el.contains(document.elementFromPoint(innerWidth/2,innerHeight/2))),
+    "창을 좁혀도 채택 기록이 독립 검토 패널 위에 있어야 합니다.");
+  assert.equal(await skill.getByLabel("남은 일").and(page.locator(":focus")).inputValue({timeout:3000}),"인쇄소 전달");
   assert.ok(await skill.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   const recordPath="/api/images/"+body.media.id+"/adoptions";
   assert.deepEqual(await json("GET",recordPath),[]);
@@ -5524,6 +5532,8 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await page.keyboard.press("Escape");
   await steps.getByRole("button",{name:/채택 기록/,pressed:true}).and(page.locator(":focus")).waitFor();
   await page.keyboard.press("Escape");
+  await page.locator(".workspace-panel:modal").waitFor();
+  await button("대화로 돌아가기").click();
   await json("DELETE",path+"/"+activeSkill.id,{confirmed:true});
   await page.setViewportSize({width:1320,height:850});
   assert.equal(await page.getByRole("textbox",{name:"메시지",exact:true}).inputValue(),"보존할 초안");
