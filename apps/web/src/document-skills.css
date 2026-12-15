@@ -1,4 +1,4 @@
-.skill-manager, .chat-dialog.skill-reader { word-break:keep-all; overflow-wrap:anywhere; line-height:1.55; }
+.skill-manager, .chat-dialog.skill-reader, .chat-dialog.skill-record-dialog { word-break:keep-all; overflow-wrap:anywhere; line-height:1.55; }
 .skill-manager { border:0; padding:0; margin:0; min-width:0; max-width:820px; }
 .skill-manager > section { border-top:1px solid var(--border); padding-block:var(--space-4); }
 .skill-manager > h4 { margin:var(--space-6) 0 var(--space-2); }
@@ -13,7 +13,7 @@
 .skill-intro code { display:block; margin-top:var(--space-1); }
 .skill-intro p, .skill-intro h3, .settings-detail .skill-intro h3 { margin:var(--space-1) 0; }
 .skill-intro h3, .settings-detail .skill-intro h3 { font-size:1.15rem; }
-.chat-dialog.skill-reader { width:min(840px, calc(100vw - 24px)); max-height:92dvh; }
+.chat-dialog.skill-reader, .chat-dialog.skill-record-dialog { width:min(840px, calc(100vw - 24px)); max-height:92dvh; }
 .skill-reader .dialog-top { margin-bottom:var(--space-5); }
 .skill-steps {
   display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); align-items:start;
@@ -47,8 +47,24 @@
 .skill-steps > div { background:var(--surface-subtle); padding:var(--space-4); border-radius:var(--radius-control); }
 .skill-steps h4, .skill-steps dl, .skill-steps dd { margin:0; }
 .skill-steps dt { color:var(--text-muted); font-size:.85rem; margin-top:var(--space-3); }
+.decision-grid {
+  display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:var(--space-4); align-items:start;
+}
+.skill-adoption, .skill-adoption label, .decision-fields, .adoption-history section {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-2); margin-top:var(--space-2);
+}
+.skill-adoption :is(select,textarea) {
+  min-width:0; width:100%; min-height:42px; padding:var(--space-2);
+  border:1px solid var(--border-control); border-radius:var(--radius-control); background:var(--surface);
+}
+.skill-record-dialog .skill-adoption button { min-height:44px; }
+.skill-adoption .generated-image { max-height:42dvh; }
+.skill-adoption small, .adoption-history small { display:block; color:var(--text-muted); }
+.adoption-review { padding:var(--space-2); max-height:15dvh; overflow:auto; background:var(--surface-subtle); border-radius:var(--radius-control); }
+.adoption-history p, .adoption-review p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width: 720px) {
-  .skill-steps { grid-template-columns:minmax(0,1fr); gap:var(--space-2); }
+  .skill-steps, .decision-grid { grid-template-columns:minmax(0,1fr); gap:var(--space-2); }
+  .skill-adoption .generated-image { max-height:18dvh; }
   .skill-steps ol { grid-template-columns:repeat(2,minmax(0,1fr)); max-height:28dvh; overflow-y:auto; }
   .skill-steps ol button { height:100%; gap:var(--space-1); padding-inline:var(--space-1); }
   .skill-steps .skill-actions { margin-top:var(--space-2); }
@@ -56,5 +72,5 @@
   .skill-steps > div { padding:var(--space-3); }
   .skill-steps dt { margin-top:var(--space-2); }
   .skill-reader .dialog-top { margin-bottom:var(--space-2); }
-  .chat-dialog.skill-reader { padding:var(--space-3); }
+  .chat-dialog.skill-reader, .chat-dialog.skill-record-dialog { padding:var(--space-3); }
 }

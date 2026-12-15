@@ -7,8 +7,9 @@ export interface AssetFingerprint {
   sha256: string;
   size: number;
 }
-export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }: {
+export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint, fullDigest=false }: {
   token: string; job: Pick<MediaJob,"id"|"title">; kind: MediaKind; thumbnail?: boolean;
+  fullDigest?: boolean;
   fingerprint?: ((value:AssetFingerprint) => void) | undefined;
 }) {
   const { path, label } = mediaTypes[kind];
@@ -32,7 +33,7 @@ export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }:
     api(token, `${path}/${job.id}/result`, "GET", undefined, controller.signal)
       .then(r => r.blob()).then(async blob => {
         if (fingerprint && !controller.signal.aborted) {
-          const hash = blob.size <= mediaInputLimit && await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+          const hash = (fullDigest || blob.size <= mediaInputLimit) && await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
           const sha256 = hash ? Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("") : "";
           if (!controller.signal.aborted) {
             const digest = {id:job.id,sha256,size:blob.size};
@@ -46,7 +47,7 @@ export function MediaAsset({ token, job, kind, thumbnail = false, fingerprint }:
         }
       }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [job.id, path, token, kind, fingerprint]);
+  }, [job.id, path, token, kind, fingerprint,fullDigest]);
   if (thumbnail && kind === "image") return failed ? <small>미리보기 없음</small> :
     url ? <img src={url} alt="" onError={() => setFailed(true)} /> : null;
   if (failed) return <p role="alert">{label} 결과를 열지 못했습니다.</p>;

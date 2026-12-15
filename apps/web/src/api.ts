@@ -225,6 +225,9 @@ export async function api(
       const body = await res.json().catch(() => ({}));
       if (body.error === "settings_changed") throw new Error("공급자 연결이 바뀌었습니다. 작업실을 다시 열어 확인하세요.");
       if (body.error === "media_image_unavailable") throw new Error("참조 이미지 원본이나 섹션이 바뀌었습니다. 다시 편집해서 원본을 확인하세요.");
+      if (body.error === "skill_changed") throw new Error("작업 절차가 변경되었거나 꺼졌습니다. 다시 열어 주세요.");
+      if (body.error === "adoption_changed") throw new Error("채택 상태나 원본, 검토 근거를 확인할 수 없습니다. 채택작을 다시 선택하세요.");
+      if (body.error === "invalid_adoption") throw new Error("선택 이유와 남은 일을 각각 1,000자 이내로 확인하세요.");
       if (body.error === "image_reference_changed" || body.error === "video_reference_changed") throw new Error("참조 발췌가 바뀌었습니다. 작업실을 다시 열어 선택하세요.");
       if (body.error === "video_key_required") throw new Error("Gemini 키를 등록하세요.");
       if (body.error === "video_not_running" || body.error === "image_not_running") throw new Error("이미 종료된 작업입니다.");

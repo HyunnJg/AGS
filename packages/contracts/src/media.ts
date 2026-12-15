@@ -130,6 +130,25 @@ export function supportsReferenceImage(kind: MediaKind, model: string) {
   return kind === "image" ? model === "gpt-image-2.6-flare" || model === "gpt-image-2" : model === "gemini-omni-1.2-flash";
 }
 export type MediaMark = "favorite" | "adopted";
+
+export type AdoptionRequest = {
+  session:string; skillId:string; digest:string; step:number; sha256:string; reviewId:string|null;
+  reason:string; remaining:string; approved:true;
+};
+export type MediaAdoption = Omit<AdoptionRequest,"session"|"skillId"|"approved"> & {
+  id:string; skill:string; created:number;
+};
+export function isAdoptionRequest(value:unknown):value is AdoptionRequest {
+  const r=value as Partial<AdoptionRequest>|null;
+  return !!r && Object.keys(r).length===9 && r.approved===true &&
+    typeof r.session==="string" && uuid.test(r.session) && typeof r.skillId==="string" && uuid.test(r.skillId) &&
+    typeof r.digest==="string" && /^[a-f0-9]{64}$/.test(r.digest) &&
+    typeof r.step==="number" && Number.isInteger(r.step) && r.step>=0 && r.step<20 &&
+    typeof r.sha256==="string" && /^[a-f0-9]{64}$/.test(r.sha256) &&
+    (r.reviewId===null || (typeof r.reviewId==="string" && uuid.test(r.reviewId))) &&
+    typeof r.reason==="string" && !!r.reason.trim() && r.reason.length<=1000 &&
+    typeof r.remaining==="string" && r.remaining.length<=1000;
+}
 export type MediaModel = ImageModel | typeof videoModels[number];
 export const maxMediaPrompt = 8000;
 export function mediaPrompt(prompt: string, excerpts: string[]) {

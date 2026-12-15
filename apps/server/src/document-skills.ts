@@ -41,7 +41,7 @@ function inspect(source:unknown, origin:Saved["origin"]):SkillPreview {
       output:field("- **결과** ",400),permission:field("- **권한** ",240)};
     if (content[index]?.startsWith("- **화면** ")) {
       const destination=field("- **화면** ",6);
-      if (destination!=="image" && destination!=="video" && destination!=="review") throw invalid();
+      if (destination!=="image" && destination!=="video" && destination!=="review" && destination!=="record") throw invalid();
       steps.push({...step,destination});
     } else steps.push(step);
   }

@@ -173,6 +173,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     .run(imageId,JSON.stringify({model:"gpt-image-2",prompt:"원래 입력한 전체 설명",format:"PNG 1장 · 1024 × 1024",references:[]}));
   imageDb.prepare("INSERT INTO media_reviews VALUES(?,?,?,?)").run(partialId,"image",imageId,"a".repeat(64));
   const referenceImage = {id:imageId,sha256:createHash("sha256").update(Buffer.from(png,"base64")).digest("hex")};
+  imageDb.prepare("INSERT INTO media_adoptions VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .run("c".repeat(64),"image",imageId,referenceImage.sha256,"exhibition-promo","b".repeat(64),3,null,"표기 확인","일정 대조",500);
   imageDb.prepare("INSERT INTO media_details(kind,jobId,settings) VALUES('video',?,?)")
     .run(videoId,JSON.stringify({model:"gemini-omni-1.2-flash",prompt:"움직임",format:"MP4 4초 · 720p · 16:9",references:[],referenceImage}));
   imageDb.close();
@@ -214,6 +216,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   assert.deepEqual([savedImage?.projectId,savedImage?.sectionId,savedImage?.sessionId],[project,sectionId,session.id]);
   assert.equal(savedImage?.favorite,true);
   assert.equal(savedImage?.adopted,true);
+  assert.equal(reopened.images.adoptions(imageId)[0]?.reason,"표기 확인");
   assert.equal(reopened.images.settings(imageId).prompt,"원래 입력한 전체 설명");
   assert.deepEqual(reopened.videos.settings(videoId).referenceImage,referenceImage);
   assert.equal(reopened.images.list().find(row => row.id === interruptedId)?.status,"interrupted");
@@ -287,7 +290,9 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const bad = join(dir, "bad"),
     incomplete = join(dir, "미완성");
   const payload = raw.slice(0, raw.lastIndexOf('["sha256"'));
-  const prePrReviews = payload.replace(/^\["table","pr_reviews",.*\n(?:\["row",.*\n)*/m, "");
+  const preAdoptions = payload.replace(/^\["table","media_adoptions",.*\n(?:\["row",.*\n)*/m, "");
+  const v31 = preAdoptions.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,31]');
+  const prePrReviews = preAdoptions.replace(/^\["table","pr_reviews",.*\n(?:\["row",.*\n)*/m, "");
   const v30 = prePrReviews.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,30]');
   const preMediaReviews = prePrReviews.replace(/^\["table","media_reviews",.*\n(?:\["row",.*\n)*/m, "");
   const v29 = preMediaReviews.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,29]');
@@ -352,7 +357,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
   const v12 = preMonthly.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,12]');
   const v14 = preReviewFinish.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,14]');
   const v13 = preProjectPresets.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,13]');
-  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28], [29, v29], [30, v30]] as const) {
+  for (const [version, contents] of [[5, v5], [6, v6], [7, v7], [8, v8], [9, v9], [10, v10], [11, preReads.replace(`["AGS-private-state",1,${sessionSchemaVersion}]`, '["AGS-private-state",1,11]')], [12, v12], [13, v13], [14, v14], [15, v15], [16, v16], [17, v17], [18, v18], [19, v19], [20, v20], [21, v21], [22, v22], [23, v23], [24, v24], [25, v25], [26, v26], [27, v27], [28, v28], [29, v29], [30, v30], [31, v31]] as const) {
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
@@ -361,6 +366,7 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     const legacy = new SessionStore(join(legacyDir, "sessions.sqlite"));
     try {
       assert.equal(legacy.get(session.id)?.preset, version >= 7 ? profile.id : "general");
+      assert.deepEqual(legacy.images.adoptions(imageId),[]);
       assert.deepEqual(legacy.shortcuts(project),version >= 27 ? {favorites:[{kind:"file",path:"원고/확인.md"}],recentFolders:["원고"]} : {favorites:[],recentFolders:[]});
       if (version === 28) {
         const job = legacy.images.list().find(row => row.id === imageId);

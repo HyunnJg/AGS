@@ -89,12 +89,12 @@ test("잘못된 파일명·경로, 실행 선언, 잘못된 단계와 크기 초
   assert.deepEqual(await (await api("GET")).json(),[]);
 });
 
-test("절차의 화면은 명시한 세 가지 값만 허용하고 권한 설명이나 제목으로 이동 대상을 추측하지 않는다",async t=>{
+test("절차의 화면은 명시한 네 가지 값만 허용하고 권한 설명이나 제목으로 이동 대상을 추측하지 않는다",async t=>{
   const api=await setup(t);
   const source=file.source.replace("원본 확인","독립 검토").replace("없음","영상 자동 생성");
   const inspect=(line:string)=>api("POST","/preview",{...file,source:source+line});
   assert.equal((await (await inspect("")).json()).steps[0].destination,undefined);
-  for (const destination of ["review","image","video"]) {
+  for (const destination of ["review","image","video","record"]) {
     const response=await inspect("- **화면** "+destination);
     assert.equal(response.status,200);
     assert.equal((await response.json()).steps[0].destination,destination);
@@ -103,7 +103,7 @@ test("절차의 화면은 명시한 세 가지 값만 허용하고 권한 설명
     "image?prompt=test","review\n- **화면** video","image\n- **실행** true"])
     assert.equal((await inspect("- **화면** "+value)).status,400);
   const preview=await (await api("POST","/preview",{example:true})).json();
-  assert.deepEqual(preview.steps.map((step:{destination?:string})=>step.destination),["image","video","review",undefined]);
+  assert.deepEqual(preview.steps.map((step:{destination?:string})=>step.destination),["image","video","review","record"]);
 });
 
 test("Windows에서 만든 UTF-8 서명의 문서도 표시하고 실제 선택한 파일의 지문을 유지한다",async t=>{
