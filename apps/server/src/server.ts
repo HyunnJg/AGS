@@ -1007,12 +1007,13 @@ export function createChatServer(
       const state = await memoryFor(store, session.sectionId);
       const latest = store.requireSession(session.id);
       if (latest.sectionRevision !== session.sectionRevision) throw new RequestError(409, "session_section_changed");
-      const preview = contextFor(store, latest, body.message, state, limits);
+      const effective = limits ?? store.limits(latest.id);
+      const preview = contextFor(store, latest, body.message, state, effective);
       if ("summaryOnly" in body && body.summaryOnly) {
         const { blockUsage, includedTurns, estimatedInput, fits } = preview;
         return json({ blockUsage, includedTurns, estimatedInput, fits });
       }
-      return json(preview);
+      return json({ ...preview, historyPlan: store.historyPlan(latest.id, effective.turns, preview.includedTurns) });
     }
     if (session && store && !route?.[2]) {
       if (req.method === "GET") return json({ session, turns: store.turns(session.id) });

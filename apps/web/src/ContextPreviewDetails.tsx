@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { blockNames, memoryUseLabel, staleStateMessage, type ContextPreview } from "../../../packages/contracts/src/context.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { Session, Turn } from "../../../packages/contracts/src/sessions.ts";
+import { HistoryBreakdown } from "./HistoryBreakdown.tsx";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
 
-export function ContextPreviewDetails({ preview, token, session, expandBudget }: {
-  preview: ContextPreview; token: string; session: Session; expandBudget?: boolean;
+export function ContextPreviewDetails({ preview, token, session, turns, expandBudget }: {
+  preview: ContextPreview; token: string; session: Session; turns: Turn[]; expandBudget?: boolean;
 }) {
   const [sourceVersion, setSourceVersion] = useState<string>();
   return (
@@ -19,6 +20,7 @@ export function ContextPreviewDetails({ preview, token, session, expandBudget }:
           약 {Math.abs(preview.inputCeiling - preview.estimatedInput).toLocaleString()}토큰
         </small>
       )}
+      <HistoryBreakdown preview={preview} turns={turns} />
       <BlockBudgetTable rows={preview.blockUsage} expanded={expandBudget} />
       {preview.modelWindow !== null && (
         <small>

@@ -580,7 +580,7 @@ function Conversation({
             setTool(null);
           }} />
       )}
-      {visible && tool === "options" && <ConversationOptions session={session} token={token} draft={text} references={references}
+      {visible && tool === "options" && <ConversationOptions session={session} token={token} turns={turns} draft={text} references={references}
         close={() => {
           setTool(null);
           requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
@@ -677,7 +677,7 @@ function Conversation({
       <div className="composer">
         {visible && ready && !busy && !remoteStreaming && <SendComposition
           key={JSON.stringify([session.sectionRevision,session.provider,session.model,project?.rootKey])}
-          token={token} session={session} draft={text} folder={project?.root} connected={providerEnabled}
+          token={token} session={session} turns={turns} draft={text} folder={project?.root} connected={providerEnabled}
           grant={readGrant} apply={value => {
             setReadGrant(value);
             composerInput.current?.focus({preventScroll:true});
