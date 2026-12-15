@@ -39,7 +39,7 @@ import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/h
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
 import { activePrStates, PrReviews } from "./pr-reviews.ts";
-export const sessionSchemaVersion = 32;
+export const sessionSchemaVersion = 33;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -376,6 +376,10 @@ export class SessionStore {
           FOREIGN KEY(kind,jobId) REFERENCES media_details(kind,jobId));
           CREATE INDEX IF NOT EXISTS media_adoption_job ON media_adoptions(kind,jobId);
           PRAGMA user_version=32`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 32) {
+        this.db.exec(`ALTER TABLE context_limits ADD COLUMN logKeepTurns INTEGER CHECK(logKeepTurns IN (1,2,4));
+          PRAGMA user_version=33`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -1133,18 +1137,20 @@ export class SessionStore {
     return { results, truncated: false };
   }
   limits(id: string): ContextLimits {
-    return (
-      (this.db
-        .prepare("SELECT turns,inputBudget,outputBudget FROM context_limits WHERE session_id=?")
-        .get(id) as unknown as ContextLimits) ?? defaultLimits
-    );
+    const row = this.db.prepare("SELECT turns,inputBudget,outputBudget,logKeepTurns FROM context_limits WHERE session_id=?")
+      .get(id);
+    if (!row) return defaultLimits;
+    const { logKeepTurns, ...limits } = row;
+    return { ...limits, ...(logKeepTurns !== null && { logKeepTurns }) } as unknown as ContextLimits;
   }
   setLimits(id: string, limits: ContextLimits) {
     this.db
       .prepare(
-        "INSERT INTO context_limits VALUES (?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET turns=excluded.turns,inputBudget=excluded.inputBudget,outputBudget=excluded.outputBudget",
+        `INSERT INTO context_limits(session_id,turns,inputBudget,outputBudget,logKeepTurns) VALUES (?,?,?,?,?)
+          ON CONFLICT(session_id) DO UPDATE SET turns=excluded.turns,inputBudget=excluded.inputBudget,
+          outputBudget=excluded.outputBudget,logKeepTurns=excluded.logKeepTurns`,
       )
-      .run(id, limits.turns, limits.inputBudget, limits.outputBudget);
+      .run(id, limits.turns, limits.inputBudget, limits.outputBudget, limits.logKeepTurns ?? null);
   }
   prompt(): string {
     return String(this.db.prepare("SELECT prompt FROM shared_prompt WHERE id=1").get()?.prompt ?? "");

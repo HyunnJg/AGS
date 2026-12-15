@@ -55,12 +55,12 @@ export async function checkpointSource(store: SessionStore, sessionId: string, v
   const project = projectId && store.project(projectId);
   if (!saved || !project || !project.root || !project.identity)
     throw new WorkspaceError(404, "checkpoint_source_unavailable");
-  const text = await verifiedCheckpoint({ path: project.root, identity: project.identity }, saved);
+  const summary = await checkpointSummary({ path: project.root, identity: project.identity }, saved);
   const current = store.get(sessionId);
-  if (!text || current?.sectionId !== section || current.sectionRevision !== session.sectionRevision ||
+  if (summary === null || current?.sectionId !== section || current.sectionRevision !== session.sectionRevision ||
       !store.memoryEnabled() || !store.savedCheckpoint(section, version))
     throw new WorkspaceError(409, "checkpoint_source_unavailable");
-  return { turns: store.savedCheckpointTurns(saved) };
+  return { summary, turns: store.savedCheckpointTurns(saved) };
 }
 
 export async function loadCheckpoints(store: SessionStore, section?: string | null) {

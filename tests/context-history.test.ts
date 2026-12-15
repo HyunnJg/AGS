@@ -5,6 +5,71 @@ import { createChatServer } from "../apps/server/src/server.ts";
 import { messageCost } from "../apps/server/src/context.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 import type { ContextPreview } from "../packages/contracts/src/context.ts";
+import { configureProviders } from "../packages/providers/src/compatible.ts";
+
+test("저장한 정리 범위만 실제 전송에 적용하고 폴더 원문과 실패한 시도를 다시 보내지 않는다",async t=>{
+  const db=new SessionStore(":memory:");
+  const project=db.addProject("자료");
+  const chat=db.create({provider:"openai",model:"fixture"});
+  const token="test".repeat(10);
+  const requests: ContextPreview["messages"][]=[];
+  const upstream=configureProviders({AGS_OPENAI_API_KEY:"fixture"},async (_url,init)=>{
+    requests.push(JSON.parse(String(init?.body)).messages);
+    return new Response("unavailable",{status:400});
+  });
+  const server=createChatServer(token,undefined,undefined,db,upstream);
+  t.after(()=>{server.closeAllConnections();server.close();db.close();});
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const address=server.address();
+  assert.ok(address && typeof address==="object");
+  const call=(path:string,body:unknown)=>fetch(`http://127.0.0.1:${address.port}/api/sessions/${chat.id}/${path}`,{
+    method:path==="context"?"PUT":"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},
+    body:JSON.stringify(body),
+  });
+  const logs="[DEBUG] 계속 진행 중…\n".repeat(20);
+  const decision="미채택 초안 5회\n승인 결정 2회\n근거 규칙.md 9줄\n남은 일 대기 시간 확인";
+  for (const id of ["folder","choice","recent"]) {
+    assert.ok(db.begin(chat,id,id==="folder"?logs:"확인"));
+    if (id==="folder") db.recordToolRead(id,project,1,{tool:"read_file",path:"private.md",version:"v",start:1,end:1});
+    db.append(id,id==="folder"?"비공개 원문"+logs:logs+decision);
+    db.finish(id,"completed");
+  }
+  const before=db.turns(chat.id);
+  const limits={turns:12,inputBudget:null,outputBudget:null};
+  const setting={...limits,logKeepTurns:1};
+  const message=logs+"이번 요청";
+  const preview=async (extra={})=>await (await call("context-preview",{message,...extra})).json() as ContextPreview;
+  const original=await preview();
+  const trial=await preview({limits:setting});
+  assert.equal(trial.foldedLogLines,36);
+  assert.deepEqual(trial.logFolds?.map(fold=>fold.fromLatest),[3,2]);
+  assert.equal(trial.historyPlan?.includedToolReplies,1);
+  assert.equal(trial.logFolds?.reduce((sum,f)=>sum+f.savedTokens,0),original.estimatedInput-trial.estimatedInput);
+  assert.equal(trial.messages.at(-1)?.content,message);
+  assert.equal(trial.messages.at(-2)?.content,logs+decision);
+  assert.ok(trial.messages.at(-4)?.content.endsWith(decision));
+  assert.doesNotMatch(JSON.stringify(trial),/비공개 원문|private\.md/);
+  assert.deepEqual(await preview(),original);
+  assert.equal((await call("context",{...setting,logKeepTurns:0})).status,400);
+  assert.equal((await call("context",{...setting,inputBudget:1})).status,200);
+  assert.equal((await call("chat",{message})).status,422);
+  assert.equal((await call("context",setting)).status,200);
+  const summary=await preview({summaryOnly:true});
+  assert.equal(summary.foldedLogLines,36);
+  assert.equal(summary.estimatedInput,trial.estimatedInput);
+  assert.doesNotMatch(JSON.stringify(summary),/messages|historyPlan|logFolds|초안/);
+  assert.equal(requests.length,0);
+  for (let attempt=0;attempt<2;attempt++) {
+    assert.match(await (await call("chat",{message})).text(),/event: error/);
+    assert.deepEqual(requests.at(-1),trial.messages);
+    assert.deepEqual(await preview(),trial);
+  }
+  assert.equal(requests.length,2);
+  assert.deepEqual(db.turns(chat.id).slice(0,3),before);
+  assert.equal((await call("context",limits)).status,200);
+  assert.deepEqual(await preview(),original);
+});
 
 test("상세 전송 구성은 완료 대화의 턴 제한·예산·폴더 조회 대체를 중복 없이 구분한다",async t=>{
   const db=new SessionStore(":memory:");

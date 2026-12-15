@@ -17,12 +17,15 @@ function change(difference: number) {
 export function HistoryBreakdown({ preview, turns }: { preview: ContextPreview; turns: Turn[] }) {
   const [selection, setSelection] = useState<Selection>();
   const plan = preview.historyPlan;
-  if (!plan || (!plan.toolReplies && plan.totalTurns === preview.includedTurns)) return null;
+  const folds = preview.logFolds ?? [];
+  if (!plan || (!folds.length && !plan.toolReplies && plan.totalTurns === preview.includedTurns)) return null;
   const omitted = plan.totalTurns - preview.includedTurns;
+  const summary = folds.length && plan.toolReplies ? "이전 대화 정리" : folds.length ? "반복 로그 정리" : "폴더 조회 답변 대체";
   const outside = Math.max(0, plan.totalTurns - plan.turnLimit);
   const included = preview.blockUsage.find(row => row.block === "history")?.estimatedTokens ?? 0;
   const difference = plan.originalTokens - included;
-  const replaced = difference - plan.outsideTokens - plan.budgetTokens;
+  const logSavings = folds.reduce((sum, fold) => sum + fold.savedTokens, 0);
+  const replaced = difference - plan.outsideTokens - plan.budgetTokens - logSavings;
   const largest = plan.largestToolReply;
   const completed = turns.filter(turn => turn.status === "completed");
   // The open conversation may lag another tab. Never map a new interval to old text.
@@ -37,10 +40,15 @@ export function HistoryBreakdown({ preview, turns }: { preview: ContextPreview; 
         onClick={() => setSelection({ label, first, last, current: last })}>원문 열기</button>
     </div>;
   }
+  const logRanges = folds.map(fold => {
+    const number = plan.totalTurns - fold.fromLatest + 1;
+    return <div key={number}>{range("반복 로그", number, number, fold.savedTokens,
+      `${fold.hiddenLines.toLocaleString()}줄 접음 · 절약 `)}</div>;
+  });
   return <>
     <details className="history-plan">
       <summary>
-        {omitted ? `이전 대화 ${omitted}턴 제외` : "폴더 조회 답변 대체"}
+        {omitted ? `이전 대화 ${omitted}턴 제외` : summary}
         {" · "}{change(difference)}
       </summary>
       <p>완료 대화 {plan.totalTurns}턴의 원문 {estimate(plan.originalTokens)} → 이번 구성 {estimate(included)}</p>
@@ -48,6 +56,11 @@ export function HistoryBreakdown({ preview, turns }: { preview: ContextPreview; 
       {range("턴 수 설정", 1, outside, plan.outsideTokens)}
       {range("입력 예산", outside + 1, omitted, plan.budgetTokens)}
       {range(preview.fits ? "전송에 포함" : "구성에 포함", omitted + 1, plan.totalTurns, included)}
+      {folds.length === 1 && <div className="history-tools">{logRanges}</div>}
+      {folds.length > 1 && <details className="history-tools">
+        <summary>반복 로그 {preview.foldedLogLines?.toLocaleString()}줄 접음 · {change(logSavings)}</summary>
+        {logRanges}
+      </details>}
       {largest && <div className="history-tools">
         {plan.includedToolReplies > 0 && <p>폴더 조회 답변 {plan.includedToolReplies}건을 안내문으로 대체 · {change(replaced)}</p>}
         {plan.toolReplies > plan.includedToolReplies && <small>

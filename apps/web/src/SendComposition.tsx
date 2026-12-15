@@ -15,6 +15,7 @@ function summaryLine(preview: ContextSummary) {
     if (row.block === "tool") return "폴더 읽기";
     return `${blockNames[row.block]} ${row.includedMessages}건`;
   });
+  if (preview.foldedLogLines) parts.push(`반복 로그 ${preview.foldedLogLines.toLocaleString()}줄 접음`);
   parts.push(`약 ${preview.estimatedInput.toLocaleString()}토큰`);
   if (!preview.fits) parts.push("입력 한도 초과");
   return parts.join(" · ");

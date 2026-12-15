@@ -31,6 +31,12 @@ export function ContextPreviewDetails({ preview, token, session, turns, expandBu
         </small>
       )}
       {session.sectionId && preview.memoryUse && <small>{memoryUseLabel(preview.memoryUse)}</small>}
+      {!!preview.omittedCheckpoints?.length && <details>
+        <summary>예산으로 빠진 승인 요약 {preview.omittedCheckpoints.length}건</summary>
+        <p>저장한 요약과 원본 대화를 확인할 수 있습니다. 이번 전송에는 추가되지 않습니다.</p>
+        {preview.omittedCheckpoints.map(item => <button key={item.version} type="button"
+          onClick={() => setSourceVersion(item.version)}>최근 {item.recentRank}번째 요약과 원문 열기</button>)}
+      </details>}
       {preview.stateStale && <output>{staleStateMessage}</output>}
       {!preview.fits && <p role="alert">지침과 현재 메시지가 남은 입력 예산을 넘습니다.</p>}
       {session.provider === "mock" && <small>로컬 mock은 외부로 전송하지 않습니다.</small>}
@@ -68,6 +74,7 @@ export function ContextPreviewDetails({ preview, token, session, turns, expandBu
         );
       })}
       {sourceVersion && <CheckpointSourceDialog key={sourceVersion} token={token} sessionId={session.id}
+        showSummary={!!preview.omittedCheckpoints?.some(item => item.version === sourceVersion)}
         version={sourceVersion} close={() => setSourceVersion(undefined)} />}
     </div>
   );
