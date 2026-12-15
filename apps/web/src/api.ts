@@ -179,6 +179,8 @@ export async function api(
         skill_format: "SKILL.md의 이름·설명과 단계별 입력·결과·권한 형식을 확인하세요.",
         skill_storage: "작업 절차 파일을 읽거나 저장할 수 없습니다.",
         skill_changed: "문서나 사용 상태가 바뀌었습니다. 작업 절차 목록을 다시 여세요.",
+        invalid_skill_position: "해당 단계에 위치를 저장할 수 없습니다.",
+        skill_position_changed: "대화 소속이나 저장 위치가 바뀌었습니다. 작업 절차를 다시 여세요.",
         skill_duplicate: "같은 이름의 작업 절차가 이미 설치되어 있습니다.",
         skill_limit: "작업 절차는 최대 32개까지 설치할 수 있습니다.",
         plugin_manifest: "플러그인 선언과 파일 형식을 확인하세요.",

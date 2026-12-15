@@ -1415,6 +1415,7 @@ function Workspace({ token }: { token: string }) {
         </section>
       </ConversationSidebar>
       {paletteOrigin && <CommandPalette token={token} available={available} sessions={sessions} extensions={extensions.items}
+        session={currentSession?.id ?? ""}
         project={currentSession?.sectionId && !running.includes(id) && remoteId !== id ?
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}

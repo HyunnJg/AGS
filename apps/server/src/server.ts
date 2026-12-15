@@ -1,5 +1,6 @@
 import { defaultClaudeOutput } from "../../../packages/providers/src/anthropic.ts";
 import { DocumentSkills } from "./document-skills.ts";
+import { isSkillPositionUpdate } from "../../../packages/contracts/src/document-skills.ts";
 import { callStatus } from "../../../packages/providers/src/capture.ts";
 import { WorkspaceApprovals, registeredModels, invokeWorkspaceModel, checkWorkspaceBudget } from "./workspace-models.ts";
 import { runReview } from "./reviews.ts";
@@ -221,6 +222,19 @@ export function createChatServer(
       return json({approvals:workflows.pendingApprovals(),reviews:store.arrivedReviews(),
         recoveries:extensions.recoveryTasks(),media,prReviews:media ? store.prReviews.tasks() : undefined,
         prApprovalCount:store.prReviews.requestCount() || undefined});
+    }
+    const skillPosition = /^\/api\/settings\/skills\/([a-f0-9-]{36})\/position$/.exec(path);
+    if (store && skillPosition?.[1]) {
+      if (req.method!=="PUT") return allow("PUT");
+      const body=await readBody(req,512);
+      if (!isSkillPositionUpdate(body)) throw new RequestError(400,"invalid_skill_position");
+      return json(skills.savePosition(skillPosition[1],store.requireSession(body.session),body));
+    }
+    const scopedSkills = /^\/api\/settings\/skills(?:\?enabled=1&|\/([a-f0-9-]{36})\?)session=([a-f0-9-]{36})$/.exec(path);
+    if (store && scopedSkills?.[2]) {
+      if (req.method!=="GET") return allow("GET");
+      const chat=store.requireSession(scopedSkills[2]);
+      return json(scopedSkills[1] ? skills.open(scopedSkills[1],chat) : skills.list(true,chat));
     }
     const skillRoute = /^\/api\/settings\/skills(?:\/(preview|[a-f0-9-]{36})|(\?enabled=1))?$/.exec(path);
     if (store && skillRoute) {

@@ -51,8 +51,9 @@ function useFiles(token:string, project:Project | undefined, query:string) {
   return answer?.key === key ? answer : undefined;
 }
 
-export function CommandPalette({token,available,sessions,project,extensions,choose,cancel}:{
+export function CommandPalette({token,available,sessions,session,project,extensions,choose,cancel}:{
   token:string;
+  session:string;
   available:Shortcut[];
   sessions:Session[];
   project:Project | undefined;
@@ -70,7 +71,7 @@ export function CommandPalette({token,available,sessions,project,extensions,choo
   const query = text.trim();
   const fileQuery = (group === "전체" || group === "파일") && !composing ? query : "";
   const answer = useFiles(token,project,fileQuery);
-  const skills = useSkillList(token,true);
+  const skills = useSkillList(token,true,session);
   const entries:Entry[] = [...fixed];
   for (const id of available) entries.push({group:"명령",label:railLabels[id],target:{type:"panel",id}});
   for (const id of sections) entries.push({group:"설정",label:id,target:{type:"settings",id}});
@@ -84,7 +85,8 @@ export function CommandPalette({token,available,sessions,project,extensions,choo
       target:{type:studio ? "plugin" : "settings", id:item.id}});
   }
   for (const skill of skills.items ?? []) {
-    entries.push({group:"절차",label:skill.title,detail:`${originLabel(skill)} · ${skill.name} · ${skill.description}`,
+    const resume=skill.resumeStep===undefined ? "" : `이어하기 · ${skill.resumeStep+1}단계 · `;
+    entries.push({group:"절차",label:skill.title,detail:`${resume}${originLabel(skill)} · ${skill.name} · ${skill.description}`,
       target:{type:"skill",id:skill.id}});
   }
   for (const chat of sessions) {

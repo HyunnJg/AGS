@@ -1099,7 +1099,7 @@ test("문서형 작업 절차는 설치 후 켠 경우만 검색하고 선택한
   const draft=page.getByRole("textbox",{name:"메시지",exact:true});
   const search=page.getByRole("combobox",{name:"명령 검색"});
   const find=async()=>{
-    const pending=page.waitForResponse(r=>r.url().endsWith("/skills?enabled=1"));
+    const pending=page.waitForResponse(r=>r.url().includes("/skills?enabled=1"));
     await draft.press("Control+k");
     await search.fill("전시 홍보물");
     return (await pending).json();
@@ -1162,6 +1162,85 @@ test("문서형 작업 절차는 설치 후 켠 경우만 검색하고 선택한
   await button("설정 닫기").click();
   assert.deepEqual(await find(),[]);
   assert.deepEqual(requests.filter(path=>/\/(chat|invoke|generate|propose|approve|tools|media)\b/.test(path)),[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("절차 위치만 저장하고 재시작 후 같은 섹션의 새 대화에서 명시적으로 이어간다", {timeout:55_000}, async t=>{
+  const {page,base,token,stop,start,pageErrors}=await openBrowserWorkspace(t);
+  async function json(method,path,data) {
+    const r=await page.request.fetch(base+"/api/"+path,{method,headers:{authorization:"Bearer "+token},data});
+    assert.ok(r.ok(),path+" "+r.status());
+    return r.json();
+  }
+  const project=await json("POST","projects",{name:"전시"});
+  const sectionId=(await json("GET","projects")).sections.find(s=>s.projectId===project.id).id;
+  async function chat(title) {
+    const {id}=await json("POST","sessions",{provider:"mock",model:"",sectionId});
+    const r=await page.request.post(base+"/api/sessions/"+id+"/chat",{
+      headers:{authorization:"Bearer "+token},data:{message:title},
+    });
+    assert.ok(r.ok());
+    return id;
+  }
+  const first=await chat("첫 시안");
+  const path="settings/skills";
+  const {digest}=await json("POST",path+"/preview",{example:true});
+  const [item]=await json("POST",path,{example:true,reviewed:true,digest});
+  const [active]=await json("PUT",path+"/"+item.id,{enabled:true});
+  await page.reload();
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  const reader=page.getByRole("dialog",{name:"작업 절차"});
+  const find=async text=>{
+    await draft.press("Control+k");
+    await page.getByRole("combobox",{name:"명령 검색"}).fill(text);
+    const result=page.getByRole("option",{name:/전시 홍보물 제작/});
+    await result.waitFor({timeout:5000});
+    return result;
+  };
+  await button("첫 시안").click();
+  await draft.fill("초안은 전송하지 않습니다");
+  await (await find("exhibition-promo")).click();
+  const video=reader.getByRole("button",{name:/세로 영상 초안/});
+  await video.click();
+  const write=page.waitForRequest(r=>r.url().endsWith("/skills/"+active.id+"/position"));
+  await button("이 단계 저장하고 닫기").click({timeout:4000});
+  assert.deepEqual((await write).postDataJSON(),{session:first,sectionId,digest,step:1,previous:null});
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"초안은 전송하지 않습니다");
+  await stop(); await start(Number(new URL(base).port));
+  await chat("이어서 홍보");
+  await page.reload();
+  await button("이어서 홍보").click();
+  await draft.fill("두 번째 초안");
+  const writes=[];
+  page.on("request",r=>{
+    if (r.method()!=="GET" && !r.url().endsWith("/context-preview")) writes.push(new URL(r.url()).pathname);
+  });
+  const choice=await find("이어하기");
+  assert.match(await choice.innerText(),/이어하기 · 2단계/);
+  await page.setViewportSize({width:360,height:740});
+  await choice.click();
+  await video.and(page.locator(":focus")).waitFor();
+  assert.equal(await video.getAttribute("aria-pressed"),"true");
+  await reader.getByText(/영상 생성 비용 확인/).waitFor();
+  assert.equal(await page.locator(".image-studio:modal").count(),0);
+  assert.ok(await reader.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await reader.getByRole("button",{name:/독립 검토/}).click();
+  await page.keyboard.press("Escape");
+  await (await find("이어하기")).click();
+  await video.and(page.locator(":focus")).waitFor();
+  assert.deepEqual(writes,[]);
+  await button("저장 위치 지우기").click();
+  await button("이 단계 저장하고 닫기").waitFor();
+  await page.keyboard.press("Escape");
+  const reset=await find("exhibition-promo");
+  assert.doesNotMatch(await reset.innerText(),/이어하기/);
+  await reset.click();
+  await reader.getByRole("button",{name:/포스터 선택/,pressed:true}).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(),"두 번째 초안");
+  assert.deepEqual(writes,["/api/settings/skills/"+active.id+"/position"]);
   assert.deepEqual(pageErrors,[]);
 });
 

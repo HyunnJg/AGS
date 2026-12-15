@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { skillByteLimit, type SkillPreview, type InstalledSkill } from "../../../packages/contracts/src/document-skills.ts";
+import { skillByteLimit, type SkillPreview, type InstalledSkill, type SkillPositionUpdate } from "../../../packages/contracts/src/document-skills.ts";
+import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { atomicWrite } from "./private-settings.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
@@ -11,7 +12,16 @@ const maxSkills = 32;
 const invalid = () => new WorkspaceError(400,"skill_format");
 const changed = () => new WorkspaceError(409,"skill_changed");
 const unavailable = () => new WorkspaceError(503,"skill_storage");
-type Saved = {id:string; enabled:boolean; origin:SkillPreview["origin"]; source:string; digest:string};
+const maxSettingsBytes=2_000_000;
+type Saved = {
+  id:string; enabled:boolean; origin:SkillPreview["origin"]; source:string; digest:string;
+  positions?:Record<string,number>;
+};
+const scope=(chat:Session)=>chat.sectionId ? "section:"+chat.sectionId : "session:"+chat.id;
+function position(row:Saved,chat?:Session) {
+  const step=chat && row.positions?.[scope(chat)];
+  return step===undefined ? {} : {resumeStep:step};
+}
 
 // A deliberately narrow text format. No YAML tags, templates, Markdown rendering or resource resolution.
 function inspect(source:unknown, origin:Saved["origin"]):SkillPreview {
@@ -73,10 +83,13 @@ function document(body:unknown,install:boolean) {
   return {source,view};
 }
 
-function summary(row:Saved):InstalledSkill {
-  const {name,title,description,digest,origin}=inspect(row.source,row.origin);
+function summary(row:Saved,chat?:Session):InstalledSkill {
+  const {name,title,description,digest,origin,steps}=inspect(row.source,row.origin);
   if (digest!==row.digest) throw unavailable();
-  return {name,title,description,digest,origin,id:row.id,enabled:row.enabled};
+  if (row.positions!==undefined && (!row.enabled || !row.positions || typeof row.positions!=="object" ||
+      Array.isArray(row.positions) || Object.entries(row.positions).some(([key,index])=>
+        !/^(section|session):[a-f0-9-]{36}$/.test(key) || !Number.isInteger(index) || index<0 || index>=steps.length))) throw unavailable();
+  return {name,title,description,digest,origin,id:row.id,enabled:row.enabled,...position(row,chat)};
 }
 
 export class DocumentSkills {
@@ -89,7 +102,7 @@ export class DocumentSkills {
     try {
       const stat=lstatSync(this.file,{throwIfNoEntry:false});
       if (!stat) return [];
-      if (!stat.isFile() || stat.size>2_000_000) throw unavailable();
+      if (!stat.isFile() || stat.size>maxSettingsBytes) throw unavailable();
       const data=JSON.parse(readFileSync(this.file,"utf8"));
       if (data.version!==1 || !Array.isArray(data.items) || data.items.length>maxSkills) throw unavailable();
       const ids=new Set<string>(), names=new Set<string>();
@@ -105,12 +118,14 @@ export class DocumentSkills {
     } catch { throw unavailable(); }
   }
   private save(items:Saved[]) {
-    try { atomicWrite(this.file,JSON.stringify({version:1,items})); }
+    const data=JSON.stringify({version:1,items});
+    if (Buffer.byteLength(data)>maxSettingsBytes) throw unavailable();
+    try { atomicWrite(this.file,data); }
     catch { throw unavailable(); }
-    return items.map(summary);
+    return items.map(row=>summary(row));
   }
-  list(enabledOnly:boolean) {
-    return this.read().filter(item=>!enabledOnly || item.enabled).map(summary);
+  list(enabledOnly:boolean,chat?:Session) {
+    return this.read().filter(item=>!enabledOnly || item.enabled).map(item=>summary(item,chat));
   }
   preview(body:unknown) { return document(body,false).view; }
   install(body:unknown) {
@@ -120,10 +135,26 @@ export class DocumentSkills {
     if (items.length>=maxSkills) throw new WorkspaceError(409,"skill_limit");
     return this.save([...items,{source,origin:view.origin,digest:view.digest,id:randomUUID(),enabled:false}]);
   }
-  open(id:string) {
+  open(id:string,chat?:Session) {
     const row=this.read().find(item=>item.id===id && item.enabled);
     if (!row) throw changed();
-    return inspect(row.source,row.origin);
+    return {...inspect(row.source,row.origin),...position(row,chat)};
+  }
+  savePosition(id:string,chat:Session,body:SkillPositionUpdate) {
+    const items=this.read();
+    const row=items.find(item=>item.id===id && item.enabled);
+    if (!row || row.digest!==body.digest) throw changed();
+    const key=scope(chat);
+    if (body.sectionId!==(chat.sectionId ?? null) || (row.positions?.[key] ?? null)!==body.previous)
+      throw new WorkspaceError(409,"skill_position_changed");
+    if (body.step!==null && body.step>=inspect(row.source,row.origin).steps.length)
+      throw new WorkspaceError(400,"invalid_skill_position");
+    row.positions ??= {};
+    if (body.step===null) delete row.positions[key];
+    else row.positions[key]=body.step;
+    if (!Object.keys(row.positions).length) delete row.positions;
+    this.save(items);
+    return position(row,chat);
   }
   update(id:string,remove:boolean,body:unknown) {
     const items=this.read();
@@ -137,6 +168,7 @@ export class DocumentSkills {
     if (!("enabled" in body) || typeof body.enabled!=="boolean") throw invalid();
     // A previous search result must stay invalid even after re-enabling the same document.
     row.id=randomUUID();
+    delete row.positions;
     row.enabled=body.enabled;
     return this.save(items);
   }

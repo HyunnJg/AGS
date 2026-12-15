@@ -7,9 +7,10 @@ import test, { type TestContext } from "node:test";
 import { createChatServer } from "../apps/server/src/server.ts";
 import { SessionStore } from "../apps/server/src/sessions.ts";
 
-async function setup(t:TestContext) {
+async function setup(t:TestContext, seed?:(db:SessionStore)=>void) {
   const directory = mkdtempSync(join(tmpdir(),"ags-document-skill-"));
   const db = new SessionStore(join(directory,"sessions.sqlite"));
+  seed?.(db);
   const token = "local-test-".repeat(4);
   const server = createChatServer(token,undefined,undefined,db,undefined,{stateDirectory:directory});
   server.listen(0,"127.0.0.1");
@@ -70,6 +71,58 @@ test("미리보기와 설치는 실행 권한을 부여하지 않고 검색에�
   assert.deepEqual(await (await api("DELETE","/"+off.id,{confirmed:true})).json(),[]);
   await api("POST","",choice);
   assert.equal((await api("PUT","/"+item.id,{enabled:true})).status,409);
+});
+
+test("저장한 절차 위치는 같은 섹션에서만 이어지고 오래된 화면은 다른 위치를 덮어쓰지 못한다",async t=>{
+  let sectionId="",session="",next="",other="",solo="",unrelated="";
+  const api=await setup(t,db=>{
+    const project=db.addProject("전시");
+    sectionId=db.addSection(project,"홍보");
+    session=db.create(undefined,sectionId).id;
+    next=db.create(undefined,sectionId).id;
+    other=db.create(undefined,db.addSection(project,"기획")).id;
+    solo=db.create().id;
+    unrelated=db.create().id;
+  });
+  const {digest}=await (await api("POST","/preview",{example:true})).json();
+  const install=async()=>{
+    const [item]=await (await api("POST","",{example:true,digest,reviewed:true})).json();
+    const [enabled]=await (await api("PUT","/"+item.id,{enabled:true})).json();
+    return enabled.id;
+  };
+  const id=await install();
+  const payload={session,sectionId,digest,step:1,previous:null};
+  const set=(changes:object)=>api("PUT","/"+id+"/position",{...payload,...changes});
+  const list=async(chat:string)=>(await (await api("GET","?enabled=1&session="+chat)).json())[0];
+  for (const change of [{step:-1},{step:4},{step:1.5},{approved:true},{text:"보내지 않을 발췌"},{previous:false}])
+    assert.equal((await set(change)).status,400);
+  for (const change of [{digest:"0".repeat(64)},{session:other},{sectionId:null}])
+    assert.equal((await set(change)).status,409);
+  assert.ok((await set({})).ok);
+  const summary=await list(next);
+  assert.equal(summary.resumeStep,1);
+  assert.doesNotMatch(JSON.stringify(summary),/steps|positions|sectionId|session|영상 생성 비용/);
+  assert.equal((await list(other)).resumeStep,undefined);
+  assert.equal((await (await api("GET","?enabled=1")).json())[0].resumeStep,undefined);
+  assert.equal((await (await api("GET","/"+id+"?session="+next)).json()).resumeStep,1);
+  assert.equal((await set({step:0})).status,409);
+  assert.ok((await set({session:next,previous:1,step:0})).ok);
+  assert.equal((await set({previous:1,step:null})).status,409);
+  assert.equal((await list(session)).resumeStep,0);
+  assert.ok((await set({session:solo,sectionId:null,step:2})).ok);
+  assert.equal((await list(solo)).resumeStep,2);
+  assert.equal((await list(unrelated)).resumeStep,undefined);
+  assert.ok((await set({previous:0,step:null})).ok);
+  assert.equal((await list(next)).resumeStep,undefined);
+  assert.equal((await list(solo)).resumeStep,2);
+  const [off]=await (await api("PUT","/"+id,{enabled:false})).json();
+  assert.equal((await set({})).status,409);
+  const [on]=await (await api("PUT","/"+off.id,{enabled:true})).json();
+  assert.equal((await list(solo)).resumeStep,undefined);
+  assert.ok((await api("PUT","/"+on.id+"/position",payload)).ok);
+  assert.ok((await api("DELETE","/"+on.id,{confirmed:true})).ok);
+  await install();
+  assert.equal((await list(session)).resumeStep,undefined);
 });
 
 test("잘못된 파일명·경로, 실행 선언, 잘못된 단계와 크기 초과를 설치 전에 거부한다",async t=>{

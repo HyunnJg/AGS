@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { skillByteLimit, type InstalledSkill, type SkillDestination, type SkillPreview, type SkillSource, type SkillSummary } from "../../../packages/contracts/src/document-skills.ts";
+import { skillByteLimit, type InstalledSkill, type SkillDestination, type SkillPositionUpdate, type SkillPreview, type SkillSource, type SkillSummary } from "../../../packages/contracts/src/document-skills.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
@@ -11,18 +11,19 @@ import "./document-skills.css";
 const path="/api/settings/skills";
 const message=(error:unknown)=>error instanceof Error ? error.message : "작업 절차를 불러오지 못했습니다.";
 
-export function useSkillList(token:string,enabledOnly:boolean) {
+export function useSkillList(token:string,enabledOnly:boolean,session="") {
   const [items,setItems]=useState<InstalledSkill[]>();
   const [error,setError]=useState("");
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
     setItems(undefined); setError("");
-    api(token,path+(enabledOnly ? "?enabled=1" : ""),"GET",undefined,signal)
+    const query=enabledOnly ? "?enabled=1"+(session ? "&session="+session : "") : "";
+    api(token,path+query,"GET",undefined,signal)
       .then(response=>response.json()).then(rows=>{ if (!signal.aborted) setItems(rows); })
       .catch(error=>{ if (!signal.aborted) setError(message(error)); });
     return ()=>controller.abort();
-  },[token,enabledOnly]);
+  },[token,enabledOnly,session]);
   return {items,setItems,error};
 }
 
@@ -44,6 +45,7 @@ export type SkillPosition={id:string; index?:number};
 type Editor=Exclude<SkillDestination,"record">;
 type Navigate=(destination:Editor,index:number,ids:string[])=>void;
 type Reader={token:string; session:string; busy:boolean;
+  scope:string; save:(index:number|null)=>void;
   open:(destination:SkillDestination,index:number,ids:string[])=>Promise<void>};
 
 function StepActions({reader,destination,index,children}:{
@@ -104,6 +106,7 @@ function Steps({skill,initial,reader}:{
 }) {
   const [index,setIndex]=useState(initial ?? 0);
   const step=skill.steps[index];
+  const here=skill.resumeStep===index;
   const destination=step.destination;
   const selected=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
@@ -125,6 +128,13 @@ function Steps({skill,initial,reader}:{
     <div aria-live="polite">
       <h4>{step.title}</h4>
       {destination && reader ? <StepActions key={index} reader={reader} destination={destination} index={index}>{info}</StepActions> : info}
+      {reader?.session && <div className="skill-position">
+        <small>{skill.resumeStep===undefined ? `${reader.scope}에서 Ctrl+K로 이어갑니다.`
+          : here ? "위치를 지워도 채택 기록은 남습니다." : `저장하면 다음에 ${index+1}단계부터 이어갑니다.`}</small>
+        <button type="button" disabled={reader.busy} onClick={()=>reader.save(here ? null : index)}>
+          {here ? "저장 위치 지우기" : "이 단계 저장하고 닫기"}
+        </button>
+      </div>}
     </div>
   </section>;
 }
@@ -137,15 +147,30 @@ export function SkillReader({token,position,session,sectionId,navigate,close}:{
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const [record,setRecord]=useState<{step:number;open:boolean}>();
+  const [saving,setSaving]=useState(false);
+  const [notice,setNotice]=useState("");
   const checking=useRef<AbortController | null>(null);
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
-    api(token,path+"/"+id,"GET",undefined,signal).then(response=>response.json())
+    api(token,path+"/"+id+(session ? "?session="+session : ""),"GET",undefined,signal).then(response=>response.json())
       .then(data=>{ if (!signal.aborted) setSkill(data); })
       .catch(error=>{ if (!signal.aborted) setError(message(error)); });
     return ()=>{ controller.abort(); checking.current?.abort(); };
-  },[token,id]);
+  },[token,id,session]);
+  async function save(step:number|null) {
+    if (!session || !skill || saving || busy) return;
+    setNotice(""); setSaving(true);
+    try {
+      const body:SkillPositionUpdate={session,sectionId,digest:skill.digest,step,previous:skill.resumeStep ?? null};
+      await api(token,path+"/"+id+"/position","PUT",body);
+      if (step!==null) { close(); return; }
+      const cleared={...skill};
+      delete cleared.resumeStep;
+      setSkill(cleared);
+    } catch(error) {setNotice(message(error));}
+    finally {setSaving(false);}
+  }
   async function open(destination:SkillDestination,step:number,ids:string[]) {
     if (!skill || checking.current) return;
     const controller=new AbortController();
@@ -171,11 +196,13 @@ export function SkillReader({token,position,session,sectionId,navigate,close}:{
   }
   if (record?.open && skill) return <SkillAdoption token={token} session={session} sectionId={sectionId}
     skillId={id} step={record.step} digest={skill.digest} close={()=>setRecord({...record,open:false})}/>;
-  return <ChatDialog title="작업 절차" className="skill-reader" close={close}>
+  return <ChatDialog title="작업 절차" className="skill-reader" close={close} pending={saving}>
     {error ? <p role="alert">{error}</p> : skill ? <>
       <Introduction skill={skill}/>
-      <p className="skill-note">초안은 유지됩니다. 생성·전송은 별도로 승인하세요.</p>
-      <Steps skill={skill} initial={record?.step ?? index} reader={{token,session,busy,open}}/>
+      <p className="skill-note">{skill.resumeStep===undefined ? "초안은 유지됩니다." : `${skill.resumeStep+1}단계가 저장돼 있습니다.`} 생성·전송은 별도로 승인하세요.</p>
+      <Steps skill={skill} initial={record?.step ?? index ?? skill.resumeStep}
+        reader={{token,session,busy:busy || saving,open,save,scope:sectionId ? "같은 섹션" : "이 대화"}}/>
+      {notice && <p role="alert">{notice}</p>}
     </> : <output>절차를 불러오는 중…</output>}
   </ChatDialog>;
 }
@@ -235,6 +262,7 @@ export function SkillManager({token}:{token:string}) {
       </div>
       <small>AGS 문서 형식 · UTF-8 · 최대 16 KiB · 선택한 파일 한 개만 읽습니다.</small>
       <h4>설치한 절차 · {items.length}</h4>
+      {items.some(item=>item.enabled) && <small>절차를 끄거나 삭제하면 이어갈 위치가 지워집니다. 채택 기록은 남습니다.</small>}
       {!items.length && <p>설치한 절차가 없습니다.</p>}
       {items.map(item=><section key={item.id} aria-label={item.title}>
         <Introduction skill={item}/>
