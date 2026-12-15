@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { referenceVersionLabel } from "./reference-location.ts";
+import { confirmReferenceChange } from "./FileReferences.tsx";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import {
   reviewInputLimit,
@@ -20,6 +21,7 @@ import { MediaAsset, type AssetFingerprint } from "./MediaAsset.tsx";
 
 export interface ReviewDraftHandle {
   prepare: (text: string, turnId?: string, media?:ReviewMedia) => boolean;
+  selectReferences: (ids:string[]) => boolean;
 }
 type ShowMedia = (media:ReviewMedia, opener:HTMLButtonElement) => void;
 
@@ -392,7 +394,16 @@ export function ReviewEditor({
     }
   }
   const pending = busy || review?.status === "streaming";
-  useImperativeHandle(handoffRef,()=>({prepare(text:string, turnId?:string, attachment?:ReviewMedia) {
+  function selectReferences(ids:string[]) {
+    if (pending) throw new Error("진행 중인 독립 검토가 끝나면 발췌를 전달할 수 있습니다.");
+    if (!confirmReferenceChange(selectedIds,ids)) return false;
+    if (ids.some(id=>!references.some(ref=>ref.id===id && !ref.paused)))
+      window.dispatchEvent(new CustomEvent("ags-file-references", {detail:session.id}));
+    setSelectedIds(ids);
+    setError("");
+    return true;
+  }
+  useImperativeHandle(handoffRef,()=>({selectReferences,prepare(text:string, turnId?:string, attachment?:ReviewMedia) {
     if (turnId && turnId === sourceId && !text) return true;
     if (pending) throw new Error("진행 중인 독립 검토가 끝나면 전달할 수 있습니다.");
     if ((message.trim() || selectedIds.length || media) && !window.confirm(attachment

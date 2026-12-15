@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { skillByteLimit, type InstalledSkill, type SkillDestination, type SkillPreview, type SkillSource, type SkillSummary } from "../../../packages/contracts/src/document-skills.ts";
+import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { useFileReferences } from "./FileReferences.tsx";
+import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
 import "./document-skills.css";
 
 const path="/api/settings/skills";
@@ -37,42 +40,92 @@ const destinations:Record<SkillDestination,string>={
   image:"미디어 작업실 · 이미지",video:"미디어 작업실 · 영상",review:"독립 검토",
 };
 export type SkillPosition={id:string; index?:number};
-type Navigate=(destination:SkillDestination,index:number)=>void;
+type Navigate=(destination:SkillDestination,index:number,ids:string[])=>void;
+type Reader={token:string; session:string; busy:boolean; open:(destination:SkillDestination,index:number,ids:string[])=>Promise<void>};
 
-function Steps({skill,initial,hasChat,busy,open}:{
-  skill:SkillPreview; initial?:number; hasChat?:boolean; busy?:boolean; open?:Navigate;
+function StepActions({reader,destination,index,children}:{
+  reader:Reader; destination:SkillDestination; index:number; children:ReactNode;
+}) {
+  const {token,session,busy,open}=reader;
+  const [picking,setPicking]=useState(false);
+  const [ids,setIds]=useState<string[]>([]);
+  const [notice,setNotice]=useState("");
+  const {refs,loaded,error}=useFileReferences(token,picking ? session : undefined);
+  const picker=useRef<HTMLFieldSetElement>(null);
+  useEffect(()=>{
+    if (picking && (loaded || error)) picker.current?.focus();
+  },[picking,loaded,error]);
+  const needsChat=destination==="review" && !session;
+  const chosen=refs.filter(ref=>!ref.paused && ids.includes(ref.id));
+  const missing=chosen.length!==ids.length;
+  async function enter() {
+    setNotice("");
+    try { await open(destination,index,chosen.map(ref=>ref.id)); }
+    catch (e) { setNotice(message(e)); }
+  }
+  return <>
+    {picking ? <details><summary>입력·예상 결과·권한 확인</summary>{children}</details> : children}
+    {picking && <fieldset ref={picker} tabIndex={-1} className="skill-references" disabled={busy}>
+      <legend>{destinations[destination]}에 쓸 발췌</legend>
+      {error ? <p role="alert">{error}</p> : !loaded ? <output>첨부 자료 확인 중…</output> : !refs.length
+        ? <small>대화 입력창의 ＋에서 먼저 발췌를 첨부하세요.</small>
+        : refs.map(ref=><div key={ref.id}>
+          <label><input type="checkbox" checked={ids.includes(ref.id)} disabled={ref.paused}
+            onChange={e=>{
+              setNotice("");
+              setIds(e.target.checked ? [...ids,ref.id] : ids.filter(id=>id!==ref.id));
+            }}/>
+            <span>{ref.kind==="knowledge" ? "지식" : "파일"} · {referenceLocation(ref).location}
+              {referenceVersionLabel(ref,refs)}{ref.paused && " · 참조 꺼짐"}</span>
+          </label>
+          {!ref.paused && ids.includes(ref.id) && <pre>{ref.text}</pre>}
+        </div>)}
+      {missing && <small>사용할 수 없는 발췌가 있습니다. 선택을 취소하고 다시 고르세요.</small>}
+    </fieldset>}
+    {notice && <p role="alert">{notice}</p>}
+    <div className="skill-actions">
+      <button type="button" className="primary" disabled={busy || needsChat || (picking && (!!error || missing || !ids.length))}
+        onClick={enter}>{!picking ? destinations[destination]+" 열기" :
+          ids.length ? `발췌 ${ids.length}개로 열기` : "선택한 발췌로 열기"}</button>
+      {session && <button type="button" disabled={busy} onClick={()=>{
+        setPicking(!picking); setIds([]); setNotice("");
+      }}>{picking ? "선택 취소" : "대화 발췌 선택"}</button>}
+    </div>
+    {needsChat && <small>대화를 먼저 열어 주세요.</small>}
+  </>;
+}
+
+function Steps({skill,initial,reader}:{
+  skill:SkillPreview; initial?:number; reader?:Reader;
 }) {
   const [index,setIndex]=useState(initial ?? 0);
   const step=skill.steps[index];
   const destination=step.destination;
-  const needsChat=destination==="review" && !hasChat;
   const selected=useRef<HTMLButtonElement>(null);
   useEffect(()=>{ if (initial!==undefined) selected.current?.focus(); },[initial]);
+  const info=<dl>
+    <dt>입력</dt><dd>{step.input}</dd>
+    <dt>예상 결과</dt><dd>{step.output}</dd>
+    <dt>문서에 적힌 필요 권한</dt><dd>{step.permission}</dd>
+    {destination && !reader && <><dt>연결 화면</dt><dd>{destinations[destination]}</dd></>}
+  </dl>;
   return <section aria-label="단계 미리보기" className="skill-steps">
     <ol>{skill.steps.map((row,i)=><li key={row.title}>
-      <button type="button" ref={i===index ? selected : null} disabled={busy} aria-pressed={i===index} onClick={()=>setIndex(i)}>
+      <button type="button" ref={i===index ? selected : null} disabled={reader?.busy} aria-pressed={i===index} onClick={()=>setIndex(i)}>
         <span>{i+1}</span>{row.title}
       </button>
     </li>)}</ol>
     <div aria-live="polite">
       <h4>{step.title}</h4>
-      <dl>
-        <dt>입력</dt><dd>{step.input}</dd>
-        <dt>예상 결과</dt><dd>{step.output}</dd>
-        <dt>문서에 적힌 필요 권한</dt><dd>{step.permission}</dd>
-        {destination && !open && <><dt>연결 화면</dt><dd>{destinations[destination]}</dd></>}
-      </dl>
-      {destination && open && <>
-        <button type="button" className="primary" disabled={busy || needsChat}
-          onClick={()=>open(destination,index)}>{destinations[destination]} 열기</button>
-        {needsChat && <small>대화를 먼저 열어 주세요.</small>}
-      </>}
+      {destination && reader
+        ? <StepActions key={index} reader={reader} destination={destination} index={index}>{info}</StepActions>
+        : info}
     </div>
   </section>;
 }
 
-export function SkillReader({token,position,hasChat,navigate,close}:{
-  token:string; position:SkillPosition; hasChat:boolean; navigate:Navigate; close:()=>void;
+export function SkillReader({token,position,session,navigate,close}:{
+  token:string; position:SkillPosition; session:string; navigate:Navigate; close:()=>void;
 }) {
   const {id,index}=position;
   const [skill,setSkill]=useState<SkillPreview>();
@@ -87,7 +140,7 @@ export function SkillReader({token,position,hasChat,navigate,close}:{
       .catch(error=>{ if (!signal.aborted) setError(message(error)); });
     return ()=>{ controller.abort(); checking.current?.abort(); };
   },[token,id]);
-  async function open(destination:SkillDestination,step:number) {
+  async function open(destination:SkillDestination,step:number,ids:string[]) {
     if (!skill || checking.current) return;
     const controller=new AbortController();
     checking.current=controller;
@@ -98,16 +151,22 @@ export function SkillReader({token,position,hasChat,navigate,close}:{
       if (controller.signal.aborted) return;
       if (current.digest!==skill.digest || current.steps[step]?.destination!==destination)
         throw new Error("절차가 바뀌었습니다. 명령 팔레트에서 다시 선택하세요.");
-      navigate(destination,step);
+      if (ids.length) {
+        const refs:FileReference[]=await (await api(token,`/api/sessions/${session}/references`,"GET",undefined,controller.signal)).json();
+        if (controller.signal.aborted) return;
+        if (ids.some(id=>!refs.some(ref=>ref.id===id && !ref.paused)))
+          throw new Error("발췌가 삭제되었거나 참조가 꺼졌습니다. 선택을 취소하고 다시 고르세요.");
+      }
+      navigate(destination,step,ids);
     } catch(error) {
-      if (!controller.signal.aborted) setError(message(error));
+      if (!controller.signal.aborted) throw error;
     } finally { checking.current=null; setBusy(false); }
   }
   return <ChatDialog title="작업 절차" className="skill-reader" close={close}>
     {error ? <p role="alert">{error}</p> : skill ? <>
       <Introduction skill={skill}/>
-      <p className="skill-note">화면만 엽니다. 생성과 전송은 별도로 승인하세요.</p>
-      <Steps skill={skill} initial={index} hasChat={hasChat} busy={busy} open={open}/>
+      <p className="skill-note">초안은 유지됩니다. 생성·전송은 별도로 승인하세요.</p>
+      <Steps skill={skill} initial={index} reader={{token,session,busy,open}}/>
     </> : <output>절차를 불러오는 중…</output>}
   </ChatDialog>;
 }

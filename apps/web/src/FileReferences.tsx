@@ -18,6 +18,11 @@ import { RecordCompletion } from "./SectionResume.tsx";
 
 const changed = "ags-file-references";
 
+export function confirmReferenceChange(current:string[], next:string[]) {
+  return !current.length || (current.length===next.length && current.every((id,i)=>id===next[i])) ||
+    window.confirm(`기존 초안의 발췌 ${current.length}개를 선택한 ${next.length}개로 바꿀까요? 문구와 미디어는 유지됩니다.`);
+}
+
 export function DocumentExcerpt({
   reading,
   children,
@@ -257,7 +262,12 @@ export function useFileReferences(token: string, session: string | undefined) {
   const [loaded, setLoaded] = useState(false);
   const route = `/api/sessions/${session}/references`;
   useEffect(() => {
-    if (!session) return;
+    if (!session) {
+      setRefs([]);
+      setLoaded(false);
+      setError("");
+      return;
+    }
     let pending: AbortController | undefined;
     async function load() {
       pending?.abort();
