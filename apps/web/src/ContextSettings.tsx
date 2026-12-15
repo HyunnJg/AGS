@@ -9,7 +9,7 @@ import {
   type ContextLimits,
   type ContextPreview,
 } from "../../../packages/contracts/src/context.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { Session, Turn } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
 
 function problem(err: unknown) {
@@ -19,10 +19,12 @@ function problem(err: unknown) {
 export function ContextSettings({
   token,
   session,
+  turns,
   draft,
 }: {
   token: string;
   session: Session;
+  turns: Turn[];
   draft: string;
 }) {
   const helpId = useId();
@@ -127,7 +129,7 @@ export function ContextSettings({
         </button>
       </footer>
       {error && <p role="alert">{error}</p>}
-      {preview && <ContextPreviewDetails token={token} session={session} preview={preview} />}
+      {preview && <ContextPreviewDetails token={token} session={session} preview={preview} turns={turns} />}
     </form>
   );
 }

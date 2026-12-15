@@ -92,7 +92,21 @@ export interface ContextBudget {
   inputCeiling: number | null;
   blockUsage: BlockUsage[];
 }
+// Raw costs refer to the original completed turns. Only the included history block
+// reflects the local workspace reply substitution used in the outgoing messages.
+export interface HistoryPlan {
+  totalTurns: number;
+  latestId: string | null;
+  turnLimit: number;
+  originalTokens: number;
+  outsideTokens: number;
+  budgetTokens: number;
+  toolReplies: number;
+  includedToolReplies: number;
+  largestToolReply?: { turn: number; estimatedTokens: number };
+}
 export interface ContextPreview extends ContextBudget {
+  historyPlan?: HistoryPlan;
   referenceUsage: { saved: number; included: number; paused: number; omitted: number };
   checkpointSources?: { messageIndex: number; version: string; recentRank: number }[];
   memoryUse?: MemoryUse;

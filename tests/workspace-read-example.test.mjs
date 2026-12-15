@@ -928,6 +928,96 @@ test("섹션 설정과 섹션 관리는 대화 작업을 반복하지 않고 기
   assert.deepEqual(pageErrors, []);
 });
 
+test("전송 전 빠진 구간과 대체한 폴더 답변을 원문으로 확인하고 초안으로 돌아온다", {timeout:50000}, async t=>{
+  const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+  const folder=await mkdtemp(join(tmpdir(),"ags-history-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  for (let i=1;i<=5;i++) await writeFile(join(folder,`인쇄 교정 확인표 ${i}.md`),"합성 자료");
+  const headers={authorization:"Bearer "+token};
+  async function json(method,path,data) {
+    const response=await page.request.fetch(base+"/api/"+path,{method,headers,data});
+    assert.ok(response.ok(),path+" "+response.status());
+    return response.json();
+  }
+  const project=await json("POST","projects",{name:"전시"});
+  await json("PUT","projects/"+project.id+"/root",{previous:null,path:folder});
+  const sectionId=(await json("GET","projects")).sections.find(s=>s.projectId===project.id).id;
+  const chat=await json("POST","sessions",{sectionId,provider:"mock",model:""});
+  const path="sessions/"+chat.id;
+  const {scope}=await json("GET",path+"/workspace-read");
+  for (const message of ["첫 시안","인쇄소 전달","일정 확정","폴더 목록","최종 교정"]) {
+    const sent=await page.request.post(base+"/api/"+path+"/chat",{headers,
+      data:{message,...(message==="폴더 목록" && {workspaceScope:scope})}});
+    assert.ok(sent.ok() && (await sent.text()).includes("event: done"));
+  }
+  const message="교정 내용을 정리해 주세요.";
+  const preview=await json("POST",path+"/context-preview",{message,limits:{turns:2,inputBudget:null,outputBudget:null}});
+  const limits={turns:3,inputBudget:preview.estimatedInput,outputBudget:null};
+  await json("PUT",path+"/context",limits);
+  await page.reload();
+  await page.getByRole("button",{name:"첫 시안",exact:true}).click();
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill(message);
+  const trigger=page.getByRole("button",{name:/^이번 전송 구성/});
+  const dialog=page.getByRole("dialog",{name:"이번 전송 구성",exact:true});
+  const source=page.getByRole("dialog",{name:"이전 대화 원문",exact:true});
+  const mutations=[];
+  page.on("request",r=>{
+    if (r.method()!=="GET" && !r.url().endsWith("/context-preview")) mutations.push(new URL(r.url()).pathname);
+  });
+  await trigger.click();
+  const info=dialog.locator(".history-plan");
+  await info.locator("summary").click({timeout:4000});
+  await info.getByText("턴 수 설정 · 1–2턴",{exact:true}).waitFor();
+  await info.getByText("입력 예산 · 3턴",{exact:true}).waitFor();
+  await info.getByText("전송에 포함 · 4–5턴",{exact:true}).waitFor();
+  const kept=preview.blockUsage.find(row=>row.block==="history").estimatedTokens;
+  const plan=preview.historyPlan;
+  const replaced=plan.originalTokens-plan.outsideTokens-kept;
+  assert.ok(replaced>0);
+  await info.getByText(`폴더 조회 답변 1건을 안내문으로 대체 · 약 ${replaced}토큰 감소`,{exact:true}).waitFor();
+  assert.match(await info.innerText(),/대체 전 원문 약/);
+  assert.doesNotMatch(await dialog.textContent(),/인쇄소 전달|인쇄 교정 확인표/);
+  const outside=info.getByRole("button",{name:"턴 수 설정 · 1–2턴 원문 열기"});
+  await outside.click();
+  await source.getByText("인쇄소 전달",{exact:true}).waitFor();
+  await source.getByRole("button",{name:"이전 턴"}).click();
+  await source.getByText("첫 시안",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await outside.and(page.locator(":focus")).waitFor();
+  await page.setViewportSize({width:360,height:740});
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await info.getByRole("button",{name:"입력 예산 · 3턴 원문 열기"}).click();
+  await source.getByText("일정 확정",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await info.getByRole("button",{name:"가장 큰 폴더 조회 답변 · 4턴 원문 열기"}).click();
+  await source.getByText(/인쇄 교정 확인표 1.md/).waitFor();
+  assert.ok(await source.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await trigger.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),message);
+  await page.setViewportSize({width:1280,height:850});
+  await page.getByRole("button",{name:"섹션 설정",exact:true}).click();
+  const options=page.getByRole("dialog",{name:"섹션 설정",exact:true});
+  await options.getByLabel("최근 완료 대화 (턴)").fill("0");
+  await options.getByRole("button",{name:"전송 미리보기"}).click();
+  const trial=options.locator(".history-plan");
+  await trial.locator("summary").click();
+  await trial.getByText("턴 수 설정 · 1–5턴",{exact:true}).waitFor();
+  assert.doesNotMatch(await trial.innerText(),/안내문으로 대체|입력 예산 ·/);
+  await trial.getByRole("button",{name:"턴 수 설정 · 1–5턴 원문 열기"}).click();
+  await source.getByText("최종 교정",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await options.waitFor({state:"hidden"});
+  assert.equal(await draft.inputValue(),message);
+  assert.deepEqual(mutations,[]);
+  assert.deepEqual(await json("GET",path+"/context"),limits);
+  assert.equal((await json("GET",path)).turns.length,5);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("이번 전송 구성에서 폴더를 확인하고 허용·해제해도 초안과 저장한 첨부는 유지된다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const button = (name, root=page) => root.getByRole("button",{name,exact:true});

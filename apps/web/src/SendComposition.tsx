@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { blockNames, type ContextSummary, type ContextPreview } from "../../../packages/contracts/src/context.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { Session, Turn } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { ContextPreviewDetails } from "./ContextPreviewDetails.tsx";
@@ -20,8 +20,9 @@ function summaryLine(preview: ContextSummary) {
   return parts.join(" · ");
 }
 
-export function SendComposition({ token, session, draft, folder, connected, grant, apply, navigate }: {
+export function SendComposition({ token, session, turns, draft, folder, connected, grant, apply, navigate }: {
   token: string; session: Session; draft: string;
+  turns: Turn[];
   folder: string | null | undefined;
   connected: boolean;
   grant: ReadGrant | undefined;
@@ -96,7 +97,7 @@ export function SendComposition({ token, session, draft, folder, connected, gran
           {usage && (usage.paused > 0 || usage.omitted > 0) && <p>
             {[usage.paused && `참조 중지 ${usage.paused}개`, usage.omitted && `예산으로 제외 ${usage.omitted}개`].filter(Boolean).join(" · ")}
           </p>}
-          <small>폴더 도구와 조회 결과는 입력 토큰 추정치에 포함되지 않습니다.</small>
+          <small>이번 전송의 폴더 도구와 이후 조회 결과는 추정치에서 제외합니다.</small>
         </div>
         <FolderReadControl session={session} token={token} folder={folder} grant={grant} connected={connected} apply={confirm}
           navigate={action => {
@@ -105,7 +106,7 @@ export function SendComposition({ token, session, draft, folder, connected, gran
           }} />
         <div className="composition-preview">
           {error ? <><p role="alert">{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 확인</button></>
-            : details ? <ContextPreviewDetails preview={details} token={token} session={session}
+            : details ? <ContextPreviewDetails preview={details} token={token} session={session} turns={turns}
               expandBudget={window.matchMedia("(min-width: 768px)").matches} />
             : <output>전송 구성을 확인하는 중…</output>}
         </div>

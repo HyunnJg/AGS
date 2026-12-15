@@ -15,12 +15,14 @@ import {
   emptySources,
   type Block,
   type ContextBudget,
+  type HistoryPlan,
   type SessionSources,
   type PromptSettings,
   type ResponseLanguage,
   isResponseLanguage,
 } from "../../../packages/contracts/src/context.ts";
 import { defaultLimits, type ContextLimits } from "../../../packages/contracts/src/context.ts";
+import { messageCost } from "./context.ts";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToServer } from "node:timers/promises";
 import { discardVideo } from "./video-files.ts";
@@ -1204,6 +1206,35 @@ export class SessionStore {
   }
   isStreaming(id: string) {
     return !!this.db.prepare("SELECT 1 FROM turns WHERE session_id=? AND status='streaming' LIMIT 1").get(id);
+  }
+  // Only the expanded local preview needs this scan. Keep the archived text in SQLite.
+  historyPlan(id: string, turnLimit: number, includedTurns: number): HistoryPlan {
+    const plan: HistoryPlan = {
+      totalTurns: 0, latestId: null, turnLimit, originalTokens: 0, outsideTokens: 0,
+      budgetTokens: 0, toolReplies: 0, includedToolReplies: 0,
+    };
+    const rows = this.db.prepare(`SELECT id, length(CAST(message AS BLOB)) AS questionBytes,
+      length(CAST(reply AS BLOB)) AS replyBytes,
+      EXISTS(SELECT 1 FROM turn_workspace_reads r WHERE r.turn=turns.id) AS tool
+      FROM turns WHERE session_id=? AND status='completed' ORDER BY rowid DESC`);
+    const framing = messageCost("");
+    let largest: { offset: number; estimatedTokens: number } | undefined;
+    for (const row of rows.iterate(id)) {
+      plan.latestId ??= String(row.id);
+      const offset = plan.totalTurns++;
+      const reply = Number(row.replyBytes) + framing;
+      const pair = Number(row.questionBytes) + framing + reply;
+      plan.originalTokens += pair;
+      if (offset >= turnLimit) plan.outsideTokens += pair;
+      else if (offset >= includedTurns) plan.budgetTokens += pair;
+      if (row.tool) {
+        plan.toolReplies++;
+        if (offset < includedTurns) plan.includedToolReplies++;
+        if (!largest || reply > largest.estimatedTokens) largest = { offset, estimatedTokens: reply };
+      }
+    }
+    if (largest) plan.largestToolReply = { turn: plan.totalTurns - largest.offset, estimatedTokens: largest.estimatedTokens };
+    return plan;
   }
   history(id: string, count = defaultLimits.turns) {
     const rows = this.db

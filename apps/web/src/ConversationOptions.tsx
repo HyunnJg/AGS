@@ -1,14 +1,15 @@
 import { useState } from "react";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { Session, Turn } from "../../../packages/contracts/src/sessions.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { DeveloperExcerptShare } from "./DeveloperApiSettings.tsx";
 import { ContextSettings } from "./ContextSettings.tsx";
 import { ConversationExport } from "./ConversationExport.tsx";
 
-export function ConversationOptions({ token, session, draft, references, close }: {
+export function ConversationOptions({ token, session, turns, draft, references, close }: {
   token: string;
   session: Session;
+  turns: Turn[];
   draft: string;
   references: { refs: FileReference[]; error: string };
   close: () => void;
@@ -23,7 +24,7 @@ export function ConversationOptions({ token, session, draft, references, close }
         ))}
       </fieldset>
       <div hidden={page !== "컨텍스트 제어"}>
-        <ContextSettings token={token} session={session} draft={draft} />
+        <ContextSettings token={token} session={session} draft={draft} turns={turns} />
       </div>
       <div hidden={page !== "내보내기"}>
         <ConversationExport token={token} session={session} />
