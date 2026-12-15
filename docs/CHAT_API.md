@@ -439,7 +439,7 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 각 출처의 `question`과 `reply`는 각각 최대 3,000 유니코드 코드 포인트다. 한도를 넘으면 앞뒤를 절반씩 담고 두 구간 사이에 줄바꿈으로 구분한 `[중간 생략]`을 넣는다. 표시는 한도에 포함한다. 외부 모델에 전달하는 질문·답변과 초안의 출처 발췌는 동일하다.
 
-`GET /api/sessions/{id}/checkpoint`는 인증된 대화에서 마지막 승인 구간 뒤의 미기록 완료 턴 수를 `{pending}`으로 돌려준다. 조회는 본문을 읽거나 공급자를 호출하지 않는다.
+`GET /api/sessions/{id}/checkpoint`는 마지막 승인 구간 뒤의 완료 턴 수 `pending`, 이번 구간의 턴 수 `count`, 구간 선택값 `selection`, 상태 `state`, 진행 여부 `busy`를 반환한다. 일치하는 이전 시도가 있으면 `previous:{provider,model}`도 포함한다. 상태 조회는 대화나 초안 본문을 반환하지 않고 공급자를 호출하지 않는다. `selection`은 대화·연결·대상 턴·시도·상태를 묶은 값이다. 진행 중에는 새 요청을 보내지 않는다.
 
 전송 미리보기의 `checkpointSources`는 포함된 구간 요약마다 메시지 위치(`messageIndex`, 0부터), 승인 파일의 SHA-256(`version`), 섹션 내 최신순 순위(`recentRank`, 1부터)를 제공한다. 예산으로 빠진 유효한 승인 요약은 `omittedCheckpoints`에 `{version,recentRank}`만 반환한다. 참조 중지·버전 불일치·다른 섹션의 요약은 제외한다. `GET /api/sessions/{id}/checkpoint-source/{version}`은 현재 섹션의 기억 참조 설정, 저장 기록, 요약 파일 버전을 확인하고 승인한 요약 본문과 해당 범위의 완료된 질문·답변을 `{summary,turns: [{id,message,reply}]}`로 반환한다. 원본 대화는 사용자가 열 때 로컬에서 조회한다.
 
@@ -447,7 +447,18 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 같은 경로에 `{approved:true,scope,ids,query,provider,model,revision,baseUrl}`을 POST하면 질문과 선택한 요약 본문으로만 임베딩을 구한다. 공급자 호출 전과 결과 반환 전에 섹션, 폴더 연결, 기억 참조, 모델과 파일 버전을 확인한다. 응답의 `semantic`은 코사인 유사도순, `recent`는 같은 점수에 `0.2 × 2^(-경과일/7)`을 더한 순위이며 각 항목의 `bonus`도 반환한다. 저장 시각 미상은 가산점 0, 점수가 같으면 의미 순위의 순서를 유지한다. 두 순위는 비교 화면에서만 사용한다.
 
-`POST /api/sessions/{id}/checkpoint`에 `{action:"draft",provider,model}`을 보내면 선택 모델과 승인형 작업 폴더를 확인한 뒤, 이 세션의 미기록 완료 턴을 오래된 순으로 최대 8개 사용한다. 생성 결과에는 편집할 summary, 출처 발췌(sources), 대상 파일(path), 원본 턴 식별자(first, last), 폴더 연결 식별값(binding)이 있다. 실패·초안 취소는 원본 턴과 진행 위치를 보존한다. `{action:"save",approved:true,first,last,binding,summary}`로 승인한다. 생성된 파일과 일치하는 저장 기록이 있어야 해당 구간을 처리한 것으로 본다.
+`POST /api/sessions/{id}/checkpoint`는 대화의 섹션, 기억 갱신과 폴더 저장 권한을 확인한다. 최초 구간은 오래된 순서로 미기록 완료 턴 최대 8개다. 이미 요청한 구간에는 뒤늦게 추가된 턴을 합치지 않는다.
+
+| 상태 | 요청 | 동작 |
+| --- | --- | --- |
+| `new` | `{action:"draft",selection,provider,model}` | 현재 선택 모델로 생성한다. 외부 호출 전 예산 초과는 422이며 시도를 시작하지 않는다. |
+| `ready` | `{action:"recover",selection}` | 보관한 미승인 초안을 반환한다. 모델 호출은 없다. |
+| `uncertain` 또는 `changed` | `{action:"retry",selection,provider,model,approved:true}` | 미완료·실패 또는 연결 변경 후 명시적 재요청이다. 시도 식별값을 교체하므로 같은 동의를 재사용할 수 없다. |
+| 미기록 턴이 있는 경우 | `{action:"manual",selection}` | 비어 있는 요약과 같은 구간의 출처 발췌를 반환한다. 모델 호출과 파일 쓰기는 없다. |
+
+응답의 `summary,sources,path,first,last,binding,selection`으로 초안과 원본 범위를 확인한다. 승인하려면 **초안 응답에서 받은** 선택값으로 `{action:"save",approved:true,first,last,binding,selection,summary}`를 보낸다. 생성 파일과 일치하는 승인 기록이 있어야 해당 구간을 처리한 것으로 본다. 동일 승인 재전송은 같은 경로를 반환한다. 기존 클라이언트의 `draft`와 `save`는 선택값 생략을 허용한다. 같은 모델의 완성 초안이 있으면 `draft`는 이를 재사용한다.
+
+같은 대화에서 동시 요청, 바뀐 선택값, 확인 없는 재요청은 각각 409 `checkpoint_busy`, `checkpoint_changed`, `checkpoint_retry_required`다. 출력 한도로 중간에 잘린 요약은 422 `checkpoint_incomplete`다. DB v34의 `checkpoint_attempts`는 새 시도 전에 갱신되고 완성된 요약만 복구용으로 보관한다. 승인 완료 또는 대화 삭제 시 지운다. v33 이하 백업에는 이 기록이 없다. 복원 후 저장 권한을 다시 부여하면 새 연결로 처리한다.
 
 `GET/PUT /api/settings/memory-update`는 독립적인 전역 갱신 토글이며 `{enabled}`를 사용한다. 참조가 켜지면 최근 승인된 요약 파일 최대 3개의 버전을 확인한다. 입력 예산에는 최신 요약부터 들어갈 자리를 확보한 뒤, 선택된 요약을 오래된 승인부터 각각 독립된 memory 메시지로 전달한다. 미리보기의 memoryUse와 섹션 채팅 응답 헤더 x-ags-memory-use에는 상태 파일 포함 여부와 포함·원본 변경·예산 제외 건수가 있다. 각 요약 원본을 수정하거나 삭제하면 해당 버전은 입력에서 빠진다.
 

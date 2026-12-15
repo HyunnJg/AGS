@@ -2,7 +2,7 @@ import { callStatus } from "../../../packages/providers/src/capture.ts";
 import type { ContextLimits } from "../../../packages/contracts/src/context.ts";
 import { messageCost } from "./context.ts";
 import { createHash } from "node:crypto";
-import { maxCheckpointTurns, maxSummary, type CheckpointDraft } from "../../../packages/contracts/src/checkpoints.ts";
+import { maxCheckpointTurns, maxSummary, type CheckpointDraft, type CheckpointPlan } from "../../../packages/contracts/src/checkpoints.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WritePreview } from "../../../packages/contracts/src/workspace.ts";
@@ -18,6 +18,27 @@ export const summaryHeading = "# 섹션 구간 요약\n\n";
 export function checkpointFooter(session: string, first: string, last: string) {
   return `\n\n원본 대화: ${session}\n첫 턴: ${first}\n마지막 턴: ${last}\n`;
 }
+function checkpointBinding(session: Session, grant?: string | null) {
+  return digest(JSON.stringify([grant, session.sectionId, session.sectionRevision]));
+}
+
+function checkpointPlan(store: SessionStore, session: Session, binding: string, busy: boolean,
+  limit = maxCheckpointTurns): CheckpointPlan {
+  const ids = store.pendingCheckpointIds(session.id, limit);
+  const attempt = store.checkpointAttempt(session.id);
+  // New turns cannot silently enlarge a request already sent to a provider.
+  const end = attempt && ids[0] === attempt.first ? ids.indexOf(attempt.last) : -1;
+  if (end >= 0) ids.length = end + 1;
+  let state: CheckpointPlan["state"] = "new";
+  if (attempt) {
+    state = attempt.ready ? "ready" : "uncertain";
+    if (end < 0 || attempt.binding !== binding) state = "changed";
+  }
+  const selection = digest(JSON.stringify([session.id, binding, ids, attempt?.id, state]));
+  return {pending:store.pendingCheckpointCount(session.id), count:ids.length, selection, state, busy,
+    ...(attempt && state !== "changed" && {previous:{provider:attempt.provider,model:attempt.model}})};
+}
+
 async function summarize(
   store: SessionStore,
   session: Session,
@@ -25,8 +46,10 @@ async function summarize(
   limits: ContextLimits,
   providers: ReturnType<typeof configureProviders>,
   signal: AbortSignal,
+  begin: () => string,
 ) {
   if (session.provider === "mock") {
+    const id = begin();
     const result = sources
       .map((t, i) => {
         const lines = t.question
@@ -39,7 +62,7 @@ async function summarize(
     const capture = store.startCall("checkpoint", session, session.id);
     capture?.answer(result);
     capture?.finish("completed");
-    return result;
+    return {id, summary:result};
   }
   const messages = [
     {
@@ -59,14 +82,19 @@ async function summarize(
   const budget = Math.min(limits.inputBudget ?? Infinity, (window ?? Infinity) - output);
   if (messages.reduce((sum, m) => sum + messageCost(m.content), 0) > budget)
     throw new WorkspaceError(422, "checkpoint_budget");
+  const id = begin();
   const capture = store.startCall("checkpoint", session, session.id);
   let result = "";
+  let truncated = false;
   try {
-    for await (const part of providers.stream(session, messages, signal, undefined, output, capture)) {
+    for await (const part of providers.stream(session, messages, signal, undefined, output, capture, undefined,
+      () => { truncated = true; })) {
       capture?.answer(part);
       result += part;
       if (result.length > maxSummary) throw new WorkspaceError(422, "checkpoint_too_long");
     }
+    signal.throwIfAborted();
+    if (truncated) throw new WorkspaceError(422, "checkpoint_incomplete");
     if (!result.trim()) throw new WorkspaceError(502, "checkpoint_empty");
     capture?.finish("completed");
   } catch (e) {
@@ -75,11 +103,16 @@ async function summarize(
     if (e instanceof ProviderError) throw new WorkspaceError(502, e.code);
     throw e;
   }
-  return result.trim();
+  return {id, summary:result.trim()};
 }
 
 export class CheckpointService {
   private busy = new Set<string>();
+  preview(store: SessionStore, session: Session) {
+    const project = session.sectionId && store.sectionProject(session.sectionId);
+    const grant = project ? store.project(project)?.writeGrant : null;
+    return checkpointPlan(store,session,checkpointBinding(session,grant),this.isBusy(session.id));
+  }
   isBusy(id: string) {
     return this.busy.has(id);
   }
@@ -100,10 +133,12 @@ export class CheckpointService {
     if (!p.writeGrant) throw new WorkspaceError(403, "write_disabled");
     const root = { path: p.root, identity: p.identity },
       grant = p.writeGrant;
-    const binding = digest(JSON.stringify([grant, session.sectionId, session.sectionRevision]));
+    const binding = checkpointBinding(session, grant);
     const check = () => {
       if (!store.updateMemoryEnabled()) throw new WorkspaceError(403, "checkpoint_disabled");
       if (store.project(projectId)?.writeGrant !== grant) throw new WorkspaceError(409, "folder_changed");
+      if (store.get(session.id)?.sectionRevision !== session.sectionRevision)
+        throw new WorkspaceError(409, "invalid_checkpoint");
       if (signal.aborted) throw new WorkspaceError(408, "checkpoint_timeout");
     };
     check();
@@ -126,25 +161,43 @@ export class CheckpointService {
         check();
         store.finishCheckpoint(pending.path, matches);
       }
-      const turns = store.checkpointTurns(session.id, maxCheckpointTurns);
-      if (data.action === "draft") {
-        if (!isModelSelection(data) || data.provider !== session.provider || data.model !== session.model)
-          throw new WorkspaceError(409, "checkpoint_model_changed");
+      const plan = checkpointPlan(store,session,binding,false);
+      const turns = store.checkpointTurns(session.id, plan.count);
+      if (data.action === "draft" || data.action === "recover" || data.action === "manual" || data.action === "retry") {
+        if ("selection" in data ? data.selection !== plan.selection : data.action !== "draft")
+          throw new WorkspaceError(409, "checkpoint_changed");
         const first = turns[0]?.id,
           last = turns.at(-1)?.id;
         if (!first || !last) throw new WorkspaceError(409, "no_checkpoint_turns");
         const sources = turns.map(t => ({ id: t.id, question: t.message, reply: t.reply }));
-        const summary = await summarize(store, session, sources, store.limits(session.id), providers, signal);
+        const prior = store.checkpointAttempt(session.id);
+        const draft = (summary:string, selection = plan.selection): CheckpointDraft => ({
+          first, last, binding, sources, count:turns.length, path:`AGS-기억-${first}.md`, summary, selection,
+        });
+        if (data.action === "manual") return draft("");
+        if (data.action === "draft" || data.action === "retry") {
+          const current = store.requireSession(session.id);
+          if (!isModelSelection(data) || data.provider !== current.provider || data.model !== current.model ||
+              session.provider !== current.provider || session.model !== current.model)
+            throw new WorkspaceError(409, "checkpoint_model_changed");
+        }
+        if (data.action === "recover" || (data.action === "draft" && plan.state === "ready")) {
+          if (!prior || plan.state !== "ready") throw new WorkspaceError(409, "checkpoint_changed");
+          if (data.action === "draft" && (prior.provider !== session.provider || prior.model !== session.model))
+            throw new WorkspaceError(409, "checkpoint_model_changed");
+          return draft(store.recoveredSummary(session.id, prior.id));
+        }
+        if (data.action === "retry") {
+          if (!prior || plan.state === "ready" || !("approved" in data) || data.approved !== true)
+            throw new WorkspaceError(409, "checkpoint_retry_required");
+        } else if (prior) throw new WorkspaceError(409, "checkpoint_retry_required");
+        const result = await summarize(store,session,sources,store.limits(session.id),providers,signal,() => {
+          check();
+          return store.beginCheckpointAttempt(session,binding,first,last,prior?.id);
+        });
         check();
-        return {
-          first,
-          last,
-          binding,
-          sources,
-          count: turns.length,
-          path: `AGS-기억-${first}.md`,
-          summary,
-        };
+        store.completeCheckpointAttempt(session.id,result.id,result.summary);
+        return draft(result.summary,checkpointPlan(store,session,binding,false).selection);
       }
       if (
         data.action !== "save" ||
@@ -171,8 +224,13 @@ export class CheckpointService {
       if (prior?.saved && prior.version === version) return { path: prior.path };
       if (prior || turns[0]?.id !== data.first || end < 0)
         throw new WorkspaceError(409, "checkpoint_changed");
+      // A manually written summary may have been opened before more turns arrived.
+      const selection = plan.state === "new" && end + 1 < plan.count
+        ? checkpointPlan(store,session,binding,false,end + 1).selection : plan.selection;
+      if (("selection" in data && data.selection !== selection) || (plan.state !== "new" && end + 1 !== plan.count))
+        throw new WorkspaceError(409, "checkpoint_changed");
       const body = { root: root.path, path };
-      const plan = (await workspaceWrite(
+      const writePlan = (await workspaceWrite(
         store,
         projectId,
         root,
@@ -189,7 +247,7 @@ export class CheckpointService {
         root,
         grant,
         "approve",
-        { ...body, id: plan.id, approved: true },
+        { ...body, id: writePlan.id, approved: true },
         privateDir,
         check,
       );
