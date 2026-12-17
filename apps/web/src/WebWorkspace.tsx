@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { newWebLinkInput, type WebLink } from "../../../packages/contracts/src/web-links.ts";
-import type { Project, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import type { Project, Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
+import { MaterialFiles } from "./ProjectWorkspace.tsx";
+import { AttachedReferences, type useFileReferences } from "./FileReferences.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
 import { GitHubCompare } from "./GitHubCompare.tsx";
@@ -15,11 +17,11 @@ type Page = { kind: "edit"; link?: WebLink } | { kind: "delete" | "excerpt" | "p
 const accessLabels = { cli:"GitHub CLI", connected:"비공개 연결됨", temporary:"이번 실행만 연결됨", rejected:"재인증 필요", disconnected:"연결 해제됨" };
 const connected = (link: WebLink) => link.github === "cli" || link.github === "connected" || link.github === "temporary";
 
-type OpenLocal = (target: "folder" | "files") => void;
-type FolderProps = {
+type MaterialProps = {
   token: string;
   session: Session;
-  openLocal: OpenLocal;
+  openFolder: () => void;
+  references: ReturnType<typeof useFileReferences>;
   onCatalog: (catalog: WorkspaceCatalog) => void;
 };
 
@@ -40,44 +42,75 @@ function LinkOptions({link, github, choose}: {link: WebLink; github: boolean; ch
   </>;
 }
 
-function ProjectFolder({token, session, openLocal, onCatalog}: FolderProps) {
-  const [project,setProject] = useState<Project>();
+function ProjectMaterials({ token, session, openFolder, onCatalog, references, pending, children, focused }: MaterialProps & {
+  pending: boolean; children: ReactNode; focused: boolean;
+}) {
+  const [tab,setTab] = useState<"files"|"web"|"attach">("web");
+  const filesButton = useRef<HTMLButtonElement>(null);
+  const [browse,setBrowse] = useState(false);
+  const [scope,setScope] = useState<{project:Project; section:Section}>();
   const [error,setError] = useState(false);
   const { projectId, sectionId } = session;
   useEffect(() => {
     const controller = new AbortController();
-    // Permissions can change in another window. Read only the catalog, never the directory.
+    // Only the catalog is needed to show permissions. A directory read requires selecting Files.
     api(token,"/api/projects","GET",undefined,controller.signal).then(r => r.json()).then((catalog: WorkspaceCatalog) => {
       if (controller.signal.aborted) return;
-      const current = catalog.projects.find(item => item.id === projectId);
-      if (current && catalog.sections.some(item => item.id === sectionId && item.projectId === projectId)) {
-        setProject(current);
+      const project = catalog.projects.find(item => item.id === projectId);
+      const section = catalog.sections.find(item => item.id === sectionId && item.projectId === projectId);
+      if (project && section) {
+        setScope({project,section});
         onCatalog(catalog);
       } else setError(true);
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
   },[token,projectId,sectionId,onCatalog]);
-
-  return <section className="source-group" aria-label="작업 폴더">
-    <h3><WorkspaceIcon name="files" size={18} />작업 폴더</h3>
-    {error ? <p role="alert">작업 폴더 정보를 불러오지 못했습니다. 자료 모음을 다시 열어 주세요.</p>
-      : !project ? <output>폴더 연결 확인 중…</output>
-      : <div className="source-folder">
-        <div>
-          {project.root ? <>
-            <strong>{project.root}</strong>
-            <small>로컬 파일 · <span>{project.writable ? "승인 후 저장" : "읽기 전용"}</span></small>
-          </> : <span>연결된 작업 폴더가 없습니다.</span>}
-        </div>
-        <div className="web-actions">
-          {project.root && <button type="button" onClick={() => openLocal("files")}>프로젝트 파일 열기</button>}
-          <button type="button" onClick={() => openLocal("folder")}>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</button>
-        </div>
-      </div>}
-  </section>;
+  const project = scope?.project;
+  function showFiles() {
+    setBrowse(true);
+    setTab("files");
+    filesButton.current?.focus({preventScroll:true});
+  }
+  return <div className="material-layout" data-focused={focused || undefined}>
+    <div className="material-nav" hidden={focused}>
+      <strong>{session.sectionLabel}</strong>
+      <fieldset aria-label="자료 종류">
+        {([["files","파일"],["web","웹 링크"],["attach","첨부"]] as const).map(([key,label]) =>
+          <button type="button" key={key} aria-pressed={tab===key} disabled={pending} aria-label={label}
+            ref={key==="files" ? filesButton : undefined}
+            aria-description={key==="attach" && references.loaded ? `첨부 자료 ${references.refs.length}개` : undefined}
+            onClick={()=>key==="files" ? showFiles() : setTab(key)}>
+            <WorkspaceIcon name={key} size={18}/>{label}
+            {key==="attach" && references.loaded && <small>{references.refs.length}</small>}
+          </button>)}
+      </fieldset>
+    </div>
+    <div className="material-body">
+      {!focused && tab!=="attach" && <section className="material-folder" aria-label="작업 폴더">
+        {error ? <p role="alert">폴더 정보를 불러오지 못했습니다. 프로젝트 자료를 다시 열어 주세요.</p>
+          : !project ? <output>폴더 연결 확인 중…</output>
+          : <>
+            <WorkspaceIcon name="files" size={18}/>
+            {project.root ? <><span title={project.root}>{project.root}</span>
+              <small>{project.writable ? "승인 후 저장" : "읽기 전용"}</small></>
+              : <span>연결된 작업 폴더가 없습니다.</span>}
+            <button type="button" disabled={pending} onClick={openFolder}>{project.root ? "연결 폴더 변경" : "작업 폴더 연결"}</button>
+          </>}
+      </section>}
+      <div className="material-page" hidden={tab!=="files"}>
+        {browse && scope && (scope.project.root
+          ? <MaterialFiles token={token} session={session} {...scope}/>
+          : <p className="material-empty">작업 폴더를 연결하면 파일을 골라 필요한 줄을 첨부할 수 있습니다.</p>)}
+      </div>
+      <div className="material-page web-workspace" hidden={tab!=="web"}>{children}</div>
+      <div className="material-page" hidden={tab!=="attach"}>
+        <AttachedReferences split token={token} session={session.id} references={references} openFiles={showFiles}/>
+      </div>
+    </div>
+  </div>;
 }
 
-export function WebWorkspace({ token, session, insert, close, openLocal, onCatalog }: FolderProps & {
+export function WebWorkspace({ token, session, insert, close, ...materials }: MaterialProps & {
   insert: (text: string) => void; close: () => void;
 }) {
   const path = `/api/projects/${session.projectId}/sections/${session.sectionId}/web-links`;
@@ -154,29 +187,7 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
       setError(e instanceof Error ? e.message : "자료 모음을 확인할 수 없습니다.");
     } finally { setPending(false); }
   }
-  if (review) return <ChatDialog title="Codex PR 검토" className="web-workspace comparing" close={close}>
-    <div ref={active}><PrReview token={token} path={path+"/"+review.id+"/codex"} url={review.url}
-      label={session.sectionLabel ?? session.title} back={back}
-      source={{session:session.id,sectionRevision:session.sectionRevision ?? 0,revision:review.revision}}/></div>
-  </ChatDialog>;
-  if (comparison) {
-    const cancel = () => { setCitation(""); setError(""); };
-    return <>
-      <ChatDialog title="자료 모음" heading="GitHub 문서 대조" className="web-workspace comparing" close={close}>
-        <div ref={active}><GitHubCompare token={token} path={path} {...comparison} back={back} preview={setCitation} /></div>
-      </ChatDialog>
-      {citation && <ChatDialog title="발췌 미리보기" className="web-workspace" pending={pending} close={cancel}>
-        <p>‘{session.title}’ 초안 끝에 아래 내용을 추가합니다. 전송 전에 수정할 수 있습니다.</p>
-        <pre>{citation}</pre>
-        {error && <p role="alert">{error}</p>}
-        <div className="web-actions">
-          <button type="button" disabled={pending} onClick={cancel}>취소</button>
-          <button type="button" className="primary" disabled={pending}
-            onClick={() => void addExcerpt(comparison.link, citation)}>초안에 추가</button>
-        </div>
-      </ChatDialog>}
-    </>;
-  }
+  const cancel = () => { setCitation(""); setError(""); };
   const documents = links?.map(link => ({link,doc:githubDocument(link.url)}));
   function group(label: string, github: boolean) {
     const items = documents?.filter(({doc}) => !!doc === github);
@@ -209,14 +220,20 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
       </li>)}</ul>
     </section>;
   }
-  return <ChatDialog title="자료 모음" className="web-workspace" pending={pending} close={close}>
-    <div ref={active}>
+  const title = review ? "Codex PR 검토" : "프로젝트 자료";
+  const content = review ? (
+    <PrReview token={token} path={`${path}/${review.id}/codex`} url={review.url}
+      label={session.sectionLabel ?? session.title} back={back}
+      source={{session:session.id,sectionRevision:session.sectionRevision ?? 0,revision:review.revision}}/>
+  ) : comparison ? (
+    <GitHubCompare token={token} path={path} {...comparison} back={back} preview={setCitation} />
+  ) : (
+    <>
       <div className="web-heading">
-        <strong>{session.sectionLabel}</strong>
+        <h3>{page ? "링크 상세" : "섹션 링크"}</h3>
         {!page && links && <button type="button" className="primary" onClick={() => setPage({kind:"edit"})}>링크 추가</button>}
       </div>
       {!page ? <>
-        <ProjectFolder token={token} session={session} openLocal={openLocal} onCatalog={onCatalog} />
         {!links && !error && <output>링크를 불러오는 중…</output>}
         {links?.length === 0 && <div className="web-empty">아직 등록한 링크가 없습니다. 링크 추가에서 GitHub 고정 문서나 웹 페이지를 등록하세요.</div>}
         {group("GitHub 문서",true)}
@@ -253,6 +270,24 @@ export function WebWorkspace({ token, session, insert, close, openLocal, onCatal
         </fieldset>
       </form>}
       {error && <p role="alert">{error}</p>}
-    </div>
-  </ChatDialog>;
+    </>
+  );
+  return <>
+    <ChatDialog title={title} heading={comparison ? "GitHub 문서 대조" : title}
+      className="project-materials" pending={pending} close={close}>
+      <ProjectMaterials {...materials} session={session} token={token} pending={pending} focused={!!(comparison || review)}>
+        <div ref={active}>{content}</div>
+      </ProjectMaterials>
+    </ChatDialog>
+    {comparison && citation && <ChatDialog title="발췌 미리보기" className="web-workspace" pending={pending} close={cancel}>
+      <p>‘{session.title}’ 초안 끝에 아래 내용을 추가합니다. 전송 전에 수정할 수 있습니다.</p>
+      <pre>{citation}</pre>
+      {error && <p role="alert">{error}</p>}
+      <div className="web-actions">
+        <button type="button" disabled={pending} onClick={cancel}>취소</button>
+        <button type="button" className="primary" disabled={pending}
+          onClick={() => void addExcerpt(comparison.link, citation)}>초안에 추가</button>
+      </div>
+    </ChatDialog>}
+  </>;
 }

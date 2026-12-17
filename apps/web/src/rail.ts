@@ -3,7 +3,7 @@ import { panelNames, type PanelPage } from "./panelHistory.ts";
 
 export type Shortcut = PanelPage | "web";
 export type RailItem = Shortcut | "plugins";
-export const railLabels = { ...panelNames, web:"자료 모음", plugins:"플러그인 작업실" };
+export const railLabels = { ...panelNames, web:"자료", plugins:"플러그인 작업실" };
 export const railOrder: RailItem[] = ["files","references","web","knowledge","review","checkpoint","handoff","plugins"];
 
 export function availableShortcuts(chat:boolean, section:boolean, handoff:boolean) {

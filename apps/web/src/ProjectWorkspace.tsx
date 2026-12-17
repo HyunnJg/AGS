@@ -11,6 +11,7 @@ import type { RestorePreset } from "./TemplateChatStart.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
+import { MaterialSplit } from "./MaterialSplit.tsx";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { ProjectAction } from "./ProjectActions.tsx";
@@ -70,7 +71,17 @@ type View = {
 };
 const top: View = { path: "", folder: true, position: 0 };
 export type FileStart = { projectId: string; root: string; rootKey: string; path: string; folder?: boolean };
+export function MaterialFiles({token, project, section, session}: {
+  token: string; project: Project; section: Section; session: Session;
+}) {
+  const props = {token, project, section, current:session};
+  return <MaterialSplit label="파일"
+    list={(selected, select) => <FileBrowser {...props} materials={{mode:"list",selected,select}} />}
+    detail={path => <FileBrowser {...props} materials={{mode:"reader",path}} />} />;
+}
+
 function FileBrowser({
+  materials,
   initialFile,
   token,
   project,
@@ -81,17 +92,19 @@ function FileBrowser({
   knowledge = false,
   active = true,
 }: {
+  materials?: {mode:"list"; selected:string; select:(path:string)=>void} | {mode:"reader"; path:string};
   onAttached?: (() => void) | undefined;
   initialFile?: FileStart;
   knowledge?: boolean;
   active?: boolean;
   section: Section;
-  refresh: (id: string) => Promise<void>;
+  refresh?: (id: string) => Promise<void>;
   token: string;
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : 1, folder:!!initialFile.folder}
+  const [view, setView] = useState<View>(materials?.mode==="reader" ? {path:materials.path, position:1, folder:false, resume:true}
+    : initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : 1, folder:!!initialFile.folder}
     : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
   const [trail, setTrail] = useState<View[]>([]);
   const [saved, setSaved] = useState("");
@@ -173,12 +186,17 @@ function FileBrowser({
   const pageStart = result?.file?.start ?? view.position;
   const nextOffset = result?.dir?.next;
   const enter = (path: string, folder: boolean, position?: number, end?: number, version?: string) => {
+    if (materials?.mode==="list") {
+      materials.select(folder ? "" : path);
+      if (!folder) return;
+    }
     setSaved("");
     setView({ path, folder, position: folder ? 0 : position ?? 1, resume: !folder && position === undefined,
       ...(end !== undefined && { end }), ...(version && { version }) });
     setLine(String(position ?? 1));
   };
   const jump = (position: number) => {
+    if (materials?.mode==="list") materials.select("");
     setView({
       path: view.path,
       folder: view.folder,
@@ -222,13 +240,13 @@ function FileBrowser({
             {result.rescan === rescan ? "폴더 목록 새로고침" : "목록 읽는 중…"}
           </button>
         )}
-        {!knowledge && view.path && (
+        {!knowledge && materials?.mode!=="reader" && view.path && (
           <button type="button" onClick={() => enter(view.path.split("/").slice(0, -1).join("/"), true)}>
             상위 폴더
           </button>
         )}
       </header>
-      {!knowledge && (
+      {!knowledge && !materials && refresh && (
         <>
           {project.rootKey && <LocationShortcuts key={JSON.stringify([project.rootKey,view.path,view.folder])}
             token={token} project={project}
@@ -268,7 +286,7 @@ function FileBrowser({
           />
         </>
       )}
-      {!knowledge && !onAttached && project.writable && editResult && (editResult.dir || editResult.file) && (
+      {!knowledge && !materials && !onAttached && project.writable && editResult && (editResult.dir || editResult.file) && (
         <FileWrite
           key={`${view.path}:${editResult.file?.version ?? "directory"}`}
           token={token}
@@ -309,6 +327,7 @@ function FileBrowser({
               <li key={e.name}>
                 <button
                   type="button"
+                  aria-current={materials?.mode==="list" && materials.selected === [view.path,e.name].filter(Boolean).join("/") || undefined}
                   onClick={() => enter([view.path, e.name].filter(Boolean).join("/"), e.kind === "folder")}
                 >
                   {e.name}
@@ -348,12 +367,12 @@ function FileBrowser({
             page={result.file}
             rangeEnd={view.end}
             onAttached={onAttached}
-            completionSection={!knowledge && !onAttached ? section.id : undefined}
+            completionSection={!knowledge && !materials && !onAttached ? section.id : undefined}
             kind={knowledge ? "knowledge" : "file"}
             session={current}
             reopen={() => enter(view.path, false, 1)}
           >
-            {((knowledge && /\.md$/i.test(view.path)) ||
+            {!materials && ((knowledge && /\.md$/i.test(view.path)) ||
               view.path.split("/").at(-1)?.toLowerCase() === "index.md") && (
               <IndexLinks
                 path={view.path}

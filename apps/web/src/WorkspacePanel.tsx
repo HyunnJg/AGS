@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 const panelPages = [
-  ["프로젝트 파일", "파일"], ["지식 안내도", "지식"], ["첨부 자료", "자료"],
+  ["프로젝트 파일", "파일"], ["지식 안내도", "지식"], ["첨부 자료", "첨부"],
   ["독립 검토", "독립 검토"], ["구간 요약", "요약"], ["인수인계 노트", "노트"],
 ] as const;
 
@@ -72,7 +72,7 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
         nestedDialogs.disconnect();
         return;
       }
-      if (el.querySelector("dialog:modal") || document.querySelector(".command-palette:modal, .source-reader:modal, .records-center:modal, .conversation-options:modal, .web-workspace:modal, .folder-start:modal, .installed-workspace:modal, .composition-dialog:modal, .skill-reader:modal, .skill-record-dialog:modal, .image-studio:modal")) {
+      if (el.querySelector("dialog:modal") || document.querySelector(".command-palette:modal, .source-reader:modal, .records-center:modal, .conversation-options:modal, .web-workspace:modal, .project-materials:modal, .folder-start:modal, .installed-workspace:modal, .composition-dialog:modal, .skill-reader:modal, .skill-record-dialog:modal, .image-studio:modal")) {
         // These dialogs can open above the panel from outside its subtree.
         nestedDialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
         return;

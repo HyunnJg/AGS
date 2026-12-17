@@ -34,7 +34,7 @@ export function ComposerSources({ token, session, catalog, disabled, choose, ope
     }}>
       <WorkspaceIcon name={source} size={18} />
       {label}
-      {source === "web" && <span className="source-hint" aria-hidden="true">폴더 · GitHub · 웹</span>}
+      {source === "web" && <span className="source-hint" aria-hidden="true">파일 · 웹 링크 · 첨부</span>}
     </button>;
   }
   return <>

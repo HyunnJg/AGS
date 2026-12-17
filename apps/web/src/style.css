@@ -1,5 +1,6 @@
 @import "./tokens.css";
 @import "./navigation.css";
+@import "./materials.css";
 
 :root {
   font-family: "Inter", "Malgun Gothic", system-ui, sans-serif;
@@ -1384,7 +1385,7 @@ header h2 {
 }
 .github-excerpt button { flex: none; color: var(--accent-text); background: var(--accent-tint); font-size: inherit; }
 .github-compare pre[data-side] { user-select: text; }
-.web-heading, .web-actions, .web-workspace li, .source-folder {
+.web-heading, .web-actions, .web-workspace li {
   display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: space-between;
 }
 .web-workspace ul, .web-workspace fieldset { min-width: 0; list-style: none; border: 0; margin: 0; padding: 0; }
@@ -1395,8 +1396,8 @@ header h2 {
   font-size: .9375rem; color: var(--text-muted); padding-bottom: var(--space-2);
 }
 .source-group h3 svg { color: var(--accent-text); }
-.web-workspace li, .source-folder { border-top: 1px solid var(--border); padding-block: var(--space-3); gap: var(--space-3); }
-.source-info, .source-folder > :first-child { flex: 1 1 20rem; min-width: 0; }
+.web-workspace li { border-top: 1px solid var(--border); padding-block: var(--space-3); gap: var(--space-3); }
+.source-info { flex: 1 1 20rem; min-width: 0; }
 .source-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .source-meta span {
   font-size: .8125rem; padding: var(--space-1) var(--space-2); color: var(--text-muted);
