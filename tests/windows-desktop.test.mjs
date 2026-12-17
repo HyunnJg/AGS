@@ -203,7 +203,24 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await page.getByRole("checkbox",{name:"독립 검토",exact:true}).uncheck();
   await page.getByRole("button",{name:"첨부 자료 위로"}).click();
   await page.getByRole("button",{name:"설정 닫기"}).click();
-  await page.getByRole("button", { name: "대화 폭 넓게 보기" }).click();
+  // Windows can constrain the initial window to a runner's display. Exercise both layouts explicitly.
+  async function setContentWidth(width) {
+    await desktop.evaluate(({ BrowserWindow }, target) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.webContents.setZoomFactor(window.getContentSize()[0] / target);
+    }, width);
+    await page.waitForFunction(target => Math.abs(innerWidth - target) < 2, width);
+  }
+  const widthToggle = page.getByRole("button", { name: "대화 폭 넓게 보기" });
+  await setContentWidth(1024);
+  assert.equal(await widthToggle.isVisible(), false);
+  await setContentWidth(1280);
+  const originalWidth = (await input.boundingBox()).width;
+  await widthToggle.click();
+  assert.ok((await input.boundingBox()).width > originalWidth);
+  await setContentWidth(1024);
+  assert.equal(await widthToggle.isVisible(), false);
+  assert.equal(await page.locator("main").getAttribute("data-wide-chat"), "true");
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await page.getByRole("button", { name: "테마", exact: true }).click();
   const theme = page.getByRole("dialog", { name: "테마", exact: true });
