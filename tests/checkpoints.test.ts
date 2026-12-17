@@ -26,6 +26,10 @@ test("요약이 중단된 범위는 재시작 뒤에도 명시적 재요청만 �
   const chat = db.create(model, section);
   function add(id: string) {
     db.begin(chat,id,"질문 "+id);
+    if (id === "one") {
+      db.recordToolRead(id,project,1,{tool:"read_file",path:"private.md",version:"v",start:1,end:2});
+      db.recordToolRead(id,project,2,{tool:"read_file",path:"private.md",version:"v",start:3,end:4});
+    }
     db.append(id,"답변 "+id);
     db.finish(id,"completed");
   }
@@ -59,10 +63,16 @@ test("요약이 중단된 범위는 재시작 뒤에도 명시적 재요청만 �
   add("two");
   restart();
   assert.equal(plan().state,"uncertain");
+  assert.equal(plan().previousMayCost,true);
+  assert.ok(requests[0]);
+  assert.match(requests[0],/로컬 작업 폴더 조회 결과/);
+  assert.doesNotMatch(requests[0],/답변 one|private\.md|omittedFolderReplies/);
   assert.equal(plan().count,1);
   assert.equal(plan().pending,2);
   const manual = await run({action:"manual",selection:plan().selection}) as CheckpointDraft;
   assert.equal(manual.summary,"");
+  assert.equal(manual.omittedFolderReplies,1);
+  assert.doesNotMatch(JSON.stringify(manual),/답변 one|private\.md/);
   assert.deepEqual(manual.sources.map(t=>t.id),["one"]);
   await assert.rejects(run(draft),/checkpoint_retry_required/);
   await assert.rejects(run({...retry(),approved:false}));
@@ -76,6 +86,7 @@ test("요약이 중단된 범위는 재시작 뒤에도 명시적 재요청만 �
   mode = "ok";
   const fresh = await run(retry()) as CheckpointDraft;
   assert.equal(fresh.summary,text);
+  assert.equal(fresh.omittedFolderReplies,1);
   assert.equal(fresh.last,"one");
   assert.equal(new Set(requests).size,1);
   restart();
@@ -86,7 +97,9 @@ test("요약이 중단된 범위는 재시작 뒤에도 명시적 재요청만 �
   const recover = {action:"recover",selection:plan().selection};
   db.setModel(chat.id,{provider:"mock",model:""});
   await assert.rejects(run(draft),/checkpoint_model_changed/);
-  assert.equal((await run(recover) as CheckpointDraft).summary,text);
+  const restored = await run(recover) as CheckpointDraft;
+  assert.equal(restored.summary,text);
+  assert.equal(restored.omittedFolderReplies,1);
   db.setModel(chat.id,model);
   assert.equal(db.recentCheckpoints(section).length,0);
   assert.equal(requests.length,3);
@@ -98,6 +111,7 @@ test("요약이 중단된 범위는 재시작 뒤에도 명시적 재요청만 �
   assert.equal(db.recentCheckpoints(section).length,1);
   await assert.rejects(run(recover),/checkpoint_changed/);
   const direct = await run({action:"manual",selection:plan().selection}) as CheckpointDraft;
+  assert.equal(direct.omittedFolderReplies,undefined);
   add("three");
   await assert.rejects(run({...draft,selection:direct.selection}),/checkpoint_changed/);
   await run({...direct,action:"save",approved:true,summary:"[1] 직접 확인한 결정"});
@@ -108,6 +122,10 @@ test("요약이 중단된 범위는 재시작 뒤에도 명시적 재요청만 �
   const saved = db.recentCheckpoints(section);
   db.linkRoot(project,root.path,root,true);
   assert.equal(plan().state,"changed");
+  db.setModel(chat.id,{provider:"mock",model:""});
+  assert.equal(plan().previous,undefined);
+  assert.equal(plan().previousMayCost,true);
+  db.setModel(chat.id,model);
   await assert.rejects(run({action:"recover",selection:generated.selection}),/checkpoint_changed/);
   await assert.rejects(run({...generated,action:"save",approved:true}),/invalid_checkpoint/);
   await assert.rejects(run(draft),/checkpoint_retry_required/);

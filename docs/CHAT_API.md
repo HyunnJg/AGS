@@ -441,6 +441,8 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 
 `GET /api/sessions/{id}/checkpoint`는 마지막 승인 구간 뒤의 완료 턴 수 `pending`, 이번 구간의 턴 수 `count`, 구간 선택값 `selection`, 상태 `state`, 진행 여부 `busy`를 반환한다. 일치하는 이전 시도가 있으면 `previous:{provider,model}`도 포함한다. 상태 조회는 대화나 초안 본문을 반환하지 않고 공급자를 호출하지 않는다. `selection`은 대화·연결·대상 턴·시도·상태를 묶은 값이다. 진행 중에는 새 요청을 보내지 않는다.
 
+`uncertain` 또는 `changed` 상태에서 이전 시도가 외부 모델이면 `previousMayCost:true`를 반환한다. 현재 모델과 무관하며 실제 청구 여부를 의미하지 않는다. `changed`에서는 이전 연결의 `previous`를 생략한다.
+
 전송 미리보기의 `checkpointSources`는 포함된 구간 요약마다 메시지 위치(`messageIndex`, 0부터), 승인 파일의 SHA-256(`version`), 섹션 내 최신순 순위(`recentRank`, 1부터)를 제공한다. 예산으로 빠진 유효한 승인 요약은 `omittedCheckpoints`에 `{version,recentRank}`만 반환한다. 참조 중지·버전 불일치·다른 섹션의 요약은 제외한다. `GET /api/sessions/{id}/checkpoint-source/{version}`은 현재 섹션의 기억 참조 설정, 저장 기록, 요약 파일 버전을 확인하고 승인한 요약 본문과 해당 범위의 완료된 질문·답변을 `{summary,turns: [{id,message,reply}]}`로 반환한다. 원본 대화는 사용자가 열 때 로컬에서 조회한다.
 
 `GET /api/sessions/{id}/memory-comparison`은 현재 섹션의 최근 승인 요약 최대 8건에서 파일 버전이 일치하는 항목을 `{scope,candidates:[{id,version,summary,savedAt}]}`로 반환한다. 후보 ID는 첫 턴과 파일 버전을 함께 식별한다. 저장 시각은 Unix 밀리초다. DB와 백업의 이전 기록은 남아 있는 파일 생성 로그에서 시각을 복원하고 확인할 수 없으면 null로 둔다.
@@ -456,7 +458,9 @@ Gemini 대화에서 받은 `workspaceScope`와 `workspaceShare: "gemini_root_nam
 | `uncertain` 또는 `changed` | `{action:"retry",selection,provider,model,approved:true}` | 미완료·실패 또는 연결 변경 후 명시적 재요청이다. 시도 식별값을 교체하므로 같은 동의를 재사용할 수 없다. |
 | 미기록 턴이 있는 경우 | `{action:"manual",selection}` | 비어 있는 요약과 같은 구간의 출처 발췌를 반환한다. 모델 호출과 파일 쓰기는 없다. |
 
-응답의 `summary,sources,path,first,last,binding,selection`으로 초안과 원본 범위를 확인한다. 승인하려면 **초안 응답에서 받은** 선택값으로 `{action:"save",approved:true,first,last,binding,selection,summary}`를 보낸다. 생성 파일과 일치하는 승인 기록이 있어야 해당 구간을 처리한 것으로 본다. 동일 승인 재전송은 같은 경로를 반환한다. 기존 클라이언트의 `draft`와 `save`는 선택값 생략을 허용한다. 같은 모델의 완성 초안이 있으면 `draft`는 이를 재사용한다.
+응답의 `summary,sources,path,first,last,binding,selection`으로 초안과 원본 범위를 확인한다. 폴더 조회가 있는 턴의 답변은 요약 입력과 `sources`에서 안내문으로 대체한다. 해당 턴이 하나 이상이면 초안 응답에 `omittedFolderReplies`로 그 개수를 표시한다. 한 턴에서 여러 번 조회해도 한 건이다. 개수는 모델에 보내지 않는다.
+
+승인하려면 **초안 응답에서 받은** 선택값으로 `{action:"save",approved:true,first,last,binding,selection,summary}`를 보낸다. 생성 파일과 일치하는 승인 기록이 있어야 해당 구간을 처리한 것으로 본다. 동일 승인 재전송은 같은 경로를 반환한다. 기존 클라이언트의 `draft`와 `save`는 선택값 생략을 허용한다. 같은 모델의 완성 초안이 있으면 `draft`는 이를 재사용한다.
 
 같은 대화에서 동시 요청, 바뀐 선택값, 확인 없는 재요청은 각각 409 `checkpoint_busy`, `checkpoint_changed`, `checkpoint_retry_required`다. 출력 한도로 중간에 잘린 요약은 422 `checkpoint_incomplete`다. DB v34의 `checkpoint_attempts`는 새 시도 전에 갱신되고 완성된 요약만 복구용으로 보관한다. 승인 완료 또는 대화 삭제 시 지운다. v33 이하 백업에는 이 기록이 없다. 복원 후 저장 권한을 다시 부여하면 새 연결로 처리한다.
 

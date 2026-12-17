@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CheckpointSource } from "../../../packages/contracts/src/checkpoints.ts";
 import { api } from "./api.ts";
+import { ApprovedSummary } from "./ApprovedSummary.tsx";
 import { SourceReader } from "./SourceReader.tsx";
 
 export function CheckpointSourceDialog({ token, sessionId, version, close, showSummary }: {
@@ -22,7 +23,7 @@ export function CheckpointSourceDialog({ token, sessionId, version, close, showS
     {!source && !error && <output>원본 대화를 읽는 중…</output>}
     {showSummary && source && <section className="reader-turn">
       <h3>승인한 구간 요약</h3>
-      <pre>{source.summary}</pre>
+      <ApprovedSummary text={source.summary} />
     </section>}
     {source?.turns.map((turn, i) => <section key={turn.id} className="reader-turn">
       <h3>대화 {i + 1}</h3>

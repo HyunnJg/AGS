@@ -36,6 +36,7 @@ function checkpointPlan(store: SessionStore, session: Session, binding: string, 
   }
   const selection = digest(JSON.stringify([session.id, binding, ids, attempt?.id, state]));
   return {pending:store.pendingCheckpointCount(session.id), count:ids.length, selection, state, busy,
+    ...(attempt && attempt.provider !== "mock" && (state === "uncertain" || state === "changed") && {previousMayCost:true}),
     ...(attempt && state !== "changed" && {previous:{provider:attempt.provider,model:attempt.model}})};
 }
 
@@ -170,9 +171,11 @@ export class CheckpointService {
           last = turns.at(-1)?.id;
         if (!first || !last) throw new WorkspaceError(409, "no_checkpoint_turns");
         const sources = turns.map(t => ({ id: t.id, question: t.message, reply: t.reply }));
+        const omittedFolderReplies = turns.filter(t => t.folderReply).length;
         const prior = store.checkpointAttempt(session.id);
         const draft = (summary:string, selection = plan.selection): CheckpointDraft => ({
           first, last, binding, sources, count:turns.length, path:`AGS-기억-${first}.md`, summary, selection,
+          ...(omittedFolderReplies > 0 && {omittedFolderReplies}),
         });
         if (data.action === "manual") return draft("");
         if (data.action === "draft" || data.action === "retry") {
