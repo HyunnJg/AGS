@@ -4932,7 +4932,7 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
   await page.setViewportSize({width:375,height:812});
   await open();
   await button("자료 모음",menu).click();
-  const web=page.getByRole("dialog",{name:"자료 모음",exact:true});
+  const web=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
   await web.getByText(label,{exact:true}).waitFor();
   await button("링크 추가",web).click();
   await web.getByLabel("HTTPS 주소").waitFor();

@@ -73,7 +73,10 @@ export function CommandPalette({token,available,sessions,session,project,extensi
   const answer = useFiles(token,project,fileQuery);
   const skills = useSkillList(token,true,session);
   const entries:Entry[] = [...fixed];
-  for (const id of available) entries.push({group:"명령",label:railLabels[id],target:{type:"panel",id}});
+  for (const id of available) entries.push({
+    group:"명령", target:{type:"panel",id},
+    ...(id==="web" ? {label:"프로젝트 자료",detail:"자료 모음 · 파일 · 웹 링크 · 첨부"} : {label:railLabels[id]}),
+  });
   for (const id of sections) entries.push({group:"설정",label:id,target:{type:"settings",id}});
   entries.push({group:"설정",label:"테마",target:{type:"action",id:"theme"}});
   for (const item of extensions) {

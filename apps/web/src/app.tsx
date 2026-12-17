@@ -559,14 +559,14 @@ function Conversation({
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
-        <WebWorkspace key={session.sectionId} token={token} session={session} onCatalog={onCatalog}
-          openLocal={target => {
+        <WebWorkspace key={session.sectionId} token={token} session={session} onCatalog={onCatalog} references={references}
+          openFolder={() => {
             const opener = webOpener.current?.checkVisibility() ? webOpener.current : optionsOpener.current;
             if (!opener || !session.projectId || !session.sectionId) return;
             flushSync(() => setTool(null));
             openProjectPanel(opener, {
               projectId:session.projectId, sectionId:session.sectionId,
-              ...(target === "folder" && {action:"folder"}),
+              action:"folder",
               ...(catalog && {sourceCatalog:catalog}),
             });
           }}
@@ -574,7 +574,7 @@ function Conversation({
             setTool(null);
             requestAnimationFrame(() => {
               if (document.querySelector(".workspace-panel:modal")) return;
-              const target = webOpener.current?.checkVisibility() ? webOpener.current : optionsOpener.current;
+              const target = webOpener.current?.checkVisibility() ? webOpener.current : composerInput.current;
               target?.focus({preventScroll:true});
             });
           }} insert={value => {

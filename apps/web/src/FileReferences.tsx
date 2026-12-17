@@ -9,6 +9,7 @@ import {
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api, SearchResultChanged } from "./api.ts";
 import { EmbeddingComparison } from "./EmbeddingSearch.tsx";
+import { MaterialSplit } from "./MaterialSplit.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { usePanelReadingPosition } from "./usePanelReadingPosition.ts";
 import { referenceLocation, referenceVersionLabel } from "./reference-location.ts";
@@ -318,9 +319,10 @@ export function AttachmentSummary({ refs, expanded, panelId, toggle }: {
   </button>;
 }
 
-export function AttachedReferences({ token, session, references, openFiles }: {
+export function AttachedReferences({ token, session, references, openFiles, split = false }: {
   token: string; session: string; references: ReturnType<typeof useFileReferences>;
   openFiles: () => void;
+  split?: boolean;
 }) {
   const route = `/api/sessions/${session}/references`;
   const { refs, error, setError } = references;
@@ -336,6 +338,45 @@ export function AttachedReferences({ token, session, references, openFiles }: {
       setError(e instanceof Error ? e.message : "첨부를 빼지 못했습니다.");
     }
   }
+  function entry(r: FileReference) {
+    return (
+      <article key={r.id} data-reading-item={r.id}>
+        <strong>
+          {r.project} / {r.path} · {r.start}–{r.end}줄
+          {r.kind === "file" && referenceVersionLabel(r, refs)}
+        </strong>
+        {r.kind === "knowledge" && (
+          <small>
+            지식 발췌{referenceVersionLabel(r, refs, true)}
+            {r.paused ? " · 참조 꺼짐" : ""}
+          </small>
+        )}
+        <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={!split && r.kind === "knowledge"} />
+        {!r.paused && <CopyText label="첨부 위치 복사" text={referenceLocation(r).line} />}
+        <button type="button" onClick={e => void remove(r.id, e.currentTarget)}>
+          첨부 빼기
+        </button>
+        <pre>{r.text}</pre>
+      </article>
+    );
+  }
+  if (split) return <MaterialSplit label="첨부" list={(selected,select) => <>
+    <h3>이 대화의 첨부 <small>{refs.length}개</small></h3>
+    {error && <p role="alert">{error}</p>}
+    {!refs.length && !error && references.loaded && <>
+      <p>아직 첨부한 자료가 없습니다.</p>
+      <button type="button" onClick={openFiles}>파일에서 줄 고르기</button>
+    </>}
+    {refs.map(r => <button key={r.id} type="button" className="material-ref" aria-current={selected===r.id || undefined}
+      onClick={()=>select(r.id)}>
+      <strong>{r.path}</strong>
+      <small>{r.project} · {r.start}–{r.end}줄{referenceVersionLabel(r,refs)}{r.paused ? " · 참조 꺼짐" : ""}</small>
+      <span>{r.text}</span>
+    </button>)}
+  </>} detail={id=>{
+    const ref = refs.find(r=>r.id===id);
+    return ref && <div className="attached-references">{entry(ref)}</div>;
+  }} />;
   return (
     <>
       {error && <p role="alert">{error}</p>}
@@ -347,26 +388,7 @@ export function AttachedReferences({ token, session, references, openFiles }: {
         </>}
         {refs.length > 0 && <>
           <button type="button" onClick={() => setComparing(true)}>문구·의미 검색 비교</button>
-          {refs.map((r) => (
-            <article key={r.id} data-reading-item={r.id}>
-              <strong>
-                {r.project} / {r.path} · {r.start}–{r.end}줄
-                {r.kind === "file" && referenceVersionLabel(r, refs)}
-              </strong>
-              {r.kind === "knowledge" && (
-                <small>
-                  지식 발췌{referenceVersionLabel(r, refs, true)}
-                  {r.paused ? " · 참조 꺼짐" : ""}
-                </small>
-              )}
-              <ReferenceVersion token={token} route={`${route}/${r.id}/check`} checkOnOpen={r.kind === "knowledge"} />
-              {!r.paused && <CopyText label="첨부 위치 복사" text={referenceLocation(r).line} />}
-              <button type="button" onClick={e => void remove(r.id, e.currentTarget)}>
-                첨부 빼기
-              </button>
-              <pre>{r.text}</pre>
-            </article>
-          ))}
+          {refs.map(entry)}
         </>}
       </div>
     </>
