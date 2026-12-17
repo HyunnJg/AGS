@@ -7,6 +7,7 @@ export interface CheckpointPlan {
   state: "new" | "ready" | "uncertain" | "changed";
   busy: boolean;
   previous?: ModelSelection;
+  previousMayCost?: true;
 }
 
 export interface CheckpointRange {
@@ -19,6 +20,7 @@ export interface CheckpointRange {
 export interface CheckpointDraft extends CheckpointRange {
   selection: string;
   sources: { id: string; question: string; reply: string }[];
+  omittedFolderReplies?: number;
   summary: string;
 }
 export const maxSummary = 2400;

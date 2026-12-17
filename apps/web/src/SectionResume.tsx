@@ -5,6 +5,7 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
+import { ApprovedSummary } from "./ApprovedSummary.tsx";
 import { SourceDialog } from "./GroundingSources.tsx";
 
 function useResume(token: string, session: string, watch: boolean) {
@@ -66,8 +67,7 @@ export function ResumeWelcome({ token, session, children }: { token: string; ses
     <h1>이전 작업 이어가기</h1>
     <h2>마지막 승인 요약</h2>
     {checkpoint.summary !== null ? <>
-      <p className="resume-text">{checkpoint.summary.length > 240 ? `${checkpoint.summary.slice(0, 240)}…` : checkpoint.summary}</p>
-      {checkpoint.summary.length > 240 && <details><summary>요약 전체 보기</summary><p className="resume-text">{checkpoint.summary}</p></details>}
+      <ApprovedSummary key={checkpoint.version} text={checkpoint.summary} preview />
       <button type="button" aria-haspopup="dialog" onClick={e => open(e.currentTarget)}>요약의 원본 대화 열기</button>
     </> : <p>승인한 버전의 요약 파일을 확인할 수 없습니다.</p>}
     <h2>그 뒤에 끝난 일</h2>
@@ -84,7 +84,7 @@ export function ResumeWelcome({ token, session, children }: { token: string; ses
     {dialog?.checkpoint === checkpoint.version && (location
       ? <SourceDialog token={token} source={record.source} location={location}
           resume={{ session, checkpoint: checkpoint.version }} close={() => setDialog(undefined)} />
-      : <CheckpointSourceDialog token={token} sessionId={session} version={checkpoint.version} close={() => setDialog(undefined)} />)}
+      : <CheckpointSourceDialog token={token} sessionId={session} version={checkpoint.version} showSummary close={() => setDialog(undefined)} />)}
   </section>;
 }
 

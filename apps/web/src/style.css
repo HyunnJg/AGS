@@ -240,8 +240,8 @@ header h2 {
 .resume-welcome h1 { margin: 0 0 var(--space-3); font-size: 1.5rem; }
 .resume-welcome h2 { margin: var(--space-5) 0 var(--space-2); font-size: 1.12rem; }
 .resume-welcome summary { cursor: pointer; padding-block: var(--space-2); }
-.resume-welcome ul { list-style: none; margin: 0; padding: 0; }
-.resume-welcome li {
+.resume-welcome > ul { list-style: none; margin: 0; padding: 0; }
+.resume-welcome > :where(ul) > li {
   padding: var(--space-3) 0;
   border-top: 1px solid var(--border-control);
 }
@@ -254,6 +254,10 @@ header h2 {
 .resume-welcome blockquote, .resume-text { white-space: pre-wrap; }
 .resume-welcome button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
 .resume-welcome > button { margin-top: var(--space-3); }
+.approved-summary { overflow-wrap: anywhere; }
+.approved-summary[data-compact="true"] { max-block-size: 10rem; overflow: auto; }
+.approved-summary + button[aria-expanded] { margin-inline-end: var(--space-2); }
+.reader-turn .approved-summary { font-size: max(16px, 1.1rem); line-height: 1.75; }
 .messages article {
   padding: var(--section-gap) 0 var(--space-2);
 }
@@ -1161,6 +1165,7 @@ header h2 {
 
 .markdown-reply { white-space: normal; min-width: 0; }
 .markdown-reply p, .markdown-reply li { white-space: pre-line; }
+.approved-summary .resume-text { white-space: pre-wrap; }
 .markdown-reply > :first-child { margin-top: 0; }
 .markdown-reply > :last-child { margin-bottom: 0; }
 .markdown-reply blockquote { border-left: 3px solid var(--border-control); padding-left: var(--space-3); margin-inline: 0; }

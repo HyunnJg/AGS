@@ -60,7 +60,8 @@ export function migrateCheckpointSections(db: DatabaseSync) {
 
 // A local tool preview may contain arbitrary document text. Keep it local when a later
 // chat or checkpoint uses an external provider; the user can explicitly attach the source.
-const historyReply = `CASE WHEN EXISTS(SELECT 1 FROM turn_workspace_reads r WHERE r.turn=turns.id)
+const hasWorkspaceRead = "EXISTS(SELECT 1 FROM turn_workspace_reads r WHERE r.turn=turns.id)";
+const historyReply = `CASE WHEN ${hasWorkspaceRead}
   THEN '로컬 작업 폴더 조회 결과는 대화 화면에 보관했습니다.' ELSE reply END`;
 const pendingCheckpointTurns = `FROM turns WHERE session_id=? AND status='completed'
   AND rowid > COALESCE((SELECT MAX(t.rowid) FROM turns t
@@ -831,11 +832,11 @@ export class SessionStore {
   }
   checkpointTurns(session: string, limit: number) {
     return this.db
-      .prepare(`SELECT id,${checkpointExcerpt("message")} AS message,${checkpointExcerpt("reply")} AS reply
-      FROM (SELECT rowid AS turnOrder,id,message,${historyReply} AS reply
+      .prepare(`SELECT id,folderReply,${checkpointExcerpt("message")} AS message,${checkpointExcerpt("reply")} AS reply
+      FROM (SELECT rowid AS turnOrder,id,message,${historyReply} AS reply,${hasWorkspaceRead} AS folderReply
       ${pendingCheckpointTurns} ORDER BY rowid LIMIT ?)
       ORDER BY turnOrder`)
-      .all(session, session, limit) as unknown as Pick<Turn, "id" | "message" | "reply">[];
+      .all(session, session, limit) as unknown as (Pick<Turn, "id" | "message" | "reply"> & {folderReply: 0 | 1})[];
   }
   checkpoint(session: string, first?: string) {
     return (

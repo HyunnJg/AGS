@@ -466,6 +466,85 @@ test("요약 요청 중단 후 직접 작성하거나 한 번만 재요청하고
   assert.deepEqual(pageErrors,[]);
 });
 
+test("폴더 조회 답변을 보호하고 승인한 Markdown 요약을 새 대화와 원본 창에서 읽는다", {timeout:60_000}, async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  const folder = await mkdtemp(join(tmpdir(),"ags-summary-reader-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  await writeFile(join(folder,"내부용.md"),"합성 원문");
+  const headers = {authorization:"Bearer "+token};
+  async function api(method,path,data) {
+    const response = await page.request.fetch(base+"/api/"+path,{headers,method,data});
+    assert.ok(response.ok(),path+" "+response.status());
+    return response.json();
+  }
+  const project = await api("POST","projects",{name:"전시"});
+  const rootPath = "projects/"+project.id+"/root";
+  const {root} = await api("PUT",rootPath,{previous:null,path:folder,writable:true});
+  const sectionId = (await api("GET","projects")).sections.find(s=>s.projectId===project.id).id;
+  const chat = await api("POST","sessions",{sectionId});
+  const path = "sessions/"+chat.id;
+  const {scope} = await api("GET",path+"/workspace-read");
+  const sent = await page.request.post(base+"/api/"+path+"/chat",{headers,data:{message:"폴더 목록",workspaceScope:scope}});
+  assert.match(await sent.text(),/event: done/);
+  const open = async id => {
+    await page.evaluate(value=>sessionStorage.setItem("ags-session",value),id);
+    await page.reload();
+  };
+  await page.setViewportSize({width:360,height:740});
+  await open(chat.id);
+  await openPanelPage(page,"구간 요약");
+  const panel = page.locator(".checkpoint-editor:visible");
+  await panel.getByRole("button",{name:/요약 초안 만들기/}).click();
+  await panel.getByLabel("구간 요약 초안").waitFor();
+  const notice = panel.getByText(/폴더 조회 답변 1건/);
+  await notice.waitFor();
+  await panel.getByText("요약에 사용한 대화").click();
+  await panel.getByText(/로컬 작업 폴더 조회 결과/).waitFor();
+  assert.doesNotMatch(await panel.innerText(),/내부용\.md/);
+  await api("PUT",rootPath,{previous:root,path:folder,writable:true});
+  await open(chat.id);
+  await openPanelPage(page,"구간 요약");
+  await panel.getByText(/이전 초안을 사용할 수 없습니다/).waitFor();
+  assert.doesNotMatch(await panel.innerText(),/과금/);
+  await panel.getByRole("button",{name:"호출 없이 직접 작성"}).click();
+  await notice.waitFor();
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  const prefix = "### 개막 결정\n\n" + "검토 ".repeat(74);
+  const record = prefix+"**일요일 개막으로 확정**\n\n- 근거 `일정.md`\n- "+ "가".repeat(80)
+    +'\n\n<img src="/never"> [위험](javascript:alert) ![그림](/never)';
+  assert.ok(prefix.length<240 && prefix.length+"**일요일 개막으로 확정**".length>240);
+  await panel.getByLabel("구간 요약 초안").fill(record);
+  await panel.getByRole("button",{name:"승인하고 요약 저장"}).click();
+  await panel.getByText(/구간 요약을 저장했습니다/).waitFor();
+  const fresh = await api("POST","sessions",{sectionId});
+  await open(fresh.id);
+  const welcome = page.getByRole("region",{name:"이전 작업 이어가기"});
+  async function checkSummary(container) {
+    const summary = container.locator(".markdown-reply");
+    await summary.getByRole("heading",{name:"개막 결정"}).waitFor();
+    assert.equal(await summary.locator("strong").textContent(),"일요일 개막으로 확정");
+    assert.equal(await summary.locator("code").textContent(),"일정.md");
+    assert.equal(await summary.locator("img,script,a").count(),0);
+    assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }
+  await checkSummary(welcome);
+  const summaryBox = welcome.locator(".approved-summary");
+  assert.ok(await summaryBox.evaluate(el=>el.scrollHeight>el.clientHeight));
+  await welcome.getByRole("button",{name:"요약 전체 보기"}).click();
+  assert.ok(await summaryBox.evaluate(el=>el.scrollHeight<=el.clientHeight+1));
+  await checkSummary(welcome);
+  await welcome.getByRole("button",{name:"요약 접기"}).click();
+  await welcome.getByRole("button",{name:"요약의 원본 대화 열기"}).click();
+  const reader = page.getByRole("dialog",{name:"요약의 원본 대화"});
+  await checkSummary(reader);
+  assert.equal(await reader.locator(".reader-question pre").textContent(),"폴더 목록");
+  assert.match(await reader.locator(".reader-answer pre").textContent(),/내부용\.md/);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const preview = await api("POST","sessions/"+fresh.id+"/context-preview",{message:"다음"});
+  assert.ok(preview.messages.some(m=>m.content.includes(record)));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("반복 로그를 접고 재시작한 뒤 새 대화에서 예산 밖 승인 요약과 원문을 다시 연다", {timeout:60_000}, async t => {
   const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(), "ags-log-fold-"));
@@ -543,8 +622,8 @@ test("반복 로그를 접고 재시작한 뒤 새 대화에서 예산 밖 승�
   await restore.click();
   const reader = page.getByRole("dialog",{name:"요약의 원본 대화"});
   await reader.getByRole("heading",{name:"승인한 구간 요약"}).waitFor();
-  assert.equal(await reader.locator("pre").first().textContent(),record);
-  assert.equal(await reader.locator("pre").nth(1).textContent(),original);
+  assert.equal(await reader.locator(".markdown-reply").textContent(),record);
+  assert.equal(await reader.locator(".reader-question pre").first().textContent(),original);
   await page.keyboard.press("Escape");
   await restore.and(page.locator(":focus")).waitFor();
   assert.deepEqual((await api("POST",freshPath+"/context-preview",{message:"다음"})).messages,normal.messages);
@@ -1395,8 +1474,12 @@ test(
     await savedSources;
     await page.getByRole("button", { name: "전송 미리보기" }).click();
     await page.getByText(/포함된 대화 0턴/).waitFor();
-    await page.getByText(/사용자 역할 메시지가 연속됩니다/).waitFor();
+    assert.equal(await page.getByText(/사용자 역할 메시지가 연속됩니다/).count(),0);
+    const roleNote = page.locator(".context-preview details").filter({has:page.locator("summary").filter({hasText:/^현재 입력$/})})
+      .getByText("바로 앞 메시지도 사용자 역할입니다.");
+    assert.equal(await roleNote.isVisible(),false);
     await page.locator(".context-preview summary").filter({hasText: /^현재 입력$/}).click();
+    await roleNote.waitFor();
     await page.locator("pre").filter({ hasText: "오래 걸리는 요청" }).waitFor();
     await page.getByText("블록별 입력 예산", {exact:true}).click();
     const budgetTable = page.getByRole("table", { name: "블록별 입력 예산" });

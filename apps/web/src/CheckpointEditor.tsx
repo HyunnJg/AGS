@@ -105,7 +105,7 @@ function CheckpointActions({ path, token, session, run }: {
       {retry && <output>{plan.state === "changed"
         ? "요약 범위나 폴더 연결이 바뀌어 이전 초안을 사용할 수 없습니다."
         : `${previous}에서 완성된 초안을 받지 못했습니다.`}
-        {plan.previous?.provider !== "mock" && " 이전 요청은 이미 과금됐을 수 있습니다."} 자동으로 재요청하지 않습니다.</output>}
+        {plan.previousMayCost && " 이전 요청은 이미 과금됐을 수 있습니다."} 자동으로 재요청하지 않습니다.</output>}
       {!retry && <small>질문과 답변은 각각 3,000자를 넘으면 앞뒤를 발췌하고 중간 생략을 표시합니다.{" "}
         {session.provider === "mock" ? "로컬 mock은 요청에 적힌 결정과 할 일을 발췌합니다."
           : `${target}에 이 범위를 보내 요약합니다. API 사용료가 발생할 수 있습니다.`}</small>}
@@ -171,6 +171,9 @@ export function CheckpointEditor({ session, token, references, lastCompleted, op
       <fieldset disabled={busy}>
         {draft ? (
           <>
+            {!!draft.omittedFolderReplies && <small>
+              원문 보호를 위해 폴더 조회 답변 {draft.omittedFolderReplies}건을 요약에서 제외했습니다. 필요한 결론은 직접 보완하세요.
+            </small>}
             <label>
               구간 요약 초안
               <textarea

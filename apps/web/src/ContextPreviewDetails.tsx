@@ -51,11 +51,6 @@ export function ContextPreviewDetails({ preview, token, session, turns, expandBu
           배치하세요.
         </small>
       )}
-      {preview.messages.some((m, i) => m.role === "user" && preview.messages[i - 1]?.role === "user") && (
-        <small>
-          사용자 역할 메시지가 연속됩니다. 역할 교대를 요구하는 공급자에서는 이 순서를 확인하세요.
-        </small>
-      )}
       {preview.messages.map((m, i) => {
         const source = preview.checkpointSources?.find(item => item.messageIndex === i);
         const block = preview.blocks[i];
@@ -65,6 +60,8 @@ export function ContextPreviewDetails({ preview, token, session, turns, expandBu
         return (
           <details key={`${m.role}-${i}`}>
             <summary>{label}</summary>
+            {m.role === "user" && preview.messages[i - 1]?.role === "user" &&
+              <small>바로 앞 메시지도 사용자 역할입니다.</small>}
             <pre>{m.content || "(비어 있음)"}</pre>
             {source && <>
               <p>이 섹션의 최근 요약을 최대 3건까지 확인합니다. 이 요약은 저장한 버전과 일치하고 입력 예산에 들어와 포함했습니다.</p>
