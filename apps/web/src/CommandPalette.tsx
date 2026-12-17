@@ -75,7 +75,9 @@ export function CommandPalette({token,available,sessions,session,project,extensi
   const entries:Entry[] = [...fixed];
   for (const id of available) entries.push({
     group:"명령", target:{type:"panel",id},
-    ...(id==="web" ? {label:"프로젝트 자료",detail:"자료 모음 · 파일 · 웹 링크 · 첨부"} : {label:railLabels[id]}),
+    label:railLabels[id],
+    ...(id==="web" && {detail:"전체 화면 · 자료 모음 · 검색 · 파일 · 웹 링크"}),
+    ...(id==="references" && {detail:"작업 패널 · 첨부 자료"}),
   });
   for (const id of sections) entries.push({group:"설정",label:id,target:{type:"settings",id}});
   entries.push({group:"설정",label:"테마",target:{type:"action",id:"theme"}});
@@ -95,12 +97,16 @@ export function CommandPalette({token,available,sessions,session,project,extensi
   for (const chat of sessions) {
     if (!chat.archived) entries.push({group:"대화",label:chat.title,detail:chat.sectionLabel || "미소속",target:{type:"session",id:chat.id}});
   }
-  const terms = normalize(query).split(/\s+/);
+  const normalized = normalize(query);
+  const terms = normalized.split(/\s+/);
   const results = entries.filter(row => {
     if (group !== "전체" && group !== row.group) return false;
     const value = normalize([row.label,row.detail,row.group].join(" "));
     return terms.every(term => value.includes(term));
   });
+  // "프로젝트 파일" also matches words in the description for "프로젝트 자료".
+  const exact = results.findIndex(row => row.target.type === "panel" && normalize(row.label) === normalized);
+  if (exact > 0) results.unshift(...results.splice(exact,1));
   if (fileQuery && project?.root && answer?.files) {
     for (const path of answer.files.paths) {
       results.push({group:"파일",label:path,detail:project.name,target:{type:"file",file:{

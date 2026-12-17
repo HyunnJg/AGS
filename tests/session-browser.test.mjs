@@ -1925,7 +1925,7 @@ test(
     await page.getByText(original, { exact: true }).waitFor();
     await crumb.getByText("사료 검토", {exact:true}).waitFor();
     assert.equal(await page.getByText("첨부 자료 1개", { exact: true }).count(), 0);
-    const badge = page.getByRole("button",{name:"첨부 자료 바로가기",exact:true}).locator(".reference-count");
+    const badge = page.getByRole("button",{name:"현재 대화 첨부 바로가기",exact:true}).locator(".reference-count");
     assert.equal(await badge.count(), 0);
     await reachSidebar(page);
     await page
@@ -4915,12 +4915,12 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
     await open();
     assert.ok((await menu.innerText()).includes(label));
     assert.equal(await button("프로젝트 자료",menu).isVisible(),width<1000);
-    assert.equal(await button("자료 바로가기").isVisible(),width>=1000);
+    assert.equal(await button("프로젝트 자료 바로가기").isVisible(),width>=1000);
     assert.equal(await menu.getByRole("button",{name:/^(연결 폴더 변경|프로젝트 파일 열기|지식 안내도)$/}).count(),0);
     await page.keyboard.press("Escape");
     await add.and(page.locator(":focus")).waitFor();
   }
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("연결 폴더 변경",page.getByRole("dialog",{name:"프로젝트 자료",exact:true})).click();
   await panel.getByLabel("작업 폴더 절대 경로").and(page.locator(":focus")).waitFor();
   await panel.getByRole("button",{name:panelCloseName}).click();
@@ -4936,6 +4936,7 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
   await button("프로젝트 자료",menu).click();
   const web=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
   await web.getByText(label,{exact:true}).waitFor();
+  await button("웹 링크",web).click();
   await button("링크 추가",web).click();
   await web.getByLabel("HTTPS 주소").waitFor();
   await page.keyboard.press("Escape");

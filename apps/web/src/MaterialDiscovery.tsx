@@ -11,11 +11,12 @@ import type { SearchReturn } from "./WorkspaceSearch.tsx";
 
 // Mount on first selection only. Hidden pages retain form values, scroll and results.
 export function useMaterialTabs<T extends string>(initial: T) {
-  const [tab,setTab] = useState(initial);
-  const [visited,setVisited] = useState(()=>new Set([initial]));
+  // The default follows the project lookup only until the user picks a tab.
+  const [selection,setSelection] = useState<{tab:T; visited:Set<T>}>();
+  const tab = selection?.tab ?? initial;
+  const visited = selection?.visited ?? new Set([tab]);
   function show(next:T) {
-    setTab(next);
-    setVisited(previous => previous.has(next) ? previous : new Set(previous).add(next));
+    setSelection({tab:next, visited:visited.has(next) ? visited : new Set(visited).add(next)});
   }
   return {tab,show,visited};
 }

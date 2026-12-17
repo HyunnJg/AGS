@@ -95,6 +95,7 @@ export function WorkspaceSearch({
           <input
             ref={input}
             value={query}
+            placeholder={inline ? "결정이나 근거에 쓰인 문구" : undefined}
             maxLength={120}
             required
             onChange={(e) => {
@@ -179,7 +180,11 @@ export function WorkspaceSearch({
       )}
     </>
   );
-  return inline ? <div className="workspace-search">{content}</div>
+  return inline ? <div className="workspace-search" data-start={!result || undefined}>
+      {!result && <h3>작업 폴더에서 찾기</h3>}
+      {content}
+      {!result && !busy && !error && <p>검색 결과에서 원문을 확인하고 필요한 줄만 대화에 첨부하세요.</p>}
+    </div>
     : <details ref={details} className="workspace-search">
         <summary>파일 내용 검색</summary>
         {content}

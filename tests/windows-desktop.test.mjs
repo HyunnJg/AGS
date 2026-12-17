@@ -202,7 +202,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await commands.fill("작업 바로가기");
   await commands.press("Enter");
   await page.getByRole("checkbox",{name:"독립 검토",exact:true}).uncheck();
-  await page.getByRole("button",{name:"첨부 자료 위로"}).click();
+  await page.getByRole("button",{name:"현재 대화 첨부 위로"}).click();
   await page.getByRole("button",{name:"설정 닫기"}).click();
   // Windows can constrain the initial window to a runner's display. Exercise both layouts explicitly.
   async function setContentWidth(width) {
@@ -236,8 +236,8 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await reopened.locator("html").getAttribute("data-theme"), "dark");
   assert.equal(await reopened.locator("main").getAttribute("data-wide-chat"), "true");
   const shortcuts = reopened.getByRole("group",{name:"작업 바로가기"});
-  await shortcuts.getByRole("button",{name:"첨부 자료 바로가기"}).waitFor();
-  assert.equal(await shortcuts.getByRole("button").first().getAttribute("aria-label"),"첨부 자료 바로가기");
+  await shortcuts.getByRole("button",{name:"현재 대화 첨부 바로가기"}).waitFor();
+  assert.equal(await shortcuts.getByRole("button").first().getAttribute("aria-label"),"현재 대화 첨부 바로가기");
   assert.equal(await shortcuts.getByRole("button",{name:"독립 검토 바로가기"}).count(),0);
   const composer = message(reopened);
   assert.equal(await composer.inputValue(), "");
@@ -313,6 +313,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await moved.getByLabel("영상 프롬프트").inputValue(),"세로 영상 초안");
   await button("미디어 작업실 닫기").click();
   await openProjectMaterials(moved);
+  await button("웹 링크").click();
   await button("링크 추가").click();
   await moved.getByLabel("링크 이름").fill("웹 검토");
   await moved.getByLabel("HTTPS 주소").fill("https://example.org/work#review");

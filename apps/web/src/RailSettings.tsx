@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ExtensionPreferences, type useLocalExtensions } from "./LocalExtensions.tsx";
-import { railLabels, defaultRail, type useRail } from "./rail.ts";
+import { railIcon, railLabels, type useRail } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 export function RailSettings({rail,token,extensions}:{
@@ -19,12 +19,12 @@ export function RailSettings({rail,token,extensions}:{
     setNotice(`${railLabels[order[index]]} · ${target+1}번째로 이동했습니다.`);
   }
   return <div className="rail-settings">
-    <p>넓은 화면 오른쪽에 표시할 도구와 순서를 정하세요. 대화나 섹션이 필요한 도구는 해당 위치에서만 나타납니다. 숨긴 도구도 명령 팔레트에서 열 수 있습니다.</p>
+    <p>프로젝트 자료에서는 근거를 넓게 찾고, 작업 패널에서는 대화 옆에 파일이나 검토 내용을 열어 둘 수 있습니다. 숨긴 도구도 Ctrl+K로 열 수 있습니다.</p>
     <ol>
       {order.map((id,index) => {
         const label = railLabels[id];
         return <li key={id}>
-          <WorkspaceIcon name={id === "references" ? "attach" : id} size={19} />
+          <WorkspaceIcon name={railIcon(id)} size={19} />
           {id === "plugins" ? <span>{label}<small>플러그인별 설정에 따라 표시</small></span> :
             <label>{label}<input type="checkbox" checked={!hidden.includes(id)}
               onChange={e => rail.save({order,hidden:e.target.checked ? hidden.filter(item => item !== id) : [...hidden,id]})}/></label>}
@@ -34,7 +34,7 @@ export function RailSettings({rail,token,extensions}:{
       })}
     </ol>
     <output className="rail-notice">{notice}</output>
-    <button type="button" onClick={()=>{rail.save(defaultRail); setNotice("기본 배치로 복원했습니다.");}}>바로가기 기본값 복원</button>
+    <button type="button" onClick={()=>{rail.save(); setNotice("기본 배치로 복원했습니다.");}}>바로가기 기본값 복원</button>
     {rail.unsaved && <p role="alert">배치를 저장하지 못했습니다. 이 창에서만 적용됩니다.</p>}
     <h4>플러그인 작업실</h4>
     <p>확장 관리와 같은 설정을 사용합니다. 기본 배치를 복원해도 개별 작업실의 이름과 표시 위치, 순서는 유지됩니다.</p>

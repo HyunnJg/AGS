@@ -59,7 +59,7 @@ export async function openComposerSource(page, name) {
 
 export async function openProjectMaterials(page) {
   await page.locator(".workspace-rail").waitFor({state:"attached"});
-  const shortcut = page.getByRole("button",{name:"자료 바로가기",exact:true});
+  const shortcut = page.getByRole("button",{name:"프로젝트 자료 바로가기",exact:true});
   if (await shortcut.isVisible()) await shortcut.click();
   else await openComposerSource(page,"프로젝트 자료");
 }
@@ -69,8 +69,16 @@ export async function openPanelPage(page, name) {
   const rail = page.locator(".workspace-rail");
   await rail.waitFor({state:"attached"});
   if (await rail.isVisible()) {
-    const shortcut = rail.getByRole("button", {name:name + " 바로가기", exact:true});
-    if (await shortcut.getAttribute("aria-pressed") !== "true") await shortcut.click();
+    const label = name === "첨부 자료" ? "현재 대화 첨부" : name;
+    const shortcut = rail.getByRole("button", {name:label + " 바로가기", exact:true});
+    if (await shortcut.isVisible()) {
+      if (await shortcut.getAttribute("aria-pressed") !== "true") await shortcut.click();
+    } else {
+      await page.keyboard.press("Control+k");
+      const command = page.getByRole("combobox",{name:"명령 검색"});
+      await command.fill(label);
+      await command.press("Enter");
+    }
     return;
   }
   if (!await page.locator(".workspace-panel[open]").isVisible()) {

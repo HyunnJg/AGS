@@ -46,13 +46,12 @@ function LinkOptions({link, github, choose}: {link: WebLink; github: boolean; ch
   </>;
 }
 
-const materialTabs = [["files","파일"],["web","웹 링크"],["attach","첨부"],
-  ["checkpoint","구간 요약"],["search","검색"],["knowledge","개념 안내도"]] as const;
+const materialTabs = [["search","검색"],["files","파일"],["web","웹 링크"],
+  ["attach","첨부"],["checkpoint","구간 요약"],["knowledge","개념 안내도"]] as const;
 
 function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalog, references, pending, children, focused, searchReturn }: MaterialProps & {
   pending: boolean; children: ReactNode; focused: boolean;
 }) {
-  const {tab,show,visited} = useMaterialTabs<typeof materialTabs[number][0]>("web");
   const filesButton = useRef<HTMLButtonElement>(null);
   const [scope,setScope] = useState<{project:Project; section:Section}>();
   const [error,setError] = useState(false);
@@ -72,7 +71,9 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
     return () => controller.abort();
   },[token,projectId,sectionId,onCatalog]);
   const project = scope?.project;
-  const showFolder = tab==="files" || tab==="web" || (!project?.root && tab!=="attach");
+  const initial = project?.root ? "search" : project || error ? "web" : "loading";
+  const {tab,show,visited} = useMaterialTabs<typeof materialTabs[number][0] | "loading">(initial);
+  const showFolder = tab==="files" || tab==="web" || tab==="search" || (!project?.root && tab!=="attach");
   function showFiles() {
     show("files");
     filesButton.current?.focus({preventScroll:true});

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { PanelPage } from "./panelHistory.ts";
-import { railLabels, type RailLayout, type Shortcut } from "./rail.ts";
+import { railIcon, railLabels, type RailLayout, type Shortcut } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { WorkspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 
@@ -32,7 +32,7 @@ export function WorkspaceRail({ active, available, layout, referenceCount, choos
       aria-pressed={page === "web" ? undefined : active === page}
       aria-haspopup={page === "web" ? "dialog" : undefined}
       onClick={event => choose(page, event.currentTarget)}>
-      <WorkspaceIcon name={page === "references" ? "attach" : page} size={21} />
+      <WorkspaceIcon name={railIcon(page)} size={21} />
       {count !== undefined && count > 0 && <small aria-hidden="true" className="reference-count">{count}</small>}
       <span aria-hidden="true">{label}</span>
     </button>;
