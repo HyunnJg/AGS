@@ -4705,6 +4705,61 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.deepEqual(pageErrors, []);
 });
 
+// Playwright의 자동 스크롤이 버튼 가림을 감추지 않도록 클릭 전에 검사한다.
+async function assertStudioVisible(locator) {
+  const visible = await locator.evaluate(el => {
+    const {left,right,top,bottom} = el.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
+      el.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2));
+  });
+  assert.ok(visible, await locator.innerText()+" / "+JSON.stringify(locator.page().viewportSize()));
+}
+
+test("미디어 작업실은 작은 높이에서도 초안 확인과 유료 승인·복귀를 가리지 않는다", {timeout:45_000}, async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
+  for (const provider of ["openai","gemini"]) {
+    const response = await page.request.put(base+"/api/settings/connections/"+provider, {
+      headers:{authorization:"Bearer "+token}, data:{revision:0,baseUrl:"",defaultModel:"",key:"fixture"},
+    });
+    assert.ok(response.ok());
+  }
+  const button = name => page.getByRole("button",{name,exact:true});
+  await button("첫 대화 시작").click();
+  await page.getByRole("textbox",{name:"메시지",exact:true}).waitFor();
+  await button("미디어 작업실").click();
+  const studio = page.getByRole("dialog",{name:"미디어 작업실",exact:true});
+  const check = button("보낼 내용 확인");
+  for (const label of ["이미지","영상"]) {
+    await studio.getByRole("tab",{name:label,exact:true}).click();
+    const prompt = page.getByLabel(label+" 프롬프트");
+    await prompt.waitFor();
+    for (const [width,height] of [[1280,800],[1164,727],[1024,640],[980,740],[979,740],[640,400],[360,780]]) {
+      await page.setViewportSize({width,height});
+      await assertStudioVisible(check);
+    }
+    const text = (label+" 작업실의 긴 장면 설명\n").repeat(60);
+    await prompt.fill(text);
+    for (const [width,height] of [[980,740],[640,400],[320,640]]) {
+      await page.setViewportSize({width,height});
+      await assertStudioVisible(check);
+      const before = await check.boundingBox();
+      await check.click();
+      const approve = button("확인하고 "+label+" 생성");
+      await assertStudioVisible(studio.getByText("확인하면 유료로 한 번 생성합니다."));
+      await assertStudioVisible(button("다시 편집"));
+      await assertStudioVisible(approve);
+      // 확인을 연달아 눌러도 같은 위치에서 유료 생성이 실행되면 안 된다.
+      const after = await approve.boundingBox();
+      assert.ok(before.x+before.width <= after.x || after.y+after.height <= before.y);
+      await button("다시 편집").click();
+      await prompt.and(page.locator(":focus")).waitFor({timeout:3000});
+      assert.equal(await prompt.inputValue(),text);
+      await assertStudioVisible(check);
+    }
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("미디어 작업실은 직접 고른 탭만 기억하고 제작 바로가기에서 원래 버튼으로 돌아온다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};
@@ -4719,6 +4774,7 @@ test("미디어 작업실은 직접 고른 탭만 기억하고 제작 바로가�
   const focused = element => element.and(page.locator(":focus")).waitFor();
   await button("홍보물 제작").click();
   await launcher.click();
+  await studio.getByText("연결된 대화 · 홍보물 제작").waitFor({timeout:3000});
   await selected("이미지").press("ArrowRight");
   await focused(selected("영상"));
   await page.getByLabel("영상 프롬프트").fill("보존할 영상 초안");
@@ -4771,6 +4827,9 @@ test("미디어 초안은 종류·대화별로 복원하고 연결이 바뀌면 
   await button("첫 대화 시작").click();
   await page.getByRole("textbox",{name:"메시지",exact:true}).fill("쓰던 대화");
   await button("미디어 작업실").click();
+  const studio = page.getByRole("dialog",{name:"미디어 작업실",exact:true});
+  await studio.getByRole("tab",{name:"이미지",exact:true}).waitFor();
+  assert.doesNotMatch(await studio.innerText(),/새 대화/);
   await page.getByLabel("이미지 모델",{exact:true}).selectOption("gpt-image-2");
   await image.fill("인쇄용 포스터");
   await button("미디어 작업실 닫기").click();
@@ -4824,7 +4883,6 @@ test("미디어 초안은 종류·대화별로 복원하고 연결이 바뀌면 
   await button("보낼 내용 확인").click();
   assert.equal(await page.locator(".image-preview pre").innerText(),"인쇄용 포스터");
   await button("다시 편집").click();
-  const studio = page.getByRole("dialog",{name:"미디어 작업실"});
   await studio.getByRole("button",{name:"기록",exact:true}).click();
   await page.getByText("생성 기록이 없습니다.").waitFor();
   await button("결과").click();
@@ -4960,8 +5018,14 @@ test("열린 작업 목록에서 영상 실패를 확인하고 연결 변경 뒤
   await studio.locator(".image-preview").getByText("바람에 펄럭이는 깃발").waitFor();
   assert.match(await studio.locator(".image-preview").innerText(),/11초 · 4K \(확대\) · 16:9/);
   await register(revision);
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({width:640,height:400});
+  await assertStudioVisible(button("재실행 취소"));
+  await assertStudioVisible(button("확인하고 영상 재실행"));
+  await assertStudioVisible(studio.getByText(/한 번 더 결제/));
   await button("확인하고 영상 재실행").click();
-  await studio.getByText(/공급자 연결이 바뀌었습니다/).waitFor();
+  await assertStudioVisible(studio.getByText(/공급자 연결이 바뀌었습니다/));
+  await page.setViewportSize(originalSize);
   assert.equal(calls,1);
   const jobs = await (await page.request.get(base+"/api/videos",{headers})).json();
   assert.deepEqual(jobs.map(job=>job.status),["failed"]);

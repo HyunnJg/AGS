@@ -1699,7 +1699,10 @@ header h2 {
   background: var(--surface); margin: 0;
 }
 .studio-bar { display: flex; align-items: center; gap: var(--space-5); padding-block: 0; }
-.studio-bar span { color: var(--text-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.studio-bar span {
+  margin-inline-start: auto; font-size: .9rem; color: var(--text-muted);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .studio-bar [role=tablist] { display: flex; flex: none; }
 .studio-bar button { padding: var(--space-3) var(--space-5); border: 0; border-radius: 0; border-bottom: 3px solid transparent; }
 .studio-bar [aria-selected=true] { border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
@@ -1717,6 +1720,18 @@ header h2 {
 .image-columns > section {
   min-width: 0; overflow: auto; padding: var(--studio-gap); overflow-wrap: anywhere;
 }
+.image-columns > .studio-editor {
+  display: grid; grid-template-rows: minmax(0, 1fr) auto; padding: 0; overflow: hidden;
+}
+.studio-draft { overflow: auto; padding: var(--studio-gap); }
+.studio-confirm {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: center;
+  gap: var(--space-2); padding: var(--space-3) var(--studio-gap);
+  border-top: 1px solid var(--border); font-size: .9rem;
+}
+.studio-confirm p { grid-column: 1 / -1; }
+.studio-confirm button { min-height: 40px; padding-inline: var(--space-1); word-break: keep-all; }
+.studio-confirm small { text-align: end; text-wrap: balance; }
 .image-columns h3, .image-columns h4, .image-columns p { margin: 0; }
 .image-columns h3 { font-size: 1.1rem; }
 .image-columns small { font-size: .85rem; color: var(--text-muted); font-weight: 400; }
@@ -1788,6 +1803,7 @@ header h2 {
 .image-preview > strong { word-break: keep-all; text-wrap: balance; }
 .studio-review button { margin: var(--space-2) var(--space-1) 0 0; }
 .image-preview pre { margin: 0; white-space: pre-wrap; font: inherit; max-height: 40dvh; overflow: auto; background: var(--surface-subtle); padding: var(--space-3); border-radius: var(--radius-control); }
+.studio-draft .image-preview pre { max-height: none; overflow: visible; }
 .studio-result { background: var(--surface-sidebar); border-inline: 1px solid var(--border); container-type: inline-size; }
 .studio-result .studio-canvas {
   flex: 1; min-height: 12rem; display: grid; place-items: center; text-align: center; color: var(--text-muted);
@@ -2054,21 +2070,25 @@ header h2 {
 @container (max-width: 26rem) {
   .gallery-pager[data-outside=false] small, .gallery-pager[data-outside=true] button { display: none; }
 }
+@media (max-height: 500px) {
+  .image-studio .dialog-top, .image-studio .studio-panes, .studio-bar button { padding-block: var(--space-1); }
+  .studio-confirm, .studio-draft { padding-block: var(--space-2); }
+}
 @media (min-width: 980px) {
   .image-columns[data-compare] { grid-template-columns: minmax(0,1fr) minmax(280px,24%); }
-  .image-columns[data-compare] .studio-draft { display: none; }
+  .image-columns[data-compare] .studio-editor { display: none; }
 }
 @media (max-width: 979px) {
   .studio-panes { display: flex; gap: var(--space-1); padding: var(--space-2) var(--studio-gap); }
   .studio-panes button { flex: 1; border: 0; }
   .studio-panes [aria-pressed=true] { background: var(--accent-tint); color: var(--accent-text); font-weight: 650; }
   .image-columns { grid-template-columns: minmax(0, 1fr); }
-  .image-columns:not([data-pane=draft]) .studio-draft,
+  .image-columns:not([data-pane=draft]) .studio-editor,
   .image-columns:not([data-pane=history]) .studio-history,
   .image-columns:not([data-pane=result]) .studio-result { display: none; }
   .image-studio button, .image-columns select { min-height: 44px; }
   .studio-bar button { padding-inline: var(--space-3); }
-  .studio-draft, .studio-history { width: min(100%, 640px); justify-self: center; }
+  .studio-editor, .studio-history { width: min(100%, 640px); justify-self: center; }
   .studio-fields fieldset label { padding-block: var(--space-3); }
   .media-pair { gap: var(--space-2); }
   .media-pair .studio-canvas { min-height: 0; height: min(44vw,40dvh); }
