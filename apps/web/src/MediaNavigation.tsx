@@ -43,11 +43,14 @@ export function useGalleryNavigation(kind:MediaKind,visible:{job:MediaJob}[],vie
       const row = Array.from(el.children).find(item=>item.getAttribute("data-id")===position.id);
       el.scrollTop = row ? el.scrollTop+row.getBoundingClientRect().top-el.getBoundingClientRect().top-position.offset : position.top;
     }
-    if (pane==="history" && reveal.current) {
-      reveal.current = false;
-      el.querySelector("li[aria-current=true]")?.scrollIntoView({block:"nearest"});
-    }
-  },[first,kind,positions,pane]);
+  },[first,kind,positions]);
+  // Focusing a visible gallery must not move a card between pointer down and click.
+  useLayoutEffect(()=>{
+    const el = list.current;
+    if (!el?.clientHeight || pane!=="history" || !reveal.current) return;
+    reveal.current = false;
+    el.querySelector("li[aria-current=true]")?.scrollIntoView({block:"nearest"});
+  },[pane]);
 
   function open(id:string,pair=false,target:FocusTarget="card") {
     setClip("");

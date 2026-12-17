@@ -52,8 +52,13 @@ export function MediaStudio({changeKind, close, initialResult, fromSkill, ...pro
     return start;
   });
   const positions = useRef<GalleryPositions>({});
+  const showHistory = views[kind].besideDraft !== "history" && !views[kind].comparing;
   function change(patch: Partial<StudioView>) {
-    setViews(all => ({...all, [kind]:{...all[kind],...patch}}));
+    // A single column follows focus. Editing the draft must not replace its neighbour in two columns.
+    setViews(all => {
+      const besideDraft = patch.pane && patch.pane !== "draft" ? patch.pane : all[kind].besideDraft;
+      return {...all, [kind]:{...all[kind],...patch,besideDraft}};
+    });
   }
   return <ChatDialog title="미디어 작업실" closeLabel={fromSkill ? "작업 절차로 돌아가기" : undefined}
     close={close} pending={pending} className="image-studio">
@@ -71,6 +76,10 @@ export function MediaStudio({changeKind, close, initialResult, fromSkill, ...pro
             }}>{mediaTypes[item].label}</button>)}
       </div>
       {context && <span title={context}>{context}</span>}
+      <button type="button" className="studio-swap" aria-controls="studio-panel" disabled={pending}
+        onClick={() => change({pane:showHistory ? "history" : "result", comparing:false})}>
+        {showHistory ? "생성 기록 보기" : views[kind].comparing ? "초안 보기" : "결과 보기"}
+      </button>
     </div>
     <StudioPanel key={`${kind}:${current?.id ?? ""}`} {...props} pending={pending} setPending={setPending}
       attachImage={(target,source,sourceRatio)=>{
@@ -145,6 +154,9 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     (!supportsReferenceImage(kind,preview?.model ?? model) || verifiedImage !== checking.id+checking.sha256));
   const pair = comparing ? picks.flatMap(id => jobs.filter(j => j.id === id)) : [];
   const comparingPair = pair.length === 2;
+  function rememberPane(active: StudioView["pane"]) {
+    if (pane !== active) updateView({pane:active});
+  }
   const attempts = !comparingPair && result?.attempt && <MediaAttempts key={result.id} jobs={jobs} job={result}
     disabled={pending} open={id=>nav.open(id,false,"result")}/>;
   const running = jobs.find(job => job.status === "running");
@@ -246,8 +258,8 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
       <button type="button" disabled={pending} aria-description={running.title} onClick={()=>void stop(running.id)}>수신 중단</button>
     </div>}
     {stopError && <p role="alert">{stopError}</p>}
-    <div className="image-columns" data-pane={pane} data-compare={comparingPair || undefined}>
-      <section className="studio-editor" aria-label={`${label} 초안`}>
+    <div className="image-columns" data-pane={pane} data-beside={view.besideDraft} data-compare={comparingPair || undefined}>
+      <section className="studio-editor" aria-label={`${label} 초안`} onFocusCapture={() => rememberPane("draft")}>
         <div className="studio-draft" ref={draftArea}>
           <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
           {preview ? <section className="image-preview">
@@ -333,7 +345,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
           </>}
         </div>
       </section>
-      <section className="studio-result" aria-label="결과 미리보기" tabIndex={-1} ref={nav.result}>
+      <section className="studio-result" aria-label="결과 미리보기" tabIndex={-1} ref={nav.result} onFocusCapture={() => rememberPane("result")}>
         {comparingPair ? <>
           <div className="studio-meter"><h3>두 결과 비교</h3>
             {expand}
@@ -390,7 +402,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
             });
           }} />}
       </section>
-      <section className="studio-history" aria-label="생성 기록">
+      <section className="studio-history" aria-label="생성 기록" onFocusCapture={() => rememberPane("history")}>
         <MediaHistory jobs={jobs} rows={rows} token={token} kind={kind} section={current?.sectionId}
           view={view} change={change} nav={nav}
           retry={() => refresh(v => v + 1)} failed={historyError} />

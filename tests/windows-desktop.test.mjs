@@ -203,7 +203,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await page.getByRole("checkbox",{name:"독립 검토",exact:true}).uncheck();
   await page.getByRole("button",{name:"첨부 자료 위로"}).click();
   await page.getByRole("button",{name:"설정 닫기"}).click();
-  await page.getByRole("button", { name: "대화 넓게 보기" }).click();
+  await page.getByRole("button", { name: "대화 폭 넓게 보기" }).click();
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await page.getByRole("button", { name: "테마", exact: true }).click();
   const theme = page.getByRole("dialog", { name: "테마", exact: true });

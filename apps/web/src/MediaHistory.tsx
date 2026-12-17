@@ -17,6 +17,7 @@ export interface StudioView {
   comparing: boolean;
   opened: string;
   pane: "draft" | "result" | "history";
+  besideDraft?: "result" | "history";
 }
 export const initialView: StudioView = {filter:"",mark:"",picks:[],selecting:false,comparing:false,opened:"",pane:"draft"};
 
