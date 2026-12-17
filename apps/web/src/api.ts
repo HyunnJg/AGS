@@ -15,6 +15,7 @@ export class SettingsConflict extends Error {
 }
 import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import type { EmbeddingStage } from "../../../packages/contracts/src/embeddings.ts";
 
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
 
@@ -61,6 +62,7 @@ const workspaceMessages: Record<string, string> = {
   embedding_source_changed: "발췌 원본이나 연결 상태가 바뀌었습니다. 최신 원문을 확인해 다시 첨부하세요.",
   embedding_model_changed: "모델 연결이 변경됐습니다. 창을 다시 열어 보낼 모델을 확인하세요.",
   embedding_request_failed: "임베딩 결과를 받지 못했습니다. 모델의 임베딩 지원 여부와 연결·입력 한도를 확인하세요.",
+  embedding_dimension_mismatch: "질문과 문서의 벡터 차원이 달라 비교할 수 없습니다. 임베딩 모델 설정을 확인하세요.",
   folder_picker_open: "이미 열린 Windows 폴더 선택 창을 확인하세요.",
   folder_picker_unavailable: "폴더 선택 창을 열 수 없습니다. 경로를 직접 입력하세요.",
   preset_unavailable: "분야 지침이 보관되었거나 삭제됐습니다. 설정에서 복원하거나 다른 작업 템플릿을 선택하세요.",
@@ -142,6 +144,21 @@ const workspaceMessages: Record<string, string> = {
 
 export function fileActivityError(code: string) {
   return workspaceMessages[code] ?? code;
+}
+
+const embeddingStages: Record<EmbeddingStage, string> = {
+  query: "질문 임베딩 실패",
+  document: "문서 임베딩 실패",
+  batch: "질문·문서 일괄 임베딩 실패",
+};
+
+export function embeddingFailureMessage(code: string, stage: EmbeddingStage) {
+  if (!Object.hasOwn(embeddingStages, stage)) return;
+  const advice = code === "provider_auth" ? "API 키와 모델 접근 권한을 확인하세요."
+    : code === "provider_limit" ? "공급자의 요청 한도와 잔여 사용량을 확인하세요."
+    : code === "provider_failed" ? "공급자가 요청을 처리하지 못했습니다. 모델 설정과 공급자 상태를 확인하세요."
+    : workspaceMessages.embedding_request_failed;
+  return `${embeddingStages[stage]} · ${advice}`;
 }
 
 export async function api(
@@ -251,6 +268,8 @@ export async function api(
     if (path === "/api/settings/embeddings" || path.endsWith("/search-comparison") || path.endsWith("/memory-comparison")) {
       const body = await res.json().catch(() => ({}));
       if (body.error === "settings_changed") throw new SettingsConflict();
+      const failure = embeddingFailureMessage(body.error, body.stage);
+      if (failure) throw new Error(failure);
       throw new Error(workspaceMessages[body.error] ?? "검색 비교 설정 또는 요청을 확인하세요.");
     }
     if (path.includes("/handoff") || path.startsWith("/api/projects") || path.startsWith("/api/settings/developer-keys") || path.includes("/resume") || path.endsWith("/checkpoint") || path.includes("/checkpoint-source/") || path.endsWith("/review") ||

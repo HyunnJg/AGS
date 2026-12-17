@@ -12,7 +12,7 @@ import { folderCallBudget, folderOutputFits, providerFolderTurn } from "./folder
 import { folderOfferCost } from "../../../packages/providers/src/folder-tools.ts";
 import type { WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { workspaceScope, mockWorkspaceReply, mockWorkspaceRequest } from "./workspace-tools.ts";
-import { compareSearch } from "./search-comparison.ts";
+import { compareSearch, EmbeddingFailure } from "./search-comparison.ts";
 import { developerExcerptsPath } from "../../../packages/contracts/src/developer-api.ts";
 import { memoryCandidates, compareMemory } from "./memory-comparison.ts";
 import { workspaceApi } from "./workspace-api.ts";
@@ -832,6 +832,9 @@ export function createChatServer(
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
         const compare = memory ? compareMemory : compareSearch;
         return json(await compare(store, connections, comparison[1], body, signal));
+      } catch (error) {
+        if (error instanceof EmbeddingFailure) return json({error: error.message, stage: error.stage}, 502);
+        throw error;
       } finally {
         res.off("close", cancel);
       }

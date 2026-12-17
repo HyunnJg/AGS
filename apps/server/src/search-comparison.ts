@@ -1,8 +1,17 @@
-import { isEmbeddingProvider, type EmbeddingTarget, type SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
+import { isEmbeddingProvider, type EmbeddingStage, type EmbeddingTarget, type SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
+import { ProviderError } from "../../../packages/providers/src/errors.ts";
 import { maxReferences } from "../../../packages/contracts/src/workspace.ts";
 import { ConnectionError, type Connections } from "./connections.ts";
 import type { SessionStore } from "./sessions.ts";
 import { readLines, sourceRootKey, WorkspaceError } from "./workspace-files.ts";
+
+export class EmbeddingFailure extends Error {
+  readonly stage: EmbeddingStage;
+  constructor(stage: EmbeddingStage, error: unknown) {
+    super(error instanceof ProviderError ? error.code : "embedding_request_failed");
+    this.stage = stage;
+  }
+}
 
 export function comparisonRequest(body: unknown) {
   if (!body || typeof body !== "object" || !("approved" in body) || body.approved !== true ||
@@ -70,7 +79,7 @@ export async function semanticScores(store: SessionStore, connections: Connectio
         () => store.startCall("embedding", {provider, model}, session), inputType);
     } catch (error) {
       if (error instanceof ConnectionError) throw error;
-      throw new WorkspaceError(502, "embedding_request_failed");
+      throw new EmbeddingFailure(inputType ?? "batch", error);
     }
   }
   const texts = sources.map(s => s.text);
@@ -87,7 +96,7 @@ export async function semanticScores(store: SessionStore, connections: Connectio
   if (!question) throw new WorkspaceError(502, "embedding_request_failed");
   return sources.map(({ id }, i) => {
     const vector = documents[i];
-    if (!vector || vector.length !== question.length) throw new WorkspaceError(502, "embedding_request_failed");
+    if (!vector || vector.length !== question.length) throw new WorkspaceError(502, "embedding_dimension_mismatch");
     const score = vector.reduce((sum, x, j) => sum + x * (question[j] ?? 0), 0);
     return { id, score: Math.max(-1, Math.min(1, score)) };
   }).sort((a, b) => b.score - a.score);

@@ -4297,6 +4297,80 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   assert.deepEqual(pageErrors,[]);
 });
 
+async function visibleComparisonError(dialog, pattern) {
+  const alert = dialog.getByRole("alert").filter({hasText:pattern});
+  await alert.waitFor();
+  assert.ok(await alert.evaluate(el => {
+    const box = el.getBoundingClientRect(), viewport = el.closest("dialog").getBoundingClientRect();
+    return box.top >= Math.max(0,viewport.top) && box.bottom <= Math.min(innerHeight,viewport.bottom) &&
+      box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1;
+  }), "비교 오류가 대화상자 안에 온전히 보여야 합니다.");
+}
+
+test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록에는 안전한 진단만 남긴다", {timeout:60_000}, async t => {
+  const fixture = createServer(async (req,res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) body += chunk;
+    res.writeHead(403,{"content-type":"application/json"}).end(JSON.stringify({
+      error:{code:"PERMISSION_DENIED", message:"upstream-private"}, input:JSON.parse(body).input,
+    }));
+  });
+  fixture.listen(0,"127.0.0.1");
+  await once(fixture,"listening");
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  const port = fixture.address().port;
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,port);
+  const folder = await mkdtemp(join(tmpdir(),"ags-memory-errors-"));
+  t.after(() => rm(folder,{recursive:true,force:true}));
+  async function api(method,path,data) {
+    const r = await page.request.fetch(base+"/api/"+path,{headers:{authorization:"Bearer "+token},method,data});
+    assert.ok(r.ok(),path+" "+r.status());
+    return r;
+  }
+  const connection = await (await api("PUT","settings/connections/custom",
+    {revision:0,defaultModel:"",baseUrl:"http://127.0.0.1:"+port+"/v1/"})).json();
+  await api("PUT","settings/embeddings",{provider:"custom",revision:connection.view.revision,model:"fixture"});
+  const project = await (await api("POST","projects",{name:"개막 일정"})).json();
+  const sectionId = (await (await api("GET","projects")).json()).sections.find(s=>s.projectId===project.id).id;
+  await api("PUT","projects/"+project.id+"/root",{previous:null,path:folder,writable:true});
+  const session = await (await api("POST","sessions",{sectionId})).json();
+  const path = "sessions/"+session.id;
+  for (let i=1;i<=3;i++) {
+    assert.match(await (await api("POST",path+"/chat",{message:"로컬 원문"})).text(),/event: done/);
+    const draft = await (await api("POST",path+"/checkpoint",{action:"draft",provider:"mock",model:""})).json();
+    const summary = i+"번째 기록\n"+"외부에 반복 노출하면 안 되는 승인 원문\n".repeat(16);
+    await api("POST",path+"/checkpoint",{...draft,action:"save",approved:true,summary});
+  }
+  await api("PUT","settings/call-logs",{enabled:true});
+  for (const [width,height] of [[1280,860],[360,740]]) {
+    await page.setViewportSize({width,height});
+    await page.reload();
+    await openPanelPage(page,"구간 요약");
+    await page.getByRole("button",{name:"구간 요약 검색 비교"}).click();
+    const dialog = page.getByRole("dialog",{name:"구간 요약 검색 비교"});
+    await dialog.getByLabel("비교 질문").fill("질문 원문");
+    for (let i=0;i<3;i++) await dialog.getByRole("checkbox").nth(i).check();
+    await dialog.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    const response = page.waitForResponse(r=>r.url().endsWith("/memory-comparison") && r.request().method()==="POST");
+    await dialog.getByRole("button",{name:"승인하고 기억 비교"}).click();
+    assert.deepEqual(await (await response).json(),{error:"provider_auth",stage:"batch"});
+    await visibleComparisonError(dialog,/일괄 임베딩 실패.*접근 권한/);
+    assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),3);
+  }
+  const logs = (await (await api("GET","call-logs/export")).json()).filter(l=>l.kind==="embedding");
+  assert.equal(logs.length,2);
+  assert.doesNotMatch(JSON.stringify(logs),/질문 원문|승인 원문|upstream-private/);
+  await page.setViewportSize({width:1280,height:860});
+  await page.reload();
+  await page.getByRole("button",{name:"기록",exact:true}).click();
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(/실패 · HTTP 403/).waitFor();
+  await detail.getByText(/일괄 임베딩 실패.*접근 권한/).waitFor();
+  await detail.locator("pre").filter({hasText:"PERMISSION_DENIED"}).waitFor();
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를 한 번에 비교한다", {timeout:60_000}, async t => {
   const query = "개막일 결정은?";
   const old = "종전 기록은 토요일 개막이다.", fresh = "새 기록은 일요일 개막이다.";
@@ -6610,6 +6684,7 @@ test("Voyage 기본 후보를 확인하고 승인한 질문과 발췌를 서로 
     const body = JSON.parse(Buffer.concat(chunks));
     calls.push(body);
     const question = body.input_type === "query";
+    if (mode === "deny" && question) return res.writeHead(401).end();
     if (mode === "edit" && question) await writeFile(join(folder, "보관.md"), "변경된 원본");
     if (mode === "reject" && !question) return res.writeHead(429).end();
     const embedding = mode === "dimension" && !question ? [1] : [1,0];
@@ -6670,15 +6745,19 @@ test("Voyage 기본 후보를 확인하고 승인한 질문과 발췌를 서로 
   assert.equal(logs.length, 2);
   assert.ok(logs.every(log => log.provider === "voyage" && log.kind === "embedding" && log.usage.totalTokens === 3));
   assert.ok(!JSON.stringify(logs).includes(text));
-  for (const [failure, status] of [["reject",502], ["dimension",502], ["edit",409]]) {
+  for (const [failure, status, pattern] of [
+    ["deny",502,/질문 임베딩 실패.*접근 권한/], ["reject",502,/문서 임베딩 실패.*요청 한도/],
+    ["dimension",502,/벡터 차원/], ["edit",409,/발췌 원본/],
+  ]) {
     mode = failure;
+    await page.setViewportSize({width:failure==="deny"?1280:360,height:740});
     const response = page.waitForResponse(r => r.url().endsWith("/search-comparison"));
     await approve.click();
     assert.equal((await response).status(), status);
-    await dialog.getByRole("alert").waitFor();
+    await visibleComparisonError(dialog,pattern);
     assert.equal(await dialog.locator("ol li").count(), 0);
   }
-  assert.deepEqual(calls.map(c => c.input_type), ["query","document","query","document","query","document","query"]);
+  assert.deepEqual(calls.map(c => c.input_type), ["query","document","query","query","document","query","document","query"]);
   assert.deepEqual(pageErrors, []);
 });
 

@@ -1,7 +1,22 @@
-import { callStatus, type CallCapture } from "./capture.ts";
+import { callStatus, readErrorBody, type CallCapture } from "./capture.ts";
 import type { EmbeddingProvider } from "../../contracts/src/embeddings.ts";
 
 import { boundedJson } from "./bounded-json.ts";
+import { classifyResponseError, ProviderError, responseError } from "./errors.ts";
+
+// Never copy upstream prose, unknown codes, or request fragments into embedding logs.
+const reasons = new Set(["invalid_api_key", "API_KEY_INVALID", "PERMISSION_DENIED", "model_not_found",
+  "insufficient_quota", "billing_hard_limit_reached", "rate_limit_exceeded", "context_length_exceeded", "RESOURCE_EXHAUSTED"]);
+
+function knownReason(body: string): string | undefined {
+  try {
+    const data = JSON.parse(body);
+    const error = data?.error ?? data;
+    return [error?.code, error?.type, error?.status, data?.detail].find(value => reasons.has(value));
+  } catch {
+    return undefined;
+  }
+}
 
 export async function fetchEmbeddings(provider: EmbeddingProvider, base: string, key: string | undefined,
   model: string, input: string[], signal: AbortSignal, capture?: CallCapture, inputType?: "query" | "document"): Promise<number[][]> {
@@ -18,13 +33,17 @@ export async function fetchEmbeddings(provider: EmbeddingProvider, base: string,
     : { model, input, encoding_format: "float" };
   capture?.protect(key);
   capture?.recordRequest(input.map(content => ({content})));
+  let reason: string | undefined;
   try {
     if (provider === "voyage" && !inputType) throw new Error("missing_embedding_input_type");
     const response = await fetch(url, { method: "POST", redirect: "error", headers, body: JSON.stringify(body), signal });
     capture?.response(response);
     if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error("embedding_provider_failed");
+      if (!capture) throw await responseError(provider, response);
+      // Pass no capture: the response can contain the entire question or document.
+      const body = await readErrorBody(response.body);
+      reason = knownReason(body);
+      throw classifyResponseError(provider, response.status, body);
     }
     const data = await boundedJson(response, 4 * 1024 * 1024);
     if (!google) capture?.recordCompatibleUsage(data?.usage);
@@ -32,7 +51,12 @@ export async function fetchEmbeddings(provider: EmbeddingProvider, base: string,
     capture?.finish("completed");
     return vectors;
   } catch (error) {
-    capture?.finish(callStatus(signal));
+    const status = callStatus(signal);
+    if (capture && status === "failed") {
+      const code = error instanceof ProviderError ? error.code : "embedding_request_failed";
+      capture.bytes(Buffer.from(JSON.stringify({stage: inputType ?? "batch", code, reason})));
+    }
+    capture?.finish(status);
     throw error;
   }
 }

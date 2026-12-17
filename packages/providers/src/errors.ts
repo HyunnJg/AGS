@@ -23,7 +23,11 @@ export async function responseError(provider: ProviderId, response: Response, ca
   const googleBadRequest = provider === "gemini" && response.status === 400;
   const body = capture || googleBadRequest ? await readErrorBody(response.body, capture) : "";
   if (!capture && !googleBadRequest) await response.body?.cancel();
-  if ([401, 403].includes(response.status) || (googleBadRequest && invalidGeminiKey(body)))
+  return classifyResponseError(provider, response.status, body);
+}
+
+export function classifyResponseError(provider: ProviderId, status: number, body: string) {
+  if ([401, 403].includes(status) || (provider === "gemini" && status === 400 && invalidGeminiKey(body)))
     return new ProviderError("provider_auth");
-  return new ProviderError(response.status === 429 ? "provider_limit" : "provider_failed");
+  return new ProviderError(status === 429 ? "provider_limit" : "provider_failed");
 }

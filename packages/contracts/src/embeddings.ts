@@ -4,6 +4,7 @@ export const embeddingProviders = Object.keys(providerRoles).filter(id => suppor
 // Curated text models from https://docs.voyageai.com/docs/embeddings
 export const voyageTextModels = ["voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-code-4", "voyage-finance-2", "voyage-law-2"];
 export type EmbeddingProvider = typeof embeddingProviders[number];
+export type EmbeddingStage = "query" | "document" | "batch";
 
 export function isEmbeddingProvider(id: unknown): id is EmbeddingProvider {
   return supportsRole(id,"embedding");
