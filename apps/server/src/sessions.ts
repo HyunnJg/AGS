@@ -39,7 +39,7 @@ import type { HandoffItem, HandoffNote } from "../../../packages/contracts/src/h
 import { WorkflowHistory } from "./workflow-history.ts";
 import { GitHubAccess } from "./github-access.ts";
 import { activePrStates, PrReviews } from "./pr-reviews.ts";
-export const sessionSchemaVersion = 33;
+export const sessionSchemaVersion = 34;
 
 export function recoverCheckpointTimes(db: DatabaseSync) {
   db.exec(`UPDATE checkpoints SET savedAt=(SELECT MIN(a.time) FROM file_activity a
@@ -380,6 +380,15 @@ export class SessionStore {
       if (this.db.prepare("PRAGMA user_version").get()?.user_version === 32) {
         this.db.exec(`ALTER TABLE context_limits ADD COLUMN logKeepTurns INTEGER CHECK(logKeepTurns IN (1,2,4));
           PRAGMA user_version=33`);
+      }
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version === 33) {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS checkpoint_attempts(
+          session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+          id TEXT NOT NULL, binding TEXT NOT NULL, first TEXT NOT NULL, last TEXT NOT NULL,
+          provider TEXT NOT NULL, model TEXT NOT NULL, summary TEXT);
+          CREATE TRIGGER IF NOT EXISTS consume_checkpoint_attempt AFTER UPDATE OF saved ON checkpoints
+          WHEN NEW.saved=1 BEGIN DELETE FROM checkpoint_attempts WHERE session=NEW.session; END;
+          PRAGMA user_version=34`);
       }
       if (this.db.prepare("PRAGMA user_version").get()?.user_version !== sessionSchemaVersion)
         throw new Error("unsupported_session_schema");
@@ -791,6 +800,35 @@ export class SessionStore {
     const row = this.db.prepare(`SELECT COUNT(*) AS pending ${pendingCheckpointTurns}`).get(session, session);
     return Number(row?.pending);
   }
+  pendingCheckpointIds(session: string, limit: number) {
+    return this.db.prepare(`SELECT id ${pendingCheckpointTurns} ORDER BY rowid LIMIT ?`)
+      .all(session, session, limit).map(row => String(row.id));
+  }
+  checkpointAttempt(session: string) {
+    return this.db.prepare(`SELECT id,binding,first,last,provider,model,summary IS NOT NULL AS ready
+      FROM checkpoint_attempts WHERE session=?`).get(session) as
+      (ModelSelection & { id: string; binding: string; first: string; last: string; ready: number }) | undefined;
+  }
+  beginCheckpointAttempt(session: Session, binding: string, first: string, last: string, previous?: string) {
+    const id = randomUUID();
+    const result = this.db.prepare(`INSERT INTO checkpoint_attempts(session,id,binding,first,last,provider,model)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET id=excluded.id,binding=excluded.binding,
+      first=excluded.first,last=excluded.last,provider=excluded.provider,model=excluded.model,summary=NULL
+      WHERE checkpoint_attempts.id=?`)
+      .run(session.id,id,binding,first,last,session.provider,session.model,previous ?? null);
+    if (!result.changes) throw new WorkspaceError(409,"checkpoint_changed");
+    return id;
+  }
+  completeCheckpointAttempt(session: string, id: string, summary: string) {
+    const result = this.db.prepare("UPDATE checkpoint_attempts SET summary=? WHERE session=? AND id=? AND summary IS NULL")
+      .run(summary,session,id);
+    if (!result.changes) throw new WorkspaceError(409,"checkpoint_changed");
+  }
+  recoveredSummary(session: string, id: string) {
+    const text = this.db.prepare("SELECT summary FROM checkpoint_attempts WHERE session=? AND id=?").get(session,id)?.summary;
+    if (typeof text !== "string") throw new WorkspaceError(409,"checkpoint_changed");
+    return text;
+  }
   checkpointTurns(session: string, limit: number) {
     return this.db
       .prepare(`SELECT id,${checkpointExcerpt("message")} AS message,${checkpointExcerpt("reply")} AS reply
@@ -1006,7 +1044,8 @@ export class SessionStore {
       (SELECT group_concat(id) FROM reviews WHERE requester=?) AS reviews`).get(id, id, id, id, id, id, id);
     return {
       title: session.title, turns: Number(details?.turns), savedSummaries: Number(details?.savedSummaries), completions: Number(details?.completions),
-      snapshot: JSON.stringify([session, details, this.sources(id).revision, this.limits(id),this.handoffNote(id).revision]),
+      snapshot: JSON.stringify([session, details, this.sources(id).revision, this.limits(id),this.handoffNote(id).revision,
+        this.checkpointAttempt(id)?.id]),
     };
   }
   prepareDeletion(id: string) {

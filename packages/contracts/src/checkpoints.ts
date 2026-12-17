@@ -1,3 +1,14 @@
+import type { ModelSelection } from "./providers.ts";
+
+export interface CheckpointPlan {
+  pending: number;
+  count: number;
+  selection: string;
+  state: "new" | "ready" | "uncertain" | "changed";
+  busy: boolean;
+  previous?: ModelSelection;
+}
+
 export interface CheckpointRange {
   binding: string;
   first: string;
@@ -6,6 +17,7 @@ export interface CheckpointRange {
   path: string;
 }
 export interface CheckpointDraft extends CheckpointRange {
+  selection: string;
   sources: { id: string; question: string; reply: string }[];
   summary: string;
 }

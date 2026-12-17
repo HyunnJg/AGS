@@ -931,7 +931,7 @@ export function createChatServer(
       return json({ title });
     }
     if (session && store && route?.[2] === "/checkpoint") {
-      if (req.method === "GET") return json({ pending: store.pendingCheckpointCount(session.id) });
+      if (req.method === "GET") return json(checkpoints.preview(store, session));
       if (req.method !== "POST") return allow("GET, POST");
       const body = await readBody(req);
       if(res.destroyed) return;
