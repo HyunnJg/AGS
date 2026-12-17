@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EmbeddingProvider, EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
 import { voyageTextModels } from "../../../packages/contracts/src/embeddings.ts";
 import { providerNames, type CatalogModel, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
@@ -123,6 +123,14 @@ export function EmbeddingSettings({token,onOptions,initialProvider = "openai",op
   </section>;
 }
 
+export function ComparisonError({ message }: { message: string }) {
+  const alert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    alert.current?.scrollIntoView({ block: "center" });
+  }, []);
+  return <p ref={alert} role="alert">{message}</p>;
+}
+
 export function ComparisonModel({ usable, target, select }: {
   usable: EmbeddingTarget[]; target: EmbeddingTarget | undefined; select: (provider: string) => void;
 }) {
@@ -212,12 +220,12 @@ export function EmbeddingComparison({ token, session, refs, close }: {
         </div>)}
         <small>{target?.provider === "voyage" ? "승인하면 Voyage AI에 질문을 먼저 보내고, 선택한 원문을 묶어서 한 번 더 보냅니다."
           : "승인하면 질문과 선택한 원문을 임베딩 API에 한 번 보냅니다."} 사용료가 발생할 수 있습니다.</small>
+        {error && <ComparisonError message={error} />}
         <button type="button" disabled={!target || !query.trim() || !selected.length || selected.length !== ids.length}
           onClick={() => void compare()}>승인하고 검색 비교</button>
       </fieldset>
       <RankerActions token={token} session={session} input={query} refs={selected} />
       {busy && <output>두 검색 결과를 비교하는 중…</output>}
-      {error && <p role="alert">{error}</p>}
       {result && <div className="comparison-results" aria-live="polite">
         <section><h3 ref={resultHeading} tabIndex={-1}>문구 일치</h3>
         {result.literal.length ? <ul>{result.literal.map(id => resultRow(id))}</ul> : <p>질문과 일치하는 문구가 없습니다.</p>}

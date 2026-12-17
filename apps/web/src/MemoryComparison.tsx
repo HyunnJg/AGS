@@ -3,7 +3,7 @@ import { memoryRecency, type MemoryCandidates, type MemoryComparison as Ranking 
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
-import { ComparisonModel, useTargets } from "./EmbeddingSearch.tsx";
+import { ComparisonError, ComparisonModel, useTargets } from "./EmbeddingSearch.tsx";
 import { RankerActions } from "./LocalExtensions.tsx";
 
 export function MemoryComparison({ token, session, close }: { token: string; session: string; close: () => void }) {
@@ -56,11 +56,11 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
         {data && !data.candidates.length && <p>비교할 구간 요약이 없습니다.</p>}
         <p>{target?.provider === "voyage" ? "질문을 먼저 보내고 선택한 요약을 묶어 한 번 더 보냅니다." :
           "질문과 선택한 요약을 한 번에 보냅니다."} API 사용료가 발생할 수 있습니다.</p>
+        {error && <ComparisonError message={error} />}
         <button type="button" disabled={!target || !ids.length || !query.trim()} onClick={() => void compare()}>승인하고 기억 비교</button>
       </fieldset>
       {data && <RankerActions token={token} session={session} input={query} memory={{scope:data.scope,
         candidates:data.candidates.filter(c => ids.includes(c.id)), open:setSource}} />}
-      {error && <p role="alert">{error}</p>}
       {busy && <output>기억을 비교하는 중…</output>}
       {result && <>
         <p>최근성 점수는 저장 시 최대 {memoryRecency.maxBonus}점이며 {memoryRecency.halfLifeDays}일마다 절반으로 줄어듭니다. 저장 시각을 모르면 0점입니다.</p>

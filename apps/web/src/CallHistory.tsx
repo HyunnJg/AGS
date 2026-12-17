@@ -6,7 +6,7 @@ import { callKinds, usageLabels, type CallLog, type CallSummary } from "../../..
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
-import { api } from "./api.ts";
+import { api, embeddingFailureMessage } from "./api.ts";
 
 const statuses = {
   completed: "완료",
@@ -56,8 +56,16 @@ export function CallDetail({ token, id, sessionTitle, showFailureBody = false }:
   }, [token, id]);
   if (!log) return <output>{error || "기록을 여는 중…"}</output>;
   const noHttp = log.provider === "mock" ? "로컬 mock 호출" : "HTTP 응답 없음";
-  const responseBody = <details open={showFailureBody}>
-    <summary>응답 본문</summary>
+  let diagnosis: string | undefined;
+  if (log.kind === "embedding" && log.status === "failed" && log.body) {
+    try {
+      const {code, stage} = JSON.parse(log.body);
+      diagnosis = embeddingFailureMessage(code, stage);
+    } catch { /* Older logs may have no structured diagnosis. */ }
+  }
+  const responseBody = <details open={showFailureBody || !!diagnosis}>
+    <summary>{diagnosis ? "임베딩 오류 진단" : "응답 본문"}</summary>
+    {diagnosis && <p>{diagnosis}</p>}
     <pre>{log.body || (log.httpStatus ? "수신한 본문 없음" : noHttp)}</pre>
     {log.bodyLimited && <small>본문 일부만 기록했습니다.</small>}
   </details>;

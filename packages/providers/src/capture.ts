@@ -66,6 +66,14 @@ export class CallCapture {
   }
   response(response: Response) {
     this.http = response.status;
+    // An embedding endpoint can echo excerpts even in otherwise useful diagnostic headers.
+    if (this.meta.kind === "embedding") {
+      for (const name of ["retry-after", "content-length"]) {
+        const value = response.headers.get(name);
+        if (value && /^\d{1,16}$/.test(value)) this.headers[name] = this.redactor.clean(value);
+      }
+      return;
+    }
     this.headers = Object.fromEntries(
       [...response.headers]
         .slice(0, 100)
