@@ -57,6 +57,13 @@ export async function openComposerSource(page, name) {
   await page.getByRole("dialog", {name:"자료 추가", exact:true}).getByRole("button", {name, exact:true}).click();
 }
 
+export async function openProjectMaterials(page) {
+  await page.locator(".workspace-rail").waitFor({state:"attached"});
+  const shortcut = page.getByRole("button",{name:"자료 바로가기",exact:true});
+  if (await shortcut.isVisible()) await shortcut.click();
+  else await openComposerSource(page,"프로젝트 자료");
+}
+
 export async function openPanelPage(page, name) {
   // After reload, wait for the workspace to mount before checking which navigation is visible.
   const rail = page.locator(".workspace-rail");

@@ -17,12 +17,13 @@ function recentLocations(rows: FileActivity[]) {
 
 type ProjectProps = { token: string; project: string };
 
-function RecentActivityChoices({ token, project, title, empty, children }: ProjectProps & {
+function RecentActivityChoices({ token, project, title, empty, inline = false, children }: ProjectProps & {
+  inline?: boolean;
   title: string;
   empty: string;
   children: (rows: FileActivity[]) => ReactElement[];
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(inline);
   const [rows, setRows] = useState<FileActivity[]>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -42,17 +43,23 @@ function RecentActivityChoices({ token, project, title, empty, children }: Proje
   }, [open, project, token]);
 
   const choices = open && rows ? children(rows) : undefined;
+  const list = open && <div className="index-links">
+    {error ? <p role="alert">{error}</p> : !choices ? <output>불러오는 중…</output>
+      : choices.length ? choices : <small>{empty}</small>}
+  </div>;
+  if (inline) return <section aria-label={title}><small>{title} · 현재 폴더에서 열기</small>{list}</section>;
   return <details onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>{title}</summary>
-    {open && <div className="index-links">
-      {error ? <p role="alert">{error}</p> : !choices ? <output>불러오는 중…</output>
-        : choices.length ? choices : <small>{empty}</small>}
-    </div>}
+    {list}
   </details>;
 }
 
-export function RecentAttachments({ token, project, openFile }: ProjectProps & { openFile: (location: Location) => void }) {
-  return <RecentActivityChoices token={token} project={project} title="최근 첨부 위치" empty="최근 프로젝트 활동에 첨부 기록이 없습니다.">
+export function RecentAttachments({ token, project, openFile, inline = false }: ProjectProps & {
+  openFile: (location: Location) => void;
+  inline?: boolean;
+}) {
+  return <RecentActivityChoices token={token} project={project} inline={inline} title="최근 첨부 위치"
+    empty={inline ? "최근 첨부 기록이 없습니다." : "최근 프로젝트 활동에 첨부 기록이 없습니다."}>
     {rows => recentLocations(rows).map(location => (
       <button type="button" key={`${location.path}:${location.start}-${location.end}`} onClick={() => openFile(location)}>
         {location.path} · {location.start}–{location.end}줄

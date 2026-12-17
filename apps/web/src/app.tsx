@@ -217,7 +217,7 @@ function Conversation({
   openTool: (tool: ConversationTool, opener?: HTMLButtonElement) => void;
   dismissPanel: (target?: HTMLElement | null) => void;
   showProject: (page: ProjectPage) => void;
-  openProjectPanel: (opener: HTMLElement, destination?: ProjectDestination, page?: ProjectPage) => void;
+  openProjectPanel: (opener: HTMLElement, destination: ProjectDestination) => void;
   pluginShortcuts: ShortcutMenu;
   catalog: WorkspaceCatalog | undefined;
   onCatalog: (catalog: WorkspaceCatalog) => void;
@@ -573,10 +573,7 @@ function Conversation({
       <header>
         {sidebarButton}
         <div className="conversation-title">
-          {session.sectionId && <button type="button" className="section-shortcut"
-            aria-label={`${session.sectionLabel} 파일 열기`} title={`${session.sectionLabel} 파일 열기`}
-            aria-haspopup="dialog" aria-controls="project-workspace"
-            onClick={e => openProjectPanel(e.currentTarget)}>{session.sectionLabel}</button>}
+          {session.sectionLabel && <span className="section-label" title={session.sectionLabel}>{session.sectionLabel}</span>}
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
@@ -753,8 +750,7 @@ function Conversation({
                 if (source === "web") openWeb(opener);
                 else if (source === "attach") setExcerpt({opener});
                 else if (source === "move") moveToSection(opener);
-                else if (source === "folder") chooseFolder(opener);
-                else openProjectPanel(opener, undefined, source);
+                else chooseFolder(opener);
               }} />
             <div className="composer-tools">
               <button type="button" className="composer-chip quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
@@ -962,11 +958,10 @@ function Workspace({ token }: { token: string }) {
     rememberPanelPage(id, page);
     setPanel({ projectPage: page, tool: null, side: panel.side, destination });
   }
-  function openProjectPanel(opener: HTMLElement, destination?: ProjectDestination, page: ProjectPage = "files") {
+  function openProjectPanel(opener: HTMLElement, destination: ProjectDestination) {
     panelOpener.current = opener;
-    focusAfterOpen.current = !destination?.action;
-    showProject(page, destination ?? (currentSession?.projectId && currentSession.sectionId
-      ? { projectId: currentSession.projectId, sectionId: currentSession.sectionId } : undefined));
+    focusAfterOpen.current = !destination.action;
+    showProject("files", destination);
   }
   const [mediaKind, setMediaKind] = useState<MediaKind>();
   const [mediaResult,setMediaResult] = useState<string>();

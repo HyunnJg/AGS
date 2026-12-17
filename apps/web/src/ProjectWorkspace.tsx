@@ -71,7 +71,10 @@ type View = {
   resume?: boolean;
 };
 const top: View = { path: "", folder: true, position: 0 };
-export type FileStart = { projectId: string; root: string; rootKey: string; path: string; folder?: boolean };
+export type FileStart = {
+  projectId: string; root: string; rootKey: string; path: string;
+  folder?: boolean; range?: { start: number; end: number };
+};
 type MaterialProject = { token: string; project: Project; section: Section; session: Session };
 
 export function MaterialFiles({token, project, section, session}: MaterialProject) {
@@ -141,7 +144,8 @@ function FileBrowser({
   current: Session | undefined;
 }) {
   const [view, setView] = useState<View>(materials?.mode==="reader" ? materials.search ?? {path:materials.path, position:1, folder:false, resume:true}
-    : initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : 1, folder:!!initialFile.folder}
+    : initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : initialFile.range?.start ?? 1,
+        folder:!!initialFile.folder, ...(initialFile.range && {end:initialFile.range.end})}
     : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
   const [trail, setTrail] = useState<View[]>([]);
   const [saved, setSaved] = useState("");

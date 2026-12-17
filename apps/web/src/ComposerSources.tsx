@@ -3,10 +3,11 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { LocationShortcuts } from "./ProjectShortcuts.tsx";
+import { RecentAttachments } from "./RecentProjectLocations.tsx";
 import { WorkspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import type { FileStart } from "./ProjectWorkspace.tsx";
 
-type Source = "attach" | "files" | "folder" | "knowledge" | "web" | "move";
+type Source = "attach" | "folder" | "web" | "move";
 
 export function ComposerSources({ token, session, catalog, disabled, choose, openLocation, plugins }: {
   plugins: ShortcutMenu;
@@ -27,14 +28,18 @@ export function ComposerSources({ token, session, catalog, disabled, choose, ope
     setShortcuts(value);
     requestAnimationFrame(() => switcher.current?.focus());
   }
+  function preview(location: Pick<FileStart, "path" | "folder" | "range">) {
+    if (disabled || !trigger.current || !project?.root || !project.rootKey) return;
+    menu.current?.hidePopover();
+    openLocation({projectId:project.id, root:project.root, rootKey:project.rootKey, ...location},trigger.current);
+  }
   function item(source: Source, label: string) {
-    return <button type="button" disabled={disabled} onClick={() => {
+    return <button type="button" data-source={source} disabled={disabled} onClick={() => {
       menu.current?.hidePopover();
       if (trigger.current) choose(source, trigger.current);
     }}>
       <WorkspaceIcon name={source} size={18} />
       {label}
-      {source === "web" && <span className="source-hint" aria-hidden="true">파일 · 웹 링크 · 첨부</span>}
     </button>;
   }
   return <>
@@ -51,21 +56,17 @@ export function ComposerSources({ token, session, catalog, disabled, choose, ope
       <small>{session.sectionLabel ?? "미소속 대화"}</small>
       {shortcuts && project?.root && project.rootKey ? <>
         <button ref={switcher} type="button" onClick={() => showShortcuts(false)}>← 자료 추가</button>
-        <LocationShortcuts key={project.id + project.rootKey} compact token={token} project={project} choose={item => {
-          if (disabled || !trigger.current || !project.root || !project.rootKey) return;
-          menu.current?.hidePopover();
-          openLocation({projectId:project.id,root:project.root,rootKey:project.rootKey,path:item.path,
-            folder:item.kind === "folder"},trigger.current);
-        }} />
+        <RecentAttachments key={project.id + project.rootKey} inline token={token} project={project.id}
+          openFile={({path,start,end}) => preview({path,range:{start,end}})} />
+        <LocationShortcuts key={"shortcuts-" + project.id + project.rootKey} compact token={token} project={project}
+          choose={item => preview({path:item.path,folder:item.kind === "folder"})} />
       </> : <>
         {item("attach","파일 줄 첨부")}
         {session.projectId && session.sectionId ? <>
-          {project?.root && project.rootKey && <button type="button" ref={switcher} disabled={disabled}
-            onClick={() => showShortcuts(true)}><span aria-hidden="true">★</span>즐겨찾기 · 최근 폴더</button>}
-          {item("files","프로젝트 파일 열기")}
-          {item("folder",project?.root ? "연결 폴더 변경" : "작업 폴더 연결")}
-          {item("knowledge","지식 안내도")}
-          {item("web","자료 모음")}
+          {project?.root && project.rootKey ? <button type="button" ref={switcher} disabled={disabled}
+            onClick={() => showShortcuts(true)}><WorkspaceIcon name="star" size={18} />최근 자료 · 즐겨찾기</button>
+            : item("folder","작업 폴더 연결")}
+          {item("web","프로젝트 자료")}
         </> : <>
           {item("folder","작업 폴더 연결")}
           {!!catalog?.sections.length && item("move","기존 섹션에 연결")}
