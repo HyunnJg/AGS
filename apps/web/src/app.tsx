@@ -31,6 +31,7 @@ import { ComposerPreset } from "./ComposerPreset.tsx";
 import { SendComposition } from "./SendComposition.tsx";
 import { ConversationOptions } from "./ConversationOptions.tsx";
 import { WebWorkspace } from "./WebWorkspace.tsx";
+import { fileSearchScope, type SearchBookmark } from "./WorkspaceSearch.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
 import { ReplyExcerptButton } from "./ReplyReviewButton.tsx";
@@ -457,6 +458,12 @@ function Conversation({
   }
   const optionsOpener = useRef<HTMLButtonElement>(null);
   const webOpener = useRef<HTMLElement>(null);
+  const [lastSearch,setLastSearch] = useState<SearchBookmark>();
+  const searchScope = fileSearchScope(session, project?.rootKey);
+  const draftPosition = useRef<{version:number; start:number; end:number; direction:"forward"|"backward"|"none"; top:number} | undefined>(undefined);
+  useEffect(()=>{
+    if (lastSearch && (!visible || lastSearch.scope !== searchScope)) setLastSearch(undefined);
+  },[visible,lastSearch,searchScope]);
   const [tool, setTool] = useState<"model" | "preset" | "options" | "web" | null>(null);
   const presetEditButton = useRef<HTMLButtonElement>(null);
   function closePresetEditor() {
@@ -505,9 +512,27 @@ function Conversation({
     if (!visible || !session.sectionId) return;
     const opener = origin.checkVisibility() ? origin : optionsOpener.current;
     if (!opener) return;
+    const input = composerInput.current;
+    draftPosition.current = input ? {version:draftVersion.current, start:input.selectionStart, end:input.selectionEnd,
+      direction:input.selectionDirection, top:input.scrollTop} : undefined;
     opener.focus({preventScroll:true});
     webOpener.current = opener;
     setTool("web");
+  }
+  function returnFromSearch(bookmark:SearchBookmark) {
+    const input = composerInput.current;
+    const position = draftPosition.current;
+    flushSync(()=>{
+      setLastSearch(bookmark);
+      setTool(null);
+      if (document.querySelector(".workspace-panel:modal")) dismissPanel(input);
+    });
+    if (!input?.isConnected || !input.checkVisibility()) return;
+    input.focus({preventScroll:true});
+    if (position && position.version === draftVersion.current) {
+      input.setSelectionRange(position.start,position.end,position.direction);
+      input.scrollTop = position.top;
+    }
   }
   useImperativeHandle(launcher, () => ({
     web:openWeb,
@@ -560,6 +585,7 @@ function Conversation({
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
         <WebWorkspace key={`${session.id}:${session.sectionId}:${session.sectionRevision}`} token={token} session={session} onCatalog={onCatalog} references={references}
+          searchReturn={{previous:lastSearch,clear:()=>setLastSearch(undefined),finish:returnFromSearch}}
           openCheckpoint={()=>{
             flushSync(()=>setTool(null));
             const opener = webOpener.current;

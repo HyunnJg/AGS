@@ -1,10 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type {
   Project,
   SearchHit,
   WorkspaceSearch as SearchData,
 } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
+
+type SearchPage = { query: string; caseSensitive: boolean; result: SearchData };
+export function fileSearchScope(session: Session, rootKey?: string) {
+  return JSON.stringify([session.id,session.sectionId,session.sectionRevision,session.projectId,rootKey]);
+}
+
+export type SearchBookmark = SearchPage & { scope: string; selected: string; top: number };
+export type SearchReturn = {
+  previous: SearchBookmark | undefined;
+  clear: () => void;
+  finish: (bookmark: SearchBookmark) => void;
+};
 
 export function searchResultKey(hit: SearchHit, end: number) {
   return JSON.stringify([hit.path, hit.version, hit.line, end]);
@@ -17,16 +30,22 @@ export function WorkspaceSearch({
   folder,
   open,
 }: {
-  inline?: { selected: string; clear: () => void };
+  inline?: { selected: string; clear: () => void; previous: SearchPage | undefined };
   project: Project;
   token: string;
   folder: string;
-  open: (hit: SearchHit, end: number) => void;
+  open: (hit: SearchHit, end: number, page: SearchPage) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [caseSensitive, setCaseSensitive] = useState(false);
+  const previous = inline?.previous;
+  const [query, setQuery] = useState(previous?.query ?? "");
+  const [caseSensitive, setCaseSensitive] = useState(previous?.caseSensitive ?? false);
   const [scope, setScope] = useState("");
-  const [result, setResult] = useState<SearchData>();
+  const [result, setResult] = useState(previous?.result);
+  const input = useRef<HTMLInputElement>(null);
+  const initialFocus = useRef(inline && !previous);
+  useLayoutEffect(() => {
+    if (initialFocus.current) input.current?.focus({preventScroll:true});
+  }, []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -41,7 +60,8 @@ export function WorkspaceSearch({
     setError("");
   }
   function openHit(hit: SearchHit, end = hit.line) {
-    open(hit, end);
+    if (!result) return;
+    open(hit, end, {query, caseSensitive, result});
     if (details.current) details.current.open = false;
   }
   async function search(e: FormEvent) {
@@ -73,6 +93,7 @@ export function WorkspaceSearch({
         <label>
           검색 문구
           <input
+            ref={input}
             value={query}
             maxLength={120}
             required
@@ -126,6 +147,7 @@ export function WorkspaceSearch({
       {result && (
         <>
           <output>
+            {result === previous?.result && "이전 검색 결과 · "}
             일치한 줄 {result.hits.length}개 · 확인한 파일 {result.files}개
             {result.skipped > 0 && ` · 건너뛴 항목 ${result.skipped}개`}
           </output>

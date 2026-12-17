@@ -7,6 +7,7 @@ import { EmbeddingComparison } from "./EmbeddingSearch.tsx";
 import { MaterialSplit } from "./MaterialSplit.tsx";
 import { MemoryComparison, useMemoryCandidates } from "./MemoryComparison.tsx";
 import { MaterialFileSearch } from "./ProjectWorkspace.tsx";
+import type { SearchReturn } from "./WorkspaceSearch.tsx";
 
 // Mount on first selection only. Hidden pages retain form values, scroll and results.
 export function useMaterialTabs<T extends string>(initial: T) {
@@ -53,7 +54,8 @@ export function MaterialSummaries({token, session, edit}: {
 
 const targets = [["file","파일 내용"],["excerpt","첨부 발췌"],["memory","섹션 기억"]] as const;
 
-export function MaterialSearch({token,session,scope,refs,openFiles}: {
+export function MaterialSearch({token,session,scope,refs,openFiles,searchReturn}: {
+  searchReturn: SearchReturn;
   token: string; session: Session; refs: FileReference[]; openFiles: () => void;
   scope: {project:Project;section:Section};
 }) {
@@ -64,7 +66,7 @@ export function MaterialSearch({token,session,scope,refs,openFiles}: {
         onClick={()=>show(key)}>{label}</button>)}
     </fieldset>
     <div className="material-page" hidden={tab!=="file"}>
-      {scope.project.root ? <MaterialFileSearch token={token} session={session} {...scope}/>
+      {scope.project.root ? <MaterialFileSearch key={scope.project.rootKey} token={token} session={session} {...scope} searchReturn={searchReturn}/>
         : <p className="material-empty">작업 폴더를 연결하면 파일 내용을 검색할 수 있습니다.</p>}
     </div>
     <div className="material-page material-ranking" hidden={tab!=="excerpt"}>

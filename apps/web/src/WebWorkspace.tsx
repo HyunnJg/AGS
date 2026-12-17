@@ -5,6 +5,7 @@ import type { Project, Section, WorkspaceCatalog } from "../../../packages/contr
 import { api } from "./api.ts";
 import { MaterialSearch, MaterialSummaries, useMaterialTabs } from "./MaterialDiscovery.tsx";
 import { MaterialFiles, MaterialGuide } from "./ProjectWorkspace.tsx";
+import type { SearchReturn } from "./WorkspaceSearch.tsx";
 import { AttachedReferences, type useFileReferences } from "./FileReferences.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
@@ -23,6 +24,7 @@ type MaterialProps = {
   session: Session;
   openFolder: () => void;
   openCheckpoint: () => void;
+  searchReturn: SearchReturn;
   references: ReturnType<typeof useFileReferences>;
   onCatalog: (catalog: WorkspaceCatalog) => void;
 };
@@ -47,7 +49,7 @@ function LinkOptions({link, github, choose}: {link: WebLink; github: boolean; ch
 const materialTabs = [["files","파일"],["web","웹 링크"],["attach","첨부"],
   ["checkpoint","구간 요약"],["search","검색"],["knowledge","개념 안내도"]] as const;
 
-function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalog, references, pending, children, focused }: MaterialProps & {
+function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalog, references, pending, children, focused, searchReturn }: MaterialProps & {
   pending: boolean; children: ReactNode; focused: boolean;
 }) {
   const {tab,show,visited} = useMaterialTabs<typeof materialTabs[number][0]>("web");
@@ -115,7 +117,7 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
       </div>
       <div className="material-page" hidden={tab!=="search"}>
         {visited.has("search") && scope && <MaterialSearch token={token} session={session}
-          scope={scope} refs={references.refs} openFiles={showFiles}/>}
+          scope={scope} refs={references.refs} openFiles={showFiles} searchReturn={searchReturn}/>}
       </div>
       <div className="material-page" hidden={tab!=="knowledge"}>
         {visited.has("knowledge") && scope && (project?.root

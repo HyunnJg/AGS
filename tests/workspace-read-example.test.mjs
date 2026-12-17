@@ -4461,6 +4461,98 @@ async function memoryComparisonWorkspace(t) {
   return {page,api,pageErrors,open,calls,folder,allow:()=>{allowed=true;}};
 }
 
+for (const width of [1280,360]) {
+  test(`결정 검색에서 근거를 첨부하고 초안 선택과 검색 위치를 복원한다 (${width}px)`, async t => {
+    const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+    const folder=await mkdtemp(join(tmpdir(),"ags-decision-return-"));
+    t.after(()=>rm(folder,{recursive:true,force:true}));
+    await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
+    const topic="달빛 여관 귀환", path="02-출시-결정.md";
+    await writeFile(join(folder,"00-색인.md"),(topic+" 관련 검토\n").repeat(12));
+    const api=async(method,route,data)=>{
+      const response=await page.request.fetch(base+route,{method,data,headers:{authorization:`Bearer ${token}`}});
+      assert.ok(response.ok(),route);
+      return response.json();
+    };
+    const {id}=await api("POST","/api/projects",{name:"게임 기획"});
+    const section=(await api("GET","/api/projects")).sections.find(s=>s.projectId===id);
+    const root=`/api/projects/${id}/root`;
+    const connected=await api("PUT",root,{previous:null,path:folder});
+    const session=await api("POST","/api/sessions",{sectionId:section.id});
+    const refs=()=>api("GET",`/api/sessions/${session.id}/references`);
+    await page.setViewportSize({width,height:740});
+    await page.reload();
+    const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+    const text="결정 확인\n".repeat(22)+"기획안은 여기서 계속";
+    await draft.fill(text);
+    const position=()=>draft.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection,el.scrollTop]);
+    await draft.evaluate(el=>{
+      el.setSelectionRange(48,52,"backward");
+      el.scrollTop=166;
+    });
+    const before=await position();
+    assert.ok(before[3]>0);
+    const calls=[];
+    page.on("request",r=>{
+      if (/\/(search|file|attach|entries|chat|search-comparison|memory-comparison)$/.test(r.url()))
+        calls.push(r.url().split("/").pop());
+    });
+    const dialog=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+    const button=(name,root=dialog)=>root.getByRole("button",{name,exact:true});
+    const enter=async()=>{
+      if(width<760) await openComposerSource(page,"자료 모음");
+      else await button("자료 바로가기",page).click();
+      await button("검색").click();
+    };
+    await enter();
+    const search=dialog.getByRole("textbox",{name:"검색 문구"});
+    await search.and(page.locator(":focus")).waitFor({timeout:3000});
+    await page.keyboard.insertText(topic);
+    const filter=dialog.getByRole("checkbox",{name:"대소문자 구분"});
+    await filter.check();
+    await button("파일 검색").click();
+    const hit=button("79–80줄 함께 열기");
+    const list=dialog.getByRole("region",{name:"검색 결과 목록"});
+    await hit.focus();
+    const top=await list.evaluate(el=>el.scrollTop);
+    assert.ok(top>0);
+    await hit.press("Enter");
+    await dialog.getByText("79–80줄 · 범위 직접 입력").waitFor();
+    assert.match(await dialog.locator(".document-line[data-selected=true]").last().innerText(),/하루 한 번, 무료/);
+    await button("첨부하고 초안으로").click();
+    await draft.and(page.locator(":focus")).waitFor({timeout:3000});
+    assert.equal(await draft.inputValue(),text);
+    assert.deepEqual(await position(),before);
+    assert.deepEqual((await refs()).map(r=>[r.path,r.start,r.end]),[[path,79,80]]);
+    assert.deepEqual(calls,["search","file","attach"]);
+    await enter();
+    await hit.and(page.locator(":focus")).waitFor({timeout:3000});
+    assert.equal(await filter.isChecked(),true);
+    assert.equal(await search.inputValue(),topic);
+    assert.equal(await hit.getAttribute("aria-current"),"true");
+    assert.equal(await list.evaluate(el=>el.scrollTop),top);
+    assert.deepEqual(calls,["search","file","attach"]);
+    await hit.click();
+    await button("81줄 선택").click();
+    await writeFile(join(folder,path),"새 머리말\n"+await readFile(join(folder,path),"utf8"));
+    await button("첨부하고 초안으로").click();
+    await dialog.getByRole("alert").filter({hasText:"내용이 바뀌었습니다"}).waitFor();
+    assert.ok(await button("첨부하고 초안으로").isDisabled());
+    assert.ok(await button("첨부만").isDisabled());
+    assert.equal((await refs()).length,1);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+    const other=join(folder,"다른 폴더");
+    await mkdir(other);
+    await api("PUT",root,{previous:connected.root,path:other});
+    await enter();
+    await search.and(page.locator(":focus")).waitFor({timeout:3000});
+    assert.equal(await search.inputValue(),"");
+    assert.equal(await hit.count(),0);
+    assert.deepEqual(pageErrors,[]);
+  });
+}
+
 test("프로젝트 자료의 검색·안내도·구간 요약에서 원문을 확인하고 승인한 대상만 비교한다", async t => {
   const {page,folder,pageErrors,calls,allow} = await memoryComparisonWorkspace(t);
   await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
@@ -4488,7 +4580,7 @@ test("프로젝트 자료의 검색·안내도·구간 요약에서 원문을 �
   await reader.getByText(/검색한 버전 [a-f0-9]{8}/).waitFor();
   assert.match(await reader.innerText(),/하루 한 번, 무료/);
   assert.deepEqual(reads,["search","file"]);
-  await press("현재 대화에 첨부",reader);
+  await press("첨부만",reader);
   await reader.getByText("79–80줄을 첨부했습니다.").waitFor();
 
   await press("개념 안내도");
