@@ -36,6 +36,7 @@ export function DocumentExcerpt({
   reopen,
   kind = "file",
   onAttached,
+  onDraftReturn,
   completionSection,
 }: {
   token: string;
@@ -49,6 +50,7 @@ export function DocumentExcerpt({
   reopen: () => void;
   kind?: FileReference["kind"];
   onAttached?: (() => void) | undefined;
+  onDraftReturn?: (() => void) | undefined;
   completionSection?: string | undefined;
 }) {
   const [first, setFirst] = useState(String(page.start)),
@@ -73,10 +75,12 @@ export function DocumentExcerpt({
         .slice(start - page.start, end - page.start + 1)
         .join("\n")
     : "";
+  const canAttach = !busy && !stale && valid && !!selected.trim() && selected.length <= maxReferenceChars;
   async function attach(e: FormEvent) {
     e.preventDefault();
-    if (!session) return;
+    if (!session || !canAttach) return;
     const form = e.currentTarget;
+    const returnToDraft = e.nativeEvent instanceof SubmitEvent && e.nativeEvent.submitter?.getAttribute("value") === "draft";
     setBusy(true);
     setError("");
     setNotice("");
@@ -93,6 +97,7 @@ export function DocumentExcerpt({
       window.dispatchEvent(new CustomEvent(changed, { detail: session.id }));
       setNotice(`${start}–${end}줄을 첨부했습니다.`);
       if (form.isConnected) onAttached?.();
+      if (returnToDraft && form.isConnected && form.checkVisibility()) onDraftReturn?.();
     } catch (e) {
       setError(
         e instanceof SearchResultChanged
@@ -125,9 +130,9 @@ export function DocumentExcerpt({
     {page.clipped && <small>2,048자를 넘는 줄은 첨부 범위에서 빼 주세요.</small>}
     <div className="excerpt-preview">
       <DocumentText file={page} {...reading} selection={{ start: valid ? start : 0, end: valid ? end : 0, disabled: busy, choose }} />
-      <form className="excerpt-toolbar" onSubmit={attach}>
+      <form className="excerpt-toolbar" data-draft-return={onDraftReturn ? true : undefined} onSubmit={attach}>
         <details className="excerpt-range">
-          <summary>{valid ? (start === end ? `${start}줄` : `${start}–${end}줄`) : "범위 확인 필요"} · 범위 직접 입력</summary>
+          <summary>{valid ? (start === end ? `${start}줄` : `${start}–${end}줄`) : "범위 확인 필요"}<span> · 범위 직접 입력</span></summary>
           <div>
             <label>
               첨부 시작 줄
@@ -163,12 +168,12 @@ export function DocumentExcerpt({
             </label>
           </div>
         </details>
-        <button
-          type="submit"
-          disabled={busy || stale || !selected.trim() || selected.length > maxReferenceChars}
-        >
+        {onDraftReturn ? <div className="excerpt-actions">
+          <button type="submit" disabled={!canAttach}>첨부만</button>
+          <button type="submit" value="draft" disabled={!canAttach}>첨부하고 초안으로</button>
+        </div> : <button type="submit" disabled={!canAttach}>
           {kind === "knowledge" ? "지식 발췌 추가" : "현재 대화에 첨부"}
-        </button>
+        </button>}
       </form>
       {completionSection && session.sectionId === completionSection && <button type="button" aria-haspopup="dialog"
         disabled={busy || stale || !selected.trim() || selected.length > maxReferenceChars}

@@ -122,6 +122,8 @@
 }
 .material-reader .attach-lines { margin-block: var(--space-3); color: var(--text-muted); }
 .material-reader .excerpt-toolbar button { color: var(--on-accent); background: var(--accent); }
+.excerpt-actions { display: flex; gap: var(--space-2); margin-inline-start: auto; }
+.material-reader .excerpt-actions button:first-child { color: var(--text); background: var(--surface); }
 .material-reader .excerpt-toolbar .excerpt-range { margin: 0; }
 .material-split > :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (width < 960px) {
@@ -148,6 +150,13 @@
   .material-folder svg, .material-nav svg { display: none; }
   .material-reader .file-browser form summary { font-size: .85rem; }
   .material-reader .file-browser form button { padding-inline: var(--space-2); }
+  .material-reader .excerpt-toolbar[data-draft-return] { gap: var(--space-1); padding-block: var(--space-1); }
+  .material-reader .excerpt-toolbar[data-draft-return] .excerpt-range[open] { width: 100%; }
+  .excerpt-toolbar[data-draft-return] details:not([open]) summary span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .material-reader .excerpt-actions { gap: var(--space-1); }
+  .material-reader .excerpt-actions button { min-height: 44px; }
   .material-body:has(> .material-page:not([hidden]) > .material-split[data-reading]) .material-folder { display: none; }
   .material-folder button, .project-materials > .dialog-top button, .material-list .file-browser li button { min-height: 44px; }
 }
