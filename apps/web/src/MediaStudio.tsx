@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRetiredMediaModel, mediaOutput, mediaTypes, mediaPrompt, maxMediaPrompt, supportsReferenceImage,
   type ReferenceImage, type MediaJob, type MediaKind, type MediaRequest, type MediaMark } from "../../../packages/contracts/src/media.ts";
 import { providerNames, type ConnectionView, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import { defaultSessionTitle, type Session } from "../../../packages/contracts/src/sessions.ts";
 import type { FileReference, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
@@ -43,6 +43,9 @@ export function MediaStudio({changeKind, close, initialResult, fromSkill, ...pro
 }) {
   const [pending, setPending] = useState(false);
   const {kind, current} = props;
+  const context = !current ? "대화 없이 작성"
+    : current.title !== defaultSessionTitle ? "연결된 대화 · " + [current.sectionLabel,current.title].filter(Boolean).join(" / ")
+    : current.sectionLabel ? "연결된 섹션 · " + current.sectionLabel : "";
   const [views,setViews] = useState(() => {
     const start = {image:initialView, video:initialView};
     if (initialResult) start[kind] = {...initialView,opened:initialResult,pane:"result"};
@@ -67,7 +70,7 @@ export function MediaStudio({changeKind, close, initialResult, fromSkill, ...pro
               document.getElementById(`studio-${next}`)?.focus();
             }}>{mediaTypes[item].label}</button>)}
       </div>
-      <span>{current ? [current.sectionLabel,current.title].filter(Boolean).join(" / ") : "대화 없이 작성"}</span>
+      {context && <span title={context}>{context}</span>}
     </div>
     <StudioPanel key={`${kind}:${current?.id ?? ""}`} {...props} pending={pending} setPending={setPending}
       attachImage={(target,source,sourceRatio)=>{
@@ -87,7 +90,7 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
 }) {
   const session = current?.id ?? "";
   const {pane,opened,picks,comparing} = view;
-  const draftArea = useRef<HTMLElement>(null);
+  const draftArea = useRef<HTMLDivElement>(null);
   const [clearing, setClearing] = useState(false);
   const restored = readMediaDraft(kind, saved);
   const repair = !restored && kind==="image" ? recoverImageSize(saved) : undefined;
@@ -115,6 +118,10 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
   const [viewer,setViewer] = useState(false);
   const [verifiedImage,setVerifiedImage] = useState("");
   const [error, setError] = useState("");
+  const errorMessage = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error) errorMessage.current?.scrollIntoView({block:"nearest"});
+  }, [error]);
   const [historyError, setHistoryError] = useState(false);
   const [generation, refresh] = useState(0);
   const result = jobs.find(job => job.id === opened);
@@ -240,83 +247,91 @@ function StudioPanel({kind, token, current, sessions, catalog, saved, unsaved, s
     </div>}
     {stopError && <p role="alert">{stopError}</p>}
     <div className="image-columns" data-pane={pane} data-compare={comparingPair || undefined}>
-      <section ref={draftArea} className="studio-draft" aria-label={`${label} 초안`}>
-        <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
-        {preview ? <section className="image-preview">
-          {approval && <strong>{approval.label}{kind === "image" ? " " : " · "}{approval.summary}</strong>}
-          {approval && "size" in approval && approval.options.size &&
-            <small>{approval.custom ? "직접 입력한 크기에 따라" : "기본보다 가로·세로가 각각 2배로,"} 생성 비용이 늘 수 있습니다. 12 MiB를 넘는 원본은 참조나 독립 검토에 쓸 수 없습니다.</small>}
-          {approval && "size" in approval && approval.experimental &&
-            <small>GPT Image 2에서 이 해상도는 실험적으로 지원됩니다.</small>}
-          {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
-          {preview.replacesModel && <div className="studio-review studio-model-change">
-            <small>지원 종료 모델 교체</small>
-            <p>{preview.replacesModel} <strong>→ {preview.model}</strong></p>
-          </div>}
-          <p>{!preview.replacesModel && `${preview.model} · `}발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
-          {preview.approvedImage && <ReferenceImagePreview key={preview.id} source={preview.approvedImage}
-            current={current} token={token} verified={setVerifiedImage}/>}
-          <pre>{preview.preview}</pre>
-          <p>{retry ? "이전 요청과 별도로 한 번 더 결제될 수 있습니다. 작성 중인 초안은 유지됩니다." : "확인하면 유료로 한 번 생성합니다."}</p>
-          <div className="media-row-actions">
+      <section className="studio-editor" aria-label={`${label} 초안`}>
+        <div className="studio-draft" ref={draftArea}>
+          <h3 tabIndex={-1}>{preview ? providerName+(retry ? " 재실행 확인" : "로 보낼 내용") : "새 "+label+" 초안"}</h3>
+          {preview ? <section className="image-preview">
+            {approval && <strong>{approval.label}{kind === "image" ? " " : " · "}{approval.summary}</strong>}
+            {approval && "size" in approval && approval.options.size &&
+              <small>{approval.custom ? "직접 입력한 크기에 따라" : "기본보다 가로·세로가 각각 2배로,"} 생성 비용이 늘 수 있습니다. 12 MiB를 넘는 원본은 참조나 독립 검토에 쓸 수 없습니다.</small>}
+            {approval && "size" in approval && approval.experimental &&
+              <small>GPT Image 2에서 이 해상도는 실험적으로 지원됩니다.</small>}
+            {kind === "video" && <small>영상 저장은 64 MiB까지, 원본 독립 검토는 12 MiB까지 가능합니다.</small>}
+            {preview.replacesModel && <div className="studio-review studio-model-change">
+              <small>지원 종료 모델 교체</small>
+              <p>{preview.replacesModel} <strong>→ {preview.model}</strong></p>
+            </div>}
+            <p>{!preview.replacesModel && `${preview.model} · `}발췌 {preview.references.length}개 · {preview.preview.length.toLocaleString()}자</p>
+            {preview.approvedImage && <ReferenceImagePreview key={preview.id} source={preview.approvedImage}
+              current={current} token={token} verified={setVerifiedImage}/>}
+            <pre>{preview.preview}</pre>
+            {retry && <small>작성 중인 초안은 유지됩니다.</small>}
+            <small>접수 시 프롬프트와 설정을 저장합니다. 발췌와 참조 이미지는 식별 정보만 남깁니다.</small>
+          </section> : <>
+            <button type="button" className="studio-connect" disabled={pending || !connection} aria-expanded={setup}
+              onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : connection.needsKey ? " · 키 재입력 필요" : " · 키 미등록")}</button>
+            {setup && <ProviderConnection provider={provider} token={token} enabled={!!connection?.hasKey} locked={pending}
+              onBusy={setPending} onSave={async items => {
+                onOptions(items);
+                try { setConnection(await (await api(token, connectionPath)).json()); setSetup(false); }
+                catch { setConnection(undefined); setError("연결 상태를 다시 읽지 못했습니다."); }
+              }} />}
+            {repair ? <div className="studio-review">
+              <p role="alert">이전 이미지 크기({repair.size.replace("x"," × ")})와 비율을 확인할 수 없습니다. 문구를 유지하고 크기를 다시 선택하세요.</p>
+              <ImageSizeButton repair model={model} initial={repair.size} apply={(size,aspectRatio)=>{
+                const options = {quality:repair.quality,size};
+                const fixed = mediaOutput("image",{model,aspectRatio,options});
+                if (fixed) save(JSON.stringify({...draft,aspectRatio,options:fixed.options,format:fixed.format}));
+              }}/>
+            </div> : !restored && <p role="alert">초안을 읽을 수 없습니다. 지운 뒤 다시 작성하세요.</p>}
+            {review && <div className="studio-review">
+              {changed && <p>{providerName} 연결이 바뀌었습니다. 사용할 연결을 확인하세요.</p>}
+              {draft.format !== format && <p>생성 설정이 바뀌었습니다. {format} 형식을 확인하세요.</p>}
+              {missing > 0 && <p>발췌 {missing}개를 사용할 수 없습니다. 확인하면 해당 항목을 선택에서 뺍니다.</p>}
+              <button type="button" disabled={!connection || pending} onClick={() => edit({references:chosen.map(ref => ref.id)})}>변경 확인</button>
+            </div>}
+            <fieldset className="studio-fields" disabled={!connection || pending || !restored || review}>
+              {output && !repair && <MediaControls kind={kind} draft={draft} options={output.options} edit={edit} />}
+              {source && <ReferenceImagePreview key={source.id+source.sha256+(current?.sectionId ?? "")}
+                token={token} current={current} source={source} verified={setVerifiedImage}
+                remove={()=>edit({referenceImage:undefined})}/>}
+              <label>프롬프트<textarea aria-label={`${label} 프롬프트`} rows={6} maxLength={maxMediaPrompt} value={prompt}
+                placeholder={kind === "image" ? "그릴 장면과 구도를 설명하세요." : "장면과 움직임을 설명하세요."}
+                onChange={e => edit({prompt:e.target.value})} /></label>
+              {refs.length > 0 && <fieldset><legend>현재 대화에서 보낼 발췌</legend>{refs.map(ref =>
+                <label key={ref.id}><input type="checkbox" disabled={ref.paused} checked={selected.includes(ref.id) && !ref.paused}
+                  onChange={e => edit({references:e.target.checked ? [...selected, ref.id] : selected.filter(id => id !== ref.id)})} />
+                  {ref.path} · {ref.start}–{ref.end}줄{ref.paused && " · 참조 중지"}</label>)}</fieldset>}
+            </fieldset>
+            <div className="studio-meter">
+              <small>{desktop ? "앱을 정상 종료하면 이 PC에서 초안을 복원합니다." : "같은 탭에서 작업실을 다시 열거나 새로고침해도 초안이 남습니다."} 생성 요청이 접수되면 이 초안을 비웁니다.</small>
+              {saved && !clearing && <button type="button" disabled={pending} onClick={() => setClearing(true)}>초안 지우기</button>}
+            </div>
+            {clearing && <div className="studio-review">
+              <p>이 {label} 초안만 지울까요? 생성 기록은 유지됩니다.</p>
+              <button type="button" onClick={() => setClearing(false)}>취소</button>
+              <button type="button" onClick={() => { save(""); setClearing(false); }}>지우기 확인</button>
+            </div>}
+            {outgoing.length > maxMediaPrompt && <p role="alert">프롬프트와 발췌를 합해 8,000자 이내로 줄이세요.</p>}
+            {unsaved && <p role="alert">초안을 저장하지 못했습니다. 새로고침 전에 복사하세요.</p>}
+          </>}
+          {error && <p role="alert" ref={errorMessage}>{error}</p>}
+        </div>
+        <div className="studio-confirm">
+          {preview ? <>
+            <p>{retry ? "이전 요청과 별도로 한 번 더 결제될 수 있습니다." : "확인하면 유료로 한 번 생성합니다."}</p>
             <button type="button" disabled={pending} onClick={() => {
               setPreview(undefined); setError("");
               if (retry) change({opened:retry,pane:"result",comparing:false});
+              else requestAnimationFrame(() => draftArea.current?.querySelector("textarea")?.focus());
             }}>{retry ? "재실행 취소" : "다시 편집"}</button>
             <button type="button" className="primary" disabled={pending || busy || blocked} onClick={() => void submit(preview)}>확인하고 {label} {retry ? "재실행" : "생성"}</button>
-          </div>
-          <small>접수 시 프롬프트와 설정을 저장합니다. 발췌와 참조 이미지는 식별 정보만 남깁니다.</small>
-        </section> : <>
-          <button type="button" className="studio-connect" disabled={pending || !connection} aria-expanded={setup}
-            onClick={() => setSetup(!setup)}>{providerName} 연결 설정{connection && (connection.hasKey ? " · 키 등록됨" : connection.needsKey ? " · 키 재입력 필요" : " · 키 미등록")}</button>
-          {setup && <ProviderConnection provider={provider} token={token} enabled={!!connection?.hasKey} locked={pending}
-            onBusy={setPending} onSave={async items => {
-              onOptions(items);
-              try { setConnection(await (await api(token, connectionPath)).json()); setSetup(false); }
-              catch { setConnection(undefined); setError("연결 상태를 다시 읽지 못했습니다."); }
-            }} />}
-          {repair ? <div className="studio-review">
-            <p role="alert">이전 이미지 크기({repair.size.replace("x"," × ")})와 비율을 확인할 수 없습니다. 문구를 유지하고 크기를 다시 선택하세요.</p>
-            <ImageSizeButton repair model={model} initial={repair.size} apply={(size,aspectRatio)=>{
-              const options = {quality:repair.quality,size};
-              const fixed = mediaOutput("image",{model,aspectRatio,options});
-              if (fixed) save(JSON.stringify({...draft,aspectRatio,options:fixed.options,format:fixed.format}));
-            }}/>
-          </div> : !restored && <p role="alert">초안을 읽을 수 없습니다. 지운 뒤 다시 작성하세요.</p>}
-          {review && <div className="studio-review">
-            {changed && <p>{providerName} 연결이 바뀌었습니다. 사용할 연결을 확인하세요.</p>}
-            {draft.format !== format && <p>생성 설정이 바뀌었습니다. {format} 형식을 확인하세요.</p>}
-            {missing > 0 && <p>발췌 {missing}개를 사용할 수 없습니다. 확인하면 해당 항목을 선택에서 뺍니다.</p>}
-            <button type="button" disabled={!connection || pending} onClick={() => edit({references:chosen.map(ref => ref.id)})}>변경 확인</button>
-          </div>}
-          <fieldset className="studio-fields" disabled={!connection || pending || !restored || review}>
-            {output && !repair && <MediaControls kind={kind} draft={draft} options={output.options} edit={edit} />}
-            {source && <ReferenceImagePreview key={source.id+source.sha256+(current?.sectionId ?? "")}
-              token={token} current={current} source={source} verified={setVerifiedImage}
-              remove={()=>edit({referenceImage:undefined})}/>}
-            <label>프롬프트<textarea aria-label={`${label} 프롬프트`} rows={6} maxLength={maxMediaPrompt} value={prompt}
-              placeholder={kind === "image" ? "그릴 장면과 구도를 설명하세요." : "장면과 움직임을 설명하세요."}
-              onChange={e => edit({prompt:e.target.value})} /></label>
-            {refs.length > 0 && <fieldset><legend>현재 대화에서 보낼 발췌</legend>{refs.map(ref =>
-              <label key={ref.id}><input type="checkbox" disabled={ref.paused} checked={selected.includes(ref.id) && !ref.paused}
-                onChange={e => edit({references:e.target.checked ? [...selected, ref.id] : selected.filter(id => id !== ref.id)})} />
-                {ref.path} · {ref.start}–{ref.end}줄{ref.paused && " · 참조 중지"}</label>)}</fieldset>}
-          </fieldset>
-          <div className="studio-meter"><small>발췌 {chosen.length}개 포함 · {outgoing.length.toLocaleString()} / 8,000자</small>
-            {saved && !clearing && <button type="button" disabled={pending} onClick={() => setClearing(true)}>초안 지우기</button>}
-          </div>
-          {clearing && <div className="studio-review">
-            <p>이 {label} 초안만 지울까요? 생성 기록은 유지됩니다.</p>
-            <button type="button" onClick={() => setClearing(false)}>취소</button>
-            <button type="button" onClick={() => { save(""); setClearing(false); }}>지우기 확인</button>
-          </div>}
-          {outgoing.length > maxMediaPrompt && <p role="alert">프롬프트와 발췌를 합해 8,000자 이내로 줄이세요.</p>}
-          <button type="button" className="primary" disabled={!connection?.hasKey || review || blocked || pending || busy || clearing || !prompt.trim() || outgoing.length > maxMediaPrompt}
-            onClick={prepare}>보낼 내용 확인</button>
-          <small>{desktop ? "앱을 정상 종료하면 이 PC에서 초안을 복원합니다." : "같은 탭에서 작업실을 다시 열거나 새로고침해도 초안이 남습니다."} 생성 요청이 접수되면 이 초안을 비웁니다.</small>
-          {unsaved && <p role="alert">초안을 저장하지 못했습니다. 새로고침 전에 복사하세요.</p>}
-        </>}
-        {error && <p role="alert">{error}</p>}
+          </> : <>
+            <button type="button" className="primary" disabled={!connection?.hasKey || review || blocked || pending || busy || clearing || !prompt.trim() || outgoing.length > maxMediaPrompt}
+              onClick={prepare}>보낼 내용 확인</button>
+            <small>발췌 {chosen.length}개 포함 · {outgoing.length.toLocaleString()} / 8,000자</small>
+          </>}
+        </div>
       </section>
       <section className="studio-result" aria-label="결과 미리보기" tabIndex={-1} ref={nav.result}>
         {comparingPair ? <>
