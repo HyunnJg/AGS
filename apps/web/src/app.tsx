@@ -559,7 +559,12 @@ function Conversation({
         <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
-        <WebWorkspace key={session.sectionId} token={token} session={session} onCatalog={onCatalog} references={references}
+        <WebWorkspace key={`${session.id}:${session.sectionId}:${session.sectionRevision}`} token={token} session={session} onCatalog={onCatalog} references={references}
+          openCheckpoint={()=>{
+            flushSync(()=>setTool(null));
+            const opener = webOpener.current;
+            openTool("checkpoint",opener instanceof HTMLButtonElement && opener.checkVisibility() ? opener : undefined);
+          }}
           openFolder={() => {
             const opener = webOpener.current?.checkVisibility() ? webOpener.current : optionsOpener.current;
             if (!opener || !session.projectId || !session.sectionId) return;

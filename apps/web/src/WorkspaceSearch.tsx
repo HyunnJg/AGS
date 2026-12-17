@@ -6,12 +6,18 @@ import type {
 } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
+export function searchResultKey(hit: SearchHit, end: number) {
+  return JSON.stringify([hit.path, hit.version, hit.line, end]);
+}
+
 export function WorkspaceSearch({
+  inline,
   project,
   token,
   folder,
   open,
 }: {
+  inline?: { selected: string; clear: () => void };
   project: Project;
   token: string;
   folder: string;
@@ -29,6 +35,7 @@ export function WorkspaceSearch({
   function reset() {
     request.current?.abort();
     request.current = null;
+    inline?.clear();
     setBusy(false);
     setResult(undefined);
     setError("");
@@ -60,9 +67,8 @@ export function WorkspaceSearch({
       if (request.current === controller) setBusy(false);
     }
   }
-  return (
-    <details ref={details} className="workspace-search">
-      <summary>파일 내용 검색</summary>
+  const content = (
+    <>
       <form onSubmit={search}>
         <label>
           검색 문구
@@ -107,7 +113,7 @@ export function WorkspaceSearch({
           대소문자 구분
         </label>
         <button type="submit" disabled={busy || !query.trim()}>
-          검색
+          {inline ? "파일 검색" : "검색"}
         </button>
         {busy && (
           <button type="button" onClick={reset}>
@@ -129,6 +135,7 @@ export function WorkspaceSearch({
               <li key={`${hit.path}:${hit.line}`}>
                 <button
                   type="button"
+                  aria-current={inline?.selected === searchResultKey(hit,hit.line) || undefined}
                   onClick={() => openHit(hit)}
                 >
                   <strong>
@@ -138,7 +145,8 @@ export function WorkspaceSearch({
                 </button>
                 {hit.following && <div className="search-heading-context">
                   <p>{hit.following.line}줄 · {hit.following.excerpt}</p>
-                  <button type="button" onClick={() => openHit(hit, hit.following?.line)}>
+                  <button type="button" aria-current={inline?.selected === searchResultKey(hit,hit.following.line) || undefined}
+                    onClick={() => openHit(hit, hit.following?.line)}>
                     {hit.line}–{hit.following.line}줄 함께 열기
                   </button>
                 </div>}
@@ -147,6 +155,11 @@ export function WorkspaceSearch({
           </ul>
         </>
       )}
-    </details>
+    </>
   );
+  return inline ? <div className="workspace-search">{content}</div>
+    : <details ref={details} className="workspace-search">
+        <summary>파일 내용 검색</summary>
+        {content}
+      </details>;
 }

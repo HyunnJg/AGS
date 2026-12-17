@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { EmbeddingProvider, EmbeddingTarget, SearchComparison } from "../../../packages/contracts/src/embeddings.ts";
 import { voyageTextModels } from "../../../packages/contracts/src/embeddings.ts";
 import { providerNames, type CatalogModel, type ProviderOption } from "../../../packages/contracts/src/providers.ts";
@@ -154,8 +154,15 @@ export function ComparisonModel({ usable, target, select }: {
   </>;
 }
 
+export function ComparisonView({title, close, children}: {
+  title: string; close: (() => void) | undefined; children: ReactNode;
+}) {
+  return close ? <ChatDialog title={title} close={close}>{children}</ChatDialog>
+    : <section aria-label={title} className="material-comparison">{children}</section>;
+}
+
 export function EmbeddingComparison({ token, session, refs, close }: {
-  token: string; session: string; refs: FileReference[]; close: () => void;
+  token: string; session: string; refs: FileReference[]; close?: () => void;
 }) {
   const { targets, error, setError } = useTargets(token);
   const usable = targets.filter(t => t.enabled && t.model);
@@ -171,6 +178,15 @@ export function EmbeddingComparison({ token, session, refs, close }: {
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const selected = refs.filter(ref => !ref.paused && ids.includes(ref.id));
+  // The materials window can remove an excerpt while the comparison stays mounted.
+  useEffect(() => {
+    const valid = ids.filter(id => refs.some(row => row.id === id && !row.paused));
+    if (valid.length === ids.length) return;
+    request.current?.abort();
+    setIds(valid);
+    setResult(undefined);
+    setPassage(undefined);
+  }, [refs, ids]);
   async function compare() {
     if (!target || !query.trim() || !selected.length || request.current) return;
     const controller = new AbortController();
@@ -211,7 +227,7 @@ export function EmbeddingComparison({ token, session, refs, close }: {
         onClick={() => setPassage({id, start:ref.start, end:ref.end})}>발췌 전체 열기</button>}
     </li>;
   }
-  return <><ChatDialog title="문구·의미 검색 비교" close={close}>
+  return <><ComparisonView title="문구·의미 검색 비교" close={close}>
     <div className="embedding-compare">
       <fieldset disabled={busy}>
         <label>비교 질문<input maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setResult(undefined); }} /></label>
@@ -240,7 +256,7 @@ export function EmbeddingComparison({ token, session, refs, close }: {
         </section>
       </div>}
     </div>
-  </ChatDialog>
+  </ComparisonView>
     {openedRef && !openedRef.paused && openedSource && passage && <SourceDialog token={token} source={openedSource}
       location={{...openedRef, start:passage.start, end:passage.end}} close={() => setPassage(undefined)} />}
   </>;

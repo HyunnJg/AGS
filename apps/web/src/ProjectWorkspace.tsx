@@ -12,11 +12,12 @@ import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
 import { MaterialSplit } from "./MaterialSplit.tsx";
-import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
+import { WorkspaceSearch, searchResultKey } from "./WorkspaceSearch.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { ProjectAction } from "./ProjectActions.tsx";
 import type {
   DirectoryPage,
+  SearchHit,
   FilePage,
   Section,
   Project,
@@ -71,13 +72,36 @@ type View = {
 };
 const top: View = { path: "", folder: true, position: 0 };
 export type FileStart = { projectId: string; root: string; rootKey: string; path: string; folder?: boolean };
-export function MaterialFiles({token, project, section, session}: {
-  token: string; project: Project; section: Section; session: Session;
-}) {
+type MaterialProject = { token: string; project: Project; section: Section; session: Session };
+
+export function MaterialFiles({token, project, section, session}: MaterialProject) {
   const props = {token, project, section, current:session};
   return <MaterialSplit label="파일"
     list={(selected, select) => <FileBrowser {...props} materials={{mode:"list",selected,select}} />}
     detail={path => <FileBrowser {...props} materials={{mode:"reader",path}} />} />;
+}
+
+function searchView(hit: SearchHit, end: number): View {
+  return {path:hit.path, folder:false, position:hit.line, end, version:hit.version, excerpt:hit.excerpt};
+}
+
+export function MaterialFileSearch({token, project, section, session}: MaterialProject) {
+  const [view,setView] = useState<View>();
+  return <MaterialSplit label="검색 결과"
+    list={(selected,select) => <WorkspaceSearch token={token} project={project} folder=""
+      inline={{selected,clear:()=>select("")}}
+      open={(hit,end)=>{
+        setView(searchView(hit,end));
+        select(searchResultKey(hit,end));
+      }}/>}
+    detail={()=>view && <FileBrowser token={token} project={project} section={section} current={session}
+      materials={{mode:"reader",path:view.path,search:view}}/>} />;
+}
+
+export function MaterialGuide({token, project, section, session}: MaterialProject) {
+  return <div className="material-reader material-guide">
+    <FileBrowser token={token} project={project} section={section} current={session} knowledge materials={{mode:"guide"}}/>
+  </div>;
 }
 
 function FileBrowser({
@@ -92,7 +116,7 @@ function FileBrowser({
   knowledge = false,
   active = true,
 }: {
-  materials?: {mode:"list"; selected:string; select:(path:string)=>void} | {mode:"reader"; path:string};
+  materials?: {mode:"guide"} | {mode:"list"; selected:string; select:(path:string)=>void} | {mode:"reader"; path:string; search?:View};
   onAttached?: (() => void) | undefined;
   initialFile?: FileStart;
   knowledge?: boolean;
@@ -103,7 +127,7 @@ function FileBrowser({
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(materials?.mode==="reader" ? {path:materials.path, position:1, folder:false, resume:true}
+  const [view, setView] = useState<View>(materials?.mode==="reader" ? materials.search ?? {path:materials.path, position:1, folder:false, resume:true}
     : initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : 1, folder:!!initialFile.folder}
     : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
   const [trail, setTrail] = useState<View[]>([]);
@@ -119,7 +143,7 @@ function FileBrowser({
     error?: string;
     stale?: boolean;
   }>();
-  const [line, setLine] = useState("1");
+  const [line, setLine] = useState(String(view.position || 1));
   const session = current?.id;
   const readingScope = JSON.stringify([session, section.id]);
   const [previousScope, setPreviousScope] = useState(readingScope);
@@ -205,6 +229,17 @@ function FileBrowser({
     });
     setLine(String(position));
   };
+  const links = (!materials || materials.mode==="guide") && result?.file && ((knowledge && /\.md$/i.test(view.path)) ||
+    view.path.split("/").at(-1)?.toLowerCase() === "index.md") && (
+    <IndexLinks
+      path={view.path}
+      text={result.file.text}
+      open={(p, line, end, version) => {
+        if (knowledge) setTrail((previous) => [...previous.slice(-31), { ...view, position: pageStart }]);
+        enter(p, false, line, end, version);
+      }}
+    />
+  );
   return (
     <section className="file-browser" aria-label={knowledge ? "지식 문서" : "작업 파일"}>
       <header>
@@ -267,14 +302,7 @@ function FileBrowser({
             folder={view.folder ? view.path : view.path.split("/").slice(0, -1).join("/")}
             open={(hit, end) => {
               setSaved("");
-              setView({
-                path: hit.path,
-                folder: false,
-                position: hit.line,
-                end,
-                version: hit.version,
-                excerpt: hit.excerpt,
-              });
+              setView(searchView(hit,end));
               setLine(String(hit.line));
             }}
           />
@@ -356,8 +384,10 @@ function FileBrowser({
               ? `${result.file.start}–${result.file.end} / ${result.file.total}줄`
               : "빈 파일"}
             {knowledge && view.version && ` · 기록한 버전 ${result.file.version.slice(0, 8)}`}
+            {materials?.mode==="reader" && view.version && ` · 검색한 버전 ${result.file.version.slice(0, 8)}`}
           </small>
           {view.excerpt && result.file.clipped && <p>검색 일치 부분 · {view.excerpt}</p>}
+          {materials?.mode==="guide" && links}
           <DocumentExcerpt
             key={JSON.stringify([session, project.id, project.root, section.id, view.path, result.file.version, result.file.start, view.end])}
             reading={{ location: result.location, position: result.position, rememberStart: !view.resume || !!result.resetPosition }}
@@ -372,17 +402,7 @@ function FileBrowser({
             session={current}
             reopen={() => enter(view.path, false, 1)}
           >
-            {!materials && ((knowledge && /\.md$/i.test(view.path)) ||
-              view.path.split("/").at(-1)?.toLowerCase() === "index.md") && (
-              <IndexLinks
-                path={view.path}
-                text={result.file.text}
-                open={(p, line, end, version) => {
-                  if (knowledge) setTrail((previous) => [...previous.slice(-31), { ...view, position: pageStart }]);
-                  enter(p, false, line, end, version);
-                }}
-              />
-            )}
+            {materials?.mode!=="guide" && links}
           </DocumentExcerpt>
           {knowledge && !current && <small>대화를 열면 선택한 줄을 지식 발췌로 추가할 수 있습니다.</small>}
           {result.file.clipped && <small>긴 줄은 앞 2,048자까지 표시합니다.</small>}

@@ -1,31 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import { memoryRecency, type MemoryCandidates, type MemoryComparison as Ranking } from "../../../packages/contracts/src/embeddings.ts";
 import { api } from "./api.ts";
-import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
-import { ComparisonError, ComparisonModel, ComparisonResultHeading, useTargets } from "./EmbeddingSearch.tsx";
+import { ComparisonError, ComparisonModel, ComparisonResultHeading, ComparisonView, useTargets } from "./EmbeddingSearch.tsx";
 import { RankerActions } from "./LocalExtensions.tsx";
 
-export function MemoryComparison({ token, session, close }: { token: string; session: string; close: () => void }) {
+export function useMemoryCandidates(token: string, session: string) {
   const path = `/api/sessions/${session}/memory-comparison`;
+  const [data, setData] = useState<MemoryCandidates>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api(token, path, "GET", undefined, controller.signal).then(r => r.json()).then(rows => {
+      if (!controller.signal.aborted) setData(rows);
+    }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [token, path]);
+  return {path, data, error};
+}
+
+export function MemoryComparison({ token, session, close }: { token: string; session: string; close?: () => void }) {
+  const {path, data, error:loadError} = useMemoryCandidates(token, session);
   const { targets, error, setError } = useTargets(token);
   const usable = targets.filter(t => t.enabled && t.model);
   const [provider, setProvider] = useState("");
   const target = usable.find(t => t.provider === provider) ?? usable[0];
-  const [data, setData] = useState<MemoryCandidates>();
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [result, setResult] = useState<Ranking>();
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    api(token, path, "GET", undefined, controller.signal).then(r => r.json()).then(rows => {
-      if (!controller.signal.aborted) setData(rows);
-    }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
-    return () => { controller.abort(); request.current?.abort(); };
-  }, [token, path, setError]);
+  useEffect(() => () => request.current?.abort(), []);
   async function compare() {
     if (!target || !data || !ids.length || !query.trim() || request.current) return;
     const controller = new AbortController();
@@ -40,7 +46,7 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "검색 순위를 비교하지 못했습니다.");
     } finally { request.current = null; setBusy(false); }
   }
-  return <><ChatDialog title="구간 요약 검색 비교" close={close}>
+  return <><ComparisonView title="구간 요약 검색 비교" close={close}>
     <div className="embedding-compare">
       <fieldset disabled={busy}>
         <label>비교 질문<input maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setResult(undefined); }} /></label>
@@ -56,7 +62,7 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
         {data && !data.candidates.length && <p>비교할 구간 요약이 없습니다.</p>}
         <p>{target?.provider === "voyage" ? "질문을 먼저 보내고 선택한 요약을 묶어 한 번 더 보냅니다." :
           "질문과 선택한 요약을 한 번에 보냅니다."} API 사용료가 발생할 수 있습니다.</p>
-        {error && <ComparisonError message={error} />}
+        {(loadError || error) && <ComparisonError message={loadError || error} />}
         <button type="button" disabled={!target || !ids.length || !query.trim()} onClick={() => void compare()}>승인하고 기억 비교</button>
       </fieldset>
       {data && <RankerActions token={token} session={session} input={query} memory={{scope:data.scope,
@@ -80,7 +86,7 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
         </div>
       </>}
     </div>
-  </ChatDialog>
+  </ComparisonView>
     {source && <CheckpointSourceDialog token={token} sessionId={session} version={source} close={() => setSource("")} />}
   </>;
 }

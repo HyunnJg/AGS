@@ -492,6 +492,11 @@ test("자료 모음에서 폴더 권한과 GitHub 고정본·일반 링크를 �
   await web.getByRole("link",{name:/전시 일정/}).waitFor();
   assert.equal(await button("최신본 대조",dialog).count(),1);
   assert.equal(await button("최신본 대조",web).count(),0);
+  await button("검색",dialog).click();
+  await dialog.getByText("작업 폴더를 연결하면 파일 내용을 검색할 수 있습니다.").waitFor();
+  await button("개념 안내도",dialog).click();
+  await dialog.getByText("작업 폴더의 INDEX.md에서 개념 안내도를 시작합니다.").waitFor();
+  await button("작업 폴더 연결",local).waitFor();
   await page.keyboard.press("Escape");
   await rail.and(page.locator(":focus")).waitFor();
   const connected = await connect(null,false);
@@ -4453,8 +4458,125 @@ async function memoryComparisonWorkspace(t) {
     await dialog.evaluate(el=>{el.scrollTop=el.scrollHeight;});
     return dialog;
   }
-  return {page,api,pageErrors,open,calls,allow:()=>{allowed=true;}};
+  return {page,api,pageErrors,open,calls,folder,allow:()=>{allowed=true;}};
 }
+
+test("프로젝트 자료의 검색·안내도·구간 요약에서 원문을 확인하고 승인한 대상만 비교한다", async t => {
+  const {page,folder,pageErrors,calls,allow} = await memoryComparisonWorkspace(t);
+  await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
+  await page.reload();
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("출시 규칙 확인 중");
+  const reads = [];
+  page.on("request",r=>{
+    if (/\/(file|entries|search|memory-comparison|search-comparison)$/.test(r.url()))
+      reads.push(r.url().split("/").pop());
+  });
+  const dialog = page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+  const press = (name,root=dialog)=>root.getByRole("button",{name,exact:typeof name==="string"}).click({timeout:4000});
+  await press("자료 바로가기",page);
+  await press("검색");
+  const query = dialog.getByLabel("검색 문구");
+  const topic = "달빛 여관 귀환";
+  await query.fill(topic);
+  assert.deepEqual(reads,[]);
+  await press("파일 검색");
+  const hit = dialog.locator(".workspace-search li").filter({hasText:"승인 결정:"});
+  await press("79–80줄 함께 열기",hit);
+  const reader = dialog.locator(".material-reader:visible");
+  await reader.getByText("79–80줄 · 범위 직접 입력").waitFor();
+  await reader.getByText(/검색한 버전 [a-f0-9]{8}/).waitFor();
+  assert.match(await reader.innerText(),/하루 한 번, 무료/);
+  assert.deepEqual(reads,["search","file"]);
+  await press("현재 대화에 첨부",reader);
+  await reader.getByText("79–80줄을 첨부했습니다.").waitFor();
+
+  await press("개념 안내도");
+  await press(/^이동과 복귀 ·/);
+  await press(/^달빛 여관 귀환 ·/);
+  await press(/^승인 결정 원문 ·/);
+  await dialog.getByText(/기록한 버전 [a-f0-9]{8}/).waitFor();
+  await dialog.getByLabel("지식 문서").getByText("79–80줄 · 범위 직접 입력").waitFor();
+  await press("구간 요약");
+  await press(/2번째 기록/);
+  await press("원본 대화 열기");
+  const original = page.getByRole("dialog",{name:"요약의 원본 대화"});
+  await original.getByText("로컬 원문 2",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await original.waitFor({state:"hidden"});
+  await press("검색");
+  assert.equal(await query.inputValue(),topic);
+  await press("첨부 발췌");
+  await dialog.getByRole("textbox",{name:"비교 질문"}).fill(topic);
+  await dialog.getByRole("checkbox",{name:/02-출시-결정/}).check();
+  assert.deepEqual(calls,[]);
+  allow();
+  await press("승인하고 검색 비교");
+  const results=dialog.locator(".comparison-results:visible");
+  await results.getByRole("heading",{name:"문구 일치"}).waitFor();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].length,2);
+  assert.match(calls[0][1],/승인 결정:/);
+  await press(/79–80줄 원문 열기/,results.locator("ol"));
+  const source=page.getByRole("dialog",{name:"근거 원문",exact:true});
+  await source.getByRole("heading",{name:"기록한 근거 · 79–80줄"}).waitFor();
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({width:360,height:740});
+  await press("섹션 기억");
+  await dialog.getByRole("textbox",{name:"비교 질문"}).fill("최근 기록");
+  await dialog.getByRole("checkbox",{name:/2번째 기록/}).check();
+  assert.equal(calls.length,1);
+  await press("승인하고 기억 비교");
+  await results.getByRole("heading",{name:"최근성 반영순"}).waitFor();
+  assert.match(await results.innerText(),/의미 유사도순/);
+  assert.match(await results.innerText(),/최근성 \+/);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].length,2);
+  assert.match(calls[1][1],/^2번째 기록/);
+  assert.deepEqual(reads.filter(p=>p==="search-comparison" || p==="search"),["search","search-comparison"]);
+  await press("원본 대화 열기",results.locator("ol").last());
+  await original.getByText("로컬 원문 2",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await original.waitFor({state:"hidden"});
+  await press("첨부 발췌");
+  await results.getByRole("heading",{name:"문구 일치"}).waitFor();
+  assert.equal(await dialog.getByRole("textbox",{name:"비교 질문"}).inputValue(),topic);
+  await press("파일 내용");
+  await press("목록으로");
+  await hit.locator(":focus").waitFor();
+  await press("구간 요약");
+  await press("목록으로");
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await press("개념 안내도");
+  await dialog.getByLabel("지식 문서").getByText("79–80줄 · 범위 직접 입력").waitFor();
+  await press("81줄 선택");
+  await press("지식 발췌 추가");
+  await dialog.getByText("81–81줄을 첨부했습니다.").waitFor();
+  await press("이전 문서");
+  await dialog.getByRole("button",{name:/^승인 결정 원문 ·/}).waitFor();
+  // Removing a previously compared excerpt must not disable comparison of the remaining one.
+  await press("첨부");
+  await press(/02-출시-결정.*79–80줄/);
+  await press("첨부 빼기");
+  await dialog.getByRole("button",{name:/02-출시-결정.*81–81줄/}).waitFor({timeout:3000});
+  await press("검색");
+  await press("첨부 발췌");
+  await dialog.getByRole("checkbox",{name:/81–81줄/}).check();
+  assert.equal(await dialog.getByRole("textbox",{name:"비교 질문"}).inputValue(),topic);
+  assert.ok(await dialog.getByRole("button",{name:"승인하고 검색 비교"}).isEnabled());
+  assert.equal(await results.count(),0);
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(),"출시 규칙 확인 중");
+  assert.equal(calls.length,2);
+  await openComposerSource(page,"자료 모음");
+  await press("구간 요약");
+  await press("구간 요약 작성");
+  await dialog.waitFor({state:"hidden"});
+  await page.getByRole("button",{name:"구간 요약 검색 비교"}).waitFor({timeout:3000});
+  assert.equal(await draft.inputValue(),"출시 규칙 확인 중");
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록에는 안전한 진단만 남긴다", {timeout:60_000}, async t => {
   const {page,api,pageErrors,open} = await memoryComparisonWorkspace(t);

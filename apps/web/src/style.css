@@ -1590,7 +1590,7 @@ header h2 {
 .embedding-compare select { max-width: 100%; }
 .embedding-compare { overflow-wrap: anywhere; }
 
-.chat-dialog.excerpt-picker, .chat-dialog:has(.embedding-compare) { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
+.chat-dialog.excerpt-picker, .chat-dialog:has(> .embedding-compare) { width: min(880px, calc(100vw - 24px)); max-height: 90dvh; }
 @media (max-width: 480px) {
   .chat-dialog.excerpt-picker { padding: var(--space-3); }
   .excerpt-picker .dialog-top { margin-bottom: var(--space-2); }

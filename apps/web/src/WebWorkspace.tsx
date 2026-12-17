@@ -3,7 +3,8 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { newWebLinkInput, type WebLink } from "../../../packages/contracts/src/web-links.ts";
 import type { Project, Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
-import { MaterialFiles } from "./ProjectWorkspace.tsx";
+import { MaterialSearch, MaterialSummaries, useMaterialTabs } from "./MaterialDiscovery.tsx";
+import { MaterialFiles, MaterialGuide } from "./ProjectWorkspace.tsx";
 import { AttachedReferences, type useFileReferences } from "./FileReferences.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
@@ -21,6 +22,7 @@ type MaterialProps = {
   token: string;
   session: Session;
   openFolder: () => void;
+  openCheckpoint: () => void;
   references: ReturnType<typeof useFileReferences>;
   onCatalog: (catalog: WorkspaceCatalog) => void;
 };
@@ -42,18 +44,20 @@ function LinkOptions({link, github, choose}: {link: WebLink; github: boolean; ch
   </>;
 }
 
-function ProjectMaterials({ token, session, openFolder, onCatalog, references, pending, children, focused }: MaterialProps & {
+const materialTabs = [["files","파일"],["web","웹 링크"],["attach","첨부"],
+  ["checkpoint","구간 요약"],["search","검색"],["knowledge","개념 안내도"]] as const;
+
+function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalog, references, pending, children, focused }: MaterialProps & {
   pending: boolean; children: ReactNode; focused: boolean;
 }) {
-  const [tab,setTab] = useState<"files"|"web"|"attach">("web");
+  const {tab,show,visited} = useMaterialTabs<typeof materialTabs[number][0]>("web");
   const filesButton = useRef<HTMLButtonElement>(null);
-  const [browse,setBrowse] = useState(false);
   const [scope,setScope] = useState<{project:Project; section:Section}>();
   const [error,setError] = useState(false);
   const { projectId, sectionId } = session;
   useEffect(() => {
     const controller = new AbortController();
-    // Only the catalog is needed to show permissions. A directory read requires selecting Files.
+    // Display permissions without enumerating the directory or loading the guide.
     api(token,"/api/projects","GET",undefined,controller.signal).then(r => r.json()).then((catalog: WorkspaceCatalog) => {
       if (controller.signal.aborted) return;
       const project = catalog.projects.find(item => item.id === projectId);
@@ -66,27 +70,27 @@ function ProjectMaterials({ token, session, openFolder, onCatalog, references, p
     return () => controller.abort();
   },[token,projectId,sectionId,onCatalog]);
   const project = scope?.project;
+  const showFolder = tab==="files" || tab==="web" || (!project?.root && tab!=="attach");
   function showFiles() {
-    setBrowse(true);
-    setTab("files");
+    show("files");
     filesButton.current?.focus({preventScroll:true});
   }
   return <div className="material-layout" data-focused={focused || undefined}>
     <div className="material-nav" hidden={focused}>
       <strong>{session.sectionLabel}</strong>
       <fieldset aria-label="자료 종류">
-        {([["files","파일"],["web","웹 링크"],["attach","첨부"]] as const).map(([key,label]) =>
+        {materialTabs.map(([key,label]) =>
           <button type="button" key={key} aria-pressed={tab===key} disabled={pending} aria-label={label}
             ref={key==="files" ? filesButton : undefined}
             aria-description={key==="attach" && references.loaded ? `첨부 자료 ${references.refs.length}개` : undefined}
-            onClick={()=>key==="files" ? showFiles() : setTab(key)}>
+            onClick={()=>show(key)}>
             <WorkspaceIcon name={key} size={18}/>{label}
             {key==="attach" && references.loaded && <small>{references.refs.length}</small>}
           </button>)}
       </fieldset>
     </div>
     <div className="material-body">
-      {!focused && tab!=="attach" && <section className="material-folder" aria-label="작업 폴더">
+      {!focused && showFolder && <section className="material-folder" aria-label="작업 폴더">
         {error ? <p role="alert">폴더 정보를 불러오지 못했습니다. 프로젝트 자료를 다시 열어 주세요.</p>
           : !project ? <output>폴더 연결 확인 중…</output>
           : <>
@@ -98,13 +102,25 @@ function ProjectMaterials({ token, session, openFolder, onCatalog, references, p
           </>}
       </section>}
       <div className="material-page" hidden={tab!=="files"}>
-        {browse && scope && (scope.project.root
+        {visited.has("files") && scope && (scope.project.root
           ? <MaterialFiles token={token} session={session} {...scope}/>
           : <p className="material-empty">작업 폴더를 연결하면 파일을 골라 필요한 줄을 첨부할 수 있습니다.</p>)}
       </div>
       <div className="material-page web-workspace" hidden={tab!=="web"}>{children}</div>
       <div className="material-page" hidden={tab!=="attach"}>
         <AttachedReferences split token={token} session={session.id} references={references} openFiles={showFiles}/>
+      </div>
+      <div className="material-page" hidden={tab!=="checkpoint"}>
+        {visited.has("checkpoint") && <MaterialSummaries token={token} session={session.id} edit={openCheckpoint}/>}
+      </div>
+      <div className="material-page" hidden={tab!=="search"}>
+        {visited.has("search") && scope && <MaterialSearch token={token} session={session}
+          scope={scope} refs={references.refs} openFiles={showFiles}/>}
+      </div>
+      <div className="material-page" hidden={tab!=="knowledge"}>
+        {visited.has("knowledge") && scope && (project?.root
+          ? <MaterialGuide token={token} session={session} {...scope}/>
+          : <p className="material-empty">작업 폴더의 INDEX.md에서 개념 안내도를 시작합니다.</p>)}
       </div>
     </div>
   </div>;
