@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { _electron as electron } from "playwright";
+import { openProjectMaterials } from "./fixtures/browser-workspace.mjs";
 
 async function api(page, method, path, data) {
   return page.evaluate(async ({ method, path, data }) => {
@@ -290,7 +291,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await api(resumed, "PUT", `/api/sessions/${first}/section`, { sectionId: section.id });
   await close(resumed);
   const moved = await open();
-  await moved.locator(".section-shortcut").filter({ hasText: "현재 위치" }).waitFor();
+  await moved.locator(".section-label").filter({ hasText: "현재 위치" }).waitFor();
   assert.equal(await active(moved), first);
   assert.equal(await message(moved).inputValue(), "첫 대화만의 메모");
   // Verify the browser handoff without opening a real site on the user's machine.
@@ -311,8 +312,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await moved.getByLabel("영상 해상도").inputValue(),"1080p");
   assert.equal(await moved.getByLabel("영상 프롬프트").inputValue(),"세로 영상 초안");
   await button("미디어 작업실 닫기").click();
-  await button("자료 추가").click();
-  await moved.getByRole("dialog",{name:"자료 추가",exact:true}).getByRole("button",{name:"자료 모음",exact:true}).click();
+  await openProjectMaterials(moved);
   await button("링크 추가").click();
   await moved.getByLabel("링크 이름").fill("웹 검토");
   await moved.getByLabel("HTTPS 주소").fill("https://example.org/work#review");

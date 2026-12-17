@@ -862,9 +862,8 @@ header h2 {
 .rename-conversation input { flex: 1 1 6rem; width: 6rem; min-width: 0; max-width: 24rem; }
 .rename-conversation [role="alert"] { flex-basis: 100%; }
 .conversation-title small { display: block; color: var(--text-muted); overflow-wrap: anywhere; }
-.conversation-title .section-shortcut {
-  display: block; max-width: 100%; padding: 0; border: 0; border-radius: 2px; background: none;
-  color: var(--text-muted); font-size: .85rem; text-decoration: underline; text-underline-offset: .18em;
+.conversation-title .section-label {
+  display: block; max-width: 100%; color: var(--text-muted); font-size: .85rem;
   text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -915,6 +914,8 @@ header h2 {
   }
   .layout:has(> .workspace-rail) > .workspace-panel[open]:not(:modal) > .panel-pages { display:none; }
   .layout:has(> .workspace-panel:modal) > .workspace-rail { visibility:hidden; }
+  /* Keep the composer route when the rail is narrow or the user hid Materials. */
+  .layout:has(> .workspace-rail [data-shortcut="web"]) .composer-sources [data-source="web"] { display:none; }
   .workspace-rail button[aria-pressed="true"] { color:var(--accent-text); background:var(--accent-tint); }
   .workspace-rail button[aria-pressed="true"]::before {
     content:""; position:absolute; left:0; width:3px; height:1.25rem; border-radius:2px; background:currentColor;
@@ -981,7 +982,7 @@ header h2 {
   width: 100%; min-height: 38px; border: 0; font-size: .9375rem;
 }
 .composer-sources svg { flex: none; color: var(--text-muted); }
-.composer-sources .source-hint { font-size: .8125rem; color: var(--text-muted); }
+.composer-sources .index-links button { overflow-wrap: anywhere; }
 .composer-sources button:hover, .composer-sources button:focus-visible { background: var(--surface-hover); }
 .workspace-launch-menu {
   width: min(19rem, calc(100vw - 4rem)); max-height: 66dvh; overflow: auto; padding: var(--space-1);

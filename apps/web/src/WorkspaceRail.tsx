@@ -27,7 +27,7 @@ export function WorkspaceRail({ active, available, layout, referenceCount, choos
   function shortcut(page: Shortcut) {
     const label = railLabels[page];
     const count = page === "references" ? referenceCount : undefined;
-    return <button key={page} type="button" aria-label={`${label} 바로가기`}
+    return <button key={page} type="button" data-shortcut={page} aria-label={`${label} 바로가기`}
       aria-description={count === undefined ? undefined : `첨부 자료 ${count}개`}
       aria-pressed={page === "web" ? undefined : active === page}
       aria-haspopup={page === "web" ? "dialog" : undefined}
