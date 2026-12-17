@@ -1589,6 +1589,7 @@ header h2 {
 }
 .comparison-results { display: grid; gap: var(--space-4); margin-top: var(--space-5); }
 .comparison-results section { min-width: 0; border-top: 1px solid var(--border-control); }
+.comparison-results h3 { scroll-margin-block-start: var(--space-4); }
 .embedding-compare .comparison-results li { margin-block: var(--space-3); }
 .embedding-compare blockquote { margin: var(--space-1) 0; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border); white-space: pre-wrap; }
 .developer-api { display: grid; gap: var(--space-4); max-width: 52rem; overflow-wrap: anywhere; }

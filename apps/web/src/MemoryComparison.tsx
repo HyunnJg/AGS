@@ -3,7 +3,7 @@ import { memoryRecency, type MemoryCandidates, type MemoryComparison as Ranking 
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { CheckpointSourceDialog } from "./CheckpointSourceDialog.tsx";
-import { ComparisonError, ComparisonModel, useTargets } from "./EmbeddingSearch.tsx";
+import { ComparisonError, ComparisonModel, ComparisonResultHeading, useTargets } from "./EmbeddingSearch.tsx";
 import { RankerActions } from "./LocalExtensions.tsx";
 
 export function MemoryComparison({ token, session, close }: { token: string; session: string; close: () => void }) {
@@ -66,14 +66,14 @@ export function MemoryComparison({ token, session, close }: { token: string; ses
         <p>최근성 점수는 저장 시 최대 {memoryRecency.maxBonus}점이며 {memoryRecency.halfLifeDays}일마다 절반으로 줄어듭니다. 저장 시각을 모르면 0점입니다.</p>
         <div className="comparison-results" aria-live="polite">
           {(["semantic", "recent"] as const).map(kind => <section key={kind}>
-            <h3>{kind === "semantic" ? "의미 유사도순" : "최근성 반영순"}</h3>
+            {kind === "semantic" ? <ComparisonResultHeading>의미 유사도순</ComparisonResultHeading> : <h3>최근성 반영순</h3>}
             <ol>{result[kind].map(hit => {
               const candidate = data?.candidates.find(c => c.id === hit.id);
               if (!candidate) return null;
               return <li key={hit.id}>{candidate.summary.slice(0, 80)}
                 <p>{kind === "recent" ? "합계" : "코사인 유사도"} {hit.score.toFixed(3)}
                   {"bonus" in hit && ` · 최근성 +${Number(hit.bonus).toFixed(3)}`}</p>
-                <button type="button" onClick={() => setSource(candidate.version)}>원본 대화 열기</button>
+                <button type="button" aria-haspopup="dialog" onClick={() => setSource(candidate.version)}>원본 대화 열기</button>
               </li>;
             })}</ol>
           </section>)}

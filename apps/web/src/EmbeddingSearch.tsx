@@ -131,6 +131,18 @@ export function ComparisonError({ message }: { message: string }) {
   return <p ref={alert} role="alert">{message}</p>;
 }
 
+export function ComparisonResultHeading({ children }: { children: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  // 결과가 처음 나타날 때만 이동한다. 원문을 닫을 때는 읽던 결과의 초점을 유지한다.
+  useLayoutEffect(() => {
+    const title = heading.current;
+    if (!title) return;
+    title.focus({ preventScroll: true });
+    if (document.activeElement === title) title.scrollIntoView({ block: "start" });
+  }, []);
+  return <h3 ref={heading} tabIndex={-1}>{children}</h3>;
+}
+
 export function ComparisonModel({ usable, target, select }: {
   usable: EmbeddingTarget[]; target: EmbeddingTarget | undefined; select: (provider: string) => void;
 }) {
@@ -152,13 +164,6 @@ export function EmbeddingComparison({ token, session, refs, close }: {
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [result, setResult] = useState<SearchComparison>();
-  const resultHeading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (result) {
-      resultHeading.current?.focus({preventScroll:true});
-      resultHeading.current?.scrollIntoView({block:"start"});
-    }
-  }, [result]);
   const [passage, setPassage] = useState<{ id: string; start: number; end: number }>();
   const openedRef = passage && refs.find(ref => ref.id === passage.id);
   const openedSource = passage && result?.sources[passage.id];
@@ -227,7 +232,7 @@ export function EmbeddingComparison({ token, session, refs, close }: {
       <RankerActions token={token} session={session} input={query} refs={selected} />
       {busy && <output>두 검색 결과를 비교하는 중…</output>}
       {result && <div className="comparison-results" aria-live="polite">
-        <section><h3 ref={resultHeading} tabIndex={-1}>문구 일치</h3>
+        <section><ComparisonResultHeading>문구 일치</ComparisonResultHeading>
         {result.literal.length ? <ul>{result.literal.map(id => resultRow(id))}</ul> : <p>질문과 일치하는 문구가 없습니다.</p>}
         </section><section><h3>의미 유사도순</h3>
         <small>선택한 모든 발췌를 질문과 가까운 순서로 표시합니다.</small>

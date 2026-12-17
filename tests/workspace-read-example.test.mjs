@@ -4307,13 +4307,23 @@ async function visibleComparisonError(dialog, pattern) {
   }), "비교 오류가 대화상자 안에 온전히 보여야 합니다.");
 }
 
-test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록에는 안전한 진단만 남긴다", {timeout:60_000}, async t => {
+async function memoryComparisonWorkspace(t) {
+  const calls = [];
+  let allowed = false;
   const fixture = createServer(async (req,res) => {
     let body = "";
     req.setEncoding("utf8");
     for await (const chunk of req) body += chunk;
+    const {input} = JSON.parse(body);
+    calls.push(input);
+    if (allowed) {
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({
+        data:input.map((_,index)=>({index,embedding:[1,index]})),
+      }));
+      return;
+    }
     res.writeHead(403,{"content-type":"application/json"}).end(JSON.stringify({
-      error:{code:"PERMISSION_DENIED", message:"upstream-private"}, input:JSON.parse(body).input,
+      error:{code:"PERMISSION_DENIED", message:"upstream-private"}, input,
     }));
   });
   fixture.listen(0,"127.0.0.1");
@@ -4337,13 +4347,12 @@ test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록
   const session = await (await api("POST","sessions",{sectionId})).json();
   const path = "sessions/"+session.id;
   for (let i=1;i<=3;i++) {
-    assert.match(await (await api("POST",path+"/chat",{message:"로컬 원문"})).text(),/event: done/);
+    assert.match(await (await api("POST",path+"/chat",{message:`로컬 원문 ${i}`})).text(),/event: done/);
     const draft = await (await api("POST",path+"/checkpoint",{action:"draft",provider:"mock",model:""})).json();
     const summary = i+"번째 기록\n"+"외부에 반복 노출하면 안 되는 승인 원문\n".repeat(16);
     await api("POST",path+"/checkpoint",{...draft,action:"save",approved:true,summary});
   }
-  await api("PUT","settings/call-logs",{enabled:true});
-  for (const [width,height] of [[1280,860],[360,740]]) {
+  async function open(width,height) {
     await page.setViewportSize({width,height});
     await page.reload();
     await openPanelPage(page,"구간 요약");
@@ -4352,6 +4361,16 @@ test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록
     await dialog.getByLabel("비교 질문").fill("질문 원문");
     for (let i=0;i<3;i++) await dialog.getByRole("checkbox").nth(i).check();
     await dialog.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    return dialog;
+  }
+  return {page,api,pageErrors,open,calls,allow:()=>{allowed=true;}};
+}
+
+test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록에는 안전한 진단만 남긴다", {timeout:60_000}, async t => {
+  const {page,api,pageErrors,open} = await memoryComparisonWorkspace(t);
+  await api("PUT","settings/call-logs",{enabled:true});
+  for (const [width,height] of [[1280,860],[360,740]]) {
+    const dialog = await open(width,height);
     const response = page.waitForResponse(r=>r.url().endsWith("/memory-comparison") && r.request().method()==="POST");
     await dialog.getByRole("button",{name:"승인하고 기억 비교"}).click();
     assert.deepEqual(await (await response).json(),{error:"provider_auth",stage:"batch"});
@@ -4370,6 +4389,57 @@ test("펼친 기억 비교의 실패 원인을 즉시 보여주고 호출 기록
   await detail.locator("pre").filter({hasText:"PERMISSION_DENIED"}).waitFor();
   assert.deepEqual(pageErrors,[]);
 });
+
+for (const [width,height] of [[1280,860],[360,740]]) {
+  test(`펼친 기억 비교 재시도 후 첫 결과를 보여 주고 원문을 닫으면 읽던 순위로 돌아온다 (${width}px)`, async t => {
+    const {page,pageErrors,open,calls,allow} = await memoryComparisonWorkspace(t);
+    const dialog = await open(width,height);
+    const approve = dialog.getByRole("button",{name:"승인하고 기억 비교"});
+    await approve.click();
+    await visibleComparisonError(dialog,/일괄 임베딩 실패.*접근 권한/);
+    allow();
+    await approve.click();
+    const heading = dialog.getByRole("heading",{name:"의미 유사도순"});
+    const lists = dialog.locator(".comparison-results ol");
+    const first = lists.first().getByRole("listitem").first();
+    await first.waitFor();
+    // 클릭이나 포커스 조작으로 자동 스크롤되기 전에 제목과 첫 항목 전체가 보이는지 확인한다.
+    for (const row of [heading,first]) {
+      assert.ok(await row.evaluate(el=>{
+        const box = el.getBoundingClientRect(), viewport = el.closest("dialog").getBoundingClientRect();
+        return box.top >= Math.max(0,viewport.top) && box.bottom <= Math.min(innerHeight,viewport.bottom) &&
+          box.left >= Math.max(0,viewport.left) && box.right <= Math.min(innerWidth,viewport.right);
+      }),"검색 결과가 대화상자 안에 보여야 합니다.");
+    }
+    assert.ok(await heading.evaluate(el=>document.activeElement===el));
+    assert.equal(await dialog.getByRole("alert").count(),0);
+    assert.equal(calls.length,2);
+    assert.deepEqual(calls[1],calls[0]);
+    const source = page.getByRole("dialog",{name:"요약의 원본 대화"});
+    for (const [item,keyboard] of [[first,true],[lists.last().getByRole("listitem").last(),false]]) {
+      const opener = item.getByRole("button",{name:"원본 대화 열기"});
+      const index = (await item.innerText()).match(/(\d+)번째 기록/)[1];
+      if (keyboard) {
+        await page.keyboard.press("Tab");
+        assert.ok(await opener.evaluate(el=>document.activeElement===el));
+      } else await opener.scrollIntoViewIfNeeded();
+      const position = await dialog.evaluate(el=>el.scrollTop);
+      if (keyboard) await page.keyboard.press("Enter");
+      else await opener.click();
+      await source.getByText(`로컬 원문 ${index}`,{exact:true}).waitFor();
+      if (keyboard) await page.keyboard.press("Escape");
+      else await source.getByRole("button",{name:"요약의 원본 대화 닫기"}).click();
+      await source.waitFor({state:"hidden"});
+      assert.ok(await opener.evaluate(el=>document.activeElement===el));
+      assert.equal(await dialog.evaluate(el=>el.scrollTop),position);
+      assert.equal(await dialog.getByLabel("비교 질문").inputValue(),"질문 원문");
+      assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),3);
+      assert.equal(await dialog.locator("fieldset pre").count(),3);
+      assert.equal(calls.length,2);
+    }
+    assert.deepEqual(pageErrors,[]);
+  });
+}
 
 test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를 한 번에 비교한다", {timeout:60_000}, async t => {
   const query = "개막일 결정은?";
@@ -4468,6 +4538,7 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   assert.ok(Math.abs(ranking.recent[1].bonus - 0.0125) < 0.0001);
   const lists = dialog.locator(".comparison-results ol");
   await lists.first().waitFor();
+  assert.ok(await dialog.getByRole("heading",{name:"의미 유사도순"}).evaluate(el=>document.activeElement===el));
   assert.match(await lists.first().locator("li").first().innerText(),/종전 기록/);
   assert.match(await lists.last().locator("li").first().innerText(),/새 기록/);
   assert.deepEqual(calls,[[query,fresh,old]]);
