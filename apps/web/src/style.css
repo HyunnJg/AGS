@@ -100,10 +100,20 @@ a:focus-visible {
 .layout {
   display: grid;
   grid-template-columns: clamp(210px, 21vw, 285px) minmax(0, 1fr);
+  --tool-height: 38px;
+  --tool-font: .875rem;
   height: 100dvh;
 }
-.sidebar-toggle, .sidebar-close { display: none; }
-.sidebar-dock { display: contents; }
+.sidebar-toggle, .sidebar-close {
+  display: var(--drawer-button, none); place-items: center; min-width: 44px; min-height: 44px;
+}
+.sidebar-dock { display: var(--sidebar-dock, contents); }
+@media (width < 840px) {
+  .layout { grid-template-columns: minmax(0, 1fr); --drawer-button: inline-grid; --sidebar-dock: none; }
+}
+@media (1000px <= width < 1200px) {
+  .layout.with-workspace { --drawer-button: inline-grid; --sidebar-dock: none; --sidebar-width: 0px; }
+}
 .layout aside {
   background: var(--surface-sidebar);
   border-right: 1px solid var(--border);
@@ -194,6 +204,7 @@ a:focus-visible {
   font-size: clamp(1.6rem, 3vw, 2.55rem);
 }
 .conversation {
+  container: conversation / inline-size;
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -768,9 +779,9 @@ header h2 {
   flex: none; min-width: 44px; min-height: 44px;
 }
 .chat-width-toggle[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-tint); border-color: currentColor; }
-@container chat-header (max-width: 48rem) {
-  .chat-width-toggle { padding-inline: 0; }
-  .chat-width-toggle span:last-child { display: none; }
+/* The default reading column is 780px, plus a 16px gutter on either side. */
+@container conversation (width <= 812px) {
+  .chat-width-toggle { display: none; }
 }
 .panel-toggle[aria-expanded="true"] { color: var(--accent-text); border-color: currentColor; }
 .panel-glyph { display: flex; justify-content: flex-end; width: 20px; height: 16px; border: 2px solid currentColor; border-radius: 3px; }
@@ -880,7 +891,7 @@ header h2 {
 .workspace-rail { display: none; }
 @media (min-width:1000px) {
   .layout:has(> .workspace-rail) { grid-template-columns:clamp(210px,21vw,285px) minmax(0,1fr) 52px; }
-  .layout.with-workspace:has(> .workspace-rail) { grid-template-columns:clamp(175px,18vw,245px) minmax(0,1fr) clamp(335px,32vw,560px) 52px; }
+  .layout.with-workspace:has(> .workspace-rail) { grid-template-columns:var(--sidebar-width,clamp(212px,18vw,245px)) minmax(0,1fr) clamp(335px,32vw,560px) 52px; }
   .workspace-rail {
     display:flex; grid-column:-2; grid-row:1; flex-direction:column; align-items:center; gap:var(--space-1);
     margin:0; padding:var(--space-3) 0; border:0; min-width:0; min-height:0; overflow-y:auto; scrollbar-width:thin;
@@ -936,18 +947,19 @@ header h2 {
 .partial-reply p, .reference-version p { margin: var(--space-1) 0 0; }
 .attached-references article button { margin: var(--space-1-5) var(--space-1-5) var(--space-1-5) 0; }
 .composer .actions { gap: var(--space-1); }
-.composer .actions > button { flex: none; padding-inline: var(--space-2); white-space: nowrap; }
-.composer-tools {
-  --chip-height: 2rem;
-  display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0;
-  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
-  padding: var(--space-1); scroll-padding-inline: var(--space-1);
+.composer .actions > button {
+  flex: none; padding-inline: var(--space-2); white-space: nowrap;
+  min-height: var(--tool-height); font-size: var(--tool-font);
 }
-@container composer (width < 31rem) {
+.composer-tools {
+  display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0;
+  padding: var(--space-1);
+}
+@container composer (width < 36rem) {
   .composer-tools .chip-label { display: none; }
 }
 .composer .actions > .add-source {
-  display: grid; place-items: center; flex: none; padding: 0; width: 2rem; height: 2rem; border-radius: 50%;
+  display: grid; place-items: center; flex: none; padding: 0; width: var(--tool-height); height: var(--tool-height); border-radius: 50%;
 }
 .add-source:hover, .add-source:has(+ .composer-sources:popover-open) {
   background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-border);
@@ -990,7 +1002,7 @@ header h2 {
 .workspace-shortcuts button span { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .workspace-shortcuts button:is(:hover, :focus-visible) { background: var(--surface-hover); }
 @media (width < 768px) {
-  .composer .actions > .add-source { width: 44px; height: 44px; }
+  .layout { --tool-height: 44px; }
   .composer-sources button { min-height: 44px; }
   .layout {
     grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
@@ -1012,26 +1024,20 @@ header h2 {
   }
   .sheet-handle::before { content: ""; width: 2.5rem; height: 4px; border-radius: 2px; background: currentColor; }
   .workspace-panel .panel-pages button { min-height: 44px; min-width: 44px; }
-  .sidebar-dock { display: none; }
-  .sidebar-drawer {
-    inset: 0 auto 0 0; margin: 0; padding: 0; border: 0;
-    width: min(21rem, calc(100% - 44px)); height: 100dvh; max-height: none;
-    color: inherit; background: var(--surface-sidebar);
-  }
-  .sidebar-drawer::backdrop { background: var(--backdrop); }
-  .layout:has(.workspace-panel:modal) .sidebar-drawer:modal { visibility: hidden; }
-  .layout:has(.workspace-panel:modal) .sidebar-drawer::backdrop { background: transparent; }
-  .sidebar-drawer aside { height: 100%; overflow: auto; }
-  .sidebar-toggle, .sidebar-close { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; }
-  .sidebar-close { margin-inline-start: auto; }
   .conversation > header { gap: var(--space-2); }
   .conversation { grid-template-columns: minmax(0, 1fr); }
-  .composer-tools { --chip-height: 44px; }
-  .composer-tools > :is(button, .composer-preset), .composer .actions > button {
-    flex: none; min-height: 44px; white-space: nowrap;
-  }
   .composer .attachment-chip { min-height: 44px; }
 }
+.sidebar-drawer {
+  inset: 0 auto 0 0; margin: 0; padding: 0; border: 0;
+  width: min(21rem, calc(100% - 44px)); height: 100dvh; max-height: none;
+  color: inherit; background: var(--surface-sidebar);
+}
+.sidebar-drawer::backdrop { background: var(--backdrop); }
+.layout:has(.workspace-panel:modal) .sidebar-drawer:modal { visibility: hidden; }
+.layout:has(.workspace-panel:modal) .sidebar-drawer::backdrop { background: transparent; }
+.sidebar-drawer aside { height: 100%; overflow: auto; }
+.sidebar-close { margin-inline-start: auto; }
 .context-limit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .context-limit-heading small { overflow-wrap: anywhere; }
 .context-limit-heading button { font-size: .85rem; padding: var(--space-1) var(--space-2); }
@@ -1457,21 +1463,25 @@ header h2 {
 .dialog-top h2, .model-group h3, .conversation-title h2 { margin: 0; }
 .conversation-title h2 { font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-preset {
-  display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; min-width: 0;
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  flex: none; max-width: calc(50% + 2.5rem); min-width: 0;
   margin: 0; padding: 0; border: 0;
-}
-@media (min-width: 768px) {
-  .composer-preset { flex: none; max-width: 60%; }
 }
 .composer-tools .composer-chip {
   position: relative; display: inline-flex; align-items: center; gap: var(--space-1);
-  min-width: 0; min-height: var(--chip-height); padding: var(--space-1) var(--space-2);
+  min-width: 0; min-height: var(--tool-height); padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface-subtle);
-  color: var(--text); font-size: .875rem; line-height: 1.4; white-space: nowrap;
+  color: var(--text); font-size: var(--tool-font); line-height: 1.4; white-space: nowrap;
 }
 .composer-tools .quick-model { min-width: 5rem; max-width: min(72%, 24rem); }
 .composer-preset label.composer-chip { min-width: 5rem; }
 .composer-preset button { flex: none; }
+@container composer (width < 24rem) {
+  .composer-preset button.composer-chip { display: none; }
+  .composer-tools .quick-model, .composer-tools .composer-preset { flex: 1 1 0; min-width: 0; }
+  .composer-preset label.composer-chip { width: 100%; min-width: 0; }
+  .composer-tools .composer-chip { padding-inline: var(--space-1); }
+}
 .composer-chip .chip-label { color: var(--text-muted); }
 .composer-chip .chip-value { overflow: hidden; text-overflow: ellipsis; }
 .composer-preset .chip-value { max-width: 12rem; }
@@ -1708,7 +1718,7 @@ header h2 {
 .studio-bar button { padding: var(--space-3) var(--space-5); border: 0; border-radius: 0; border-bottom: 3px solid transparent; }
 .studio-bar [aria-selected=true] { border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
 #studio-panel { flex: 1; min-height: 0; }
-.studio-panes { display: none; }
+.studio-panes, .studio-swap { display: none; }
 .studio-progress {
   padding: var(--space-2) var(--studio-gap); background: var(--accent-tint); color: var(--accent-text);
   display: grid; grid-template-columns: minmax(0,1fr) auto; column-gap: var(--space-2); align-items: center;
@@ -2078,11 +2088,21 @@ header h2 {
   .image-studio .dialog-top, .image-studio .studio-panes, .studio-bar button { padding-block: var(--space-1); }
   .studio-confirm, .studio-draft { padding-block: var(--space-2); }
 }
-@media (min-width: 980px) {
+@media (width >= 840px) {
   .image-columns[data-compare] { grid-template-columns: minmax(0,1fr) minmax(280px,24%); }
   .image-columns[data-compare] .studio-editor { display: none; }
 }
-@media (max-width: 979px) {
+@media (840px <= width < 1200px) {
+  .studio-bar .studio-swap {
+    display: block; flex: none; min-height: var(--tool-height); padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--border-control); border-radius: var(--radius-control); font-size: var(--tool-font);
+  }
+  .studio-bar [role=tablist] { margin-inline-end: auto; }
+  .image-columns:not([data-compare]) { grid-template-columns: clamp(304px,37%,380px) minmax(0,1fr); }
+  .image-columns:not([data-compare])[data-beside=history] .studio-result,
+  .image-columns:not([data-compare]):not([data-beside=history]) .studio-history { display: none; }
+}
+@media (width < 840px) {
   .studio-panes { display: flex; gap: var(--space-1); padding: var(--space-2) var(--studio-gap); }
   .studio-panes button { flex: 1; border: 0; }
   .studio-panes [aria-pressed=true] { background: var(--accent-tint); color: var(--accent-text); font-weight: 650; }

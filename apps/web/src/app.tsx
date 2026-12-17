@@ -461,7 +461,11 @@ function Conversation({
   const presetEditButton = useRef<HTMLButtonElement>(null);
   function closePresetEditor() {
     setTool(null);
-    requestAnimationFrame(() => presetEditButton.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const button = presetEditButton.current;
+      const target = button?.checkVisibility() ? button : button?.closest("fieldset")?.querySelector("select");
+      target?.focus({ preventScroll: true });
+    });
   }
   const [excerpt, setExcerpt] = useState<{ opener: HTMLElement; file?: FileStart; mention?: Mention }>();
   const [folder, setFolder] = useState<{ opener: HTMLElement; drop?: FolderDrop }>();
@@ -1553,9 +1557,9 @@ function Workspace({ token }: { token: string }) {
             visible={current.id === id}
             sidebarButton={current.id === id ? sidebarButton : null}
             headerActions={current.id === id && <>
-              <button type="button" className="chat-width-toggle" aria-label="대화 넓게 보기" aria-pressed={wideChat}
-                title={wideChat ? "기본 폭으로 돌아가기" : "대화 넓게 보기"} onClick={toggleChatWidth}>
-                <span aria-hidden="true">↔</span><span>넓게 보기</span>
+              <button type="button" className="chat-width-toggle" aria-label="대화 폭 넓게 보기" aria-pressed={wideChat}
+                title={wideChat ? "기본 대화 폭으로 돌아가기" : "대화 폭 넓게 보기"} onClick={toggleChatWidth}>
+                <span aria-hidden="true">↔</span><span>대화 폭</span>
               </button>
               {panelButton}
             </>}

@@ -24,7 +24,8 @@ export async function closeSidebar(page) {
 export async function reachSidebar(page) {
   const panel = page.locator(".workspace-panel:modal");
   if (await panel.isVisible()) await panel.getByRole("button", {name:panelCloseName}).click();
-  if (page.viewportSize().width < 768 && !await page.locator(".sidebar-drawer:modal").isVisible()) await openSidebar(page);
+  if (!await page.locator(".sidebar-drawer:modal").isVisible() &&
+      await page.getByRole("button", {name:"대화 목록 열기"}).isVisible()) await openSidebar(page);
 }
 
 export async function startSectionChat(page) {

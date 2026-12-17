@@ -40,9 +40,9 @@ test("모바일 대화 목록이 헤더에서 열리고 초안과 검색을 보�
   await drawer.waitFor({state:"hidden"});
   assert.equal(await draft.inputValue(), "목록을 확인한 뒤 이어 쓸 초안");
 
-  await page.setViewportSize({width:767, height:812});
+  await page.setViewportSize({width:839, height:812});
   await openSidebar(page);
-  await page.setViewportSize({width:768, height:812});
+  await page.setViewportSize({width:840, height:812});
   const nav = page.locator(".sidebar-dock").getByRole("navigation", {name:"대화 목록"});
   await nav.waitFor();
   assert.equal(await launcher.count(), 0);
@@ -62,7 +62,7 @@ test("대화 헤더에서 답변과 입력창의 폭을 바꾸고 새 대화와 
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole("button", {name:"첫 대화 시작"}).click();
   const chat = page.locator(".conversation:visible");
-  const toggle = chat.getByRole("button", {name:"대화 넓게 보기", exact:true});
+  const toggle = chat.getByRole("button", {name:"대화 폭 넓게 보기", exact:true});
   const input = chat.getByRole("textbox", {name:"메시지", exact:true});
   await input.fill("너비 비교");
   await chat.getByRole("button", {name:"전송 ↑", exact:true}).click();
@@ -81,13 +81,35 @@ test("대화 헤더에서 답변과 입력창의 폭을 바꾸고 새 대화와 
   await page.reload();
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute("aria-pressed"), "true");
-  await page.setViewportSize({width:375,height:812});
-  const mobileWidth = await width(input);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await toggle.click();
-  assert.equal(await width(input), mobileWidth);
+  for (const size of [1024,841,840,839,813,812,811,768,767,375]) {
+    await page.setViewportSize({width:size,height:812});
+    await chat.getByRole("button",{name:"대화 목록 열기"}).waitFor({state:size < 840 ? "visible" : "hidden"});
+    assert.equal(await toggle.isVisible(),size < 840 && size > 812,`${size}px에서 대화 폭 변경 가능 여부`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
   await page.setViewportSize({width:1600,height:900});
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  assert.ok(await width(input) > initial[1]);
+  await toggle.click();
   assert.equal(await width(input), initial[1]);
+  await input.fill("패널을 바꿔도 유지할 초안");
+  await input.press("F8");
+  await page.locator(".workspace-panel[open]").waitFor();
+  for (const size of [1201,1200,1199,1001,1000,1200,1920]) {
+    await page.setViewportSize({width:size,height:900});
+    await page.locator(".workspace-panel[open]:not(:modal)").waitFor();
+    const launcher = chat.getByRole("button",{name:"대화 목록 열기"});
+    await launcher.waitFor({state:size < 1200 ? "visible" : "hidden"});
+    assert.ok(await width(input) > 460);
+    assert.equal(await toggle.isVisible(),size === 1920);
+    if (size === 1000) {
+      await launcher.click();
+      await page.getByRole("dialog",{name:"대화 목록",exact:true}).getByRole("searchbox").fill("패널");
+    }
+  }
+  await page.locator(".sidebar-drawer:modal").waitFor({state:"hidden"});
+  assert.equal(await page.getByRole("searchbox").inputValue(),"패널");
+  assert.equal(await input.inputValue(),"패널을 바꿔도 유지할 초안");
 });
 
 test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취소·재접속·다른 탭에서도 선택을 유지한다", async t => {
@@ -748,7 +770,7 @@ test("승인 요약 없이 지정한 PR 근거를 재시작 뒤 같은 섹션에
   assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);
   await page.setViewportSize({width:1600,height:900});
   const defaultRecordWidth = (await card.boundingBox()).width;
-  await page.getByRole("button", {name:"대화 넓게 보기", exact:true}).click();
+  await page.getByRole("button", {name:"대화 폭 넓게 보기", exact:true}).click();
   assert.ok((await card.boundingBox()).width > defaultRecordWidth);
   assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);
   const resume = id => page.request.get(`${base}/api/sessions/${id}/resume?include=state`, {headers});
@@ -1895,6 +1917,7 @@ test(
     const panelBox = await panel.boundingBox(),
       chatBox = await chat.boundingBox();
     assert.ok(panelBox && chatBox && panelBox.x >= chatBox.x + chatBox.width);
+    await reachSidebar(page);
     await page
       .getByRole("navigation", { name: "대화 목록" })
       .getByRole("button", { name: "첫 작업", exact: true })
@@ -1904,6 +1927,7 @@ test(
     assert.equal(await page.getByText("첨부 자료 1개", { exact: true }).count(), 0);
     const badge = page.getByRole("button",{name:"첨부 자료 바로가기",exact:true}).locator(".reference-count");
     assert.equal(await badge.count(), 0);
+    await reachSidebar(page);
     await page
       .getByRole("navigation", { name: "대화 목록" })
       .getByRole("button", { name: "연표 확인", exact: true })
@@ -2362,7 +2386,7 @@ test(
     const chatBounds = await page.locator(".conversation:visible").boundingBox();
     const reviewBounds = await reviewPanel.boundingBox();
     assert.ok(chatBounds.x + chatBounds.width <= reviewBounds.x + 1);
-    await reviewPanel.getByRole("button", {name:"넓게 보기"}).click();
+    await reviewPanel.getByRole("button", {name:"패널 확장"}).click();
     await reviewPanel.and(page.locator(":modal")).waitFor();
     assert.equal(await editor.getByLabel("검토 모델에 보낼 내용").inputValue(), "안내문 표현을 검토해 주세요.");
     assert.ok(await chooseRef.isChecked());
@@ -4275,19 +4299,22 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   await page.locator(`[data-provider="openai"][data-model="${modelName}"]`).click();
   await modelButton.getByText(modelName, {exact:true}).waitFor();
   const presetChip = controls.locator("label");
-  for (const width of [320, 375, 768, 1440]) {
+  for (const width of [320, 360, 375, 480, 768, 840, 1440]) {
     await page.setViewportSize({width,height:850});
     const area = await composer.boundingBox();
     const sendButton = composer.getByRole("button", {name:"전송 ↑"});
     const send = await sendButton.boundingBox();
     assert.ok(send.x >= area.x && send.x + send.width <= area.x + area.width);
-    const visibleTools = width < 768 ? await composer.locator(".composer-tools").boundingBox() : area;
+    const tools = composer.locator(".composer-tools");
+    const visibleTools = await tools.boundingBox();
+    assert.ok(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`${width}px에서 도구가 한 줄에 들어가야 한다`);
     const model = await modelButton.boundingBox();
     for (const control of [modelButton, presetChip]) {
       assert.ok(await control.locator(".chip-value").evaluate(el => el.clientWidth > 0), `${width}px에서 선택한 이름이 가려짐`);
     }
-    for (const chip of [modelButton, presetChip, edit]) {
-      await chip.scrollIntoViewIfNeeded();
+    const compact = width <= 375;
+    assert.equal(await edit.isVisible(),!compact);
+    for (const chip of compact ? [modelButton,presetChip] : [modelButton,presetChip,edit]) {
       const box = await chip.boundingBox();
       assert.ok(box.x >= visibleTools.x - 1 && box.x + box.width <= visibleTools.x + visibleTools.width + 1);
       assert.equal(box.height, model.height);
@@ -4301,8 +4328,16 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
     await modelButton.focus();
     await page.keyboard.press("Tab");
     await picker.and(page.locator(":focus")).waitFor();
-    await page.keyboard.press("Tab");
-    await edit.and(page.locator(":focus")).waitFor();
+    if (compact) {
+      await picker.selectOption({label:"지침 편집…"});
+      await editor.waitFor();
+      await page.keyboard.press("Escape");
+      await picker.and(page.locator(":focus")).waitFor();
+      assert.equal(await picker.locator("option:checked").textContent(),name);
+    } else {
+      await page.keyboard.press("Tab");
+      await edit.and(page.locator(":focus")).waitFor();
+    }
   }
   assert.equal(await draft.inputValue(), "이어서 작성");
   await edit.click();

@@ -18,12 +18,16 @@ export function ComposerPreset({ value, customPresets, disabled, change, edit, e
       <span className="chip-label" aria-hidden="true">{custom ? "내 분야 프리셋" : "분야 프리셋"}</span>
       <span className="chip-value" aria-hidden="true">{name}</span>
       <span aria-hidden="true">▾</span>
-      <select aria-label="분야 프리셋" value={value} onChange={event => change(event.target.value as Preset)}>
+      <select aria-label="분야 프리셋" value={value} onChange={event => {
+        if (event.target.value === "edit-instructions") edit();
+        else change(event.target.value as Preset);
+      }}>
         {Object.entries(presets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         {custom && !selected && <option value={value}>사용자 프리셋</option>}
         {available.length > 0 && <optgroup label="사용자 프리셋">
           {available.map(item => <option key={item.id} value={item.id}>{optionName(item)}</option>)}
         </optgroup>}
+        <option value="edit-instructions">지침 편집…</option>
       </select>
     </label>
     <button className="composer-chip" ref={editButton} type="button" aria-haspopup="dialog" onClick={edit}>지침 편집</button>

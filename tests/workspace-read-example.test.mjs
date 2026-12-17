@@ -1149,7 +1149,7 @@ test("작업 전환은 나란히 볼 때 오른쪽에만, 전체 화면과 좁�
   const review = panel.getByRole("heading",{name:"독립 검토",exact:true});
   await review.and(page.locator(":focus")).waitFor();
   await page.keyboard.press("Tab");
-  assert.ok(await button(panel,"넓게 보기").evaluate(async button => {
+  assert.ok(await button(panel,"패널 확장").evaluate(async button => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return document.activeElement === button;
   }), "패널을 연 직후 Tab으로 이동한 포커스 유지");
@@ -1816,7 +1816,7 @@ test("작업 패널의 닫기 문구가 열린 상태에서도 화면 폭에 맞
     await closeButton(label).waitFor();
     assert.equal(await closeButton(label).innerText(), label);
   }
-  await panel.getByRole("button", {name:"넓게 보기"}).click();
+  await panel.getByRole("button", {name:"패널 확장"}).click();
   await panel.and(page.locator(":modal")).waitFor();
   await closeButton("패널 닫기").click();
   await draft.and(page.locator(":focus")).waitFor();
@@ -2127,7 +2127,7 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
   await materials(1).click();
   await checkDock("첨부 자료");
   assert.equal(await materials(1).locator(".reference-count").innerText(), "1");
-  await button("넓게 보기").click();
+  await button("패널 확장").click();
   const tab = button("첨부 자료");
   assert.equal(await tab.getAttribute("aria-description"), "첨부 자료 1개");
   assert.equal(await tab.locator(".reference-count").innerText(), "1");
@@ -2882,7 +2882,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
     assert.ok(button && button.y + button.height <= page.viewportSize().height + 1);
   }
   await checkNoteScroll();
-  await btn("넓게 보기").click();
+  await btn("패널 확장").click();
   await panel.and(page.locator(":modal")).waitFor();
   await panel.getByRole("button",{name:"프로젝트 파일"}).click();
   const widePanel = name => page.getByRole("dialog",{name,exact:true}).and(page.locator(":modal"));
@@ -2896,7 +2896,7 @@ test("인수인계 노트의 답변·구간 요약 원문을 확인하고 선택
   await page.setViewportSize({width:390,height:820});
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("dialog[aria-label='작업 인수인계 노트']")?.matches(":modal"));
-  assert.equal(await btn("넓게 보기").count(),0);
+  assert.equal(await btn("패널 확장").count(),0);
   await checkNoteScroll();
   await page.setViewportSize({width:1280,height:800});
   await page.waitForFunction(() => document.querySelector("dialog[aria-label='작업 인수인계 노트']")?.matches("[open]:not(:modal)"));
@@ -4786,6 +4786,51 @@ async function assertStudioVisible(locator) {
   assert.ok(visible, await locator.innerText()+" / "+JSON.stringify(locator.page().viewportSize()));
 }
 
+test("미디어 작업실은 폭에 맞춰 초안과 결과·기록을 전환하고 입력과 선택을 유지한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button",{name:"미디어 작업실",exact:true}).click();
+  const studio = page.getByRole("dialog",{name:"미디어 작업실"});
+  const button = name=>studio.getByRole("button",{name,exact:true});
+  const resize = width=>page.setViewportSize({width,height:740});
+  const prompt = studio.getByLabel("이미지 프롬프트");
+  await prompt.fill("전시 포스터");
+  const panels = async expected=>{
+    const visible = await studio.locator(".image-columns > section:visible").evaluateAll(els=>els.map(el=>el.getAttribute("aria-label")));
+    assert.deepEqual(visible,expected);
+    assert.ok(await studio.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  };
+  const draft="이미지 초안",result="결과 미리보기",history="생성 기록";
+  for (const width of [1201,1200,1199,980,979,841,840,839,360]) {
+    await resize(width);
+    await panels(width>=1200 ? [draft,result,history] : width>=840 ? [draft,result] : [draft]);
+    await assertStudioVisible(button("보낼 내용 확인"));
+  }
+  await button("기록").click();
+  await studio.getByLabel("선별 상태").selectOption("favorite");
+  await resize(840);
+  await panels([draft,history]);
+  await button("결과 보기").press("Enter");
+  await panels([draft,result]);
+  await button("생성 기록 보기").click();
+  await panels([draft,history]);
+  await prompt.focus();
+  await panels([draft,history]);
+  await resize(839);
+  await panels([draft]);
+  assert.ok(await prompt.evaluate(el=>document.activeElement===el));
+  await resize(840);
+  await panels([draft,history]);
+  await resize(1200);
+  await panels([draft,result,history]);
+  assert.equal(await studio.getByLabel("선별 상태").inputValue(),"favorite");
+  assert.equal(await prompt.inputValue(),"전시 포스터");
+  await prompt.focus();
+  await resize(839);
+  await panels([draft]);
+  assert.ok(await prompt.evaluate(el=>document.activeElement===el));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("미디어 작업실은 작은 높이에서도 초안 확인과 유료 승인·복귀를 가리지 않는다", {timeout:45_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   for (const provider of ["openai","gemini"]) {
@@ -5622,6 +5667,8 @@ test("참조 이미지를 새 이미지와 영상에 승인 후 한 번만 보�
     [{session:outside.id},409],[{session:""},400],[{model:"gpt-image-1-mini"},400],
   ]) assert.equal((await send("POST","/api/images",{...image,id:crypto.randomUUID(),...patch})).status(),status);
   await page.setViewportSize({width:390,height:810});
+  await button("이 섹션 채택작").and(page.locator(":focus")).waitFor();
+  await button("결과").click();
   await button("이어 만들기").click();
   await button("영상으로 만들기").click();
   assert.equal(await page.getByLabel("영상 프롬프트").inputValue(),"파도가 밀려온다");

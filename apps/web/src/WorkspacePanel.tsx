@@ -118,7 +118,7 @@ export function WorkspacePanel({ id, title, open, side, pages, referenceCount, t
         <h2 tabIndex={-1}>{title}</h2>
         <div className="workspace-actions">
           <button type="button" className="workspace-size" onClick={toggleSide}>
-            {side ? "넓게 보기" : "대화와 나란히 보기"}
+            {side ? "패널 확장" : "대화와 나란히 보기"}
           </button>
           <button type="button" onClick={close}>
             <span className="panel-close-label">패널 닫기</span>

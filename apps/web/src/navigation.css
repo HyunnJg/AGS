@@ -6,10 +6,8 @@
   .brand-name { display:none; }
   .brand-short { display:inline; }
 }
-@media (width < 768px) {
-  .brand-name { display:none; }
-  .brand-short { display:inline; }
-}
+.sidebar-drawer .brand-name { display:none; }
+.sidebar-drawer .brand-short { display:inline; }
 .brand .command-launch {
   margin-inline-start:auto; padding:0; width:34px; height:34px; display:grid; place-items:center;
   border:0; background:transparent; color:var(--text-muted);
