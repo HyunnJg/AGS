@@ -17,7 +17,7 @@ export function MaterialSplit({ label, list, detail }: {
   useLayoutEffect(() => {
     if (showing && reader.current) {
       reader.current.focus({preventScroll:true});
-    } else if (wasReading.current && items.current?.checkVisibility()) {
+    } else if (wasReading.current && items.current?.checkVisibility() && !items.current.contains(document.activeElement)) {
       const target = items.current.querySelector<HTMLElement>('[aria-current="true"]') ?? items.current;
       target.focus({preventScroll:true});
       target.scrollIntoView({block:"nearest"});
