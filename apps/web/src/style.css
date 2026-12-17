@@ -1731,7 +1731,10 @@ header h2 {
 }
 .studio-confirm p { grid-column: 1 / -1; }
 .studio-confirm button { min-height: 40px; padding-inline: var(--space-1); word-break: keep-all; }
-.studio-confirm small { text-align: end; text-wrap: balance; }
+.studio-confirm small { text-align: end; }
+.studio-confirm small, .studio-connect, .studio-draft .image-preview > p {
+  word-break: keep-all; text-wrap: balance;
+}
 .image-columns h3, .image-columns h4, .image-columns p { margin: 0; }
 .image-columns h3 { font-size: 1.1rem; }
 .image-columns small { font-size: .85rem; color: var(--text-muted); font-weight: 400; }
