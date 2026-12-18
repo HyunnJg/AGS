@@ -47,7 +47,7 @@
 .material-folder span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .material-folder button { font-size: inherit; }
 .material-page { min-height: 0; flex: 1; }
-.material-ranking, .material-guide, .material-page.web-workspace {
+.material-ranking, .material-page.web-workspace {
   overflow: auto; padding: var(--material-gap) max(var(--material-gap), (100% - 960px)/2);
 }
 .material-guide { height: 100%; }
@@ -145,15 +145,39 @@
 .material-comparison fieldset > button { justify-self: start; background: var(--accent); color: var(--on-accent); }
 .material-comparison :is(h3, p) { margin-block: var(--space-1); }
 .material-comparison .match-case input { flex: none; }
+
+/* Measure the space left after the navigation and optional results list.
+   Keep scrolling on the full pane even when the text column reaches its limit. */
+.material-detail > .material-reader { flex: 1; }
+.material-reader { container-type: size; }
+.material-reader > :is(.file-browser, .attached-references, .approved-summary, .summary-origin) {
+  --material-text: clamp(16px, 13px + .5cqi, 20px);
+  max-width: calc(56 * var(--material-text));
+  margin-inline: auto;
+}
+.material-reader :is(.file-browser header, .attached-references article, .summary-origin) > strong,
+.material-reader .approved-summary {
+  font-size: var(--material-text);
+}
+.material-reader .approved-summary { line-height: 1.75; }
 .material-reader .attached-references { padding: 0; }
 .material-reader .attached-references article { padding: 0; border: 0; margin: 0; }
 .material-reader .attached-references article button, .material-reader .file-browser header button {
   font-size: var(--tool-font); min-height: var(--tool-height); padding: var(--space-1) var(--space-2);
 }
-.material-reader .attached-references pre { font: inherit; line-height: 1.8; padding: var(--space-4); background: var(--surface-subtle); }
-.material-reader .file-browser > small { display: block; color: var(--text-muted); margin-block: var(--space-1); }
+.material-reader .attached-references pre {
+  font-family: inherit; font-size: var(--material-text); line-height: 1.8;
+  padding: clamp(var(--space-3), 1.8cqi, var(--space-6)); background: var(--surface-subtle);
+}
+.material-reader .file-browser > small {
+  display: block; color: var(--text-muted); margin-block: var(--space-1);
+  font-size: max(14px, .8 * var(--material-text));
+}
 .material-reader .file-browser pre {
-  max-height: 50dvh; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; border-radius: var(--radius-control);
+  font-size: var(--material-text); padding: clamp(var(--space-2), 1.5cqi, var(--space-5));
+  /* Leave space for the file heading, line hints and attachment controls. */
+  max-height: clamp(8rem, 100cqh - 15rem, 50dvh);
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; border-radius: var(--radius-control);
 }
 .material-reader .document-line { width: 100%; padding-left: calc(5ch + var(--space-2)); }
 .material-reader .document-line button { margin-left: calc(-5ch - var(--space-2)); }
@@ -166,7 +190,7 @@
 .material-reader .file-browser form :is(button, summary) { font-size: var(--tool-font); min-height: var(--tool-height); }
 .material-reader .file-browser form summary { align-content: center; }
 .material-reader .excerpt-toolbar {
-  justify-content: space-between; padding-block: var(--space-3); background: var(--surface); border-block: 1px solid var(--border);
+  justify-content: space-between; padding-block: var(--space-2); background: var(--surface); border-block: 1px solid var(--border);
 }
 .material-reader .attach-lines { margin-block: var(--space-3); color: var(--text-muted); }
 .material-reader .excerpt-toolbar button { color: var(--on-accent); background: var(--accent); }
@@ -215,6 +239,13 @@
 @media (width < 760px) and (height < 660px) {
   .project-materials > .dialog-top, .material-nav { padding-block: var(--space-1); }
   .material-nav strong { display: none; }
-  .material-reader .file-browser pre { max-height: clamp(8rem, 100dvh - 416px, 34dvh); margin-block: var(--space-2); }
-  .project-materials .material-reader .excerpt-toolbar { position: static; }
+}
+@container (height < 26rem) {
+  .material-reader .file-browser pre { max-height: clamp(6rem, 100cqh - 13.5rem, 50dvh); margin-block: var(--space-2); }
+  .material-reader .file-browser header { padding-bottom: var(--space-1); margin-bottom: var(--space-1); }
+  .material-reader .file-browser .excerpt-toolbar { position: static; padding-block: var(--space-1); }
+}
+/* The guide can wrap both navigation buttons onto an extra row. */
+@container (width < 32rem) {
+  .material-guide .file-browser pre { max-height: clamp(8rem, 100cqh - 20rem, 50dvh); }
 }

@@ -4979,6 +4979,84 @@ for (const width of [1280,360]) {
   });
 }
 
+test("프로젝트 자료는 목록 옆 공간에 따라 원문과 발췌를 확대하고 줄 범위를 유지한다", async t => {
+  const {page,folder,pageErrors,calls} = await memoryComparisonWorkspace(t);
+  await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
+  const size = (width,height=840)=>page.setViewportSize({width,height});
+  await size(1366);
+  await page.reload();
+  await openProjectMaterials(page);
+  const dialog = page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+  const reader = dialog.locator(".material-reader:visible");
+  const button = name=>dialog.getByRole("button",{name,exact:typeof name==="string"});
+  await dialog.getByLabel("검색 문구").fill("달빛 여관 귀환");
+  await button("파일 검색").click();
+  await button("79–80줄 함께 열기").click();
+  await reader.getByText("79–80줄 · 범위 직접 입력").waitFor();
+
+  async function measure(width) {
+    await size(width);
+    return reader.locator("pre, .approved-summary").evaluate(el=>{
+      const style = getComputedStyle(el);
+      const menu = el.closest(".material-layout").querySelector(".material-nav button");
+      return {
+        menu:getComputedStyle(menu).fontSize, font:parseFloat(style.fontSize),
+        line:parseFloat(style.lineHeight), padding:parseFloat(style.paddingLeft),
+        width:el.getBoundingClientRect().width,
+      };
+    });
+  }
+  async function checkScale() {
+    const laptop = await measure(1366), desktop = await measure(1920);
+    const wide = await measure(2560), ultra = await measure(3840);
+    for (const key of ["font","line","padding","width"]) {
+      assert.ok(laptop[key]<desktop[key] && desktop[key]<wide[key], key);
+      assert.ok(ultra[key]<=wide[key]*1.02, key);
+    }
+    for (const view of [laptop,desktop,wide,ultra]) {
+      assert.equal(view.menu,laptop.menu);
+      assert.ok(view.font>=16 && view.font<=20 && view.width<=view.font*58);
+    }
+    return laptop;
+  }
+  const split = await checkScale();
+  await button("79줄 선택").click();
+  await button("80줄 선택").click({modifiers:["Shift"]});
+  for (const [w,h] of [[1366,768],[760,600],[759,600],[375,740],[320,640]]) {
+    await size(w,h);
+    assert.deepEqual(await reader.locator("[data-line][aria-pressed=true]").evaluateAll(
+      els=>els.map(el=>el.dataset.line)), ["79","80"]);
+    assert.ok(await reader.evaluate(el=>[el,el.querySelector("pre")].every(x=>x.scrollWidth<=x.clientWidth+1)));
+    assert.ok(await reader.evaluate(el=>el.querySelector("pre").getBoundingClientRect().bottom <=
+      el.querySelector(".excerpt-toolbar").getBoundingClientRect().top), w+"px 원문과 첨부 줄 분리");
+    for (const name of w<760 ? ["목록으로","첨부만","첨부하고 초안으로"] : ["첨부만","첨부하고 초안으로"]) {
+      assert.ok(await button(name).evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return r.top>=0 && r.bottom<=innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }), w+"px "+name);
+    }
+  }
+  await button("목록으로").click();
+  await button("79–80줄 함께 열기").and(page.locator(":focus")).press("Enter");
+  await button("첨부만").click();
+  await reader.getByText("79–80줄을 첨부했습니다.").waitFor();
+  await button("첨부").click();
+  await button(/02-출시-결정/).click();
+  await reader.getByText(/하루 한 번, 무료/).waitFor();
+  await checkScale();
+  await button("구간 요약").click();
+  await button(/2번째 기록/).click();
+  assert.ok((await measure(1920)).font>split.font);
+  await button("개념 안내도").click();
+  await button(/^이동과 복귀 ·/).click();
+  await button(/^달빛 여관 귀환 ·/).click();
+  await button(/^승인 결정 원문 ·/).click();
+  await reader.getByText(/기록한 버전/).waitFor();
+  assert.ok((await measure(1366)).font>split.font, "같은 창에서도 목록 없는 원문이 더 넓다");
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("프로젝트 자료의 검색·안내도·구간 요약에서 원문을 확인하고 승인한 대상만 비교한다", async t => {
   const {page,folder,pageErrors,calls,allow} = await memoryComparisonWorkspace(t);
   await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
