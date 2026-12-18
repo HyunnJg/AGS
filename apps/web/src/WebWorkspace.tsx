@@ -5,7 +5,8 @@ import type { Project, Section, WorkspaceCatalog } from "../../../packages/contr
 import { api } from "./api.ts";
 import { MaterialSearch, MaterialSummaries, useMaterialTabs } from "./MaterialDiscovery.tsx";
 import { MaterialFiles, MaterialGuide } from "./ProjectWorkspace.tsx";
-import type { SearchReturn } from "./WorkspaceSearch.tsx";
+import { fileSearchScope, type SearchReturn } from "./WorkspaceSearch.tsx";
+import { restoreDirectory, type DirectoryNavigation } from "./material-location.ts";
 import { AttachedReferences, type useFileReferences } from "./FileReferences.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { githubDocument, type GitHubDocument } from "../../../packages/contracts/src/github-document.ts";
@@ -25,6 +26,7 @@ type MaterialProps = {
   openFolder: () => void;
   openCheckpoint: () => void;
   searchReturn: SearchReturn;
+  directoryMemory: DirectoryNavigation["memory"];
   references: ReturnType<typeof useFileReferences>;
   onCatalog: (catalog: WorkspaceCatalog) => void;
 };
@@ -49,32 +51,44 @@ function LinkOptions({link, github, choose}: {link: WebLink; github: boolean; ch
 const materialTabs = [["search","검색"],["files","파일"],["web","웹 링크"],
   ["attach","첨부"],["checkpoint","구간 요약"],["knowledge","개념 안내도"]] as const;
 
-function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalog, references, pending, children, focused, searchReturn }: MaterialProps & {
+function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalog, references, pending, children, focused, searchReturn, directoryMemory }: MaterialProps & {
   pending: boolean; children: ReactNode; focused: boolean;
 }) {
   const filesButton = useRef<HTMLButtonElement>(null);
-  const [scope,setScope] = useState<{project:Project; section:Section}>();
+  const [scope,setScope] = useState<{project:Project; section:Section; directory:DirectoryNavigation}>();
   const [error,setError] = useState(false);
-  const { projectId, sectionId } = session;
+  const { id, projectId, sectionId, sectionRevision } = session;
+  const [previousSearch] = useState(searchReturn.previous?.scope);
+  const explicitTab = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
-    // Display permissions without enumerating the directory or loading the guide.
-    api(token,"/api/projects","GET",undefined,controller.signal).then(r => r.json()).then((catalog: WorkspaceCatalog) => {
+    // Check the current connection before sending any remembered relative path.
+    api(token,"/api/projects","GET",undefined,controller.signal).then(r => r.json()).then(async (catalog: WorkspaceCatalog) => {
       if (controller.signal.aborted) return;
       const project = catalog.projects.find(item => item.id === projectId);
       const section = catalog.sections.find(item => item.id === sectionId && item.projectId === projectId);
       if (project && section) {
-        setScope({project,section});
+        const scope = fileSearchScope({id,projectId,sectionId,sectionRevision}, project.rootKey);
+        const place = directoryMemory.current;
+        let restored: DirectoryNavigation["restored"];
+        if (place && place.scope === scope && project.rootKey && !explicitTab.current && previousSearch !== scope) {
+          // A missing folder or page returns to the normal, fresh overview.
+          restored = await restoreDirectory(token, project, place, controller.signal).catch(() => undefined);
+          if (controller.signal.aborted) return;
+        }
+        if (!restored || explicitTab.current) directoryMemory.current = undefined;
+        setScope({project,section,directory:{scope,memory:directoryMemory,restored:explicitTab.current ? undefined : restored}});
         onCatalog(catalog);
       } else setError(true);
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  },[token,projectId,sectionId,onCatalog]);
+  },[token,id,projectId,sectionId,sectionRevision,onCatalog,directoryMemory,previousSearch]);
   const project = scope?.project;
-  const initial = project?.root ? "search" : project || error ? "web" : "loading";
+  const initial = project?.root ? scope?.directory.restored?.tab ?? "search" : project || error ? "web" : "loading";
   const {tab,show,visited} = useMaterialTabs<typeof materialTabs[number][0] | "loading">(initial);
   const showFolder = tab==="files" || tab==="web" || tab==="search" || (!project?.root && tab!=="attach");
   function showFiles() {
+    explicitTab.current = true;
     show("files");
     filesButton.current?.focus({preventScroll:true});
   }
@@ -86,7 +100,7 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
           <button type="button" key={key} aria-pressed={tab===key} disabled={pending} aria-label={label}
             ref={key==="files" ? filesButton : undefined}
             aria-description={key==="attach" && references.loaded ? `첨부 자료 ${references.refs.length}개` : undefined}
-            onClick={()=>show(key)}>
+            onClick={()=>{ explicitTab.current = true; show(key); }}>
             <WorkspaceIcon name={key} size={18}/>{label}
             {key==="attach" && references.loaded && <small>{references.refs.length}</small>}
           </button>)}

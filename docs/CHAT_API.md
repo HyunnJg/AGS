@@ -303,6 +303,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `GET /api/projects/recent-folders` | 현재 연결 중인 작업 폴더를 마지막 목록 조회 성공순으로 최대 5개 반환한다. 각 항목은 `{name,root}`이며 전체 경로가 같은 항목은 한 번만 표시한다. 선택 후에는 기존 폴더 미리보기와 승인 절차를 거친다. |
 | `GET /api/projects/{id}/shortcuts` | `{rootKey,favorites:[{kind,path}],recentFolders:string[]}`를 반환한다. 즐겨찾기는 최근 등록순이고 최근 하위 폴더는 성공한 탐색순으로 중복과 즐겨찾기를 제외해 최대 5개까지 반환한다. 목록을 읽을 때 파일을 열지 않는다. |
 | `GET /api/projects/{id}/materials` | `shortcuts` 응답에 `recent`와 `directory`를 더한다. recent는 최근 성공한 첨부 위치 `{path,start,end}`를 중복 없이 최대 5개, directory는 최상위의 첫 페이지 `{entries:[{kind,name}],next}`를 담는다. 본문·절대 경로·활동 상세는 반환하지 않는다. 방문과 활동 기록을 남기지 않는다. 연결이 없거나 조회 도중 바뀌면 409다. |
+| `POST /api/projects/{id}/materials` | 같은 응답의 `directory`에 이전 목록을 다시 읽어 담는다. `{rootKey,path,offset}`이 필요하다. 등록 폴더 기준 상대 경로와 0 이상의 정수 위치에서 최대 100개를 조회한다. 빈 경로는 최상위다. 연결 식별값 누락·불일치는 409다. `entries`와 같은 경로 검사를 적용하며 복원 조회는 최근 폴더 순서와 활동 기록을 바꾸지 않는다. |
 | `PUT /api/projects/{id}/shortcuts` | `{rootKey,kind,path,pinned}`로 등록 또는 해제하고 갱신된 목록을 반환한다. kind는 `folder` 또는 `file`, path는 비어 있지 않은 상대 경로, pinned는 불리언이다. 추가 시 경로 범위와 종류를 확인한다. 숨김 항목·제외 폴더는 등록하지 않는다. 사라진 항목도 해제할 수 있다. 연결 불일치 또는 프로젝트당 20개 초과 시 409다. |
 | `POST /api/projects/example` | 빈 작업공간에서 `{}`를 보내면 동봉된 전시 예제 문서를 작업실 데이터 폴더 옆의 새 `ags-example-*` 폴더에 복사한다. 읽기 전용 프로젝트와 일반 섹션을 함께 생성하고 201과 `{id}`를 반환한다. 이미 프로젝트가 있으면 409, 복사할 수 없으면 503이다. |
 | `POST /api/projects/pick-folder` | Windows 데스크톱에서 폴더 선택 창을 열고 `{path}`를 반환한다. 취소하면 path는 null이다. 폴더를 등록하지 않는다. |

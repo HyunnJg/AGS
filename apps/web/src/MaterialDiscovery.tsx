@@ -8,6 +8,7 @@ import { MaterialSplit } from "./MaterialSplit.tsx";
 import { MemoryComparison, useMemoryCandidates } from "./MemoryComparison.tsx";
 import { MaterialFileSearch } from "./ProjectWorkspace.tsx";
 import type { SearchReturn } from "./WorkspaceSearch.tsx";
+import type { DirectoryNavigation } from "./material-location.ts";
 
 // Mount on first selection only. Hidden pages retain form values, scroll and results.
 export function useMaterialTabs<T extends string>(initial: T) {
@@ -58,7 +59,7 @@ const targets = [["file","파일 내용"],["excerpt","첨부 발췌"],["memory",
 export function MaterialSearch({token,session,scope,refs,openFiles,searchReturn}: {
   searchReturn: SearchReturn;
   token: string; session: Session; refs: FileReference[]; openFiles: () => void;
-  scope: {project:Project;section:Section};
+  scope: {project:Project;section:Section;directory:DirectoryNavigation};
 }) {
   const {tab,show,visited}=useMaterialTabs<typeof targets[number][0]>("file");
   return <div className="material-search">
