@@ -4,6 +4,44 @@
   container: settings / inline-size;
   min-width: 0;
 }
+
+.provider-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 21em) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+}
+.provider-setup > :not(.provider-picker, .provider-actions) { grid-column: 1 / -1; min-width: 0; }
+.provider-picker { display: grid; gap: var(--space-1); min-width: 0; }
+.provider-picker > span { font-weight: 600; }
+.provider-picker :is(strong, select) { min-height: 44px; }
+.provider-picker strong { display: flex; align-items: center; font-size: 1.05em; }
+.provider-actions, .connection-buttons {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+}
+.provider-actions { min-height: 44px; }
+.provider-actions output { color: var(--text-muted); margin-inline-end: auto; }
+.provider-actions button, .connection-buttons button {
+  min-height: 38px; padding: var(--space-1-5) var(--space-3);
+}
+.provider-actions [aria-expanded="true"] {
+  background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-border);
+}
+.provider-setup .provider-connection { margin: 0; padding: var(--space-4); }
+.provider-setup > form fieldset, .provider-setup .provider-connection fieldset {
+  margin: 0; display: grid; gap: var(--space-3); padding: 0; border: 0; min-width: 0;
+}
+.provider-setup > form { max-width: 42rem; }
+.provider-setup > form button { justify-self: start; }
+@container settings (width < 800px) {
+  .provider-setup { grid-template-columns: minmax(0, 1fr); }
+  .provider-actions button, .connection-buttons button, .provider-roles button { min-height: 44px; }
+}
+@container settings (width < 440px) {
+  .provider-actions output { flex-basis: 100%; }
+  .provider-actions button { flex: auto; }
+}
+
 .settings-content > .settings-detail {
   --settings-text: clamp(15px, 12px + .3125cqi, 19px);
   --settings-caption: max(14px, var(--settings-text) * .9);
@@ -18,8 +56,9 @@
   margin-bottom: clamp(var(--space-4), 1.6cqi, var(--space-8));
 }
 .settings-content .settings-detail :is(label, small, .context-preview, .runtime dt),
-.settings-content .provider-pills :is(legend, button),
-.settings-content .provider-history-row > button,
+.settings-content .provider-picker > span,
+.settings-content .provider-actions,
+.settings-content .connection-buttons,
 .settings-content .catalog :is(.model-row, .pin) {
   font-size: var(--settings-caption);
 }

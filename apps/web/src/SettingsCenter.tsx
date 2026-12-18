@@ -9,7 +9,7 @@ import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./LocalExtensions.tsx";
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
-import { ProviderConnection } from "./ProviderConnection.tsx";
+import { ProviderActions, ProviderConnection, ProviderPicker } from "./ProviderConnection.tsx";
 import { EmbeddingSettings } from "./EmbeddingSearch.tsx";
 import { CollaborationSetting, SectionMemorySetting } from "./SectionMemory.tsx";
 import { DisplayRules } from "./DisplayRules.tsx";
@@ -19,7 +19,6 @@ import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   isModelSelection, supportsRole, type ProviderRole,
-  providerNames,
   type CatalogModel,
   type ModelSelection,
   type ProviderId,
@@ -363,43 +362,38 @@ export function SettingsCenter({
             <SharedPrompt token={token} session={session} />
           ) : section === "AI 제공자" ? (
             <div>
-              <fieldset disabled={saving} className="settings-tabs" aria-label="공급자 역할">
+              <fieldset disabled={saving} className="settings-tabs provider-roles" aria-label="공급자 역할">
                 <button type="button" aria-pressed={role === "chat"} onClick={() => setRole("chat")}>대화 모델</button>
                 <button type="button" aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
                 <button type="button" aria-pressed={role === "speech"} onClick={() => setRole("speech")}>음성 모델</button>
                 <button type="button" aria-pressed={role === "image"} onClick={() => setRole("image")}>이미지 모델</button>
                 <button type="button" aria-pressed={role === "video"} onClick={() => setRole("video")}>영상 모델</button>
               </fieldset>
-              {role === "image" || role === "video" ? <section><h4>{providerNames[mediaTypes[role].provider]}</h4><p>{mediaTypes[role].label} 작업실에서 모델을 선택해 생성합니다.</p>
-                <ProviderConnection key={role} provider={mediaTypes[role].provider} token={token} enabled={options.some(o => supportsRole(o.id,role) && o.enabled)}
-                  locked={saving} onBusy={setSaving} onSave={onOptions} /></section> : role === "speech" ? <SpeechOptions token={token} onOptions={onOptions} /> : role === "embedding" ? <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory}
-                initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} /> : <>
-              <fieldset disabled={saving} className="provider-pills" aria-label="공급자">
-                <legend>공급자</legend>
-                {options.filter(o => supportsRole(o.id,"chat")).map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    aria-pressed={provider === o.id}
-                    onClick={() => {
-                      setProvider(o.id);
-                      setModel(o.defaultModel);
-                    }}
-                  >
-                    {providerNames[o.id]}
-                  </button>
-                ))}
-              </fieldset>
-              <div className="provider-history-row">
-                {provider === "mock" && <small>API 키 없이 응답을 확인하는 로컬 테스트 모델입니다.</small>}
-                <button type="button" aria-label={`${providerNames[provider]} 최근 호출 보기`} aria-haspopup="dialog"
-                  disabled={saving} onClick={() => openProviderHistory(provider)}>최근 호출 보기</button>
-              </div>
-              {provider !== "mock" && (
+              {role === "image" || role === "video" ? (
+                <section className="provider-setup">
+                  <ProviderPicker value={mediaTypes[role].provider} />
+                  <ProviderConnection key={role} provider={mediaTypes[role].provider} token={token}
+                    enabled={options.some(o => o.id === mediaTypes[role].provider && o.enabled)}
+                    openHistory={openProviderHistory} locked={saving} onBusy={setSaving} onSave={onOptions} />
+                  <p>미디어 작업실에서 {mediaTypes[role].label} 모델을 선택해 생성합니다.</p>
+                </section>
+              ) : role === "speech" ? (
+                <SpeechOptions token={token} onOptions={onOptions} openHistory={openProviderHistory} onBusy={setSaving} />
+              ) : role === "embedding" ? (
+                <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory} onBusy={setSaving}
+                  initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} />
+              ) : <section className="provider-setup">
+              <ProviderPicker label="대화 공급자" value={provider} disabled={saving}
+                choices={options.map(o=>o.id).filter(id=>supportsRole(id,"chat"))}
+                select={id=>{ setProvider(id); setModel(options.find(o=>o.id===id)?.defaultModel ?? ""); }} />
+              {provider === "mock" ? (
+                <ProviderActions provider={provider} status="로컬 실행 · 키 불필요" openHistory={openProviderHistory} disabled={saving} />
+              ) : (
                 <ProviderConnection
                   key={provider}
                   provider={provider}
                   token={token}
+                  openHistory={openProviderHistory}
                   enabled={enabled}
                   locked={saving}
                   selectedModel={model.trim()}
@@ -423,7 +417,7 @@ export function SettingsCenter({
                   )}
                 </ProviderConnection>
               )}
-              </>}
+              </section>}
             </div>
           ) : section === "기억·지식 검색" ? (
             <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>
