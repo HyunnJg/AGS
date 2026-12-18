@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 
 const titles = {
   "개발자 키 복사": "발급한 외부 앱 전용 키 복사",
@@ -37,7 +38,7 @@ export function CopyText({ text, label }: { text: string; label: keyof typeof ti
   return (
     <>
       <button className="raw-reply" data-ags-copy="" type="button" title={titles[label]} disabled={pending} onClick={() => void copy()}>
-        {label}
+        {label === "답변 복사" && <WorkspaceIcon name="copy" size={16}/>}{label}
       </button>
       <output>
         {status === "copied" && "복사했습니다."}

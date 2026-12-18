@@ -1,4 +1,9 @@
 const icons = {
+  width: "M3 5v14M21 5v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3",
+  copy: "M8 8h12v13H8zM15 8V3H3v12h5",
+  more: "M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2M19 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2",
+  speaker: "M3 9h4l5-4v14l-5-4H3zM16 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12",
+  raw: "m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16",
   expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
   close: "M6 6l12 12M6 18 18 6",
   pair: "M3 4h7v16H3zM14 4h7v16h-7z",

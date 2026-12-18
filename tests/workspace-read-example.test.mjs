@@ -9,7 +9,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import test from "node:test";
-import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function reviewWorkspace(t) {
   const head="a".repeat(40),baseSha="b".repeat(40);
@@ -2261,7 +2261,7 @@ for (const width of [390, 1280]) {
     const turn = page.getByRole("article").first();
     const trigger = turn.getByRole("button", { name: "문장 독립 검토", exact:true });
     await trigger.waitFor();
-    const row = await Promise.all(["답변 복사","문장 독립 검토","답변 읽어주기"].map(name =>
+    const row = await Promise.all(["답변 복사","문장 독립 검토","답변 더보기"].map(name =>
       turn.getByRole("button", {name,exact:true}).evaluate(el => {
         const {height,top} = el.getBoundingClientRect();
         return {height,top,font:getComputedStyle(el).fontSize};
@@ -4248,9 +4248,9 @@ test("표시 확장만 격리 실행하고 체크리스트를 끄면 원래 표�
   assert.match(await reply.locator("li").nth(0).innerText(),/☐\s*초안 작성/);
   assert.match(await reply.locator("li").nth(1).innerText(),/☑\s*자료 검토/);
   assert.equal(await reply.locator("pre").innerText(),"TODO: 코드 예시");
-  await button("원문 보기").click();
+  await chooseReplyAction(page,"원문 보기");
   assert.equal(await reply.innerText(),original);
-  await button("서식 보기").click();
+  await chooseReplyAction(page,"서식 보기");
   assert.equal((await (await api("GET",path)).json()).turns[0].reply,original);
 
   const catalog = "/api/settings/extensions";
@@ -4347,7 +4347,8 @@ test("로컬 MCP 도구는 연결 후 직접 켜고 발췌로 한 번 실행하�
   const connect=button("로컬 MCP 연결하고 도구 확인");
   const enable=button("공백 무시 찾기 권한 확인하고 켜기");
   const tool=page.getByLabel("설정 분류").getByRole("button",{name:"공백 무시 찾기",exact:true});
-  const replyTool=page.getByRole("article").getByRole("button",{name:"공백 무시 찾기",exact:true});
+  const more=button("답변 더보기");
+  const replyTool=page.getByRole("article").getByRole("menuitem",{name:"공백 무시 찾기",exact:true});
   await connect.waitFor();
   assert.equal(await enable.count(),0);
   await connect.click();
@@ -4358,6 +4359,7 @@ test("로컬 MCP 도구는 연결 후 직접 켜고 발췌로 한 번 실행하�
   await button("설정 닫기").click();
   await page.getByRole("textbox",{name:"메시지",exact:true}).fill("개장일은금요일");
   await button("전송 ↑").click();
+  await more.click();
   await replyTool.click();
   const dialog=page.getByRole("dialog",{name:"답변에서 공백 무시 찾기"});
   await dialog.getByLabel("한 줄에서 찾을 문구").fill("개장일은금요일");
@@ -4388,10 +4390,12 @@ test("로컬 MCP 도구는 연결 후 직접 켜고 발췌로 한 번 실행하�
   await otherButton("기능·확장").click();
   await otherButton("공백 무시 찾기 끄기").click();
   await dialog.waitFor({state:"hidden"});
+  await more.click();
   await replyTool.waitFor({state:"hidden"});
   assert.equal((await post(calls[0])).status(),403);
   await otherButton("공백 무시 찾기 권한 확인하고 켜기").click();
   await replyTool.waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(await dialog.count(),0);
   assert.equal(calls.length,1);
   await other.close();
@@ -4407,6 +4411,7 @@ test("로컬 MCP 도구는 연결 후 직접 켜고 발췌로 한 번 실행하�
   assert.equal(await tool.count(),0);
   assert.equal((await post(calls[0])).status(),403);
   await button("설정 닫기").click();
+  await more.click();
   assert.equal(await replyTool.count(),0);
   assert.deepEqual(pageErrors,[]);
 });
@@ -4461,7 +4466,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   page.on("request", r => {
     if (r.method() === "POST" && r.url().endsWith("/extensions/citation")) runRequests.push(r.postDataJSON());
   });
-  await reply.getByRole("button",{name:"인용 검증기"}).click();
+  await chooseReplyAction(reply,"인용 검증기");
   const action = page.getByRole("dialog",{name:"답변에서 인용 검증기"});
   const field = action.getByLabel("확인할 인용문");
   const original = await field.inputValue();
@@ -4498,7 +4503,8 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await button("인용 검증기 권한 확인하고 켜기").waitFor();
   assert.equal(await button("인용 검증기").count(),0);
   await button("설정 닫기").click();
-  assert.equal(await reply.getByRole("button",{name:"인용 검증기"}).count(),0);
+  await reply.getByRole("button",{name:"답변 더보기"}).click();
+  assert.equal(await reply.getByRole("menuitem",{name:"인용 검증기"}).count(),0);
   await page.getByText("첨부 자료 1개",{exact:true}).click();
   await button("문구·의미 검색 비교").click();
   await page.getByLabel("비교 질문").fill("일정표 x 기타");
@@ -5419,6 +5425,79 @@ test("미디어 작업실은 작은 높이에서도 초안 확인과 유료 승�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("답변 도구는 한 줄에 남고 더보기에서 선택 구절을 제작 초안으로만 넘긴다", async t=>{
+  const {page,pageErrors}=await openBrowserWorkspace(t);
+  const button=(name,root=page)=>root.getByRole("button",{name,exact:true});
+  await button("첫 대화 시작").click();
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("첫 문장입니다. 바다가 보이는 창가에서.");
+  await draft.press("Enter");
+  const article=page.getByRole("article").first();
+  const more=button("답변 더보기",article);
+  const menu=article.getByRole("menu",{name:"답변 더보기"});
+  await button("답변 복사",article).waitFor();
+  await draft.fill("쓰던 초안");
+  const requests=[];
+  page.on("request",r=>{
+    const path=new URL(r.url()).pathname;
+    if (r.method()==="POST" && !path.endsWith("/context-preview")) requests.push(path);
+  });
+  for(const width of [1440,1000,375,320]){
+    await page.setViewportSize({width,height:640});
+    const row=article.locator(".reply-actions");
+    assert.equal(await row.getByRole("button").count(),3);
+    const controls=await Promise.all(["답변 복사","문장 독립 검토","답변 더보기"].map(name=>button(name,article).boundingBox()));
+    for (const box of controls) {
+      assert.equal(box.y,controls[0].y);
+      assert.ok(box.x>=0 && box.x+box.width<=width);
+      if(width<=375) assert.ok(box.height>=44 && box.width>=44);
+    }
+    await more.press("Enter");
+    const listen=menu.getByRole("menuitem",{name:"답변 읽어주기"});
+    await listen.and(page.locator(":focus")).waitFor({timeout:3000});
+    const area=await menu.boundingBox();
+    assert.ok(area.x>=0 && area.x+area.width<=width && area.y>=0 && area.y+area.height<=640);
+    await page.keyboard.press("ArrowDown");
+    await menu.getByRole("menuitem",{name:"미디어 제작"}).and(page.locator(":focus")).waitFor({timeout:3000});
+    await page.keyboard.press("Escape");
+    await more.and(page.locator(":focus")).waitFor({timeout:3000});
+  }
+  await article.locator(".reply").evaluate(el=>{
+    const text=el.firstChild;
+    const excerpt="바다가 보이는 창";
+    const start=text.textContent.indexOf(excerpt);
+    window.getSelection().setBaseAndExtent(text,start+excerpt.length,text,start);
+  });
+  await chooseReplyAction(article,"미디어 제작");
+  const source=page.getByLabel("제작 초안에 넣을 내용");
+  assert.equal(await source.inputValue(),"바다가 보이는 창");
+  await page.keyboard.press("Escape");
+  await more.and(page.locator(":focus")).waitFor({timeout:3000});
+  await chooseReplyAction(article,"답변 읽어주기");
+  await button("답변 읽어주기 닫기").click();
+  await more.and(page.locator(":focus")).waitFor({timeout:3000});
+  await more.click();
+  await draft.click();
+  await menu.waitFor({state:"hidden"});
+  assert.equal(await draft.inputValue(),"쓰던 초안");
+  assert.deepEqual(requests,[]);
+  await draft.fill("다른 답변의 첫 문장입니다.");
+  await draft.press("Enter");
+  const next=page.getByRole("article").nth(1);
+  const nextMore=button("답변 더보기",next);
+  await nextMore.waitFor();
+  await article.locator(".reply").evaluate(el=>window.getSelection().selectAllChildren(el));
+  // A fast End key must not be swallowed by delayed initial focus.
+  assert.equal(await nextMore.evaluate(el=>{
+    el.click();
+    return document.activeElement.textContent;
+  }),"답변 읽어주기");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  assert.match(await source.inputValue(),/다른 답변의 첫 문장/);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("미디어 작업실은 직접 고른 탭만 기억하고 제작 바로가기에서 원래 버튼으로 돌아온다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};
@@ -5439,13 +5518,13 @@ test("미디어 작업실은 직접 고른 탭만 기억하고 제작 바로가�
   await page.getByLabel("영상 프롬프트").fill("보존할 영상 초안");
   await page.keyboard.press("Escape");
   await focused(launcher);
-  await button("미디어 제작").click();
+  await chooseReplyAction(page,"미디어 제작");
   await page.getByLabel("제작 초안에 넣을 내용").fill("초대장");
   await button("이미지 초안에 추가").click();
   await selected("이미지").waitFor();
   assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(),"초대장");
   await button("미디어 작업실 닫기").click();
-  await focused(button("미디어 제작"));
+  await focused(button("답변 더보기"));
   await launcher.click();
   await selected("영상").waitFor();
   assert.equal(await page.getByLabel("영상 프롬프트").inputValue(),"보존할 영상 초안");
@@ -6345,7 +6424,7 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button(title).click();
   await page.setViewportSize({width:390,height:810});
   await page.getByRole("textbox",{name:"메시지",exact:true}).fill("보존할 초안");
-  await button("미디어 제작").click();
+  await chooseReplyAction(page,"미디어 제작");
   await page.getByLabel("제작할 문장").selectOption("1");
   await button("이미지 초안에 추가").click();
   assert.ok(await page.locator(".image-studio").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -7184,7 +7263,7 @@ test("선택한 답변만 OpenAI 음성으로 요청하고 정지·재생에는 
   await button("첫 대화 시작").click();
   await page.getByLabel("메시지", {exact:true}).fill("보낼 구절 · 비공개 뒷부분");
   await button("전송 ↑").click();
-  await button("답변 읽어주기").click();
+  await chooseReplyAction(page,"답변 읽어주기");
   await page.getByText(/OpenAI 키를 등록하세요/).waitFor();
   assert.ok(await button("선택한 원문 보내고 재생").isDisabled());
   await button("답변 읽어주기 닫기").click();
@@ -7197,7 +7276,7 @@ test("선택한 답변만 OpenAI 음성으로 요청하고 정지·재생에는 
   await button("음성 설정 저장").click();
   await page.getByText("음성 설정을 저장했습니다.", {exact:true}).waitFor();
   await button("설정 닫기").click();
-  await button("답변 읽어주기").click();
+  await chooseReplyAction(page,"답변 읽어주기");
   await page.getByText(/OpenAI · gpt-realtime-2.1-mini · cedar/).waitFor();
   const source = page.getByLabel("답변 원문", {exact:true});
   const excerpt = "보낼 구절";
