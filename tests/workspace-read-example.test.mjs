@@ -1311,7 +1311,133 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
   assert.deepEqual(pageErrors, []);
 });
 
-test("섹션 설정과 섹션 관리는 대화 작업을 반복하지 않고 기존 초안을 보존한다", async t => {
+test("이 대화 설정의 턴 수와 모든 대화의 기본값은 각각 기존 범위에 저장된다", async t => {
+  const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+  const headers={authorization:"Bearer "+token};
+  const read=async path=>(await page.request.get(base+"/api/"+path,{headers})).json();
+  const create=async()=>(await page.request.post(base+"/api/sessions",{headers,data:{provider:"mock",model:""}})).json();
+  const first=await create(), second=await create();
+  const context=id=>"sessions/"+id+"/context";
+  const prompt="settings/prompt";
+  const defaults=await read(prompt);
+  const untouched=await read(context(second.id));
+  const button=name=>page.getByRole("button",{name,exact:true});
+  async function openChat(id) {
+    await page.evaluate(id=>sessionStorage.setItem("ags-session",id),id);
+    await page.reload();
+    await button("이 대화 설정").waitFor();
+  }
+  async function save(path) {
+    const saved=page.waitForResponse(r=>r.url()===base+"/api/"+path && r.request().method()==="PUT");
+    await button("저장").click();
+    assert.ok((await saved).ok());
+  }
+  await openChat(first.id);
+  await button("이 대화 설정").click();
+  await page.getByRole("spinbutton",{name:"최근 완료 대화 (턴)"}).fill("5");
+  await save(context(first.id));
+  await button("이 대화 설정 닫기").click();
+  assert.deepEqual(await read(prompt),defaults);
+  await button("설정").click();
+  await button("모든 대화의 기본값").click();
+  const shared=page.getByLabel("모든 대화의 공용 지침");
+  await shared.fill("결정과 근거를 나눠 작성");
+  await save(prompt);
+  await openChat(second.id);
+  await button("설정").click();
+  await button("모든 대화의 기본값").click();
+  await shared.and(page.locator(":enabled")).waitFor();
+  assert.equal(await shared.inputValue(),"결정과 근거를 나눠 작성");
+  assert.equal((await read(context(first.id))).turns,5);
+  assert.deepEqual(await read(context(second.id)),untouched);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("섹션 이름 변경은 선택한 섹션의 표시만 바꾸고 충돌·취소·재접속에서 소속과 초안을 보존한다", async t => {
+  const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+  const headers={authorization:"Bearer "+token};
+  const request=(method,path,data)=>page.request.fetch(base+"/api/"+path,{headers,method,data});
+  async function post(path,data) {
+    const response=await request("POST",path,data);
+    assert.ok(response.ok());
+    return response.json();
+  }
+  const project=await post("projects",{name:"기획 / 자료"});
+  const other=await post("projects",{name:"다른 프로젝트"});
+  const section=await post("projects/"+project.id+"/sections",{name:"초안 / 교정"});
+  const chat=await post("sessions",{sectionId:section.id});
+  await post("sessions",{sectionId:section.id});
+  const path="projects/"+project.id+"/sections/"+section.id+"/name";
+  const rename=(previous,name)=>request("PUT",path,{previous,name});
+  const list=async()=>await (await request("GET","sessions")).json();
+  const before=await list();
+  assert.equal((await request("GET",path)).status(),405);
+  assert.equal((await request("PUT",path.replace(project.id,other.id),{previous:"초안 / 교정",name:"바뀌면 안 됨"})).status(),404);
+  for (const name of ["  ","가".repeat(101),42]) assert.equal((await rename("초안 / 교정",name)).status(),400);
+  assert.equal((await rename(undefined,"교정")).status(),400);
+  await page.evaluate(id=>sessionStorage.setItem("ags-session",id),chat.id);
+  await page.reload();
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("소속을 그대로 둔 채 이어 쓸 초안");
+  const trigger=name=>button("기획 / 자료 / "+name+" 섹션 관리");
+  const field=page.getByRole("textbox",{name:"섹션 이름",exact:true});
+  const heading=page.locator(".conversation:visible .section-label");
+  await trigger("초안 / 교정").click();
+  await button("섹션 파일 열기").click();
+  const crumb=page.locator(".workspace-panel[open] .project-breadcrumb");
+  await crumb.getByText("초안 / 교정",{exact:true}).waitFor();
+  await trigger("초안 / 교정").click();
+  await button("섹션 이름 변경").click();
+  assert.equal(await field.inputValue(),"초안 / 교정");
+  await field.fill("  ");
+  assert.ok(await button("저장").isDisabled());
+  await field.fill("최종 검토");
+  assert.ok((await rename("초안 / 교정","다른 창 수정")).ok());
+  await field.press("Enter");
+  await page.getByRole("alert").filter({hasText:"다른 창 수정"}).waitFor();
+  await field.and(page.locator(":focus")).waitFor();
+  assert.equal(await field.inputValue(),"최종 검토");
+  assert.ok((await list()).every(s=>s.sectionName==="다른 창 수정"));
+  await field.press("Enter");
+  await trigger("최종 검토").and(page.locator(":focus")).waitFor();
+  assert.equal(await heading.innerText(),"기획 / 자료 / 최종 검토");
+  await crumb.getByText("최종 검토",{exact:true}).waitFor();
+  assert.equal(await draft.inputValue(),"소속을 그대로 둔 채 이어 쓸 초안");
+  await button("패널 닫기").click();
+  await page.setViewportSize({width:320,height:600});
+  await reachSidebar(page);
+  await trigger("최종 검토").click();
+  await button("섹션 이름 변경").click();
+  await field.fill("취소할 이름");
+  await field.press("Escape");
+  await trigger("최종 검토").and(page.locator(":focus")).waitFor();
+  await trigger("최종 검토").click();
+  await button("섹션 이름 변경").click();
+  assert.equal(await field.inputValue(),"최종 검토");
+  await field.fill("  인쇄 확정  ");
+  assert.notEqual(await button("저장").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+  await button("저장").click();
+  await trigger("인쇄 확정").and(page.locator(":focus")).waitFor();
+  const search=page.getByRole("searchbox",{name:"대화 목록 검색"});
+  await search.fill("인쇄 확정");
+  assert.equal(await page.locator(".session-link").count(),2);
+  await search.fill("");
+  await page.locator(".session-row:has([aria-current]) .manage-session").click();
+  await page.getByRole("menuitem",{name:"섹션으로 이동…"}).click();
+  const move=page.getByRole("dialog",{name:"섹션으로 이동"});
+  await move.getByText(/현재 소속 기획 \/ 자료 \/ 인쇄 확정/).waitFor();
+  await page.keyboard.press("Escape");
+  await closeSidebar(page);
+  await page.reload();
+  await heading.waitFor();
+  assert.equal(await heading.innerText(),"기획 / 자료 / 인쇄 확정");
+  assert.equal(await draft.inputValue(),"소속을 그대로 둔 채 이어 쓸 초안");
+  assert.deepEqual(await list(),before.map(s=>({...s,sectionName:"인쇄 확정",sectionLabel:"기획 / 자료 / 인쇄 확정"})));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("이 대화 설정과 섹션 관리는 대화 작업을 반복하지 않고 기존 초안을 보존한다", async t => {
   const {page, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:1280, height:820});
   const button = (name, root = page) => root.getByRole("button", {name, exact:true});
@@ -1323,19 +1449,19 @@ test("섹션 설정과 섹션 관리는 대화 작업을 반복하지 않고 기
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   await draft.fill("이어서 쓸 초안");
   const label = await page.locator(".conversation:visible .section-label").innerText();
-  const settings = page.getByRole("dialog", {name:"섹션 설정", exact:true});
+  const settings = page.getByRole("dialog", {name:"이 대화 설정", exact:true});
   const menu = page.getByRole("dialog", {name:label + " 섹션 대화", exact:true});
   const repeated = /^(독립 검토|구간 요약|파일 줄 첨부|자료 모음|프로젝트 자료)$/;
   for (const width of [1280,375]) {
     await page.setViewportSize({width, height:820});
-    await button("섹션 설정").click();
+    await button("이 대화 설정").click();
     await button("컨텍스트 제어", settings).waitFor();
     assert.equal(await settings.getByRole("button", {name:repeated}).count(), 0);
     assert.equal(await button("폴더 읽기", settings).count(), 0);
-    assert.deepEqual(await settings.getByRole("group", {name:"섹션 설정 항목"}).getByRole("button").allTextContents(),
+    assert.deepEqual(await settings.getByRole("group", {name:"이 대화 설정 항목"}).getByRole("button").allTextContents(),
       ["컨텍스트 제어", "내보내기", "외부 앱 공유"]);
     await page.keyboard.press("Escape");
-    await button("섹션 설정").and(page.locator(":focus")).waitFor();
+    await button("이 대화 설정").and(page.locator(":focus")).waitFor();
     await reachSidebar(page);
     await button(label + " 섹션 관리").click();
     await button("섹션 파일 열기", menu).waitFor();
@@ -1419,8 +1545,8 @@ test("전송 전 빠진 구간과 대체한 폴더 답변을 원문으로 확인
   await trigger.and(page.locator(":focus")).waitFor();
   assert.equal(await draft.inputValue(),message);
   await page.setViewportSize({width:1280,height:850});
-  await page.getByRole("button",{name:"섹션 설정",exact:true}).click();
-  const options=page.getByRole("dialog",{name:"섹션 설정",exact:true});
+  await page.getByRole("button",{name:"이 대화 설정",exact:true}).click();
+  const options=page.getByRole("dialog",{name:"이 대화 설정",exact:true});
   await options.getByLabel("최근 완료 대화 (턴)").fill("0");
   await options.getByRole("button",{name:"전송 미리보기"}).click();
   const trial=options.locator(".history-plan");
@@ -2066,9 +2192,9 @@ test("명령 팔레트가 한글 조합과 초안 위치를 지키고 대화·�
   await page.getByRole("tab",{name:"영상",selected:true}).waitFor();
   await button("미디어 작업실 닫기").click();
   await draft.press("Control+k");
-  await search.fill("대화 설정");
+  await search.fill("모든 대화의 기본값");
   await search.press("Enter");
-  await page.getByRole("heading",{name:"대화 설정",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"모든 대화의 기본값",exact:true}).waitFor();
   await button("설정 닫기").click();
   await focused(draft);
   await page.keyboard.press("Control+k");
@@ -2392,7 +2518,7 @@ test("작업 패널의 닫기 문구가 열린 상태에서도 화면 폭에 맞
   assert.deepEqual(pageErrors, []);
 });
 
-test("섹션 설정을 보는 중 화면이 좁아져도 작업 패널은 설정을 닫을 때까지 기다린다", async t => {
+test("이 대화 설정을 보는 중 화면이 좁아져도 작업 패널은 설정을 닫을 때까지 기다린다", async t => {
   const {page, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:1440, height:900});
   await page.getByRole("button", {name:"첫 대화 시작"}).click();
@@ -2401,8 +2527,8 @@ test("섹션 설정을 보는 중 화면이 좁아져도 작업 패널은 설정
   await draft.press("F8");
   const panel = page.locator(".workspace-panel[open]");
   await openPanelPage(page, "지식 안내도");
-  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
-  const settings = page.getByRole("dialog", {name:"섹션 설정", exact:true});
+  await page.getByRole("button", {name:"이 대화 설정", exact:true}).click();
+  const settings = page.getByRole("dialog", {name:"이 대화 설정", exact:true});
   await settings.getByRole("button", {name:"내보내기", exact:true}).click();
   await page.setViewportSize({width:375, height:812});
   // Wait for the resize event and dialog layout before checking the top layer.
@@ -3271,8 +3397,8 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   const launcher = label => page.getByRole("button",{name:"작업 패널 "+label,exact:true});
   const panel = name => page.getByRole("dialog",{name,exact:true});
   await choose("첫 자료 검토");
-  const tasks = page.getByRole("button",{name:"섹션 설정",exact:true});
-  const choices = panel("섹션 설정");
+  const tasks = page.getByRole("button",{name:"이 대화 설정",exact:true});
+  const choices = panel("이 대화 설정");
   const messages = page.locator(".conversation:visible .messages");
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.fill("검토 후 이어 쓸 초안");
@@ -3328,7 +3454,7 @@ test("작업 패널은 대화마다 마지막 탭을 기억하고 다시 열 때
   assert.ok(await tasks.evaluate(async button => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return document.activeElement === button;
-  }), "패널이 닫힌 직후 이동한 섹션 설정 버튼에 포커스 유지");
+  }), "패널이 닫힌 직후 이동한 이 대화 설정 버튼에 포커스 유지");
   await page.keyboard.press("Enter");
   await choices.waitFor();
   await page.keyboard.press("Escape");
@@ -4784,8 +4910,8 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
   };
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   await draft.fill("공유 후 이어 쓸 초안");
-  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
-  const options = page.getByRole("dialog", {name:"섹션 설정", exact:true});
+  await page.getByRole("button", {name:"이 대화 설정", exact:true}).click();
+  const options = page.getByRole("dialog", {name:"이 대화 설정", exact:true});
   const share = options.getByRole("button", {name:"외부 앱 공유", exact:true});
   await share.click();
   const add = options.getByRole("button",{name:"프로젝트 파일 발췌 첨부"});
@@ -4833,12 +4959,12 @@ test("외부 앱은 발급한 키로 선택한 발췌만 읽고 회수하면 접
     ]);
     await page.keyboard.press("Escape");
     assert.ok(await options.isVisible());
-    assert.ok(await options.getByRole("button",{name:"섹션 설정 닫기"}).isDisabled());
+    assert.ok(await options.getByRole("button",{name:"이 대화 설정 닫기"}).isDisabled());
   } finally {
     release.resolve();
   }
   const secret = await page.getByLabel("새 개발자 키").inputValue();
-  await options.getByRole("button", {name:"섹션 설정 닫기"}).click();
+  await options.getByRole("button", {name:"이 대화 설정 닫기"}).click();
   assert.equal(await draft.inputValue(), "공유 후 이어 쓸 초안");
   await settings();
   assert.equal(await page.getByLabel("새 개발자 키").count(),0);

@@ -67,6 +67,17 @@ export async function workspaceApi(
       throw new WorkspaceError(400, "invalid_workspace_request");
     return json({ id: await createExampleProject(store, privateDir) }, 201);
   }
+  const sectionName = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/name$/.exec(path);
+  if (sectionName?.[1] && sectionName[2]) {
+    if (req.method !== "PUT") return allow("PUT");
+    const body = await readBody(req);
+    if (!body || typeof body !== "object" || !("name" in body) || typeof body.name !== "string" ||
+        !body.name.trim() || body.name.length > 100 || !("previous" in body) || typeof body.previous !== "string")
+      throw new WorkspaceError(400, "invalid_name");
+    const result = store.renameSection(sectionName[1], sectionName[2], body.previous, body.name.trim());
+    if (!result.changed) return json({ error: "section_name_changed", name: result.name }, 409);
+    return json({ name: result.name });
+  }
   const links = /^\/api\/projects\/([a-f0-9-]{36})\/sections\/([a-f0-9-]{36})\/web-links(?:\/([a-f0-9-]{36})(\/compare|\/github|\/codex)?)?$/.exec(path);
   if (links?.[2]) {
     const section = links[2], link = links[3];

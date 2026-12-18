@@ -173,7 +173,7 @@ a:focus-visible {
   align-content: start;
   gap: var(--space-half);
 }
-.layout nav button {
+.layout nav button:where(:not(.primary)) {
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1095,7 +1095,16 @@ header h2 {
 .section-conversations button { overflow-wrap: anywhere; }
 .section-conversations [aria-current] { background: var(--accent-tint); color: var(--accent-text); }
 .section-conversations ul:has(+ button) { border-bottom: 1px solid var(--border); }
-.section-conversations button { display: block; width: 100%; text-align: start; border: 0; padding: var(--space-2) var(--space-4); }
+.section-conversations > button, .section-conversations li button {
+  display: block; width: 100%; text-align: start; border: 0; padding: var(--space-2) var(--space-4);
+}
+.section-conversations form { display: grid; gap: var(--space-3); padding: var(--space-3); overflow-wrap: anywhere; }
+.section-conversations form label { display: grid; gap: var(--space-2); min-width: 0; }
+.section-conversations form input {
+  min-width: 0; width: 100%; padding: var(--space-2);
+  border: 1px solid var(--border-control); border-radius: var(--radius-control);
+}
+.section-conversations form > div { display: flex; gap: var(--space-2); justify-content: end; }
 @supports (position-area: top) {
   @media (min-width: 720px) {
     .context-budget-help, .section-conversations { position-area: bottom; position-try-fallbacks: flip-block; margin: var(--space-1) 0 0; justify-self: anchor-center; }

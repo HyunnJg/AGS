@@ -25,7 +25,7 @@ const fixed:Entry[] = [
   {group:"작업실",label:"이미지",target:{type:"action",id:"image"}},
   {group:"작업실",label:"영상",target:{type:"action",id:"video"}},
 ];
-const sections = ["AI 제공자","테마","작업 바로가기","대화 설정","기억·지식 검색","확장 관리","작업 절차","독립 검토","개발자 API","고급 기능"];
+const sections = ["AI 제공자","테마","작업 바로가기","모든 대화의 기본값","기억·지식 검색","확장 관리","작업 절차","독립 검토","개발자 API","고급 기능"];
 const normalize = (text:string) => text.trim().normalize("NFC").toLowerCase();
 
 function useFiles(token:string, project:Project | undefined, query:string) {
