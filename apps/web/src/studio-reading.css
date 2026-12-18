@@ -1,0 +1,55 @@
+/* The draft may span the screen or share it with the result and gallery. */
+.studio-editor {
+  container: studio-editor / size;
+  --prompt-size: clamp(16px, 12px + 1.125cqi, 20px);
+}
+.studio-editor > :is(.studio-draft, .studio-confirm) {
+  padding-inline: max(clamp(16px, 6cqi, 36px), (100% - 40 * var(--prompt-size)) / 2);
+}
+.studio-editor :is(.studio-draft, .studio-fields, .image-preview) {
+  gap: clamp(12px, 2.8cqi, 20px);
+}
+.studio-editor .studio-draft > h3 { font-size: calc(1.1 * var(--prompt-size)); }
+.studio-editor .studio-fields > label,
+.studio-editor .image-preview {
+  font-size: var(--prompt-size);
+}
+.studio-editor .studio-fields textarea,
+.studio-editor .image-preview pre {
+  font-size: var(--prompt-size);
+  line-height: 1.65;
+  padding: clamp(8px, 2.8cqi, 20px);
+}
+@container studio-editor (height < 46rem) {
+  .studio-editor :is(.studio-draft, .studio-fields) { gap: var(--space-2); }
+  .studio-editor .studio-fields textarea,
+  .studio-editor .image-preview pre {
+    padding-block: var(--space-2);
+    line-height: 1.55;
+  }
+}
+.studio-editor .studio-confirm,
+.studio-editor :is(.image-preview, .studio-meter, .studio-confirm) small {
+  font-size: max(14px, .84 * var(--prompt-size));
+}
+
+/* Result text uses the existing result container. Keep the canvas, toolbar
+   and gallery controls independent of the title and generation details. */
+.studio-result { --result-size: clamp(16px, 12px + .7cqi, 20px); }
+.studio-result .media-result-heading :is(h3, strong),
+.studio-result .studio-caption strong,
+.studio-result .studio-canvas :is(p, output) {
+  font-size: var(--result-size);
+}
+.studio-result .media-toolbar :is(.media-reviews, .media-reuse:has(.image-preview)) {
+  width: min(100vw - 24px, clamp(360px, 210px + 30cqi, 560px));
+  padding: clamp(12px, 2.1cqi, 22px);
+  font-size: var(--result-size);
+  line-height: 1.65;
+}
+.studio-result :is(.studio-caption, .media-reviews, .media-reuse .image-preview) small {
+  font-size: max(14px, .84 * var(--result-size));
+}
+.studio-result .media-pair > div { container-type: inline-size; min-width: 0; }
+.studio-result .media-pair strong { font-size: clamp(15px, 11px + 1.1cqi, 20px); }
+.studio-result .media-pair small { font-size: clamp(13px, 10px + .9cqi, 17px); }

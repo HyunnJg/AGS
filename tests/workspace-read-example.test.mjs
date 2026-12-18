@@ -5594,6 +5594,26 @@ async function assertStudioVisible(locator) {
   assert.ok(visible, await locator.innerText()+" / "+JSON.stringify(locator.page().viewportSize()));
 }
 
+async function studioTextSize(locator) {
+  return locator.evaluate(el=>{
+    const style = getComputedStyle(el);
+    return {
+      font: parseFloat(style.fontSize), line: parseFloat(style.lineHeight),
+      width: el.getBoundingClientRect().width, padding: parseFloat(style.paddingLeft),
+    };
+  });
+}
+
+function assertStudioScale([laptop,desktop,large,ultra]) {
+  for (const key of ["font","line","width","padding"]) {
+    assert.ok(laptop[key]<desktop[key] && desktop[key]<large[key], key+" should grow");
+    if (key!=="width") assert.ok(ultra[key]<=large[key]*1.02, key+" should level off");
+  }
+  for (const view of [laptop,desktop,large,ultra]) {
+    assert.ok(view.font>=16 && view.font<=20 && view.width<=view.font*40+1);
+  }
+}
+
 test("미디어 작업실은 폭에 맞춰 초안과 결과·기록을 전환하고 입력과 선택을 유지한다", async t => {
   const {page,pageErrors} = await openBrowserWorkspace(t);
   await page.getByRole("button",{name:"미디어 작업실",exact:true}).click();
@@ -5608,6 +5628,9 @@ test("미디어 작업실은 폭에 맞춰 초안과 결과·기록을 전환하
     assert.ok(await studio.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   };
   const draft="이미지 초안",result="결과 미리보기",history="생성 기록";
+  await page.setViewportSize({width:1366,height:768});
+  assert.ok(await prompt.evaluate(el=>el.getBoundingClientRect().bottom<=
+    el.closest(".studio-editor").querySelector(".studio-confirm").getBoundingClientRect().top));
   for (const width of [1201,1200,1199,980,979,841,840,839,360]) {
     await resize(width);
     await panels(width>=1200 ? [draft,result,history] : width>=840 ? [draft,result] : [draft]);
@@ -5663,6 +5686,29 @@ test("미디어 작업실은 작은 높이에서도 초안 확인과 유료 승�
     }
     const text = (label+" 작업실의 긴 장면 설명\n").repeat(60);
     await prompt.fill(text);
+    const sizes = [];
+    for (const width of [1366,1920,2560,3840]) {
+      await page.setViewportSize({width,height:900});
+      const size = await studioTextSize(prompt);
+      sizes.push(size);
+      await assertStudioVisible(check);
+      await check.click();
+      const preview = studio.locator(".studio-draft .image-preview pre");
+      assert.equal(await preview.textContent(),text.trim());
+      const sent = await studioTextSize(preview);
+      assert.equal(sent.font,size.font);
+      assert.equal(sent.line,size.line);
+      assert.ok(Math.abs(sent.width-size.width)<=1);
+      await assertStudioVisible(button("확인하고 "+label+" 생성"));
+      await button("다시 편집").click();
+      assert.equal(await prompt.inputValue(),text);
+    }
+    assertStudioScale(sizes);
+    // At 840px the result moves alongside the editor, leaving less room to write.
+    await page.setViewportSize({width:839,height:740});
+    const single = await studioTextSize(prompt);
+    await page.setViewportSize({width:840,height:740});
+    assert.ok((await studioTextSize(prompt)).font<single.font);
     for (const [width,height] of [[980,740],[640,400],[320,640]]) {
       await page.setViewportSize({width,height});
       await assertStudioVisible(check);
@@ -6713,6 +6759,23 @@ test("답변에서 미디어 제작 후 원본을 독립 검토하고 채택한 
   await button("원본 독립 검토").and(page.locator(":enabled")).waitFor();
   const toolbar = page.getByRole("group",{name:"결과 작업",exact:true});
   await toolbar.waitFor({timeout:3000});
+  const infoSizes = [];
+  const titles = [];
+  for (const width of [1366,1920,2560,3840]) {
+    await page.setViewportSize({width,height:900});
+    const title = page.locator(".studio-result .media-result-heading h3");
+    titles.push((await studioTextSize(title)).font);
+    await assertStudioVisible(button("생성 정보"));
+    await button("생성 정보").click();
+    const info = page.getByRole("dialog",{name:"생성 정보",exact:true});
+    infoSizes.push(await studioTextSize(info));
+    await assertStudioVisible(button("생성 정보 닫기"));
+    assert.ok(await info.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".studio-result img.generated-image").evaluate(el=>getComputedStyle(el).objectFit),"contain");
+  }
+  assertStudioScale(infoSizes);
+  assert.ok(titles[0]<titles[1] && titles[1]<titles[2] && titles[2]<=titles[3] && titles[3]<=20);
   for (const [width,height] of [[1280,860],[1140,740],[980,740],[320,740],[360,740],[375,810],[390,810]]) {
     await page.setViewportSize({width,height});
     const fit = await toolbar.evaluate(el=>{
