@@ -177,6 +177,87 @@ test("패널을 제외한 대화 공간에 맞춰 글자와 줄 길이, 입력�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("설정 본문과 지침 편집칸은 남는 공간을 쓰고 설정 메뉴와 대화는 크기를 유지한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const size = width => page.setViewportSize({width,height:950});
+  await size(1366);
+  await page.getByRole("button",{name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("설정을 보고 이어 쓸 글");
+  const originalWidth = (await draft.boundingBox()).width;
+  await page.getByRole("button",{name:"설정",exact:true}).click();
+  const settings = page.getByRole("dialog",{name:"설정",exact:true});
+  await settings.getByRole("button",{name:"대화 설정",exact:true}).click();
+  const prompt = settings.getByLabel("모든 대화의 공용 지침");
+  await prompt.fill("출처는 파일명과 줄 번호로 표시해 주세요.");
+  async function measure(width) {
+    await size(width);
+    return settings.evaluate(el=>{
+      const box = selector=>el.querySelector(selector).getBoundingClientRect();
+      const style = selector=>getComputedStyle(el.querySelector(selector));
+      const font = selector=>parseFloat(style(selector).fontSize);
+      return {
+        rail:[box(".settings-rail").width,font(".settings-rail button"),box("header button").height],
+        heading:font(".settings-detail h3"), body:font(".settings-detail"), note:font("form small"),
+        editor:font("textarea"), line:parseFloat(style("textarea").lineHeight),
+        padding:parseFloat(style("textarea").paddingInlineStart), width:box("textarea").width,
+      };
+    });
+  }
+  const laptop = await measure(1366);
+  const desktop = await measure(1920);
+  const large = await measure(2560);
+  const ultra = await measure(3840);
+  for (const key of ["heading","body","note","editor","line","padding","width"]) {
+    assert.ok(laptop[key]<desktop[key] && desktop[key]<large[key], key+" should grow");
+    assert.ok(ultra[key]<=large[key]*1.02, key+" should level off");
+  }
+  for (const view of [laptop,desktop,large,ultra]) {
+    assert.deepEqual(view.rail,laptop.rail);
+    assert.ok(view.editor>=16 && view.editor<=20 && view.width/view.editor<=68);
+  }
+  await size(1366);
+  assert.equal(await prompt.inputValue(),"출처는 파일명과 줄 번호로 표시해 주세요.");
+  await settings.getByRole("button",{name:"설정 닫기"}).click();
+  assert.equal((await draft.boundingBox()).width,originalWidth);
+  assert.equal(await draft.inputValue(),"설정을 보고 이어 쓸 글");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("좁은 설정 화면에서 지침 편집 중 저장과 대화 복귀가 가려지지 않는다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const settings = page.getByRole("dialog",{name:"설정",exact:true});
+  const button = name=>settings.getByRole("button",{name,exact:true});
+  await page.getByRole("button",{name:"설정",exact:true}).click();
+  await button("대화 설정").click();
+  const prompt = settings.getByLabel("모든 대화의 공용 지침");
+  const text = "검토한 근거와 결정 내용을 구분해 주세요.";
+  await prompt.fill(text);
+  const visible = control=>control.evaluate(el=>{
+    const r = el.getBoundingClientRect();
+    return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth &&
+      el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  });
+  for (const [width,height] of [[375,740],[320,640],[680,540],[681,540],[1024,600]]) {
+    await page.setViewportSize({width,height});
+    assert.ok(await visible(button("설정 닫기")));
+    assert.ok(await visible(button("저장")), `${width}px에서 저장 버튼 확인`);
+    assert.ok(await settings.locator(".settings-layout").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  }
+  await page.setViewportSize({width:320,height:640});
+  await button("현재 입력 위로").click();
+  const [saved] = await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith("/settings/prompt") && r.request().method()==="PUT"),
+    button("저장").click(),
+  ]);
+  assert.ok(saved.ok());
+  await button("응답 언어").click();
+  await button("공용 지침").click();
+  await page.waitForFunction(text=>document.querySelector(".settings-detail textarea")?.value===text,text);
+  await button("설정 닫기").click();
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취소·재접속·다른 탭에서도 선택을 유지한다", async t => {
   const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
   const root = page.locator("html");
