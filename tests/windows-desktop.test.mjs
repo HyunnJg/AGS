@@ -213,7 +213,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     await currentPage.waitForFunction(target => Math.abs(innerWidth - target) < 2, width);
   }
   const widthToggle = page.getByRole("button", { name: "대화 폭 넓게 보기" });
-  const textSize = () => input.evaluate(el=>{
+  const textSize = (field = input) => field.evaluate(el=>{
     const css = parseFloat(getComputedStyle(el).fontSize);
     return {css,physical:css*devicePixelRatio};
   });
@@ -308,7 +308,19 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await resumed.getByLabel("가로 (px)").fill("2048");
   await resumed.getByLabel("세로 (px)").fill("1152");
   await resumed.getByRole("button",{name:"크기 적용"}).click();
-  await resumed.getByLabel("이미지 프롬프트").fill("전시 포스터 초안");
+  const imagePrompt = resumed.getByLabel("이미지 프롬프트");
+  await imagePrompt.fill("전시 포스터 초안");
+  await setContentWidth(1920, resumed);
+  const widePrompt = await textSize(imagePrompt);
+  await setContentWidth(1024, resumed);
+  const zoomedPrompt = await textSize(imagePrompt);
+  assert.ok(zoomedPrompt.css < widePrompt.css && zoomedPrompt.physical > widePrompt.physical);
+  assert.equal(await imagePrompt.inputValue(),"전시 포스터 초안");
+  assert.ok(await resumed.getByRole("button",{name:"보낼 내용 확인",exact:true}).evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  }));
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
   await resumed.getByRole("tab",{name:"영상",exact:true}).click();
   await resumed.getByRole("radio",{name:"세로 9:16"}).check();
   await resumed.getByLabel("영상 길이").selectOption("12");

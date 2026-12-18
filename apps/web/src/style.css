@@ -2,6 +2,7 @@
 @import "./navigation.css";
 @import "./materials.css";
 @import "./settings-reading.css";
+@import "./studio-reading.css";
 
 :root {
   font-family: "Inter", "Malgun Gothic", system-ui, sans-serif;
