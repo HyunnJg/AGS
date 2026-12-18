@@ -2,19 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import type { DirectoryPage, MaterialOverview, Project, ProjectLocation, RecentLocation } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
+import type { DirectoryNavigation, DirectoryPagePosition } from "./material-location.ts";
+import type { ChangeFolder } from "./MaterialSplit.tsx";
 
-type BrowseRequest = { folder?: { path: string; offset: number } };
+type BrowseRequest = { folder?: DirectoryPagePosition; restored?: boolean };
 
-export function MaterialBrowse({token, project, selected, clear, open}: {
+export function MaterialBrowse({token, project, selected, clear, open, restored, changeFolder}: {
   token: string;
   project: Project;
   selected: string;
+  restored: DirectoryNavigation["restored"];
+  changeFolder: ChangeFolder;
   clear: () => void;
   open: (key: string, path: string, range?: RecentLocation) => void;
 }) {
-  const [overview, setOverview] = useState<MaterialOverview>();
-  const [request, setRequest] = useState<BrowseRequest>({});
-  const [page, setPage] = useState<DirectoryPage>();
+  const [overview, setOverview] = useState<MaterialOverview | undefined>(restored?.overview);
+  const [request, setRequest] = useState<BrowseRequest>(restored
+    ? {folder:{path:restored.path,offset:restored.offset},restored:true} : {});
+  const [page, setPage] = useState<DirectoryPage | undefined>(restored?.overview.directory);
   const [error, setError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const {id, root, rootKey} = project;
@@ -22,6 +27,7 @@ export function MaterialBrowse({token, project, selected, clear, open}: {
   const offset = request.folder?.offset ?? 0;
 
   useEffect(() => {
+    if (request.restored) return;
     const controller = new AbortController();
     const base = `/api/projects/${id}`;
     async function load() {
@@ -48,6 +54,7 @@ export function MaterialBrowse({token, project, selected, clear, open}: {
 
   function visit(folder: string, start = 0) {
     clear();
+    changeFolder(folder,start);
     setError("");
     setPage(undefined);
     setRequest({folder:{path:folder,offset:start}});
@@ -55,7 +62,7 @@ export function MaterialBrowse({token, project, selected, clear, open}: {
   }
   function item(group: string, location: ProjectLocation, range?: RecentLocation, name = location.path) {
     const folder = location.kind === "folder";
-    const key = JSON.stringify([group,location.kind,location.path,range?.start,range?.end]);
+    const key = group === "entry" ? location.path : JSON.stringify([group,location.kind,location.path,range?.start,range?.end]);
     return <button type="button" key={key} className="material-item" aria-current={selected === key || undefined}
       onClick={()=>folder ? visit(location.path) : open(key,location.path,range)}>
       <WorkspaceIcon name={folder ? "files" : "document"} size={17} />

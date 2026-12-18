@@ -11,7 +11,8 @@ import type { RestorePreset } from "./TemplateChatStart.tsx";
 import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
-import { MaterialSplit } from "./MaterialSplit.tsx";
+import { MaterialSplit, type ChangeFolder } from "./MaterialSplit.tsx";
+import type { DirectoryNavigation } from "./material-location.ts";
 import { MaterialBrowse } from "./MaterialBrowse.tsx";
 import { WorkspaceSearch, fileSearchScope, searchResultKey, type SearchBookmark, type SearchReturn } from "./WorkspaceSearch.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -76,12 +77,14 @@ export type FileStart = {
   projectId: string; root: string; rootKey: string; path: string;
   folder?: boolean; range?: { start: number; end: number };
 };
-type MaterialProject = { token: string; project: Project; section: Section; session: Session };
+type MaterialProject = { token: string; project: Project; section: Section; session: Session; directory: DirectoryNavigation };
 
-export function MaterialFiles({token, project, section, session}: MaterialProject) {
+export function MaterialFiles({token, project, section, session, directory}: MaterialProject) {
   const props = {token, project, section, current:session};
-  return <MaterialSplit label="파일"
-    list={(selected, select) => <FileBrowser {...props} materials={{mode:"list",selected,select}} />}
+  const restored = directory.restored?.tab === "files" ? directory.restored : undefined;
+  return <MaterialSplit label="파일" directory={directory} tab="files"
+    list={(selected, select, changeFolder) => <FileBrowser {...props}
+      materials={{mode:"list",selected,select,changeFolder,restored}} />}
     detail={path => <FileBrowser {...props} materials={{mode:"reader",path}} />} />;
 }
 
@@ -89,26 +92,28 @@ function searchView(hit: SearchHit, end: number): View {
   return {path:hit.path, folder:false, position:hit.line, end, version:hit.version, excerpt:hit.excerpt};
 }
 
-export function MaterialFileSearch({token, project, section, session, searchReturn}: MaterialProject & {
+export function MaterialFileSearch({token, project, section, session, searchReturn, directory}: MaterialProject & {
   searchReturn: SearchReturn;
 }) {
   // Restoring a result list never opens a file. A fresh click checks the recorded version.
   const scope = fileSearchScope(session,project.rootKey);
   const previous = project.rootKey && searchReturn.previous?.scope === scope ? searchReturn.previous : undefined;
+  const restored = directory.restored?.tab === "search" ? directory.restored : undefined;
   const [opened,setOpened] = useState<{view:View; bookmark?:SearchBookmark}>();
-  return <MaterialSplit label="검색 결과" previous={previous}
-    list={(selected,select) => <WorkspaceSearch token={token} project={project} folder=""
+  return <MaterialSplit label="검색 결과" previous={previous} directory={directory} tab="search"
+    list={(selected,select,changeFolder) => <WorkspaceSearch token={token} project={project} folder=""
       inline={{
-        selected, previous,
+        selected, previous, restoring:!!restored, opened:!!opened,
         clear:()=>{
           select("");
           setOpened(undefined);
           searchReturn.clear();
         },
         browse: !previous && <MaterialBrowse token={token} project={project} selected={selected}
+          restored={restored} changeFolder={changeFolder}
           clear={()=>{ select(""); setOpened(undefined); }}
           open={(key,path,range)=>{
-            select(key);
+            select(key,key===path);
             setOpened({view:{path,folder:false,position:range?.start ?? 1,
               ...(range ? {end:range.end} : {resume:true})}});
           }} />,
@@ -142,7 +147,8 @@ function FileBrowser({
   knowledge = false,
   active = true,
 }: {
-  materials?: {mode:"guide"} | {mode:"list"; selected:string; select:(path:string)=>void} | {mode:"reader"; path:string; view?:View};
+  materials?: {mode:"guide"} | {mode:"list"; selected:string; select:(path:string, directoryFile?:boolean)=>void;
+    changeFolder:ChangeFolder; restored:DirectoryNavigation["restored"]} | {mode:"reader"; path:string; view?:View};
   onAttached?: (() => void) | undefined;
   onDraftReturn?: (() => void) | undefined;
   initialFile?: FileStart;
@@ -154,10 +160,13 @@ function FileBrowser({
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(materials?.mode==="reader" ? materials.view ?? {path:materials.path, position:1, folder:false, resume:true}
+  const restored = materials?.mode === "list" ? materials.restored : undefined;
+  const [initialView] = useState<View>(restored ? {path:restored.path,position:restored.offset,folder:true}
+    : materials?.mode==="reader" ? materials.view ?? {path:materials.path, position:1, folder:false, resume:true}
     : initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : initialFile.range?.start ?? 1,
         folder:!!initialFile.folder, ...(initialFile.range && {end:initialFile.range.end})}
     : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
+  const [view, setView] = useState(initialView);
   const [trail, setTrail] = useState<View[]>([]);
   const [saved, setSaved] = useState("");
   const [data, setData] = useState<{
@@ -170,7 +179,7 @@ function FileBrowser({
     resetPosition?: boolean;
     error?: string;
     stale?: boolean;
-  }>();
+  } | undefined>(restored ? {view:initialView,rescan:0,dir:restored.overview.directory} : undefined);
   const [line, setLine] = useState(String(view.position || 1));
   const session = current?.id;
   const readingScope = JSON.stringify([session, section.id]);
@@ -185,7 +194,7 @@ function FileBrowser({
   }
   const [rescan, setRescan] = useState(0);
   useEffect(() => {
-    if (!active) return;
+    if (!active || (restored && view === initialView && !rescan)) return;
     let current = true;
     const base = { root: project.root, path: view.path, rootKey:initialFile?.rootKey ?? project.rootKey };
     async function load() {
@@ -231,7 +240,7 @@ function FileBrowser({
     return () => {
       current = false;
     };
-  }, [active, project.id, token, view, project.root, project.rootKey, rescan, session, section.id, knowledge, initialFile?.rootKey]);
+  }, [active, project.id, token, view, project.root, project.rootKey, rescan, session, section.id, knowledge, initialFile?.rootKey, restored, initialView]);
   const result = data?.view === view ? data : undefined;
   // Keep an open write proposal while the same file's reading position loads for another conversation.
   const editResult = data?.view.path === view.path && data.view.folder === view.folder ? data : undefined;
@@ -239,8 +248,9 @@ function FileBrowser({
   const nextOffset = result?.dir?.next;
   const enter = (path: string, folder: boolean, position?: number, end?: number, version?: string) => {
     if (materials?.mode==="list") {
-      materials.select(folder ? "" : path);
+      materials.select(folder ? "" : path, !folder);
       if (!folder) return;
+      materials.changeFolder(path,0);
     }
     setSaved("");
     setView({ path, folder, position: folder ? 0 : position ?? 1, resume: !folder && position === undefined,
@@ -248,7 +258,10 @@ function FileBrowser({
     setLine(String(position ?? 1));
   };
   const jump = (position: number) => {
-    if (materials?.mode==="list") materials.select("");
+    if (materials?.mode==="list") {
+      materials.select("");
+      materials.changeFolder(view.path,position);
+    }
     setView({
       path: view.path,
       folder: view.folder,

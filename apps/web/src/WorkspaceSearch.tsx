@@ -8,7 +8,7 @@ import type {
 import { api } from "./api.ts";
 
 type SearchPage = { query: string; caseSensitive: boolean; result: SearchData };
-export function fileSearchScope(session: Session, rootKey?: string) {
+export function fileSearchScope(session: Pick<Session, "id" | "sectionId" | "sectionRevision" | "projectId">, rootKey?: string) {
   return JSON.stringify([session.id,session.sectionId,session.sectionRevision,session.projectId,rootKey]);
 }
 
@@ -30,7 +30,7 @@ export function WorkspaceSearch({
   folder,
   open,
 }: {
-  inline?: { selected: string; clear: () => void; previous: SearchPage | undefined; browse: ReactNode };
+  inline?: { selected: string; clear: () => void; previous: SearchPage | undefined; browse: ReactNode; restoring: boolean; opened: boolean };
   project: Project;
   token: string;
   folder: string;
@@ -42,7 +42,7 @@ export function WorkspaceSearch({
   const [scope, setScope] = useState("");
   const [result, setResult] = useState(previous?.result);
   const input = useRef<HTMLInputElement>(null);
-  const initialFocus = useRef(inline && !previous);
+  const initialFocus = useRef(inline && !previous && !inline.restoring);
   useLayoutEffect(() => {
     if (initialFocus.current) input.current?.focus({preventScroll:true});
   }, []);
@@ -186,7 +186,8 @@ export function WorkspaceSearch({
     </>
   );
   return inline ? <>
-      <div className="workspace-search" data-start={!result && !inline.selected || undefined}>
+      <div className="workspace-search" data-start={!result && !inline.opened || undefined}
+        data-search-results={!!result || busy || undefined}>
         {!result && <h3>작업 폴더에서 찾기</h3>}
         {content}
       </div>

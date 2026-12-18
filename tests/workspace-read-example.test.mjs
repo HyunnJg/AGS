@@ -438,6 +438,169 @@ test("입력창 최근 자료는 현재 원문을 확인한 뒤에만 선택 범
   assert.deepEqual(pageErrors,[]);
 });
 
+for (const [tab,width] of [["파일",1280], ["검색",360]]) {
+  test(`프로젝트 자료 다시 열기는 ${tab}의 폴더·페이지·파일 초점만 복원하고 원문은 읽지 않는다`, async t=>{
+    const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+    const folder=await mkdtemp(join(tmpdir(),"ags-material-return-"));
+    t.after(()=>rm(folder,{recursive:true,force:true}));
+    const nested=join(folder,"원고");
+    await mkdir(nested);
+    await Promise.all(Array.from({length:140},(_,i)=>writeFile(join(nested,`draft-${100+i}.md`),"수정 전")));
+    const request=async(method,path,data)=>{
+      const response=await page.request.fetch(`${base}/api/${path}`,{method,headers:{authorization:"Bearer "+token},data});
+      assert.ok(response.ok(),path);
+      return response.json();
+    };
+    const {id}=await request("POST","projects",{name:"자료 복귀"});
+    const project=`projects/${id}`;
+    const section=await request("POST",project+"/sections",{name:"교정"});
+    const session=await request("POST","sessions",{sectionId:section.id});
+    await request("PUT",project+"/root",{previous:null,path:folder});
+    await page.setViewportSize({width,height:690});
+    await page.reload();
+    await page.waitForFunction(id=>sessionStorage.getItem("ags-session")===id,session.id);
+    const dialog=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+    const button=(name,scope=dialog)=>scope.getByRole("button",{name,exact:true});
+    const list=dialog.getByRole("region",{name:tab==="검색"?"검색 결과 목록":"파일 목록",exact:true});
+    const directory=tab==="검색"?list.getByRole("region",{name:"연결된 폴더"}):list;
+    const close=async()=>{
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden"});
+    };
+    const writes=[];
+    page.on("request",r=>{
+      if(r.method()!=="GET" && !/\/(context-preview|materials)$/.test(r.url())) writes.push(new URL(r.url()).pathname);
+    });
+    await openProjectMaterials(page);
+    await button(tab).click();
+    await button(tab==="검색"?"원고":"원고/",directory).click();
+    await button("다음 목록",directory).click();
+    const item=button("draft-235.md",directory);
+    await item.focus();
+    const scroll=await list.evaluate(el=>el.scrollTop);
+    assert.ok(scroll>0);
+    await item.press("Enter");
+    await dialog.getByText("수정 전",{exact:true}).waitFor();
+    await close();
+    await writeFile(join(nested,"draft-235.md"),"수정 후");
+    const activity=()=>request("GET",project+"/activity");
+    const before=await activity();
+    writes.length=0;
+    await openProjectMaterials(page);
+    await item.and(page.locator(":focus")).waitFor({timeout:3500});
+    assert.equal(await item.getAttribute("aria-current"),"true");
+    assert.equal(await list.evaluate(el=>el.scrollTop),scroll);
+    assert.equal(await dialog.locator(".material-reader").count(),0);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(await activity(),before);
+    await item.press("Enter");
+    await dialog.getByText("수정 후",{exact:true}).waitFor();
+    if (width<760) {
+      await button("목록으로").click();
+      await item.and(page.locator(":focus")).waitFor();
+    }
+    await close();
+    await rm(join(nested,"draft-235.md"));
+    writes.length=0;
+    await openProjectMaterials(page);
+    await button("draft-236.md",directory).waitFor();
+    assert.equal(await directory.locator("[aria-current]").count(),0);
+    assert.deepEqual(writes,[]);
+    await button("draft-236.md",directory).click();
+    await dialog.getByText("수정 전",{exact:true}).waitFor();
+    await close();
+    await rm(nested,{recursive:true});
+    await writeFile(join(folder,"새 문서.md"),"새 문서");
+    await openProjectMaterials(page);
+    await button("새 문서.md",dialog.getByRole("region",{name:"연결된 폴더"})).waitFor();
+    assert.equal(await dialog.getByRole("alert").count(),0);
+    if (tab==="검색") {
+      await writeFile(join(folder,"회의록.md"),"확인할 내용\n".repeat(60));
+      const search=dialog.getByLabel("검색 문구");
+      await search.fill("확인할 내용");
+      await button("파일 검색").click();
+      await list.getByRole("button",{name:/회의록.md/}).last().click();
+      await dialog.locator(".material-reader:visible").waitFor();
+      await close();
+      await openProjectMaterials(page);
+      await search.and(page.locator(":focus")).waitFor({timeout:3000});
+      assert.equal(await search.inputValue(),"");
+    }
+    await close();
+    assert.deepEqual(pageErrors,[]);
+  });
+}
+
+test("자료 위치보다 직접 고른 탭이 우선하며 연결 변경·해제와 새로고침은 이전 경로를 버린다", async t=>{
+  const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+  const folder=await mkdtemp(join(tmpdir(),"ags-material-scope-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const other=join(folder,"다른 작업");
+  await mkdir(other);
+  for (const dir of [folder,other]) await writeFile(join(dir,"교정.md"),"원문");
+  const headers={authorization:"Bearer "+token};
+  const {id}=await (await page.request.post(base+"/api/projects",{headers,data:{name:"작업 위치"}})).json();
+  const project=`${base}/api/projects/${id}`;
+  const {sections}=await (await page.request.get(base+"/api/projects",{headers})).json();
+  const sectionId=sections.find(s=>s.projectId===id).id;
+  const link=async(previous,path)=>(await (await page.request.put(project+"/root",{headers,data:{previous,path}})).json()).root;
+  const root=await link(null,folder);
+  const {rootKey}=await (await page.request.get(project+"/materials",{headers})).json();
+  const restore=data=>page.request.post(project+"/materials",{headers,data});
+  assert.equal((await restore({path:"",offset:0})).status(),409);
+  assert.equal((await restore({rootKey,path:"",offset:-1})).status(),400);
+  assert.equal((await restore({rootKey,path:"..",offset:0})).status(),403);
+  await page.request.post(base+"/api/sessions",{headers,data:{sectionId}});
+  await page.reload();
+  const dialog=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+  const tab=name=>dialog.getByRole("button",{name,exact:true});
+  const file=tab("교정.md");
+  const close=async()=>{
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+  };
+  const choose=async()=>{
+    await tab("파일").click();
+    await file.click();
+    await dialog.getByText("원문",{exact:true}).waitFor();
+    await close();
+  };
+  await openProjectMaterials(page);
+  await choose();
+  const {promise,resolve:release}=Promise.withResolvers();
+  await page.route(project+"/materials",async route=>{
+    const response=await route.fetch();
+    await promise;
+    await route.fulfill({response});
+  },{times:1});
+  const pending=page.waitForRequest(r=>r.url()===project+"/materials" && r.method()==="POST");
+  await openProjectMaterials(page);
+  await pending;
+  await tab("웹 링크").click();
+  release();
+  await dialog.getByRole("region",{name:"작업 폴더"}).getByText(root,{exact:true}).waitFor();
+  assert.equal(await tab("웹 링크").getAttribute("aria-pressed"),"true");
+  await choose();
+  const restores=[];
+  page.on("request",r=>{ if(r.url()===project+"/materials" && r.method()==="POST") restores.push(r.postData()); });
+  const replacement=await link(root,other);
+  assert.equal((await restore({rootKey,path:"",offset:0})).status(),409);
+  await openProjectMaterials(page);
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor();
+  assert.equal(await file.getAttribute("aria-current"),null);
+  await choose();
+  await page.reload();
+  await openProjectMaterials(page);
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor();
+  await choose();
+  await link(replacement,null);
+  await openProjectMaterials(page);
+  await tab("작업 폴더 연결").waitFor();
+  assert.equal(await tab("웹 링크").getAttribute("aria-pressed"),"true");
+  assert.deepEqual(restores,[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("프로젝트 자료에서 파일과 첨부를 읽고 웹 링크를 오가도 줄 선택과 쓰던 초안이 남는다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};

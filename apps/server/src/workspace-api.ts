@@ -193,7 +193,8 @@ export async function workspaceApi(
     if (!project.root || !project.identity) throw new WorkspaceError(409, "no_workspace_folder");
     return json({rootKey:sourceRootKey({path:project.root,identity:project.identity}), ...store.shortcuts(id)});
   }
-  const method = action === "materials" ? "GET" : action === "root" || action === "shortcuts" ? "PUT" : "POST";
+  if (action === "materials" && req.method !== "GET" && req.method !== "POST") return allow("GET, POST");
+  const method = action === "materials" && req.method === "GET" ? "GET" : action === "root" || action === "shortcuts" ? "PUT" : "POST";
   if (action === "shortcuts" && req.method !== method) return allow("GET, PUT");
   if (req.method !== method) return allow(id ? method : "GET, POST");
   const body = method === "GET" ? {} : await readBody(req, action === "propose" ? 6 * 1024 * 1024 + 8192 : undefined);
@@ -229,15 +230,27 @@ export async function workspaceApi(
       if (current?.root !== root.path || current.identity !== root.identity)
         throw new WorkspaceError(409, "folder_changed");
     };
+    if ("rootKey" in body && body.rootKey !== sourceRootKey(root))
+      throw new WorkspaceError(409, "folder_changed");
     if (action === "materials") {
-      const directory = await listEntries(root, "", 0);
+      // Resuming a list must not record a visit or move a recent folder to the front.
+      let path = "";
+      let offset = 0;
+      if (method === "POST") {
+        if (!("rootKey" in body)) throw new WorkspaceError(409, "folder_changed");
+        if (!("path" in body) || typeof body.path !== "string" || body.path.length > 4096)
+          throw new WorkspaceError(400, "invalid_path");
+        if (!("offset" in body) || typeof body.offset !== "number" || !Number.isSafeInteger(body.offset) || body.offset < 0)
+          throw new WorkspaceError(400, "invalid_range");
+        path = body.path;
+        offset = body.offset;
+      }
+      const directory = await listEntries(root, path, offset);
       checkActive();
       return json({
         rootKey: sourceRootKey(root), ...store.shortcuts(id), recent: recentLocations(store.fileActivity(id)), directory,
       } satisfies MaterialOverview);
     }
-    if ("rootKey" in body && body.rootKey !== sourceRootKey(root))
-      throw new WorkspaceError(409, "folder_changed");
     if (action === "file-names") {
       if (!("root" in body) || ("query" in body) === ("droppedPath" in body))
         throw new WorkspaceError(400, "invalid_workspace_request");
