@@ -1,0 +1,55 @@
+/* Only the space beside the category menu belongs to the settings editor.
+   Records and section options also use .settings-detail outside this container. */
+.settings-content {
+  container: settings / inline-size;
+  min-width: 0;
+}
+.settings-content > .settings-detail {
+  --settings-text: clamp(15px, 12px + .3125cqi, 19px);
+  --settings-caption: max(14px, var(--settings-text) * .9);
+  font-size: var(--settings-text);
+  line-height: 1.6;
+  max-width: 70em;
+  padding: clamp(var(--space-4), 4cqi, 3em);
+  overflow-wrap: anywhere;
+}
+.settings-content .settings-detail > h3 {
+  font-size: 1.35em;
+  margin-bottom: clamp(var(--space-4), 1.6cqi, var(--space-8));
+}
+.settings-content .settings-detail :is(label, small, .context-preview, .runtime dt),
+.settings-content .provider-pills :is(legend, button),
+.settings-content .provider-history-row > button,
+.settings-content .catalog :is(.model-row, .pin) {
+  font-size: var(--settings-caption);
+}
+.settings-content .settings-detail form {
+  gap: .8em;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-content .settings-detail :is(textarea, select, input:not([type=checkbox], [type=radio], [type=file])) {
+  font-size: max(16px, var(--settings-text));
+  font-weight: 400;
+  padding: .45em .65em;
+}
+.settings-content .settings-detail .rail-settings { max-width: 44em; }
+.settings-content .settings-detail .rail-settings li label { font-size: .96em; }
+.settings-content .block-order button { font-size: var(--settings-caption); min-width: 2.2em; min-height: 2.2em; }
+
+/* Keep the main form action reachable while scrolling a long prompt or rule list. */
+.settings-layout:has(.settings-content .settings-detail > form > footer) {
+  scroll-padding-block-end: 5rem;
+}
+.settings-content .settings-detail > form > footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--border);
+  background: var(--canvas);
+}
+.settings-content .settings-detail > form > footer button { min-height: 44px; }
+@container settings (width < 32rem) {
+  .settings-content .block-order button { min-width: 44px; min-height: 44px; }
+}

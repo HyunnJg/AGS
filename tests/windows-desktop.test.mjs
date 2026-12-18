@@ -235,6 +235,23 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await widthToggle.isVisible(), false);
   assert.equal(await page.locator("main").getAttribute("data-wide-chat"), "true");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  const settings = page.getByRole("dialog", {name:"설정",exact:true});
+  await settings.getByRole("button", {name:"대화 설정",exact:true}).click();
+  const promptField = settings.getByLabel("모든 대화의 공용 지침");
+  await promptField.fill("저장하지 않을 편집 내용");
+  await setContentWidth(1920);
+  const largeField = await promptField.boundingBox();
+  const largeText = await promptField.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)*devicePixelRatio);
+  await setContentWidth(1024);
+  assert.ok((await promptField.boundingBox()).width < largeField.width);
+  assert.ok(await promptField.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)*devicePixelRatio)>largeText);
+  assert.equal(await promptField.inputValue(),"저장하지 않을 편집 내용");
+  for (const name of ["저장","설정 닫기"]) {
+    assert.ok(await settings.getByRole("button",{name,exact:true}).evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      return box.top>=0 && box.bottom<=innerHeight && box.right<=innerWidth;
+    }),name);
+  }
   await page.getByRole("button", { name: "테마", exact: true }).click();
   const theme = page.getByRole("dialog", { name: "테마", exact: true });
   await theme.getByRole("radio", { name: "분홍" }).check();

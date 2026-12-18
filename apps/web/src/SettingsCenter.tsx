@@ -308,7 +308,7 @@ export function SettingsCenter({
             ),
           )}
         </fieldset>
-        <section className="settings-detail">
+        <section className="settings-content"><div className="settings-detail">
           <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? category}</h3>
           {featureSelected && (
             <fieldset className="settings-tabs" aria-label="기능·확장 항목">
@@ -427,7 +427,7 @@ export function SettingsCenter({
           ) : (
             <Runtime token={token} />
           )}
-        </section>
+        </div></section>
       </div>
     </dialog>
   );
