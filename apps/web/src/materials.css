@@ -78,9 +78,12 @@
   grid-template-columns: minmax(0,1fr);
 }
 .material-split:has(.workspace-search[data-start]) .material-detail { display: none; }
+.material-list:has(.workspace-search) { container-type: inline-size; }
 .material-list:has(.workspace-search[data-start]) { border: none; }
+.material-list .workspace-search:has(h3) { padding: 0; border: none; }
+.material-list .workspace-search h3 { margin-bottom: var(--space-3); }
 .material-list .workspace-search[data-start] {
-  max-width: 40rem; margin: min(9dvh, 6rem) auto 0; padding: 0; border: none;
+  max-width: 58rem; margin: var(--space-3) auto 0;
 }
 .material-list .workspace-search[data-start] h3 { font-size: 1.35rem; margin-bottom: var(--space-4); }
 .material-list .workspace-search[data-start] form { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
@@ -90,7 +93,35 @@
 }
 .material-list .workspace-search button[type=submit] { background: var(--accent); color: var(--on-accent); }
 .material-list .workspace-search[data-start] button { min-height: 44px; padding-inline: var(--space-4); }
-.material-list .workspace-search[data-start] p { color: var(--text-muted); font-size: .9rem; line-height: 1.6; }
+.material-browse {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: var(--material-gap);
+  max-width: 58rem; margin: var(--material-gap) auto 0;
+}
+.material-browse section { min-width: 0; padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.material-browse section + section { margin-top: var(--material-gap); }
+.material-browse h4, .material-browse .material-item, .material-path {
+  display: flex; gap: var(--space-2); align-items: center; overflow-wrap: anywhere;
+}
+.material-browse h4 { margin: 0 0 var(--space-2); font-size: 1rem; }
+.material-browse h4 svg { color: var(--accent-text); }
+.material-browse .material-item {
+  width: 100%; min-height: 44px; padding: var(--space-2); text-align: start; line-height: 1.5;
+  background: transparent; border-color: transparent; font-size: .925rem;
+}
+.material-browse .material-item svg { flex: none; color: var(--text-muted); }
+.material-browse .material-item span { flex: 1; }
+.material-browse .material-item:hover { background: var(--surface-hover); }
+.material-browse .material-item[aria-current] { background: var(--accent-tint); color: var(--accent-text); }
+.material-browse p, .material-browse small, .material-path { font-size: .875rem; color: var(--text-muted); }
+.material-browse p { margin: var(--space-2) 0; line-height: 1.6; }
+.material-path { padding: var(--space-2); background: var(--surface-subtle); border-radius: 8px; }
+.material-path button { flex: none; font-size: inherit; }
+@container (min-width: 40rem) {
+  .material-browse { grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); gap: var(--space-8); }
+  .material-list .workspace-search[data-start] form { grid-template-columns: minmax(0,1fr) auto auto; align-items: end; }
+  .material-list .workspace-search[data-start] label:first-child { grid-column: auto; }
+  .material-list .workspace-search[data-start] .match-case { min-height: 46px; }
+}
 .material-list .workspace-search li button {
   width: 100%; text-align: start; overflow-wrap: anywhere; line-height: 1.6;
   font-size: .9rem; padding: var(--space-2); background: var(--surface);

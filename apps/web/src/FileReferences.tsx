@@ -87,6 +87,7 @@ export function DocumentExcerpt({
     try {
       await api(token, `/api/projects/${project.id}/attach`, "POST", {
         root: project.root,
+        rootKey: project.rootKey,
         path,
         start,
         end,

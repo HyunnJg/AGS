@@ -74,7 +74,7 @@ export type WorkspaceRead = (
   | { tool: "read_file"; path: string; version: string; start: number; end: number }
 ) & { failed?: boolean };
 
-export type FileAction = "tool_list" | "tool_search" | "tool_read" | "entries" | "file" | "search" | "attach" | "write" | "create" | "verify";
+export type FileAction = "tool_list" | "tool_search" | "tool_read" | "entries" | "file" | "search" | "attach" | "write" | "create" | "verify" | "root_changed";
 export interface FileActivity {
   backup: string|null;
   id: number;
@@ -84,6 +84,25 @@ export interface FileActivity {
   start: number | null;
   end: number | null;
   error: string | null;
+}
+
+export type RecentLocation = { path: string; start: number; end: number };
+export type MaterialOverview = ProjectShortcuts & {
+  rootKey: string;
+  recent: RecentLocation[];
+  directory: DirectoryPage;
+};
+
+export function recentLocations(rows: FileActivity[]) {
+  const locations: RecentLocation[] = [];
+  for (const { action, error, path, start, end } of rows) {
+    if (action === "root_changed") break;
+    if (action !== "attach" || error || !path || start === null || end === null) continue;
+    if (locations.some(item => item.path === path && item.start === start && item.end === end)) continue;
+    locations.push({ path, start, end });
+    if (locations.length === 5) break;
+  }
+  return locations;
 }
 
 export interface ReferenceSourceCheck {

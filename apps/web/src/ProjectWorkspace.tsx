@@ -12,6 +12,7 @@ import { ProjectChatPresets } from "./ProjectChatPresets.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { DocumentExcerpt } from "./FileReferences.tsx";
 import { MaterialSplit } from "./MaterialSplit.tsx";
+import { MaterialBrowse } from "./MaterialBrowse.tsx";
 import { WorkspaceSearch, fileSearchScope, searchResultKey, type SearchBookmark, type SearchReturn } from "./WorkspaceSearch.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { ProjectAction } from "./ProjectActions.tsx";
@@ -94,21 +95,31 @@ export function MaterialFileSearch({token, project, section, session, searchRetu
   // Restoring a result list never opens a file. A fresh click checks the recorded version.
   const scope = fileSearchScope(session,project.rootKey);
   const previous = project.rootKey && searchReturn.previous?.scope === scope ? searchReturn.previous : undefined;
-  const [opened,setOpened] = useState<{view:View; bookmark:SearchBookmark}>();
+  const [opened,setOpened] = useState<{view:View; bookmark?:SearchBookmark}>();
   return <MaterialSplit label="검색 결과" previous={previous}
     list={(selected,select) => <WorkspaceSearch token={token} project={project} folder=""
-      inline={{selected,previous,clear:()=>{
-        select("");
-        setOpened(undefined);
-        searchReturn.clear();
-      }}}
+      inline={{
+        selected, previous,
+        clear:()=>{
+          select("");
+          setOpened(undefined);
+          searchReturn.clear();
+        },
+        browse: !previous && <MaterialBrowse token={token} project={project} selected={selected}
+          clear={()=>{ select(""); setOpened(undefined); }}
+          open={(key,path,range)=>{
+            select(key);
+            setOpened({view:{path,folder:false,position:range?.start ?? 1,
+              ...(range ? {end:range.end} : {resume:true})}});
+          }} />,
+      }}
       open={(hit,end,page)=>{
         const key = searchResultKey(hit,end);
         const top = select(key);
         setOpened({view:searchView(hit,end),bookmark:{...page,scope,selected:key,top}});
       }}/>}
     detail={()=>opened && <FileBrowser token={token} project={project} section={section} current={session}
-      materials={{mode:"reader",path:opened.view.path,search:opened.view}}
+      materials={{mode:"reader",path:opened.view.path,view:opened.view}}
       onDraftReturn={()=>searchReturn.finish(opened.bookmark)}/>} />;
 }
 
@@ -131,7 +142,7 @@ function FileBrowser({
   knowledge = false,
   active = true,
 }: {
-  materials?: {mode:"guide"} | {mode:"list"; selected:string; select:(path:string)=>void} | {mode:"reader"; path:string; search?:View};
+  materials?: {mode:"guide"} | {mode:"list"; selected:string; select:(path:string)=>void} | {mode:"reader"; path:string; view?:View};
   onAttached?: (() => void) | undefined;
   onDraftReturn?: (() => void) | undefined;
   initialFile?: FileStart;
@@ -143,7 +154,7 @@ function FileBrowser({
   project: Project;
   current: Session | undefined;
 }) {
-  const [view, setView] = useState<View>(materials?.mode==="reader" ? materials.search ?? {path:materials.path, position:1, folder:false, resume:true}
+  const [view, setView] = useState<View>(materials?.mode==="reader" ? materials.view ?? {path:materials.path, position:1, folder:false, resume:true}
     : initialFile ? {path:initialFile.path, position:initialFile.folder ? 0 : initialFile.range?.start ?? 1,
         folder:!!initialFile.folder, ...(initialFile.range && {end:initialFile.range.end})}
     : knowledge ? { path: "INDEX.md", position: 1, folder: false, resume: true } : top);
