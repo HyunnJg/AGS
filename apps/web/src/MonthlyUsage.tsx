@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useMemo, useState } from "react";
 import { callKinds, usageLabels, type MonthlyUsage as UsageRow } from "../../../packages/contracts/src/calls.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
@@ -7,6 +7,9 @@ import "./monthly-usage.css";
 
 const metrics = { calls: "호출 수", inputTokens: "입력 토큰", outputTokens: "출력 토큰", totalTokens: "전체 토큰" };
 const dimensions = { provider: "공급자별", model: "모델별", project: "프로젝트별" };
+const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/;
+type MonthlySelection = { month: string; dimension: Dimension; metric?: Metric };
+export type MonthlyPosition = { monthly?: MonthlySelection };
 
 function reportCount(totals: Totals, metric: Metric) {
   if (metric === "calls") return "기록된 모델 요청";
@@ -20,9 +23,10 @@ function displayValue(value: bigint | undefined, metric: Metric) {
   return value.toLocaleString() + (metric === "calls" ? "건" : "");
 }
 
-function UsageOverview({ rows }: { rows: UsageRow[] }) {
-  const [dimension, setDimension] = useState<Dimension>("provider");
-  const [selected, setSelected] = useState<Metric>();
+function UsageOverview({ rows, selection, change }: {
+  rows: UsageRow[]; selection: MonthlySelection; change: (selection: MonthlySelection) => void;
+}) {
+  const { dimension, metric: selected } = selection;
   const { summary, groups, projects } = useMemo(() => summarizeUsage(rows, dimension), [rows, dimension]);
   const metric = selected ?? (summary.totalTokens ? "totalTokens" : "calls");
   const comparison = useMemo(() => compareUsage(groups, metric), [groups, metric]);
@@ -30,7 +34,7 @@ function UsageOverview({ rows }: { rows: UsageRow[] }) {
   return <>
     <fieldset className="usage-metrics" aria-label="월간 비교 항목">
       {(Object.keys(metrics) as Metric[]).map(key => (
-        <button type="button" key={key} aria-pressed={metric === key} onClick={() => setSelected(key)}>
+        <button type="button" key={key} aria-pressed={metric === key} onClick={() => change({ ...selection, metric: key })}>
           <span>{metrics[key]}</span>
           <strong>{displayValue(metricValue(summary, key), key)}</strong>
           <small>{reportCount(summary, key)}</small>
@@ -43,7 +47,7 @@ function UsageOverview({ rows }: { rows: UsageRow[] }) {
         <fieldset className="usage-dimensions" aria-label="비교 기준">
           {(Object.keys(dimensions) as Dimension[]).map(key => (
             <button type="button" key={key} aria-pressed={key === dimension}
-              onClick={() => setDimension(key)}>{dimensions[key]}</button>
+              onClick={() => change({ ...selection, dimension: key })}>{dimensions[key]}</button>
           ))}
         </fieldset>
       </div>
@@ -85,8 +89,18 @@ function MonthlyDetails({ rows, projects }: { rows: UsageRow[]; projects: Map<st
   );
 }
 
-export function MonthlyUsage({ token, refreshKey, reload }: { token: string; refreshKey: object; reload: () => void }) {
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+export function MonthlyUsage({ token, refreshKey, reload, position }: {
+  token: string; refreshKey: object; reload: () => void;
+  position: RefObject<MonthlyPosition>;
+}) {
+  const [selection, setSelection] = useState<MonthlySelection>(() => position.current.monthly ?? {
+    month: new Date().toISOString().slice(0, 7), dimension: "provider",
+  });
+  const month = validMonth.test(selection.month) ? selection.month : "";
+  function change(next: MonthlySelection) {
+    setSelection(next);
+    position.current.monthly = validMonth.test(next.month) ? next : undefined;
+  }
   const [rows, setRows] = useState<UsageRow[]>();
   const [error, setError] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh the selected month when the user reloads usage.
@@ -104,7 +118,7 @@ export function MonthlyUsage({ token, refreshKey, reload }: { token: string; ref
   }, [month, token, refreshKey]);
   return <section className="monthly-usage" aria-label="월간 API 사용량">
     <div className="usage-period">
-      <label>조회 월 (UTC) <input type="month" value={month} onChange={e => setMonth(e.target.value)} /></label>
+      <label>조회 월 (UTC) <input type="month" max="9999-12" value={selection.month} onChange={e => change({ ...selection, month: e.target.value })} /></label>
       <button type="button" onClick={reload}>사용량 새로고침</button>
     </div>
     <p>기록을 켠 상태에서 시작한 모델 요청을 종료 월에 집계합니다. {rows?.length ? "비교할 항목을 고르세요." : ""}</p>
@@ -112,6 +126,6 @@ export function MonthlyUsage({ token, refreshKey, reload }: { token: string; ref
     {!month && <output>조회할 월을 선택하세요.</output>}
     {month && !rows && !error && <output>사용량을 읽는 중…</output>}
     {rows?.length === 0 && <p>이 달에 집계된 모델 API 호출이 없습니다.</p>}
-    <UsageOverview rows={rows ?? []} />
+    <UsageOverview rows={rows ?? []} selection={selection} change={change} />
   </section>;
 }

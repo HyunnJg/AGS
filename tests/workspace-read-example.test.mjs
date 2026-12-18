@@ -3704,7 +3704,10 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   assert.equal((await api("POST",path+"/resume",{...retry,step:"review"})).status(),409);
   await button("설정 닫기").click();
   assert.equal(await draft.inputValue(),"보존할 초안");
-  await button("설정").click(); await button("사용자 · 문구 검토 순서").click();
+  await button("설정").click();
+  assert.equal(await button("확장 관리").getAttribute("aria-pressed"),"true");
+  assert.equal(await region.count(),0);
+  await button("사용자 · 문구 검토 순서").click();
   await region.getByText("다시 보낼 문구").waitFor();
   const finalText = "다시 확인\n\n검토 결과";
   assert.equal(await region.locator("pre").textContent(),finalText);

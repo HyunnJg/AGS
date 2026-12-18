@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
-import { CallHistory } from "./CallHistory.tsx";
+import { CallHistory, type UsagePosition } from "./CallHistory.tsx";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { ProjectSelect } from "./ProjectSelect.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 
 type HistoryPage = "provider" | "logs" | "usage";
+export type { UsagePosition } from "./CallHistory.tsx";
 export type RecordsTarget = "all" | ProviderId | { project: string };
 
 function ProjectActivityRecords({ token, initialProject }: { token: string; initialProject?: string | null }) {
@@ -43,19 +44,26 @@ export function RecordsCenter({
   token,
   session,
   target,
+  memory,
   close,
 }: {
   token: string;
   session?: Session;
   target: RecordsTarget;
+  memory: RefObject<UsagePosition>;
   close: () => void;
 }) {
   const project = typeof target === "object" ? target.project : undefined;
   const provider = typeof target === "string" && target !== "all" ? target : undefined;
-  const [historyPage, setHistoryPage] = useState<HistoryPage | null>(project ? null : provider ? "provider" : "logs");
+  // Direct shortcuts have their own lifetime, including navigation within that dialog.
+  const temporary = useRef<UsagePosition>({});
+  const position = target === "all" ? memory : temporary;
+  const [resumeUsage] = useState(() => position.current.active);
+  const [historyPage, setHistoryPage] = useState<HistoryPage | null>(project ? null : provider ? "provider" : resumeUsage ? "usage" : "logs");
   const [activity, setActivity] = useState(Boolean(project));
   const page = activity ? "activity" : historyPage ?? "logs";
   function showHistory(next: HistoryPage) {
+    position.current.active = next === "usage";
     setHistoryPage(next);
     setActivity(false);
   }
@@ -65,8 +73,9 @@ export function RecordsCenter({
   useLayoutEffect(() => {
     const el = dialog.current;
     el?.showModal();
+    if (resumeUsage) el?.querySelector<HTMLButtonElement>('.settings-rail button[aria-pressed="true"]')?.focus();
     return () => el?.close();
-  }, []);
+  }, [resumeUsage]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each records page starts at the top of the same scroll area.
   useLayoutEffect(() => {
     if (layout.current) layout.current.scrollTop = 0;
@@ -101,7 +110,7 @@ export function RecordsCenter({
           <button type="button" aria-pressed={page === "usage"} onClick={() => showHistory("usage")}>
             API 사용량
           </button>
-          <button type="button" aria-pressed={activity} onClick={() => setActivity(true)}>
+          <button type="button" aria-pressed={activity} onClick={() => { position.current.active = false; setActivity(true); }}>
             프로젝트 활동
           </button>
         </fieldset>
@@ -110,6 +119,7 @@ export function RecordsCenter({
           {historyPage && <div hidden={activity}>
             <CallHistory
               key={historyPage === "provider" ? provider : "all"}
+              position={position}
               token={token}
               currentSession={session}
               view={historyPage === "usage" ? "usage" : "logs"}
