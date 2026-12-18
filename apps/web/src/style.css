@@ -802,11 +802,16 @@ header h2 {
 .empty > header h1 { margin: 0; }
 .panel-toggle { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; }
 .layout[data-wide-chat="true"] > .conversation { --chat-reading-width: 1080px; }
-.chat-width-toggle {
-  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
-  flex: none; min-width: 44px; min-height: 44px;
+.chat-controls { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+.chat-controls button {
+  min-height: 44px; border: 0; background: transparent; color: var(--text-muted);
+  font-size: .9375rem; white-space: nowrap;
 }
-.chat-width-toggle[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-tint); border-color: currentColor; }
+.chat-controls button:hover { color: var(--text); background: var(--surface-hover); }
+.chat-width-toggle { display: inline-grid; place-items: center; width: 44px; padding: 0; }
+.chat-controls :is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--accent-text); background: var(--accent-tint);
+}
 /* The default reading column is 780px, plus a 16px gutter on either side. */
 @container conversation (width <= 812px) {
   .chat-width-toggle { display: none; }
@@ -1596,11 +1601,36 @@ header h2 {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5);
   margin-block: var(--space-1-5);
 }
-.reply-actions:empty { display: none; }
+.reply-actions { gap: var(--space-1); }
 .reply-actions output:empty { position: absolute; }
+.reply-actions output { order: 1; font-size: .875rem; color: var(--text-muted); }
 .reply-actions > button, .provider-history-row > button {
   margin: 0; min-height: 2rem; padding: var(--space-1) var(--space-2);
   font-size: .875rem; line-height: 1.4;
+}
+.reply-actions > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
+  border: 0; background: transparent; color: var(--text-muted); white-space: nowrap;
+}
+.reply-actions .reply-more { min-width: 44px; }
+.reply-actions > button:hover, .reply-more:has(+ :popover-open), .reply-menu button:hover,
+.reply-menu button:focus-visible { color: var(--text); background: var(--surface-hover); }
+.reply-menu {
+  width: min(13rem, calc(100vw - 16px)); max-height: min(42dvh, 22rem); overflow: auto;
+  overscroll-behavior: contain; padding: var(--space-1); border-radius: var(--radius-control);
+  color: var(--text); background: var(--surface); border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-popover);
+}
+.reply-menu button {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--tool-height);
+  text-align: start; font-size: .9375rem; overflow-wrap: anywhere; border: 0; outline-offset: -2px;
+}
+.reply-menu svg { flex: none; color: var(--text-muted); }
+@supports (position-area: bottom) {
+  .reply-menu {
+    position-area: bottom span-left; justify-self: end; margin: var(--space-1) 0;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 .reply-number { white-space: nowrap; }
 .review-editor section[aria-label="검토할 답변"] { overflow-wrap: anywhere; }

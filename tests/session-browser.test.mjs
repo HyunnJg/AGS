@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { panelCloseName, openPanelPage, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, openPanelPage, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -70,6 +70,8 @@ test("대화 헤더에서 답변과 입력창의 폭을 바꾸고 새 대화와 
   const reply = chat.locator(".reply").first();
   const width = async element => (await element.boundingBox()).width;
   const initial = [await width(reply), await width(input)];
+  const size = await toggle.boundingBox();
+  assert.ok(size.width === size.height && size.width >= 44,"대화 폭은 정사각형 아이콘 버튼으로 표시");
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
   await input.fill("쓰던 초안");
   await toggle.press("Enter");
@@ -1719,10 +1721,10 @@ test(
     await copyTurn.getByText(/클립보드에 복사할 수 없습니다/).waitFor();
     await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, "writeText"));
     await checkCopy(copyTurn, displayed);
-    await page.getByRole("button", { name: "원문 보기" }).click();
+    await chooseReplyAction(copyTurn,"원문 보기");
     await checkCopy(copyTurn, original);
     await page.getByText(original, { exact: true }).waitFor();
-    await page.getByRole("button", { name: "치환 결과 보기" }).click();
+    await chooseReplyAction(copyTurn,"치환 결과 보기");
     await page.getByText(displayed, { exact: true }).waitFor();
     await openExport();
     const restoredTranscript = await readMarkdownDownload();
@@ -3127,9 +3129,9 @@ test(
     const markdownSource = `[mock] 수신한 메시지: ${markdown}`;
     await article.getByRole("button", {name:"답변 복사"}).click();
     await page.waitForFunction(async expected => (await navigator.clipboard.readText()).replaceAll("\r\n", "\n") === expected, markdownSource);
-    await article.getByRole("button", {name:"원문 보기"}).click();
+    await chooseReplyAction(article,"원문 보기");
     assert.equal(await reply.textContent(), markdownSource);
-    await article.getByRole("button", {name:"서식 보기"}).click();
+    await chooseReplyAction(article,"서식 보기");
     await reply.locator("pre code").waitFor();
     assert.deepEqual(pageErrors, []);
   },

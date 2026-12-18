@@ -88,6 +88,11 @@ export async function openPanelPage(page, name) {
   if (await tab.getAttribute("aria-current") !== "page") await tab.click();
 }
 
+export async function chooseReplyAction(root, name) {
+  await root.getByRole("button",{name:"답변 더보기",exact:true}).click();
+  await root.getByRole("menu",{name:"답변 더보기"}).getByRole("menuitem",{name,exact:true}).click();
+}
+
 export async function openFolderReadOptions(page) {
   await page.getByRole("button", {name:/^이번 전송 구성/}).click();
   const dialog = page.getByRole("dialog", {name:"이번 전송 구성",exact:true});

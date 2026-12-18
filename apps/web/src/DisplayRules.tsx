@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   maxRules,
   maxText,
@@ -11,7 +11,7 @@ import { useDisplayText } from "./useDisplayText.ts";
 import { useDisplayExtensions } from "./useDisplayExtensions.ts";
 import type { LocalExtension } from "../../../packages/contracts/src/extensions.ts";
 
-import { CopyText } from "./CopyText.tsx";
+import { ReplyActions, type ReplyTools } from "./ReplyActions.tsx";
 import { renderReplyMarkdown } from "./MarkdownReply.tsx";
 
 export function ReplyText({
@@ -19,13 +19,13 @@ export function ReplyText({
   rules,
   finished,
   extensions,
-  children,
+  tools,
 }: {
   text: string;
   rules: DisplayRule[];
   finished: boolean;
   extensions: LocalExtension[];
-  children: ReactNode;
+  tools: ReplyTools | undefined;
 }) {
   const [original, showOriginal] = useState(false);
   const rulesResult = useDisplayText(text, rules, finished);
@@ -38,20 +38,11 @@ export function ReplyText({
     <>
       <div className={formatted && !original ? "reply markdown-reply" : "reply"}>{original ? text : formatted ?? visibleText}</div>
       {result.error && <small>{result.error} 원문을 표시합니다.</small>}
-      <div className="reply-actions">
-        {(text !== result.text || formatted) && (
-          <button
-            className="raw-reply"
-            type="button"
-            aria-pressed={original}
-            onClick={() => showOriginal(!original)}
-          >
-            {original ? (formatted ? "서식 보기" : "치환 결과 보기") : "원문 보기"}
-          </button>
-        )}
-        {finished && visibleText && <CopyText label="답변 복사" key={original ? "original" : "display"} text={visibleText} />}
-        {children}
-      </div>
+      <ReplyActions copy={finished ? visibleText : ""} tools={tools}
+        display={text !== result.text || formatted ? {
+          label: original ? (formatted ? "서식 보기" : "치환 결과 보기") : "원문 보기",
+          toggle: () => showOriginal(!original),
+        } : undefined} />
     </>
   );
 }

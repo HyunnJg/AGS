@@ -7,7 +7,6 @@ import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { ThemeDialog } from "./ThemeSetting.tsx";
 import { workspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import { desktop, restored, useDesktopResume } from "./desktop.ts";
-import { CopyText } from "./CopyText.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
 import { AnswerSpeech } from "./Speech.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
@@ -34,7 +33,7 @@ import { WebWorkspace } from "./WebWorkspace.tsx";
 import { fileSearchScope, type SearchBookmark } from "./WorkspaceSearch.tsx";
 import { ConversationSearch } from "./ConversationSearch.tsx";
 import { ReviewEditor, type ReviewDraftHandle } from "./ReviewEditor.tsx";
-import { ReplyExcerptButton } from "./ReplyReviewButton.tsx";
+import { ReplyActions, type ReplyDialog, type ReplyTools } from "./ReplyActions.tsx";
 import { ProductionExcerpt } from "./ProductionExcerpt.tsx";
 import { HandoffNotes } from "./HandoffNotes.tsx";
 import { CheckpointEditor } from "./CheckpointEditor.tsx";
@@ -497,9 +496,6 @@ function Conversation({
     setFailedCall(undefined);
     requestAnimationFrame(() => failedCall?.opener.focus({preventScroll:true}));
   }
-  const [speechTurn, setSpeechTurn] = useState<string>();
-  const speech = visible && speechTurn && turns.find(t => t.id === speechTurn && t.status === "completed");
-  const [action, setAction] = useState<{turn: string; activation: string}>();
   const reviewOpen = panelTool === "review";
   const referencesOpen = panelTool === "references";
   const checkpointOpen = panelTool === "checkpoint";
@@ -544,24 +540,27 @@ function Conversation({
     prepare: (...args) => reviewDraft.current?.prepare(...args) ?? false,
     selectReferences: ids => reviewDraft.current?.selectReferences(ids) ?? false,
   }));
-  const [production,setProduction] = useState<{reply:string; excerpt:string; opener:HTMLButtonElement}>();
-  const actionItem = action && replyActions.find(item => item.activation === action.activation);
-  function turnActions(t: Turn) {
-    if (t.status !== "completed" || !t.reply.trim()) return null;
-    return <>
-      {visible && <ReplyExcerptButton label="문장 독립 검토" open={(excerpt, opener) => {
+  const [action, setAction] = useState<ReplyDialog & {turn:string; opener:HTMLButtonElement}>();
+  const actionTurn = visible && action && turns.find(t => t.id === action.turn && t.status === "completed");
+  const actionItem = action?.kind === "extension" && replyActions.find(item => item.activation === action.activation);
+  function closeReplyDialog() {
+    setAction(undefined);
+    requestAnimationFrame(() => {
+      if (!document.querySelector(":modal")) action?.opener.focus({preventScroll:true});
+    });
+  }
+  function turnActions(t: Turn): ReplyTools | undefined {
+    if (!visible || t.status !== "completed" || !t.reply.trim()) return;
+    return {
+      review(excerpt,opener) {
         try {
           if (reviewDraft.current?.prepare(excerpt, t.id)) openTool("review", opener);
         } catch (e) { setError(problem(e)); }
-      }} />}
-      <button type="button" aria-haspopup="dialog" onClick={() => setSpeechTurn(t.id)}>답변 읽어주기</button>
-      {visible && <ReplyExcerptButton label="미디어 제작" open={(excerpt,opener) => setProduction({reply:t.reply,excerpt,opener})} />}
-      {replyActions.map(item =>
-        <button key={item.id} type="button" aria-haspopup="dialog"
-          onClick={() => { if (item.activation) setAction({turn:t.id,activation:item.activation}); }}>{item.name}</button>)}
-    </>;
+      },
+      open: (dialog,opener) => setAction({...dialog,turn:t.id,opener}),
+      extensions: replyActions,
+    };
   }
-  const actionTurn = action && turns.find(turn => turn.id === action.turn && turn.status === "completed");
   const welcome = <div className="welcome"><Mark /><h1>무엇부터 시작할까요?</h1></div>;
   return (
     <>
@@ -573,8 +572,10 @@ function Conversation({
           <h2 title={session.title}>{session.title}</h2>
           {session.archived && <small>보관된 대화</small>}
         </div>
-        {headerActions}
-        <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
+        <div className="chat-controls">
+          {headerActions}
+          <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
+        </div>
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
         <WebWorkspace key={`${session.id}:${session.sectionId}:${session.sectionRevision}`} token={token} session={session} onCatalog={onCatalog} references={references}
@@ -617,8 +618,6 @@ function Conversation({
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
-      {visible && production && <ProductionExcerpt {...production} close={() => setProduction(undefined)}
-        add={(kind,text) => makeMedia(kind,text,production.opener)} />}
       {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>
         <ChatModelPicker options={options} saved={choices} current={session}
           disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
@@ -646,12 +645,9 @@ function Conversation({
               </div>
               {t.workspaceReads && t.provider === "mock" ? <>
                 <div className="reply">{t.reply}</div>
-                <div className="reply-actions">
-                  {t.reply && t.status !== "streaming" && <CopyText label="답변 복사" text={t.reply} />}
-                  {turnActions(t)}
-                </div>
+                <ReplyActions copy={t.status !== "streaming" ? t.reply : ""} tools={turnActions(t)} />
               </> : <ReplyText text={t.reply} rules={displayRules} extensions={t.status === "completed" ? displayExtensions : []}
-                finished={t.status !== "streaming" && visible}>{turnActions(t)}</ReplyText>}
+                finished={t.status !== "streaming" && visible} tools={turnActions(t)} />}
               {t.workspaceReads && <GroundingSources token={token} reads={t.workspaceReads} source={t.workspaceSource} />}
               {t.workspaceReads && <WorkspaceReadDetails reads={t.workspaceReads} />}
               {(t.status !== "completed" || t.finishReason === "output_limit") && (
@@ -694,9 +690,11 @@ function Conversation({
       {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
         <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
       </ChatDialog>}
-      {speech && <AnswerSpeech key={speech.id} token={token} session={session.id} turn={speech.id} reply={speech.reply}
-        close={() => setSpeechTurn(undefined)} />}
-      {visible && actionItem && actionTurn && <ChatDialog className="extension-action" title={`답변에서 ${actionItem.name}`} close={() => setAction(undefined)}>
+      {action?.kind === "media" && actionTurn && <ProductionExcerpt reply={actionTurn.reply} excerpt={action.excerpt} close={closeReplyDialog}
+        add={(kind,text) => makeMedia(kind,text,action.opener)} />}
+      {action?.kind === "speech" && actionTurn && <AnswerSpeech key={actionTurn.id} token={token} session={session.id} turn={actionTurn.id}
+        reply={actionTurn.reply} close={closeReplyDialog} />}
+      {actionItem && actionTurn && <ChatDialog className="extension-action" title={`답변에서 ${actionItem.name}`} close={closeReplyDialog}>
         <ExtensionForm key={actionTurn.id + actionItem.digest} token={token} session={session.id} item={actionItem}
           refs={references.refs} initialInput={actionTurn.reply} />
         {references.error && <p role="alert">{references.error}</p>}
@@ -1581,7 +1579,7 @@ function Workspace({ token }: { token: string }) {
             headerActions={current.id === id && <>
               <button type="button" className="chat-width-toggle" aria-label="대화 폭 넓게 보기" aria-pressed={wideChat}
                 title={wideChat ? "기본 대화 폭으로 돌아가기" : "대화 폭 넓게 보기"} onClick={toggleChatWidth}>
-                <span aria-hidden="true">↔</span><span>대화 폭</span>
+                <WorkspaceIcon name="width" size={20}/>
               </button>
               {panelButton}
             </>}
