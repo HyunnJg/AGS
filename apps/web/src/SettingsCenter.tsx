@@ -10,7 +10,8 @@ import { ExtensionManager, ExtensionPage, type useLocalExtensions } from "./Loca
 import { PresetLibrary } from "./PresetLibrary.tsx";
 import { LanguageSetting } from "./LanguageSetting.tsx";
 import { ProviderActions, ProviderConnection, ProviderPicker } from "./ProviderConnection.tsx";
-import { EmbeddingSettings } from "./EmbeddingSearch.tsx";
+import { EmbeddingSettings, EmbeddingSummary } from "./EmbeddingSearch.tsx";
+import type { EmbeddingProvider } from "../../../packages/contracts/src/embeddings.ts";
 import { CollaborationSetting, SectionMemorySetting } from "./SectionMemory.tsx";
 import { DisplayRules } from "./DisplayRules.tsx";
 import type { DisplayRule } from "../../../packages/contracts/src/display.ts";
@@ -259,9 +260,14 @@ export function SettingsCenter({
   const [tab, setTab] = useState(position?.tab ?? "공용 지침");
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSection] = useState(initialSection ?? position?.section ?? "AI 제공자");
+  const [embeddingVisit, setEmbeddingVisit] = useState<{
+    provider: EmbeddingProvider; opener: HTMLButtonElement; top: number;
+  }>();
+  const embeddingButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLButtonElement>(null);
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available && !item.slots.includes("workspace"));
   const extension = enabledExtensions.find(item => item.id === selected);
-  const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
+  const section = embeddingVisit ? "AI 제공자" : selected.startsWith("user-") && !extension ? "확장 관리" : selected;
   const featureSelected = featurePages.includes(section);
   const category = featureSelected ? "기능·확장" : section;
   const layout = useRef<HTMLDivElement>(null);
@@ -269,14 +275,25 @@ export function SettingsCenter({
   const [themeOpen, setThemeOpen] = useState(selected === "테마");
   const themeButton = useRef<HTMLButtonElement>(null);
   const previousTop = useRef(0);
+  function returnToMemory() {
+    if (!embeddingVisit) return;
+    previousTop.current = embeddingVisit.top;
+    returnFocus.current = embeddingVisit.opener;
+    setEmbeddingVisit(undefined);
+  }
   function selectCategory(item: string) {
     if (item === "테마") {
       if (!themeOpen) previousTop.current = layout.current?.scrollTop ?? 0;
       setThemeOpen(true);
       return;
     }
-    previousTop.current = 0;
     setThemeOpen(false);
+    if (embeddingVisit) {
+      if (item === "기억·지식 검색") return returnToMemory();
+      if (item === "AI 제공자") return;
+      setEmbeddingVisit(undefined);
+    }
+    previousTop.current = 0;
     setSection(item === "기능·확장" ? "확장 관리" : item);
   }
   function finishTheme() {
@@ -284,11 +301,20 @@ export function SettingsCenter({
     setThemeOpen(false);
     themeButton.current?.focus({preventScroll:true});
   }
-  const [role,setRole] = useState<ProviderRole>(position?.role ?? "chat");
+  const [chosenRole,chooseRole] = useState<ProviderRole>(position?.role ?? "chat");
+  const role = embeddingVisit ? "embedding" : chosenRole;
+  function setRole(next: ProviderRole) {
+    if (embeddingVisit && next !== "embedding") {
+      setEmbeddingVisit(undefined);
+      setSection("AI 제공자");
+    }
+    chooseRole(next);
+  }
   const [deferCatalog, setDeferCatalog] = useState(position?.role === "chat");
   function finishSettings() {
     // A plugin page can run code on mount. Only return to its manager.
     if (themeOpen) close({ section: "테마" });
+    else if (embeddingVisit) returnToMemory();
     else if (section === "대화 설정") close({ section, tab });
     else if (section === "AI 제공자") close({ section, role });
     else close({ section: categories.includes(category) ? section : "확장 관리" });
@@ -300,9 +326,20 @@ export function SettingsCenter({
   const enabled = options.some((o) => o.id === provider && o.enabled);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset the shared scroll area when the visible category changes.
   useLayoutEffect(() => {
+    if (embeddingVisit || returnFocus.current) {
+      layout.current?.querySelector('.settings-rail button[aria-pressed="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     if (layout.current) layout.current.scrollTop = themeOpen ? 0 : previousTop.current;
+    if (returnFocus.current) {
+      returnFocus.current.focus();
+      returnFocus.current = null;
+    }
     if (!themeOpen) previousTop.current = 0;
-  }, [section, themeOpen]);
+  }, [section, themeOpen, embeddingVisit]);
+  useLayoutEffect(() => {
+    if (embeddingVisit) embeddingButton.current?.focus({preventScroll:true});
+  }, [embeddingVisit]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -323,8 +360,8 @@ export function SettingsCenter({
     >
       <header>
         <h2 id="settings-heading">설정</h2>
-        <button type="button" disabled={saving} aria-label="설정 닫기" onClick={finishSettings}>
-          대화로 돌아가기
+        <button type="button" disabled={saving} aria-label={embeddingVisit && !themeOpen ? undefined : "설정 닫기"} onClick={finishSettings}>
+          {embeddingVisit && !themeOpen ? "기억·지식 검색으로 돌아가기" : "대화로 돌아가기"}
         </button>
       </header>
       <div className="settings-layout" ref={layout}>
@@ -346,6 +383,11 @@ export function SettingsCenter({
         {themeOpen && <ThemeSetting close={finishTheme} />}
         {section !== "테마" && <section className="settings-content" hidden={themeOpen}><div className="settings-detail">
           <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? category}</h3>
+          {selected === "기억·지식 검색" && <div hidden={!!embeddingVisit}>
+            <SectionMemorySetting token={token} />
+            <EmbeddingSummary token={token} editing={!!embeddingVisit} edit={(provider, opener) =>
+              setEmbeddingVisit({ provider, opener, top: layout.current?.scrollTop ?? 0 })} />
+          </div>}
           {featureSelected && (
             <fieldset className="settings-tabs" aria-label="기능·확장 항목">
               {featurePages.map(item => (
@@ -378,7 +420,7 @@ export function SettingsCenter({
             <div>
               <fieldset disabled={saving} className="settings-tabs provider-roles" aria-label="공급자 역할">
                 <button type="button" aria-pressed={role === "chat"} onClick={() => setRole("chat")}>대화 모델</button>
-                <button type="button" aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
+                <button type="button" ref={embeddingButton} aria-pressed={role === "embedding"} onClick={() => setRole("embedding")}>임베딩 모델</button>
                 <button type="button" aria-pressed={role === "speech"} onClick={() => setRole("speech")}>음성 모델</button>
                 <button type="button" aria-pressed={role === "image"} onClick={() => setRole("image")}>이미지 모델</button>
                 <button type="button" aria-pressed={role === "video"} onClick={() => setRole("video")}>영상 모델</button>
@@ -395,7 +437,8 @@ export function SettingsCenter({
                 <SpeechOptions token={token} onOptions={onOptions} openHistory={openProviderHistory} onBusy={setSaving} />
               ) : role === "embedding" ? (
                 <EmbeddingSettings token={token} onOptions={onOptions} openHistory={openProviderHistory} onBusy={setSaving}
-                  initialProvider={supportsRole(provider,"embedding") ? provider : "openai"} />
+                  onSaved={embeddingVisit ? returnToMemory : undefined}
+                  initialProvider={embeddingVisit?.provider ?? (supportsRole(provider,"embedding") ? provider : "openai")} />
               ) : <section className="provider-setup">
               <ProviderPicker label="대화 공급자" value={provider} disabled={saving}
                 choices={options.map(o=>o.id).filter(id=>supportsRole(id,"chat"))}
@@ -435,9 +478,7 @@ export function SettingsCenter({
               )}
               </section>}
             </div>
-          ) : section === "기억·지식 검색" ? (
-            <><SectionMemorySetting token={token} /><EmbeddingSettings token={token} onOptions={onOptions} /></>
-          ) : section === "확장 관리" ? (
+          ) : section === "기억·지식 검색" ? null : section === "확장 관리" ? (
             <ExtensionManager token={token} catalog={extensions} />
           ) : section === "작업 절차" ? (
             <SkillManager token={token}/>

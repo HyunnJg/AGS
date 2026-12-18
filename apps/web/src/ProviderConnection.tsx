@@ -51,6 +51,7 @@ export function ProviderConnection({
   enabled,
   onSave,
   onBusy,
+  onDirty,
   selectedModel,
   children,
   locked,
@@ -65,6 +66,7 @@ export function ProviderConnection({
   openHistory?: OpenProviderHistory;
   onSave: (options: ProviderOption[], model: string, previous: string, connectionChanged: boolean) => void;
   onBusy: (value: boolean) => void;
+  onDirty?: (value: boolean) => void;
 }) {
   const path = `/api/settings/connections/${provider}`;
   const manageChatModel = selectedModel !== undefined;
@@ -81,6 +83,7 @@ export function ProviderConnection({
   function cancel() {
     if (!view || locked) return;
     setExpanded(false);
+    onDirty?.(false);
     setUrl(view.baseUrl);
     setModel(view.defaultModel);
     setRemove(false);
@@ -101,6 +104,7 @@ export function ProviderConnection({
         setRemove(false);
         setMessage("");
         if (keyInput.current) keyInput.current.value = "";
+        onDirty?.(false);
       })
       .catch(() => {
         if (!current) return;
@@ -110,7 +114,7 @@ export function ProviderConnection({
     return () => {
       current = false;
     };
-  }, [token, path, attempt]);
+  }, [token, path, attempt, onDirty]);
   async function save(defaultOnly?: string) {
     if (!view || locked) return;
     const connectionChanged = defaultOnly === undefined;
@@ -147,6 +151,7 @@ export function ProviderConnection({
   }
   const form = view && (
     <form
+      onChange={() => onDirty?.(true)}
       onSubmit={(e) => {
         e.preventDefault();
         void save();

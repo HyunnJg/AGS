@@ -75,6 +75,36 @@
 .settings-content .settings-detail .rail-settings li label { font-size: .96em; }
 .settings-content .block-order button { font-size: var(--settings-caption); min-width: 2.2em; min-height: 2.2em; }
 
+.embedding-summary { margin-top: var(--space-8); }
+.embedding-summary h4 { margin: 0; font-size: 1.12em; }
+.embedding-summary p { margin-block: var(--space-1) var(--space-4); color: var(--text-muted); }
+.embedding-summary ul { list-style: none; margin: 0; padding: 0; }
+.embedding-summary li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.embedding-summary small { display: inline-block; margin-inline-start: var(--space-1); color: var(--text-muted); }
+.embedding-summary span { display: block; overflow-wrap: anywhere; font-size: var(--settings-caption); }
+.embedding-summary li button { min-height: 40px; min-width: 4.5em; }
+@container settings (width >= 680px) {
+  .embedding-summary li > div {
+    display: grid;
+    grid-template-columns: 11em minmax(0, 1fr) 7.5em;
+    gap: var(--space-3);
+    align-items: center;
+  }
+  .embedding-summary small { order: 1; text-align: end; }
+}
+.embedding-setting { grid-template-columns: minmax(0, 1fr); }
+.embedding-setting :is(input, select) { min-width: 0; max-width: 100%; }
+@container settings (width < 440px) {
+  .embedding-summary li button { min-height: 44px; min-width: 3.8em; }
+}
+
 /* Keep the main form action reachable while scrolling a long prompt or rule list. */
 .settings-layout:has(.settings-content .settings-detail > form > footer) {
   scroll-padding-block-end: 5rem;

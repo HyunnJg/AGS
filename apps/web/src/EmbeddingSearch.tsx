@@ -10,12 +10,17 @@ import { RankerActions } from "./LocalExtensions.tsx";
 import { ProviderActions, ProviderConnection, ProviderPicker, type OpenProviderHistory } from "./ProviderConnection.tsx";
 
 const settingsPath = "/api/settings/embeddings";
-export function useTargets(token: string) {
+export function useTargets(token: string, paused = false) {
   const [targets, setTargets] = useState<EmbeddingTarget[]>([]);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const [requestPath, setRequestPath] = useState({ path: settingsPath });
   useEffect(() => {
+    if (paused) {
+      setReady(false);
+      setError("");
+      return;
+    }
     const request = new AbortController();
     api(token, requestPath.path, "GET", undefined, request.signal).then(r => r.json()).then(rows => {
       if (request.signal.aborted) return;
@@ -23,16 +28,49 @@ export function useTargets(token: string) {
       setReady(true);
     }).catch(e => { if (!request.signal.aborted) setError(e.message); });
     return () => request.abort();
-  }, [token, requestPath]);
+  }, [token, requestPath, paused]);
   return { targets, setTargets, error, setError, ready, refresh: () => {
     setReady(false);
     setRequestPath({path: settingsPath});
   } };
 }
 
-export function EmbeddingSettings({token,onOptions,initialProvider = "openai",openHistory,onBusy}: {
+export function EmbeddingSummary({ token, editing, edit }: {
+  token: string; editing: boolean;
+  edit: (provider: EmbeddingProvider, opener: HTMLButtonElement) => void;
+}) {
+  const { targets, ready, error, setError, refresh } = useTargets(token, editing);
+  return <section className="embedding-summary" aria-label="의미 검색 모델">
+    <h4>의미 검색 모델</h4>
+    <p>모델을 등록한 뒤 첨부 자료나 구간 요약을 비교할 때 선택하세요.</p>
+    {error && <div>
+      <p role="alert">{error}</p>
+      <button type="button" onClick={() => { setError(""); refresh(); }}>임베딩 설정 다시 읽기</button>
+    </div>}
+    <ul>
+      {embeddingProviders.map(provider => {
+        const target = ready && targets.find(t => t.provider === provider);
+        const name = providerNames[provider];
+        const action = !target ? "설정" : target.model ? "변경" : "등록";
+        const status = !target ? error ? "확인 필요" : "확인 중…" :
+          !target.enabled ? "연결 필요" : target.hasKey ? "연결됨" : "키 없이 연결";
+        return <li key={provider}>
+          <div>
+            <strong>{name}</strong> <small>{status}</small>
+            <span>{target ? target.model || "모델 미등록" : "—"}</span>
+          </div>
+          <button type="button" aria-label={`${name} 임베딩 모델 ${action}`} onClick={e=>edit(provider,e.currentTarget)}>
+            {action}
+          </button>
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
+export function EmbeddingSettings({token,onOptions,initialProvider = "openai",openHistory,onBusy,onSaved}: {
   token:string; onOptions:(options:ProviderOption[])=>void; initialProvider?:EmbeddingProvider;
-  openHistory?:OpenProviderHistory; onBusy?:(value:boolean)=>void;
+  openHistory:OpenProviderHistory; onBusy:(value:boolean)=>void; onSaved?:()=>void;
 }) {
   const { targets, setTargets, error, setError, ready, refresh } = useTargets(token);
   const [selected, setSelected] = useState(initialProvider);
@@ -41,26 +79,17 @@ export function EmbeddingSettings({token,onOptions,initialProvider = "openai",op
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [models, setModels] = useState<CatalogModel[]>();
-  const [connectionOpen, setConnectionOpen] = useState(false);
   const [savingConnection, setSavingConnection] = useState(false);
-  const connectionButton = useRef<HTMLButtonElement>(null);
+  const [connectionDirty, setConnectionDirty] = useState(false);
   const modelInput = useRef<HTMLInputElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (connectionOpen || !returnFocus.current) return;
-    returnFocus.current.focus({ preventScroll: true });
-    returnFocus.current = null;
-  }, [connectionOpen]);
-  function closeConnection(saved: boolean) {
-    if (openHistory) modelInput.current?.focus();
-    else returnFocus.current = saved ? modelInput.current : connectionButton.current;
-    setConnectionOpen(false);
-    if (saved) {
-      setModels(undefined);
-      setError("");
-      setNotice("연결 설정을 저장했습니다.");
-      refresh();
-    }
+  function connectionSaved(options: ProviderOption[]) {
+    onOptions(options);
+    modelInput.current?.focus();
+    setConnectionDirty(false);
+    setModels(undefined);
+    setError("");
+    setNotice("연결 설정을 저장했습니다.");
+    refresh();
   }
   const canList = selected === "openai" || selected === "gemini";
   const candidates = selected === "voyage" ? voyageTextModels.map(id => ({id, name:id})) : models;
@@ -76,46 +105,39 @@ export function EmbeddingSettings({token,onOptions,initialProvider = "openai",op
     } finally { setBusy(false); }
   }
   async function save() {
-    if (!target || draft === undefined) return;
-    setBusy(true); onBusy?.(true); setError(""); setNotice("");
+    if (!target || draft === undefined || connectionDirty) return;
+    setBusy(true); onBusy(true); setError(""); setNotice("");
     try {
       const response = await api(token, settingsPath, "PUT", {
         provider: target.provider, revision: target.revision, model: draft.trim(),
       });
       setTargets(await response.json()); setDraft(undefined); setNotice("임베딩 모델 설정을 저장했습니다.");
+      onSaved?.();
     } catch (e) {
       if (e instanceof SettingsConflict) refresh();
       setError(e instanceof Error ? e.message : "설정을 저장하지 못했습니다.");
-    } finally { setBusy(false); onBusy?.(false); }
+    } finally { setBusy(false); onBusy(false); }
   }
   const picker = <ProviderPicker label="임베딩 공급자" value={selected} choices={embeddingProviders}
-    disabled={busy || savingConnection || !ready} select={id=>{
+    disabled={busy || savingConnection || connectionDirty || !ready} select={id=>{
       setSelected(id); setDraft(undefined); setModels(undefined); setNotice(""); setError("");
     }} />;
   return <>
-    {openHistory && <section className="provider-setup">
+    <section className="provider-setup">
       {picker}
       {target && (ready || !error) ? <ProviderConnection key={`${selected}:${target.revision}`} token={token} provider={selected}
         enabled={target.enabled} locked={busy || savingConnection || !ready} openHistory={openHistory}
-        onBusy={value=>{ setSavingConnection(value); onBusy?.(value); }}
-        onSave={options=>{ onOptions(options); closeConnection(true); }} />
+        onBusy={value=>{ setSavingConnection(value); onBusy(value); }}
+        onDirty={setConnectionDirty} onSave={connectionSaved} />
         : <ProviderActions provider={selected} status={error ? "상태 확인 필요" : "확인 중…"} openHistory={openHistory} disabled={!error} />}
-    </section>}
+    </section>
     <section className="embedding-setting">
     <h3>임베딩 전용 모델</h3>
     <p>저장한 모델은 첨부 자료와 구간 요약의 의미 검색에 사용됩니다.</p>
-    {!openHistory && picker}
-    {target && <small>{!openHistory && `공급자 키 · ${target.hasKey ? "등록됨" : "미등록"}　/　`}임베딩 모델 · {target.enabled
+    {target && <small>임베딩 모델 · {target.enabled
       ? target.model ? "사용 가능 · " + target.model : "모델 선택 필요" : "연결 필요"}</small>}
-    {!openHistory && target && <>
-      <button type="button" ref={connectionButton} aria-haspopup="dialog" disabled={busy || !ready}
-        onClick={() => setConnectionOpen(true)}>{providerNames[target.provider]} 연결 설정</button>
-      {connectionOpen && <ChatDialog title={`${providerNames[target.provider]} 연결 설정`} pending={savingConnection} close={() => closeConnection(false)}>
-        <ProviderConnection provider={target.provider} token={token} enabled={target.enabled} locked={savingConnection}
-          onBusy={setSavingConnection} onSave={options => { onOptions(options); closeConnection(true); }} />
-      </ChatDialog>}
-    </>}
-    {canList && <button type="button" disabled={!ready || !target?.enabled || busy || savingConnection} onClick={() => void loadModels()}>
+    {connectionDirty && <small>먼저 연결 변경을 저장하거나 취소하세요.</small>}
+    {canList && <button type="button" disabled={!ready || !target?.enabled || busy || savingConnection || connectionDirty} onClick={() => void loadModels()}>
       임베딩 모델 목록 불러오기
     </button>}
     {candidates && (candidates.length ? <label>{selected === "voyage" ? "기본 제공 임베딩 모델" : "계정에서 조회한 임베딩 모델"}<select disabled={busy}
@@ -127,7 +149,7 @@ export function EmbeddingSettings({token,onOptions,initialProvider = "openai",op
     <label>임베딩 모델 ID<input ref={modelInput} placeholder="직접 입력" value={draft ?? target?.model ?? ""} disabled={!target || busy} maxLength={256}
       onChange={e => { setDraft(e.target.value); setNotice(""); }} /></label>
     {ready && target && !target.enabled && <small>모델을 사용하려면 {providerNames[target.provider]} 연결을 등록하세요.</small>}
-    <button type="button" disabled={!ready || busy || savingConnection || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
+    <button type="button" disabled={!ready || busy || savingConnection || connectionDirty || draft === undefined || draft.trim() === target?.model} onClick={() => void save()}>임베딩 모델 저장</button>
     {ready && notice && <output>{notice}</output>}{error && <p role="alert">{error}</p>}
     {!ready && error && <button type="button" onClick={() => { setError(""); refresh(); }}>임베딩 설정 다시 읽기</button>}
     </section>
@@ -161,7 +183,7 @@ export function ComparisonModel({ usable, target, select }: {
     <label>비교에 사용할 모델<select value={target?.provider ?? ""} onChange={e => select(e.target.value)}>
       {usable.map(t => <option key={t.provider} value={t.provider}>{providerNames[t.provider]} · {t.model}</option>)}
     </select></label>
-    {target ? <small>전송 주소 · {target.baseUrl}</small> : <p>설정 → 기억·지식 검색에서 연결된 공급자의 임베딩 모델을 등록하세요.</p>}
+    {target ? <small>전송 주소 · {target.baseUrl}</small> : <p>설정 → AI 제공자 → 임베딩 모델에서 연결과 모델을 등록하세요.</p>}
   </>;
 }
 
