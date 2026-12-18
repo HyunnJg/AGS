@@ -1468,7 +1468,8 @@ test("문서형 작업 절차는 설치 후 켠 경우만 검색하고 선택한
   assert.equal(await draft.inputValue(),"선택한 포스터를 확인할 초안");
   await stop(); await start(Number(new URL(base).port));
   await page.reload();
-  await draft.waitFor();
+  // The draft is visible while history loads, but a disabled textarea cannot open Ctrl+K as its focus origin.
+  await draft.and(page.locator(":enabled")).waitFor();
   const beforeSearch=requests.length;
   assert.equal((await find()).length,1);
   const choice=page.getByRole("option",{name:/전시 홍보물 제작/});
