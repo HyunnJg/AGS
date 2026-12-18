@@ -358,29 +358,56 @@ header h2 {
   background: transparent;
   padding: var(--space-1);
 }
-.send-composition {
-  display: block;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-  max-width: 100%;
-  margin-bottom: var(--space-1);
-  padding: var(--space-1) var(--space-1-5);
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: .8rem;
-  text-align: start;
+.send-controls {
+  container: send / inline-size; display: flex; flex-wrap: wrap;
+  gap: var(--space-2); margin-bottom: var(--space-2);
 }
-.folder-grant {
-  display: flex; gap: var(--space-1); margin-bottom: var(--space-1); max-width: 100%;
+.send-controls button {
+  min-width: 0; min-height: var(--tool-height); padding: var(--space-1) var(--space-3);
+  font-size: .875rem; line-height: 1.4; text-align: start; word-break: keep-all;
+  background: var(--surface-subtle); border-color: var(--border);
 }
-.folder-grant button {
-  min-width: 0; padding: var(--space-1) var(--space-2); font-size: .875rem;
-  text-align: start; overflow-wrap: anywhere; word-break: keep-all;
+.send-controls button:hover { background: var(--surface-hover); border-color: var(--border-control); }
+.send-controls svg { flex: none; color: var(--accent-text); }
+.send-composition, .read-label {
+  display: flex; align-items: center; gap: var(--space-2);
+}
+.send-composition { flex: 1; }
+.send-composition strong, .send-total { flex: none; }
+.send-parts, .send-total, .read-label strong { color: var(--text-muted); font-size: .83rem; }
+.send-parts { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.send-total { margin-left: auto; font-variant-numeric: tabular-nums; }
+.send-total[data-warning] { color: var(--danger); font-weight: 600; }
+.folder-grant { display: flex; gap: var(--space-1); min-width: 0; }
+.folder-grant button:first-child { flex: 1; }
+.read-label { font-weight: 600; }
+.read-label strong { padding-inline: var(--space-1-5); border-radius: 1rem; background: var(--surface); }
+.folder-grant[data-approved] { max-width: 52%; }
+.folder-grant[data-approved] button:first-child {
   color: var(--accent-text); background: var(--accent-tint); border-color: var(--accent-border);
 }
-.folder-grant button:last-child { flex: none; }
-.send-composition:hover { background: var(--surface-hover); }
+.folder-grant[data-approved] strong { background: var(--accent); color: var(--on-accent); }
+.read-scope {
+  display: flex; flex-wrap: wrap; column-gap: var(--space-1); margin-top: 2px;
+  overflow-wrap: anywhere; font-size: .83rem;
+}
+.read-scope > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.folder-grant button + button { flex: none; min-width: 44px; text-align: center; }
+@container send (width < 42rem) {
+  .folder-grant[data-approved] { flex-basis: 100%; max-width: 100%; }
+}
+@container send (width < 30rem) {
+  .send-controls button { padding-inline: var(--space-2); }
+  .send-composition, .folder-grant:not([data-approved]) .read-label {
+    display: grid; grid-template-columns: auto 1fr auto; gap: 0 var(--space-1);
+  }
+  .send-parts { display: none; }
+  .send-total, .folder-grant:not([data-approved]) strong {
+    grid-column: 2; margin: 0; padding: 0; font-weight: 400; background: transparent;
+  }
+  .send-composition svg:last-child { grid-column: 3; grid-row: 1 / 3; }
+  .folder-grant:not([data-approved]) { flex: 1; }
+}
 .actions {
   justify-content: space-between;
 }
@@ -1476,7 +1503,7 @@ header h2 {
 .conversation-title h2 { font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-preset {
   display: inline-flex; align-items: center; gap: var(--space-1);
-  flex: none; max-width: calc(50% + 2.5rem); min-width: 0;
+  flex: none; max-width: 50%; min-width: 0;
   margin: 0; padding: 0; border: 0;
 }
 .composer-tools .composer-chip {
@@ -1487,9 +1514,7 @@ header h2 {
 }
 .composer-tools .quick-model { min-width: 5rem; max-width: min(72%, 24rem); }
 .composer-preset label.composer-chip { min-width: 5rem; }
-.composer-preset button { flex: none; }
 @container composer (width < 24rem) {
-  .composer-preset button.composer-chip { display: none; }
   .composer-tools .quick-model, .composer-tools .composer-preset { flex: 1 1 0; min-width: 0; }
   .composer-preset label.composer-chip { width: 100%; min-width: 0; }
   .composer-tools .composer-chip { padding-inline: var(--space-1); }
@@ -1511,7 +1536,10 @@ header h2 {
 .chat-dialog.composition-dialog {
   width: min(920px, calc(100vw - 24px)); max-height: 90dvh;
 }
+.composition-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.composition-dialog > .dialog-top { flex: none; }
 .composition-grid {
+  overflow: auto; overscroll-behavior: contain;
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr;
   gap: var(--space-3) var(--space-5); overflow-wrap: anywhere; word-break: keep-all;
 }
@@ -1544,8 +1572,9 @@ header h2 {
 @media (max-width: 767px) {
   .chat-dialog.composition-dialog { padding: var(--space-3); }
   .composition-grid { display: flex; flex-direction: column; }
+  .composition-grid[data-view="folder"] .read-permission { order: -1; }
   .read-permission { align-self: stretch; padding: var(--space-3); }
-  .read-permission label, .composition-dialog button, .folder-grant button { min-height: 44px; }
+  .read-permission label, .composition-dialog button { min-height: 44px; }
 }
 .chat-dialog textarea { resize: vertical; }
 .model-group { margin-top: var(--space-4); }

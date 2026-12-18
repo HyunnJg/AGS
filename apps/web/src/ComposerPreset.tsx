@@ -5,9 +5,9 @@ function optionName(item: CustomPresetSummary) {
   return item.archived ? `${item.name} (보관됨)` : item.name;
 }
 
-export function ComposerPreset({ value, customPresets, disabled, change, edit, editButton }: {
+export function ComposerPreset({ value, customPresets, disabled, change, edit, picker }: {
   value: Preset; customPresets: CustomPresetSummary[]; disabled: boolean;
-  change: (preset: Preset) => void; edit: () => void; editButton: RefObject<HTMLButtonElement | null>;
+  change: (preset: Preset) => void; edit: () => void; picker: RefObject<HTMLSelectElement | null>;
 }) {
   const custom = isCustomPresetId(value);
   const available = customPresets.filter(item => !item.archived || item.id === value);
@@ -18,7 +18,7 @@ export function ComposerPreset({ value, customPresets, disabled, change, edit, e
       <span className="chip-label" aria-hidden="true">{custom ? "내 분야 프리셋" : "분야 프리셋"}</span>
       <span className="chip-value" aria-hidden="true">{name}</span>
       <span aria-hidden="true">▾</span>
-      <select aria-label="분야 프리셋" value={value} onChange={event => {
+      <select ref={picker} aria-label="분야 프리셋" value={value} onChange={event => {
         if (event.target.value === "edit-instructions") edit();
         else change(event.target.value as Preset);
       }}>
@@ -30,6 +30,5 @@ export function ComposerPreset({ value, customPresets, disabled, change, edit, e
         <option value="edit-instructions">지침 편집…</option>
       </select>
     </label>
-    <button className="composer-chip" ref={editButton} type="button" aria-haspopup="dialog" onClick={edit}>지침 편집</button>
   </fieldset>;
 }
