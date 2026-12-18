@@ -599,12 +599,11 @@ function Conversation({
             });
           }}
           close={() => {
-            setTool(null);
-            requestAnimationFrame(() => {
-              if (document.querySelector(".workspace-panel:modal")) return;
-              const target = webOpener.current?.checkVisibility() ? webOpener.current : composerInput.current;
-              target?.focus({preventScroll:true});
-            });
+            // Restore focus before the next keystroke can choose a different target.
+            flushSync(() => setTool(null));
+            if (document.querySelector(".workspace-panel:modal")) return;
+            const target = webOpener.current?.checkVisibility() ? webOpener.current : composerInput.current;
+            target?.focus({preventScroll:true});
           }} insert={value => {
             const next = text ? `${text}\n\n${value}` : value;
             reviewInsertion.current = { draft: next, end: next.length };
@@ -1034,7 +1033,6 @@ function Workspace({ token }: { token: string }) {
   const [settings, setSettings] = useState<string>();
   const [themeOpen,setThemeOpen] = useState(false);
   const [skill,setSkill] = useState<SkillPosition>();
-  const rail = useRail();
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
   const restoreWorkListFocus = useRef(false);
@@ -1118,6 +1116,7 @@ function Workspace({ token }: { token: string }) {
     };
   }, [token, settings]);
   const currentSession = sessions.find((s) => s.id === id);
+  const rail = useRail(!!currentSession?.sectionId);
   const mediaKey = mediaKind && mediaDraftKey(mediaKind, currentSession?.id ?? "");
   useEffect(() => {
     if (panel.tool === "checkpoint" && !currentSession?.sectionId) setPanel(closedPanel);
@@ -1310,7 +1309,8 @@ function Workspace({ token }: { token: string }) {
       setPanel({ ...closedPanel, projectPage: panel.projectPage, destination: panel.destination, collapsed: true });
       return;
     }
-    if (!activePage || !toggle) panelOpener.current = opener;
+    // A command invoked inside the panel switches tools without replacing the return target.
+    if (!activePage || (!toggle && !opener.closest(".workspace-panel"))) panelOpener.current = opener;
     focusAfterOpen.current = true;
     if (page === activePage) setPanel({...panel});
     else if (isProjectPage(page)) showProject(page);

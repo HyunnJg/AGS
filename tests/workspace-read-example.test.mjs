@@ -65,7 +65,7 @@ async function reviewWorkspace(t) {
 test("섹션의 공개 PR을 한 번 검토하고 작업 목록과 재시작 후에 같은 근거로 돌아온다",{timeout:55000},async t=>{
   const {page,base,pageErrors,start,stop,post,get,head,state,endpoint,preview,button,draft,dialog,again,until}=await reviewWorkspace(t);
   await draft.fill("미전송 초안");
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("Codex 검토").click();
   await button("변경분 확인").waitFor();
   assert.equal(state.calls,0);
@@ -146,7 +146,7 @@ test("공개 PR 검토 시도를 바꾸면 해당 대화와 근거로 돌아가�
   await page.reload();
   await draft.fill("미전송 초안");
   assert.equal(await page.evaluate(()=>sessionStorage.getItem("ags-session")),original);
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("Codex 검토").click();
   const attempts=dialog.getByLabel("같은 변경분의 검토 시도");
   await attempts.waitFor();
@@ -194,7 +194,7 @@ test("공개 PR 검토 재접속은 접수 응답이 누락돼도 전송하지 �
     await route.continue();
   });
   await draft.fill("미전송 초안");
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("Codex 검토").click();
   await button("변경분 확인").click();
   await button("한 번 검토 요청").click();
@@ -272,7 +272,7 @@ test("공개 PR 검토의 연속 권한 요청을 한 건씩 거절하고 중단
   assert.equal(await draft.inputValue(),"미전송 초안");
   await page.setViewportSize({width:1280,height:820});
   const interrupted=await again("ask-access");
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("Codex 검토").first().click();
   await dialog.getByText("요청 1 · 명령 실행").waitFor();
   assert.equal(await dialog.getByLabel("같은 변경분의 검토 시도").count(),0);
@@ -285,7 +285,7 @@ test("공개 PR 검토의 연속 권한 요청을 한 건씩 거절하고 중단
   await page.keyboard.press("Escape");
   const lost=await again("ask-access");
   await until("reviewing");
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("Codex 검토").first().click();
   await dialog.getByText("요청 1 · 명령 실행").waitFor();
   const stale=(await get(endpoint))[0].requests[0].id;
@@ -315,7 +315,7 @@ test("공개 PR 검토 중단은 선택한 실행에만 적용하고 종료 확�
   assert.equal((await post(endpoint,{interrupt:true,run,turnId:"other"})).status(),400);
   assert.equal((await interrupt(id)).status(),409);
   await draft.fill("미전송 초안");
-  await button("자료 바로가기").click();
+  await button("프로젝트 자료 바로가기").click();
   await button("Codex 검토").first().click();
   await button("검토 중단").click();
   await button("검토 계속").click();
@@ -390,7 +390,7 @@ test("입력창 최근 자료는 현재 원문을 확인한 뒤에만 선택 범
   const button = (name,scope=page)=>scope.getByRole("button",{name,exact:true});
   const menu = page.getByRole("dialog",{name:"자료 추가",exact:true});
   const add = button("자료 추가");
-  await button("자료 바로가기").waitFor();
+  await button("프로젝트 자료 바로가기").waitFor();
   await add.click();
   await button("파일 줄 첨부",menu).waitFor();
   assert.equal(await menu.getByRole("button").count(),2);
@@ -398,7 +398,7 @@ test("입력창 최근 자료는 현재 원문을 확인한 뒤에만 선택 범
   assert.deepEqual(calls,[]);
   await page.keyboard.press("Escape");
   await button("작업 바로가기 설정").click();
-  await page.getByRole("checkbox",{name:"자료",exact:true}).uncheck();
+  await page.getByRole("checkbox",{name:"프로젝트 자료",exact:true}).uncheck();
   await button("설정 닫기").click();
   await openComposerSource(page,"프로젝트 자료");
   await page.getByRole("dialog",{name:"프로젝트 자료",exact:true}).waitFor();
@@ -462,7 +462,10 @@ test("프로젝트 자료에서 파일과 첨부를 읽고 웹 링크를 오가�
   const button = (name,root=page)=>root.getByRole("button",{name,exact:true});
   const dialog = page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
   const choose = name=>button(name,dialog).click();
-  await button("자료 바로가기").click({timeout:3000});
+  await button("프로젝트 자료 바로가기").click({timeout:3000});
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor({timeout:2500});
+  assert.deepEqual(requests,[]);
+  await choose("웹 링크");
   await dialog.getByRole("link",{name:/출판 지침/}).waitFor();
   assert.deepEqual(requests,[]);
   await choose("파일");
@@ -566,7 +569,7 @@ test("자료 모음에서 폴더 권한과 GitHub 고정본·일반 링크를 �
   await button("작업 폴더 연결",addMenu).waitFor();
   assert.equal(await button("최근 자료 · 즐겨찾기",addMenu).count(),0);
   await page.keyboard.press("Escape");
-  const rail = button("자료 바로가기");
+  const rail = button("프로젝트 자료 바로가기");
   await rail.click({timeout:3000});
   await button("작업 폴더 연결",local).waitFor();
   await git.getByText("고정본 · aaaaaaaaaa",{exact:true}).waitFor();
@@ -595,6 +598,8 @@ test("자료 모음에서 폴더 권한과 GitHub 고정본·일반 링크를 �
   assert.equal(await button("연결 폴더 변경",addMenu).count(),0);
   await button("프로젝트 자료",addMenu).click();
   await local.getByText("승인 후 저장",{exact:true}).waitFor();
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor();
+  await button("웹 링크",dialog).click();
   await git.getByRole("link").waitFor();
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
   const more = button("확정 안내 링크 옵션",git);
@@ -1269,7 +1274,7 @@ test("첨부 자료를 열고 줄을 추가하거나 빼도 ＋와 전송이 같
     assert.ok(add.x >= area.x && add.x + add.width < send.x && send.x + send.width <= area.x + area.width + 1);
     assert.ok(Math.abs(add.y + add.height / 2 - send.y - send.height / 2) <= 1, `${width}px에서 전송이 다른 줄로 밀림`);
   }
-  await button("첨부 자료 바로가기").click();
+  await button("현재 대화 첨부 바로가기").click();
   await button("파일에서 줄 고르기", panel).waitFor();
   await checkRow(1280);
   assert.equal(await attachments.count(), 0);
@@ -1341,7 +1346,7 @@ test("작업 전환은 나란히 볼 때 오른쪽에만, 전체 화면과 좁�
   await button(panel,"대화와 나란히 보기").click();
   await panel.and(page.locator(":not(:modal)")).waitFor();
   assert.equal(await tabs.count(),0);
-  assert.equal(await button(rail,"첨부 자료 바로가기").getAttribute("aria-pressed"),"true");
+  assert.equal(await button(rail,"현재 대화 첨부 바로가기").getAttribute("aria-pressed"),"true");
   for (const width of [999,375]) {
     await resize(width);
     await panel.and(page.locator(":modal")).waitFor();
@@ -1835,11 +1840,11 @@ test("작업 바로가기 배치·숨김과 복원은 명령 팔레트 접근을
   await button("첫 대화 시작").click();
   await button("작업 바로가기 설정").click();
   await page.getByRole("checkbox",{name:"독립 검토",exact:true}).uncheck();
-  await button("첨부 자료 위로").click();
+  await button("현재 대화 첨부 위로").click();
   await button("설정 닫기").click();
   await page.reload();
-  await button("첨부 자료 바로가기").waitFor();
-  assert.equal(await rail.getByRole("button").first().getAttribute("aria-label"),"첨부 자료 바로가기");
+  await button("현재 대화 첨부 바로가기").waitFor();
+  assert.equal(await rail.getByRole("button").first().getAttribute("aria-label"),"현재 대화 첨부 바로가기");
   assert.equal(await button("독립 검토 바로가기").count(),0);
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
   await draft.press("Control+k");
@@ -1869,19 +1874,94 @@ test("작업 바로가기 배치·숨김과 복원은 명령 팔레트 접근을
   assert.deepEqual(pageErrors,[]);
 });
 
+test("프로젝트 자료를 먼저 보여 주고 작업 바로가기 설명이 패널 버튼을 가리지 않는다", async t=>{
+  const {page,pageErrors}=await openBrowserWorkspace(t);
+  const button=(name,root=page)=>root.getByRole("button",{name,exact:true});
+  const rail=page.getByRole("group",{name:"작업 바로가기"});
+  const panel=page.locator(".workspace-panel[open]");
+  const size=width=>page.setViewportSize({width,height:830});
+  await size(1440);
+  const files=button("프로젝트 파일 바로가기");
+  await files.click();
+  const checkTip=async trigger=>{
+    const tip=trigger.locator("span");
+    await tip.waitFor({timeout:2000});
+    const box=await tip.boundingBox();
+    assert.ok(box.x>=0 && box.y>=0 && box.y+box.height<=830);
+    for(const name of ["패널 확장","패널 닫기"]){
+      const control=await button(name,panel).boundingBox();
+      assert.ok(box.x+box.width<=control.x || box.x>=control.x+control.width ||
+        box.y+box.height<=control.y || box.y>=control.y+control.height, name+" 가림");
+    }
+  };
+  await files.hover();
+  await checkTip(files);
+  await button("예제 프로젝트로 둘러보기",panel).click();
+  await startSectionChat(page);
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("계속할 초안");
+  const materials=button("프로젝트 자료 바로가기");
+  await materials.waitFor({timeout:2500});
+  assert.equal(await rail.getByRole("button").first().getAttribute("aria-label"),"프로젝트 자료 바로가기");
+  assert.equal(await files.count(),0);
+  assert.equal(await button("지식 안내도 바로가기").count(),0);
+  await button("현재 대화 첨부 바로가기").click();
+  await panel.getByRole("heading",{name:"첨부 자료"}).waitFor();
+  for (const width of [1000,1200,1440]){
+    await size(width);
+    await materials.hover();
+    await checkTip(materials);
+    await button("현재 대화 첨부 바로가기").hover();
+    await checkTip(button("현재 대화 첨부 바로가기"));
+  }
+  await page.mouse.move(2,2);
+  await button("현재 대화 첨부 바로가기").focus();
+  await page.keyboard.press("Shift+Tab");
+  await materials.and(page.locator(":focus-visible")).waitFor();
+  await checkTip(materials);
+  await page.keyboard.press("Enter");
+  const dialog=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor({timeout:2500});
+  await page.keyboard.press("Escape");
+  await materials.and(page.locator(":focus")).waitFor();
+  await button("패널 닫기",panel).click();
+  // Closing the dialog must not reclaim focus from the next action a frame later.
+  await materials.click();
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor();
+  await page.keyboard.press("Escape");
+  await draft.focus();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+  assert.ok(await draft.evaluate(input=>input===document.activeElement));
+  await draft.press("Control+k");
+  const query=page.getByRole("combobox",{name:"명령 검색"});
+  await query.fill("지식 안내도");
+  await query.press("Enter");
+  await panel.getByRole("heading",{name:"지식 안내도"}).waitFor({timeout:2500});
+  await page.keyboard.press("F8");
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"계속할 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존하고 좁은 화면에서 자리를 비운다", {timeout:60_000}, async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:1366,height:820});
   const headers = {authorization:`Bearer ${token}`};
   assert.ok((await page.request.put(`${base}/api/settings/collaboration`,{headers,data:{enabled:true}})).ok());
   const rail = page.getByRole("group",{name:"작업 바로가기"});
-  const shortcut = name => rail.getByRole("button",{name:`${name} 바로가기`,exact:true});
+  const shortcut = name => rail.getByRole("button",{name:`${name==="첨부 자료" ? "현재 대화 첨부" : name} 바로가기`,exact:true});
   const files = shortcut("프로젝트 파일");
   const review = shortcut("독립 검토");
-  const web = shortcut("자료");
+  const web = shortcut("프로젝트 자료");
   const panel = page.locator(".workspace-panel[open]");
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  // An existing layout with all tools pinned must keep the user's order and visibility.
+  await page.evaluate(()=>localStorage.setItem("ags-rail",JSON.stringify({
+    order:["files","references","web","knowledge","review","checkpoint","handoff","plugins"],hidden:[]
+  })));
+  await page.reload();
   await page.getByRole("button",{name:"첫 대화 시작"}).waitFor();
+  await files.waitFor({timeout:3000});
   assert.equal(await files.count(),1);
   assert.equal(await review.count(),0);
   await files.hover();
@@ -1890,6 +1970,8 @@ test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존�
   await panel.getByRole("button",{name:"예제 프로젝트로 둘러보기"}).click();
   await startSectionChat(page);
   await draft.fill("대화에 남긴 초안");
+  assert.deepEqual(await rail.locator("[data-shortcut]").evaluateAll(buttons=>buttons.map(b=>b.dataset.shortcut)),
+    ["files","references","web","knowledge","review","checkpoint"]);
   const label = await page.locator(".conversation:visible .section-label").innerText();
   const sends = [];
   page.on("request",r => {
@@ -1921,6 +2003,7 @@ test("오른쪽 작업 바로가기는 읽던 파일과 검토 초안을 보존�
   await web.press("Enter");
   await workspace.waitFor();
   await page.setViewportSize({width:375,height:812});
+  await workspace.getByRole("button",{name:"웹 링크",exact:true}).click();
   await workspace.getByRole("button",{name:"링크 추가"}).click();
   await page.keyboard.press("Escape");
   await panel.and(page.locator(":modal")).waitFor();
@@ -2293,7 +2376,7 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
     assert.ok(chat && dock && chat.x + chat.width <= dock.x + 1);
   }
   await checkDock("프로젝트 · 파일");
-  const materials = count => page.getByRole("button", {name:"첨부 자료 바로가기", exact:true})
+  const materials = count => page.getByRole("button", {name:"현재 대화 첨부 바로가기", exact:true})
     .and(page.locator(`[aria-description="첨부 자료 ${count}개"]`));
   await materials(0).click();
   assert.equal(await materials(0).locator(".reference-count").count(),0);
@@ -4592,8 +4675,9 @@ for (const width of [1280,360]) {
     const button=(name,root=dialog)=>root.getByRole("button",{name,exact:true});
     const enter=async()=>{
       if(width<760) await openProjectMaterials(page);
-      else await button("자료 바로가기",page).click();
-      await button("검색").click();
+      else await button("프로젝트 자료 바로가기",page).click();
+      await dialog.getByRole("textbox",{name:"검색 문구"}).waitFor({timeout:3000});
+      assert.equal(await button("검색").getAttribute("aria-pressed"),"true");
     };
     await enter();
     const search=dialog.getByRole("textbox",{name:"검색 문구"});
@@ -4657,8 +4741,8 @@ test("프로젝트 자료의 검색·안내도·구간 요약에서 원문을 �
   });
   const dialog = page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
   const press = (name,root=dialog)=>root.getByRole("button",{name,exact:typeof name==="string"}).click({timeout:4000});
-  await press("자료 바로가기",page);
-  await press("검색");
+  await press("프로젝트 자료 바로가기",page);
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor({timeout:3000});
   const query = dialog.getByLabel("검색 문구");
   const topic = "달빛 여관 귀환";
   await query.fill(topic);

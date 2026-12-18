@@ -74,6 +74,23 @@
 .material-list .workspace-search input[type=checkbox] { width: auto; }
 .material-list .workspace-search ul { padding: 0; list-style: none; }
 .material-list .workspace-search li { margin-top: var(--space-3); }
+.material-split:has(.workspace-search[data-start]) {
+  grid-template-columns: minmax(0,1fr);
+}
+.material-split:has(.workspace-search[data-start]) .material-detail { display: none; }
+.material-list:has(.workspace-search[data-start]) { border: none; }
+.material-list .workspace-search[data-start] {
+  max-width: 40rem; margin: min(9dvh, 6rem) auto 0; padding: 0; border: none;
+}
+.material-list .workspace-search[data-start] h3 { font-size: 1.35rem; margin-bottom: var(--space-4); }
+.material-list .workspace-search[data-start] form { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.material-list .workspace-search[data-start] label:first-child { grid-column: 1 / -1; }
+.material-list .workspace-search[data-start] input:not([type=checkbox]) {
+  min-height: 46px; padding-inline: var(--space-3);
+}
+.material-list .workspace-search button[type=submit] { background: var(--accent); color: var(--on-accent); }
+.material-list .workspace-search[data-start] button { min-height: 44px; padding-inline: var(--space-4); }
+.material-list .workspace-search[data-start] p { color: var(--text-muted); font-size: .9rem; line-height: 1.6; }
 .material-list .workspace-search li button {
   width: 100%; text-align: start; overflow-wrap: anywhere; line-height: 1.6;
   font-size: .9rem; padding: var(--space-2); background: var(--surface);
@@ -136,6 +153,7 @@
   .material-nav small { margin-inline-start: 0; }
 }
 @media (width < 760px) {
+  .material-list .workspace-search[data-start] { margin-top: var(--space-2); }
   .material-nav fieldset { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .material-search:has(> .material-page:not([hidden]) .material-split[data-reading]) > fieldset { display: none; }
   .material-detail > .material-reader { padding-top: 0; }
@@ -157,7 +175,10 @@
   }
   .material-reader .excerpt-actions { gap: var(--space-1); }
   .material-reader .excerpt-actions button { min-height: 44px; }
-  .material-body:has(> .material-page:not([hidden]) > .material-split[data-reading]) .material-folder { display: none; }
+  .material-body:has(
+    > .material-page:not([hidden]) > .material-split[data-reading],
+    > .material-page:not([hidden]) .material-search .material-page:not([hidden]) .material-split[data-reading]
+  ) .material-folder { display: none; }
   .material-folder button, .project-materials > .dialog-top button, .material-list .file-browser li button { min-height: 44px; }
 }
 @media (width < 760px) and (height < 660px) {

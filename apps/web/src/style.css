@@ -907,7 +907,17 @@ header h2 {
     padding:var(--space-1) var(--space-2); border-radius:var(--radius-control); font-size:.875rem;
     color:var(--surface); background:var(--text); box-shadow:var(--shadow-popover);
   }
-  .workspace-rail button:is(:hover, :focus-visible) span { display:block; }
+  .workspace-rail button:hover span, .workspace-rail:not(:has(button:hover)) button:focus-visible span { display:block; }
+  /* The panel header can grow to two rows. Keep its controls clear, even after reordering. */
+  .workspace-panel[open]:not(:modal) > header { anchor-name: --panel-header; }
+  .workspace-rail button { anchor-name: --rail-button; anchor-scope: --rail-button; }
+  .with-workspace .workspace-rail button span { top: 8rem; }
+  @supports (top: anchor(center)) {
+    .with-workspace .workspace-rail button span {
+      top: clamp(calc(anchor(--panel-header bottom) + var(--space-1)),
+        calc(anchor(--rail-button center) - 1em), calc(100dvh - 2.5em));
+    }
+  }
   .workspace-rail .reference-count {
     position:absolute; top:0; right:0; min-width:1.4em; line-height:1.4; font-size:.75rem; font-weight:600;
     background:var(--accent); color:var(--on-accent); text-align:center;
