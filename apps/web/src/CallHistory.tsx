@@ -1,7 +1,7 @@
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
-import { MonthlyUsage } from "./MonthlyUsage.tsx";
+import { MonthlyUsage, type MonthlyPosition } from "./MonthlyUsage.tsx";
 import { downloadBlob } from "./download.ts";
-import { useEffect, useId, useState } from "react";
+import { type RefObject, useEffect, useId, useLayoutEffect, useState } from "react";
 import { callKinds, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
@@ -183,12 +183,20 @@ function UsageTotals({ rows }: { rows: CallSummary[] }) {
 const usageListPath = "/api/call-logs?usage=1";
 const noSession = "unassigned";
 const emptyFilters = { session: "", provider: "", model: "", kind: "", status: "" };
+export type UsagePosition = MonthlyPosition & { active?: boolean; filters?: typeof emptyFilters };
 
-export function CallHistory({ token, currentSession, view, providerScope }: {
+function restoredFilters(filters: typeof emptyFilters, rows: CallSummary[], currentId?: string) {
+  const session = filters.session === currentId || rows.some(row => (row.session ?? noSession) === filters.session);
+  const model = rows.some(row => row.model === filters.model && (!filters.provider || row.provider === filters.provider));
+  return { ...filters, session: session ? filters.session : "", model: model ? filters.model : "" };
+}
+
+export function CallHistory({ token, currentSession, view, providerScope, position }: {
   token: string;
   currentSession?: Session;
   view: "logs" | "usage";
   providerScope?: ProviderId;
+  position: RefObject<UsagePosition>;
 }) {
   const [allRows, setRows] = useState<CallSummary[]>();
   const rows = providerScope ? allRows?.filter(row => row.provider === providerScope) : allRows;
@@ -196,7 +204,12 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
   const [enabled, setEnabled] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [id, setId] = useState("");
-  const [filters, setFilters] = useState(emptyFilters);
+  const [filters, setFilters] = useState(() => providerScope ? emptyFilters : position.current.filters ?? emptyFilters);
+  const [expandRecent] = useState(() => view === "usage" && Object.values(filters).some(Boolean));
+  // The two pages share filters. Only retain them across dialogs after visiting usage.
+  useLayoutEffect(() => {
+    if (!providerScope && (view === "usage" || position.current.filters)) position.current.filters = filters;
+  }, [position, providerScope, view, filters]);
   const sessionById = new Map(sessions.map(s => [s.id, s]));
   const sessionIds = new Set<string>();
   if (currentSession) sessionIds.add(currentSession.id);
@@ -243,7 +256,7 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
     });
   }
   const [error, setError] = useState("");
-  const [query, refresh] = useState({ path: usageListPath });
+  const [query, refresh] = useState(() => ({ path: usageListPath, restoring: true }));
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const c = new AbortController();
@@ -254,6 +267,7 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
     ])
       .then(([items, sessionList, setting]: [CallSummary[], Session[], { enabled: boolean }]) => {
         if (c.signal.aborted) return;
+        if (query.restoring) setFilters(current => restoredFilters(current, items, currentSession?.id));
         setSessions(sessionList);
         setRows(items);
         setEnabled(setting.enabled);
@@ -266,11 +280,11 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
         if (!c.signal.aborted) setLoading(false);
       });
     return () => c.abort();
-  }, [token, query]);
+  }, [token, query, currentSession?.id]);
   function reload(keepId = selectedId ?? "") {
     setId(keepId);
     setLoading(true);
-    refresh({ path: usageListPath });
+    refresh({ path: usageListPath, restoring: false });
   }
   async function action(command: "download" | "filtered" | "toggle" | "clear") {
     if (
@@ -290,6 +304,8 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
         download(await response.json(), `${prefix}-${new Date().toISOString().slice(0, 10)}.json`);
       } else if (command === "clear") {
         await api(token, "/api/call-logs", "DELETE");
+        position.current.monthly = undefined;
+        setFilters(emptyFilters);
         setRows([]);
         reload("");
       } else {
@@ -333,8 +349,8 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
   );
   if (view === "usage") return (
     <div className="call-logs usage-totals usage-page">
-      <MonthlyUsage token={token} refreshKey={query} reload={() => reload()} />
-      <details className="usage-breakdown">
+      <MonthlyUsage token={token} refreshKey={query} reload={() => reload()} position={position} />
+      <details className="usage-breakdown" open={expandRecent}>
         <summary>최근 100건의 필터별 토큰 사용량</summary>
         <p>조회 월과 관계없이 최근에 보관된 호출 기록 최대 100건에만 필터가 적용됩니다.</p>
         {error && <p role="alert">{error}</p>}

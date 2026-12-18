@@ -552,6 +552,179 @@ test("실패한 턴에서 해당 호출의 본문을 열고 작성하던 대화�
   assert.deepEqual(pageErrors, []);
 });
 
+test("설정 복원은 마지막 분류와 하위 항목만 기억하고 명령과 미저장 양식을 구분한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const selected = async name=>assert.equal(await button(name).getAttribute("aria-pressed",{timeout:3000}),"true",name);
+  await button("첫 대화 시작").click();
+  await button("설정").click();
+  await button("대화 설정").click();
+  const prompt = page.getByLabel("모든 대화의 공용 지침");
+  await prompt.fill("저장하지 않은 문구");
+  await page.keyboard.press("Escape");
+  await button("설정").click();
+  await selected("대화 설정");
+  assert.equal(await prompt.inputValue(),"");
+  await button("응답 언어").click();
+  await button("설정 닫기").click();
+  await page.getByLabel("메시지",{exact:true}).press("Control+k");
+  const search = page.getByRole("combobox",{name:"명령 검색"});
+  await search.fill("AI 제공자");
+  await search.press("Enter");
+  await selected("AI 제공자");
+  await button("설정 닫기").click();
+  await button("설정").click();
+  await selected("응답 언어");
+  await button("기능·확장").click();
+  await button("개발자 API").click();
+  await button("설정 닫기").click();
+  await page.setViewportSize({width:320,height:540});
+  await reachSidebar(page);
+  await button("설정").click();
+  await selected("개발자 API");
+  assert.ok(await button("기능·확장").evaluate(el=> {
+    const r=el.getBoundingClientRect();
+    return el===document.activeElement && r.left>=0 && r.right<=innerWidth;
+  }));
+  await button("AI 제공자").click();
+  await button("영상 모델").click();
+  await button("설정 닫기").click();
+  await reachSidebar(page);
+  await button("설정").click();
+  await selected("영상 모델");
+  await page.reload();
+  await reachSidebar(page);
+  await button("설정").click();
+  await selected("대화 모델");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("설정 복원으로 연결된 대화 모델 목록을 자동 조회하지 않는다", async t => {
+  const {page,base,token,pageErrors} = await openBrowserWorkspace(t,1,"",true);
+  const headers = {authorization:"Bearer "+token};
+  const response = await page.request.post(base+"/api/sessions",{headers,data:{provider:"openai",model:"fixture-a"}});
+  assert.ok(response.ok());
+  const {id} = await response.json();
+  await page.evaluate(id=>sessionStorage.setItem("ags-session",id),id);
+  let queries = 0;
+  await page.route("**/api/providers/openai/models*",route=>{
+    queries++;
+    return route.fulfill({json:[{id:"fixture-a",name:"모의 목록"}]});
+  });
+  await page.reload();
+  const button = name=>page.getByRole("button",{name,exact:true});
+  await page.getByLabel("메시지",{exact:true}).waitFor();
+  await button("설정").click();
+  await page.getByRole("list",{name:"모델 목록"}).waitFor({timeout:3000});
+  await button("설정 닫기").click();
+  const before = queries;
+  await button("설정").click();
+  await button("모델 목록 불러오기").waitFor({timeout:3000});
+  assert.equal(queries,before);
+  await button("모델 목록 불러오기").click();
+  await page.getByRole("list",{name:"모델 목록"}).waitFor();
+  assert.equal(queries,before+1);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("사용량 복원은 월·비교 기준·최근 필터를 구분하고 공급자 바로가기와 사라진 항목을 처리한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const rows = [{id:"fixture-1",session:null,model:"fixture-a",provider:"openai",kind:"chat",status:"completed",usage:{inputTokens:10}}];
+  await page.route("**/api/call-logs?usage=1",route=>route.fulfill({json:rows}));
+  await page.route("**/api/usage/monthly?*",route=>route.fulfill({json:[
+    {projectId:"a",projectName:"전시",provider:"openai",model:"fixture-a",kind:"chat",calls:1,tokens:{inputTokens:{total:"10",reports:1}}},
+  ]}));
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const monthly = page.getByRole("region",{name:"월간 API 사용량"});
+  const month = monthly.getByLabel("조회 월 (UTC)");
+  const field = name=>page.getByRole("group",{name:"호출 필터"}).getByLabel(name,{exact:true});
+  const picks = {"대화":"unassigned","공급자":"openai","모델 ID":"fixture-a","호출 종류":"chat","종료 상태":"completed"};
+  await button("기록").click();
+  await button("API 사용량").click();
+  await month.fill("2024-04");
+  await button("모델별").click();
+  await monthly.getByRole("button",{name:/입력 토큰/}).click();
+  await page.getByText("최근 100건의 필터별 토큰 사용량",{exact:true}).click();
+  for (const [name,value] of Object.entries(picks)) await field(name).selectOption(value);
+  await button("호출 로그").click();
+  await button("API 사용량").click();
+  assert.equal(await month.inputValue(),"2024-04");
+  await button("기록 닫기").click();
+  await button("설정").click();
+  await page.getByLabel("대화 공급자").selectOption("gemini");
+  await button("Google Gemini 최근 호출 보기").click();
+  await page.getByText("이 공급자의 최근 호출 기록이 없습니다.").waitFor();
+  assert.ok(!await monthly.isVisible());
+  await button("Google Gemini 설정으로 돌아가기").click();
+  await button("설정 닫기").click();
+  await page.setViewportSize({width:360,height:620});
+  await reachSidebar(page);
+  await button("기록").click();
+  assert.equal(await month.inputValue({timeout:3000}),"2024-04");
+  await monthly.getByRole("list",{name:"모델별 입력 토큰"}).waitFor({timeout:3000});
+  for (const [name,value] of Object.entries(picks)) assert.equal(await field(name).inputValue({timeout:3000}),value);
+  await page.keyboard.press("Escape");
+  rows.length=0;
+  await reachSidebar(page);
+  await button("기록").click();
+  assert.equal(await field("모델 ID").inputValue(),"");
+  assert.equal(await field("대화").inputValue(),"");
+  assert.equal(await field("공급자").inputValue(),"openai");
+  await button("필터 초기화").click();
+  await month.fill("");
+  await button("기록 닫기").click();
+  await reachSidebar(page);
+  await button("기록").click();
+  assert.equal(await month.inputValue(),new Date().toISOString().slice(0,7));
+  assert.equal(await button("필터 초기화").count(),0);
+  await page.reload();
+  await reachSidebar(page);
+  await button("기록").click();
+  assert.equal(await button("호출 로그").getAttribute("aria-pressed"),"true");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("사용량 복원은 같은 프로젝트의 다른 대화에서 이어지고 프로젝트를 바꾸면 초기화된다", async t => {
+  const {page,token,base,pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:"Bearer "+token};
+  async function post(path,data) {
+    const result = await page.request.post(base+"/api/"+path,{headers,data});
+    assert.ok(result.ok(),path);
+    return result.json();
+  }
+  const one = await post("projects",{name:"교정"});
+  const two = await post("projects",{name:"편집"});
+  const catalog = await (await page.request.get(base+"/api/projects",{headers})).json();
+  for (const [project,title] of [[one,"첫 시안"],[one,"둘째 시안"],[two,"편집본"]]) {
+    const sectionId = catalog.sections.find(s=>s.projectId===project.id).id;
+    const chat = await post("sessions",{sectionId,provider:"mock",model:""});
+    const result = await page.request.put(base+"/api/sessions/"+chat.id+"/title",
+      {headers,data:{previous:chat.title,title}});
+    assert.ok(result.ok());
+  }
+  await page.reload();
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const month = page.getByLabel("조회 월 (UTC)");
+  await button("첫 시안").click();
+  await button("기록").click();
+  await button("API 사용량").click();
+  await month.fill("2023-10");
+  await button("기록 닫기").click();
+  await button("둘째 시안").click();
+  await button("기록").click();
+  assert.equal(await month.inputValue({timeout:3000}),"2023-10");
+  await button("기록 닫기").click();
+  for (const title of ["편집본","첫 시안"]) {
+    await button(title).click();
+    await button("기록").click();
+    assert.equal(await button("호출 로그").getAttribute("aria-pressed"),"true");
+    await button("API 사용량").click();
+    assert.equal(await month.inputValue(),new Date().toISOString().slice(0,7));
+    await button("기록 닫기").click();
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("API 사용량에서 월간 보고 범위와 비교 막대가 상세 표에 맞고 최근 필터·빈 달과 구분된다", async t => {
   const {page, pageErrors} = await openBrowserWorkspace(t);
   const model = "long-model-".repeat(16);
@@ -1879,6 +2052,7 @@ test(
     assert.deepEqual((await inputCells.allTextContents()).slice(1), ["1", "0"]);
     await page.keyboard.press("Escape");
     await settingsButton.click();
+    await page.getByRole("button", {name:"AI 제공자", exact:true}).click();
     await page.getByLabel("대화 공급자").selectOption("custom");
     await page.getByLabel("API 기본 주소").fill(`http://127.0.0.1:${fake.address().port}/v1`);
     await page.getByLabel("기본 모델 ID").fill("ui/test-model");
@@ -3065,6 +3239,7 @@ test(
     assert.deepEqual(await (await page.request.get(`${base}/api/call-logs/export`, { headers })).json(), []);
     await page.getByRole("button", { name: "기록 닫기" }).click();
     await page.getByRole("button", { name: "설정", exact: true }).click();
+    await page.getByRole("button", {name:"AI 제공자", exact:true}).click();
     await page.getByLabel("대화 공급자").selectOption("openai");
     await page.getByLabel("API 키", { exact: true }).fill("openai-ui-fixture");
     assert.equal(await page.getByLabel("API 기본 주소").count(), 0);

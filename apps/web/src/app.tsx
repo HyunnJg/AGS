@@ -62,14 +62,14 @@ import {
   type ProviderOption,
   type ModelSelection,
 } from "../../../packages/contracts/src/providers.ts";
-import { RecordsCenter, type RecordsTarget } from "./RecordsCenter.tsx";
+import { RecordsCenter, type RecordsTarget, type UsagePosition } from "./RecordsCenter.tsx";
 import { WorkList, WorkListButton } from "./WorkList.tsx";
 import { InstalledWorkspace } from "./InstalledWorkspace.tsx";
 import { MediaStudio } from "./MediaStudio.tsx";
 import { draftKeys, mediaDraftKey, readMediaDraft } from "./media-draft.ts";
 import { maxMediaPrompt, mediaOutput, supportsReferenceImage, type MediaJob, type MediaKind, type ReferenceImage } from "../../../packages/contracts/src/media.ts";
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
-import { SettingsCenter } from "./SettingsCenter.tsx";
+import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import "./style.css";
 
@@ -1027,7 +1027,8 @@ function Workspace({ token }: { token: string }) {
     openMedia(kind,opener);
     return true;
   }
-  const [settings, setSettings] = useState<string>();
+  const [settings, setSettings] = useState<{ section?: string }>();
+  const [settingsPosition, rememberSettings] = useState<SettingsPosition>();
   const [skill,setSkill] = useState<SkillPosition>();
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
@@ -1039,6 +1040,7 @@ function Workspace({ token }: { token: string }) {
     }
   }, [workListOpen]);
   const [records, setRecords] = useState<RecordsTarget | null>(null);
+  const usagePosition = useRef<UsagePosition>({});
   const extensions = useLocalExtensions(token, !!settings);
   const [workspacePath,setWorkspacePath] = useState("");
   const workspaces = extensions.items.flatMap(item => item.enabled && item.available && item.workspaceRecords && item.fields
@@ -1112,6 +1114,8 @@ function Workspace({ token }: { token: string }) {
     };
   }, [token, settings]);
   const currentSession = sessions.find((s) => s.id === id);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Never carry recent call filters into another project.
+  useLayoutEffect(() => { usagePosition.current = {}; }, [currentSession?.projectId]);
   const rail = useRail(!!currentSession?.sectionId);
   const mediaKey = mediaKind && mediaDraftKey(mediaKind, currentSession?.id ?? "");
   useEffect(() => {
@@ -1329,7 +1333,7 @@ function Workspace({ token }: { token: string }) {
       }
       case "settings":
         dialogOrigin.current = opener;
-        setSettings(target.id);
+        setSettings({ section: target.id });
         return;
       case "action":
         switch (target.id) {
@@ -1445,7 +1449,7 @@ function Workspace({ token }: { token: string }) {
           <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>
             <WorkspaceIcon name="history" size={18}/>기록
           </button>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings("AI 제공자")}>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings({})}>
             <WorkspaceIcon name="adjust" size={18}/>설정
           </button>
         </section>
@@ -1549,7 +1553,8 @@ function Workspace({ token }: { token: string }) {
       )}
       {settings && (
         <SettingsCenter
-          initialSection={settings}
+          initialSection={settings.section}
+          position={settings.section ? undefined : settingsPosition}
           rail={rail}
           token={token}
           extensions={extensions}
@@ -1562,12 +1567,15 @@ function Workspace({ token }: { token: string }) {
           session={currentSession}
           streaming={running.includes(id) || Boolean(id && remoteId === id)}
           options={options}
-          close={() => setSettings(undefined)}
+          close={position => {
+            if (!settings.section) rememberSettings(position);
+            setSettings(undefined);
+          }}
           onOptions={setOptions}
           onRulesSaved={setDisplayRules}
         />
       )}
-      {records && <RecordsCenter token={token} session={currentSession} target={records}
+      {records && <RecordsCenter token={token} session={currentSession} target={records} memory={usagePosition}
         close={() => setRecords(null)} />}
       {mounted.length ? (
         mounted.map((current) => (
@@ -1628,7 +1636,7 @@ function Workspace({ token }: { token: string }) {
             }}
             onRemoteActivity={onRemoteActivity}
             displayRules={displayRules}
-            openModelSettings={() => setSettings("AI 제공자")}
+            openModelSettings={() => setSettings({ section: "AI 제공자" })}
             favorites={favorites}
             customPresets={customPresets}
             options={options}
@@ -1655,7 +1663,7 @@ function Workspace({ token }: { token: string }) {
       )}
       {ready && <WorkspaceRail active={activePage} available={available} layout={rail.layout} plugins={shortcuts("rail")}
         referenceCount={referenceCount} choose={(page,opener)=>goToTool(page,opener,true)}
-        customize={opener=>{dialogOrigin.current = opener; setSettings("작업 바로가기");}} />}
+        customize={opener=>{dialogOrigin.current = opener; setSettings({ section: "작업 바로가기" });}} />}
     </main>
   );
 }

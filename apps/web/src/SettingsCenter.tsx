@@ -27,6 +27,7 @@ import {
 import { api } from "./api.ts";
 import { SkillManager } from "./DocumentSkills.tsx";
 
+const categories = ["AI 제공자", "테마", "작업 바로가기", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능"];
 const featurePages = ["확장 관리", "작업 절차", "독립 검토", "개발자 API"];
 
 function ModelList({
@@ -222,8 +223,11 @@ function Runtime({ token }: { token: string }) {
   );
 }
 
+export type SettingsPosition = { section: string; tab?: string; role?: ProviderRole };
+
 export function SettingsCenter({
   initialSection,
+  position,
   rail,
   openHandoff,
   insertPluginDraft,
@@ -239,21 +243,22 @@ export function SettingsCenter({
 }: {
   token: string;
   extensions: ReturnType<typeof useLocalExtensions>;
-  initialSection: string;
+  initialSection?: string;
+  position?: SettingsPosition;
   rail: ReturnType<typeof useRail>;
   openHandoff:()=>void;
   insertPluginDraft:(text:string)=>void;
   openProviderHistory: (provider: ProviderId) => void;
   options: ProviderOption[];
   onOptions: (options: ProviderOption[]) => void;
-  close: () => void;
+  close: (position: SettingsPosition) => void;
   session?: Session;
   onRulesSaved: (rules: DisplayRule[]) => void;
   streaming: boolean;
 }) {
-  const [tab, setTab] = useState("공용 지침");
+  const [tab, setTab] = useState(position?.tab ?? "공용 지침");
   const dialog = useRef<HTMLDialogElement>(null);
-  const [selected, setSection] = useState(initialSection);
+  const [selected, setSection] = useState(initialSection ?? position?.section ?? "AI 제공자");
   const enabledExtensions = extensions.items.filter(item => item.enabled && item.available && !item.slots.includes("workspace"));
   const extension = enabledExtensions.find(item => item.id === selected);
   const section = selected.startsWith("user-") && !extension ? "확장 관리" : selected;
@@ -261,7 +266,7 @@ export function SettingsCenter({
   const category = featureSelected ? "기능·확장" : section;
   const layout = useRef<HTMLDivElement>(null);
   // Keep the previous form mounted while previewing, including unsaved edits.
-  const [themeOpen, setThemeOpen] = useState(initialSection === "테마");
+  const [themeOpen, setThemeOpen] = useState(selected === "테마");
   const themeButton = useRef<HTMLButtonElement>(null);
   const previousTop = useRef(0);
   function selectCategory(item: string) {
@@ -275,11 +280,19 @@ export function SettingsCenter({
     setSection(item === "기능·확장" ? "확장 관리" : item);
   }
   function finishTheme() {
-    if (selected === "테마") return close(); // Direct command palette entry.
+    if (selected === "테마") return finishSettings();
     setThemeOpen(false);
     themeButton.current?.focus({preventScroll:true});
   }
-  const [role,setRole] = useState<ProviderRole>("chat");
+  const [role,setRole] = useState<ProviderRole>(position?.role ?? "chat");
+  const [deferCatalog, setDeferCatalog] = useState(position?.role === "chat");
+  function finishSettings() {
+    // A plugin page can run code on mount. Only return to its manager.
+    if (themeOpen) close({ section: "테마" });
+    else if (section === "대화 설정") close({ section, tab });
+    else if (section === "AI 제공자") close({ section, role });
+    else close({ section: categories.includes(category) ? section : "확장 관리" });
+  }
   const [provider, setProvider] = useState<ProviderId>(session?.provider ?? "mock");
   const [model, setModel] = useState(() => options.find(option => option.id === provider)?.defaultModel ?? "");
   const [saving, setSaving] = useState(false);
@@ -293,8 +306,9 @@ export function SettingsCenter({
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
+    if (position) el?.querySelector<HTMLButtonElement>('.settings-rail button[aria-pressed="true"]')?.focus();
     return () => el?.close();
-  }, []);
+  }, [position]);
   return (
     <dialog
       ref={dialog}
@@ -304,18 +318,18 @@ export function SettingsCenter({
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (themeOpen) finishTheme();
-        else if (!saving) close();
+        else if (!saving) finishSettings();
       }}
     >
       <header>
         <h2 id="settings-heading">설정</h2>
-        <button type="button" disabled={saving} aria-label="설정 닫기" onClick={close}>
+        <button type="button" disabled={saving} aria-label="설정 닫기" onClick={finishSettings}>
           대화로 돌아가기
         </button>
       </header>
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
-          {["AI 제공자", "테마", "작업 바로가기", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능", ...enabledExtensions.map(item => item.id)].map(
+          {[...categories, ...enabledExtensions.map(item => item.id)].map(
             (item) => (
               <button
                 type="button"
@@ -385,7 +399,7 @@ export function SettingsCenter({
               ) : <section className="provider-setup">
               <ProviderPicker label="대화 공급자" value={provider} disabled={saving}
                 choices={options.map(o=>o.id).filter(id=>supportsRole(id,"chat"))}
-                select={id=>{ setProvider(id); setModel(options.find(o=>o.id===id)?.defaultModel ?? ""); }} />
+                select={id=>{ setDeferCatalog(false); setProvider(id); setModel(options.find(o=>o.id===id)?.defaultModel ?? ""); }} />
               {provider === "mock" ? (
                 <ProviderActions provider={provider} status="로컬 실행 · 키 불필요" openHistory={openProviderHistory} disabled={saving} />
               ) : (
@@ -401,12 +415,14 @@ export function SettingsCenter({
                   onSave={(choices, next, previous, connectionChanged) => {
                     onOptions(choices);
                     if (connectionChanged) {
+                      setDeferCatalog(false);
                       if (!model || model === previous) setModel(next);
                       refreshCatalog((n) => n + 1);
                     }
                   }}
                 >
-                  {enabled && (
+                  {enabled && (deferCatalog ?
+                    <button type="button" disabled={saving} onClick={() => setDeferCatalog(false)}>모델 목록 불러오기</button> :
                     <ModelList
                       key={provider + catalogVersion}
                       token={token}
