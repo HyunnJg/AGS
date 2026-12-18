@@ -206,6 +206,9 @@ a:focus-visible {
 }
 .conversation {
   container: conversation / inline-size;
+  /* Resolve cqi on the reading column and the form, before the nested composer container. */
+  --chat-text-size: clamp(16px, 13px + .3125cqi, 20px);
+  --chat-line-length: 48.75; /* 780px at 16px */
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -238,19 +241,18 @@ header h2 {
 }
 .column,
 .composer {
-  width: min(100% - 2 * var(--space-4), var(--chat-reading-width, 780px));
+  width: min(100% - 2 * var(--space-4), var(--chat-line-length) * var(--chat-text-size));
   margin: auto;
 }
 .welcome {
   min-height: 50vh;
 }
 .resume-welcome {
-  margin: var(--section-gap) auto;
-  max-width: var(--chat-reading-width, 42rem);
+  margin: 2em auto;
   overflow-wrap: anywhere;
 }
-.resume-welcome h1 { margin: 0 0 var(--space-3); font-size: 1.5rem; }
-.resume-welcome h2 { margin: var(--space-5) 0 var(--space-2); font-size: 1.12rem; }
+.resume-welcome h1 { margin: 0 0 var(--space-3); font-size: 1.4em; }
+.resume-welcome h2 { margin: var(--space-5) 0 var(--space-2); font-size: 1.125em; }
 .resume-welcome summary { cursor: pointer; padding-block: var(--space-2); }
 .resume-welcome > ul { list-style: none; margin: 0; padding: 0; }
 .resume-welcome > :where(ul) > li {
@@ -264,14 +266,14 @@ header h2 {
   color: var(--text-muted);
 }
 .resume-welcome blockquote, .resume-text { white-space: pre-wrap; }
-.resume-welcome button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+.resume-welcome button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; font-size: 1rem; }
 .resume-welcome > button { margin-top: var(--space-3); }
 .approved-summary { overflow-wrap: anywhere; }
 .approved-summary[data-compact="true"] { max-block-size: 10rem; overflow: auto; }
 .approved-summary + button[aria-expanded] { margin-inline-end: var(--space-2); }
 .reader-turn .approved-summary { font-size: max(16px, 1.1rem); line-height: 1.75; }
 .messages article {
-  padding: var(--section-gap) 0 var(--space-2);
+  padding: calc(2 * var(--chat-text-size)) 0 var(--space-2);
 }
 .user-message {
   margin-left: auto;
@@ -321,7 +323,10 @@ header h2 {
   padding: var(--space-3) var(--space-4);
   box-shadow: var(--shadow-composer);
 }
-.composer form { position: relative; container: composer / inline-size; }
+.composer form {
+  position: relative; container: composer / inline-size;
+  font-size: var(--chat-text-size); padding-inline: 1em;
+}
 .composer form[data-file-drag]::after {
   content: "파일 또는 폴더 하나를 놓아 확인";
   position: absolute; inset: 0; display: grid; place-items: center;
@@ -351,6 +356,7 @@ header h2 {
 }
 .composer textarea {
   width: 100%;
+  line-height: 1.6;
   resize: vertical;
   min-height: 54px;
   max-height: 20vh;
@@ -806,7 +812,7 @@ header h2 {
 .empty > header { display: flex; align-items: center; gap: var(--space-2); }
 .empty > header h1 { margin: 0; }
 .panel-toggle { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; }
-.layout[data-wide-chat="true"] > .conversation { --chat-reading-width: 1080px; }
+.layout[data-wide-chat="true"] > .conversation { --chat-line-length: 67.5; } /* 1080px at 16px */
 .chat-controls { display: flex; align-items: center; gap: var(--space-1); flex: none; }
 .chat-controls button {
   min-height: 44px; border: 0; background: transparent; color: var(--text-muted);
@@ -817,7 +823,7 @@ header h2 {
 .chat-controls :is([aria-pressed="true"], [aria-expanded="true"]) {
   color: var(--accent-text); background: var(--accent-tint);
 }
-/* The default reading column is 780px, plus a 16px gutter on either side. */
+/* The minimum default column is 780px, plus a 16px gutter on either side. */
 @container conversation (width <= 812px) {
   .chat-width-toggle { display: none; }
 }
@@ -927,6 +933,8 @@ header h2 {
 .match-case input { width:auto; }
 .workspace-rail { display: none; }
 @media (min-width:1000px) {
+  /* Reserve two lines at 20px plus padding so docking the panel doesn't move the conversation. */
+  .composer textarea { display: block; min-height: min(72px, 20vh); margin-bottom: var(--space-1); }
   .layout:has(> .workspace-rail) { grid-template-columns:clamp(210px,21vw,285px) minmax(0,1fr) 52px; }
   .layout.with-workspace:has(> .workspace-rail) { grid-template-columns:var(--sidebar-width,clamp(212px,18vw,245px)) minmax(0,1fr) clamp(335px,32vw,560px) 52px; }
   .workspace-rail {
@@ -1615,6 +1623,11 @@ header h2 {
 .grounding-sources button { padding: var(--space-1) var(--space-2); text-align: left; overflow-wrap: anywhere; }
 
 .reply { font-size: 1.067rem; line-height: 1.6; }
+.messages .reply, .messages .user-message, .resume-welcome {
+  font-size: var(--chat-text-size);
+  line-height: 1.65;
+}
+.messages .user-message { padding: .5em 1em; }
 .reply-actions, .provider-history-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5);
   margin-block: var(--space-1-5);
