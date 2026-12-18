@@ -114,6 +114,69 @@ test("대화 헤더에서 답변과 입력창의 폭을 바꾸고 새 대화와 
   assert.equal(await input.inputValue(),"패널을 바꿔도 유지할 초안");
 });
 
+test("패널을 제외한 대화 공간에 맞춰 글자와 줄 길이, 입력창 여백을 함께 조절한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button",{name:"첫 대화 시작"}).click();
+  const chat = page.locator(".conversation:visible");
+  const draft = chat.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("승인 결정과 근거를 비교해 줘. " + "긴파일명".repeat(35));
+  await draft.press("Enter");
+  await chat.getByRole("button",{name:"답변 복사",exact:true}).waitFor();
+  await draft.fill("패널을 닫고 이어 쓸 초안");
+  const toggle = chat.getByRole("button",{name:"대화 폭 넓게 보기"});
+  async function measure(width) {
+    await page.setViewportSize({width,height:800});
+    return chat.evaluate(el=>{
+      const reply = el.querySelector(".reply");
+      const form = el.querySelector(".composer form");
+      const input = form.querySelector("textarea");
+      const send = form.querySelector(".primary").getBoundingClientRect();
+      const font = node => parseFloat(getComputedStyle(node).fontSize);
+      return {
+        available:el.clientWidth, text:font(reply), line:parseFloat(getComputedStyle(reply).lineHeight),
+        question:font(el.querySelector(".user-message")), input:font(input),
+        column:reply.getBoundingClientRect().width, composer:form.getBoundingClientRect().width,
+        padding:parseFloat(getComputedStyle(form).paddingLeft), height:form.getBoundingClientRect().height,
+        fits:[document.documentElement,el,el.querySelector(".messages"),form].every(node=>node.scrollWidth<=node.clientWidth+1)
+          && send.right<=innerWidth && send.bottom<=innerHeight && send.top>0,
+      };
+    });
+  }
+  const laptop = await measure(1366);
+  const desktop = await measure(1920);
+  const large = await measure(2560);
+  const ultra = await measure(3840);
+  for (const key of ["text","line","question","input","column","composer","padding"]) {
+    assert.ok(laptop[key] < desktop[key] && desktop[key] < large[key], key+" should grow");
+    assert.ok(ultra[key] <= large[key]*1.02, key+" should level off");
+  }
+  for (const view of [laptop,desktop,large,ultra]) {
+    assert.ok(view.fits && view.text>=16 && view.text<=20);
+    assert.ok(view.column/view.text<=52, "기본 폭에서 한 줄의 글자 수 제한");
+    assert.ok(Math.abs(view.column-view.composer)<1);
+  }
+  await toggle.click();
+  const wide = await measure(2560);
+  assert.ok(wide.fits && wide.column>large.column && wide.composer>large.composer);
+  assert.ok(wide.column/wide.text<=70);
+  await toggle.click();
+  await draft.press("F8");
+  await page.locator(".workspace-panel[open]:not(:modal)").waitFor();
+  const panel = await measure(1920);
+  assert.ok(panel.fits && panel.available < desktop.available);
+  assert.equal(panel.height,desktop.height,"패널을 열어도 입력창의 기본 높이가 유지된다");
+  assert.ok(panel.text < desktop.text && panel.column < desktop.column && panel.input < desktop.input);
+  // With the panel docked, this leaves about the same room as the smaller laptop.
+  assert.ok(Math.abs(panel.text-laptop.text)<0.5 && Math.abs(panel.column-laptop.column)<24);
+  await page.getByRole("button",{name:panelCloseName}).click();
+  for (const width of [320,375]) {
+    const phone = await measure(width);
+    assert.ok(phone.fits && phone.text>=18 && phone.input>=16);
+  }
+  assert.equal(await draft.inputValue(),"패널을 닫고 이어 쓸 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취소·재접속·다른 탭에서도 선택을 유지한다", async t => {
   const { page, base, context, pageErrors } = await openBrowserWorkspace(t);
   const root = page.locator("html");
@@ -770,8 +833,13 @@ test("승인 요약 없이 지정한 PR 근거를 재시작 뒤 같은 섹션에
   await open(next.id);
   const card = page.getByRole("region", {name:"섹션 현재 상태"});
   assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);
-  await page.setViewportSize({width:1600,height:900});
+  await page.setViewportSize({width:1366,height:900});
+  const recordFont = () => card.getByRole("link").evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+  const laptopFont = await recordFont();
+  const laptopWidth = (await card.boundingBox()).width;
+  await page.setViewportSize({width:2560,height:900});
   const defaultRecordWidth = (await card.boundingBox()).width;
+  assert.ok(defaultRecordWidth>laptopWidth && await recordFont()>laptopFont);
   await page.getByRole("button", {name:"대화 폭 넓게 보기", exact:true}).click();
   assert.ok((await card.boundingBox()).width > defaultRecordWidth);
   assert.equal(await card.getByRole("link", {name:"검토 댓글"}).getAttribute("href"), url);

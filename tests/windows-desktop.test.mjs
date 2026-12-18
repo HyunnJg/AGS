@@ -213,7 +213,19 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     await page.waitForFunction(target => Math.abs(innerWidth - target) < 2, width);
   }
   const widthToggle = page.getByRole("button", { name: "대화 폭 넓게 보기" });
+  const textSize = () => input.evaluate(el=>{
+    const css = parseFloat(getComputedStyle(el).fontSize);
+    return {css,physical:css*devicePixelRatio};
+  });
+  await setContentWidth(1920);
+  const large = await textSize();
   await setContentWidth(1024);
+  const zoomed = await textSize();
+  assert.ok(zoomed.css < large.css && zoomed.physical > large.physical, "폭이 줄어도 확대하면 실제 글자가 커진다");
+  assert.ok(await page.locator(".conversation:visible .composer .primary").evaluate(el=>{
+    const box = el.getBoundingClientRect();
+    return box.top>=0 && box.bottom<=innerHeight && box.right<=innerWidth;
+  }));
   assert.equal(await widthToggle.isVisible(), false);
   await setContentWidth(1280);
   const originalWidth = (await input.boundingBox()).width;
