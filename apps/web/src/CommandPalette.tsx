@@ -10,7 +10,7 @@ import { originLabel, useSkillList } from "./DocumentSkills.tsx";
 
 const groups = ["전체","명령","작업실","대화","파일","설정","플러그인","절차"] as const;
 type Group = typeof groups[number];
-type Action = "new" | "tasks" | "records" | "studio" | "image" | "video" | "theme";
+type Action = "new" | "tasks" | "records" | "studio" | "image" | "video";
 export type Destination =
   | {type:"action"; id:Action}
   | {type:"panel"; id:Shortcut}
@@ -25,7 +25,7 @@ const fixed:Entry[] = [
   {group:"작업실",label:"이미지",target:{type:"action",id:"image"}},
   {group:"작업실",label:"영상",target:{type:"action",id:"video"}},
 ];
-const sections = ["AI 제공자","작업 바로가기","대화 설정","기억·지식 검색","확장 관리","작업 절차","독립 검토","개발자 API","고급 기능"];
+const sections = ["AI 제공자","테마","작업 바로가기","대화 설정","기억·지식 검색","확장 관리","작업 절차","독립 검토","개발자 API","고급 기능"];
 const normalize = (text:string) => text.trim().normalize("NFC").toLowerCase();
 
 function useFiles(token:string, project:Project | undefined, query:string) {
@@ -80,7 +80,6 @@ export function CommandPalette({token,available,sessions,session,project,extensi
     ...(id==="references" && {detail:"작업 패널 · 첨부 자료"}),
   });
   for (const id of sections) entries.push({group:"설정",label:id,target:{type:"settings",id}});
-  entries.push({group:"설정",label:"테마",target:{type:"action",id:"theme"}});
   for (const item of extensions) {
     if (!item.enabled || !item.available) continue;
     const studio = item.slots.includes("workspace");

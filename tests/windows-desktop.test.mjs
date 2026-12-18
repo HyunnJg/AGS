@@ -253,11 +253,20 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     }),name);
   }
   await page.getByRole("button", { name: "테마", exact: true }).click();
-  const theme = page.getByRole("dialog", { name: "테마", exact: true });
+  const theme = settings.getByRole("region", { name: "테마", exact: true });
+  assert.ok(await theme.isVisible());
   await theme.getByRole("radio", { name: "분홍" }).check();
   await theme.getByLabel("화면 밝기").selectOption("dark");
+  await setContentWidth(1920);
+  await setContentWidth(1024);
+  assert.ok(await theme.getByRole("radio", { name: "분홍" }).isChecked());
+  assert.ok(await theme.getByRole("button", { name: "테마 적용" }).evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  }));
   await theme.getByRole("button", { name: "테마 적용" }).click();
   await page.waitForFunction(() => document.documentElement.dataset.palette === "pink");
+  assert.equal(await promptField.inputValue(),"저장하지 않을 편집 내용");
   await close(page);
   const reopened = await open();
   await reopened.getByText("[mock] 수신한 메시지: 이어서 쓸 내용", { exact: true }).waitFor();

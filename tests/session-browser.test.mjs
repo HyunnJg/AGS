@@ -275,7 +275,8 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   }
   await openSettings();
   const opener = page.getByRole("button", { name: "테마", exact: true });
-  const editor = page.getByRole("dialog", { name: "테마", exact: true });
+  const settings = page.getByRole("dialog", { name: "설정", exact: true });
+  const editor = settings.getByRole("region", { name: "테마", exact: true });
   const mode = editor.getByLabel("화면 밝기");
   const apply = editor.getByRole("button", { name: "테마 적용" });
   const pick = name => editor.getByRole("radio", { name, exact: true }).check();
@@ -284,7 +285,16 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   await page.getByText(/정규식 규칙은 모든 대화에 적용/).waitFor();
   const sample = page.getByLabel("테스트 문장");
   await sample.fill("편집 중인 설정");
+  await page.setViewportSize({width:1024,height:330});
+  const layout = settings.locator(".settings-layout");
+  const offset = await layout.evaluate(el=>{ el.scrollTop=32; return el.scrollTop; });
+  assert.ok(offset>0);
   await opener.click();
+  assert.ok(await opener.isVisible());
+  assert.equal(await opener.getAttribute("aria-pressed"), "true");
+  assert.ok(await editor.isVisible());
+  assert.equal(await page.locator("dialog:modal").count(), 1);
+  assert.ok(!await sample.isVisible());
   assert.equal(await mode.inputValue(), "light");
   assert.ok(await editor.getByRole("radio", { name: "백", exact: true }).isChecked());
   assert.equal(await editor.getByRole("radio").count(), 6);
@@ -298,15 +308,24 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   assert.equal(await root.getAttribute("data-theme"), "light");
   assert.equal(await root.getAttribute("data-palette"), "white");
   assert.equal(await sample.inputValue(), "편집 중인 설정");
+  assert.equal(await layout.evaluate(el=>el.scrollTop),offset);
+  await opener.click();
+  await pick("자주");
+  await settings.getByRole("button", {name:"대화 설정",exact:true}).click();
+  assert.equal(await sample.inputValue(), "편집 중인 설정");
+  assert.equal(await root.getAttribute("data-palette"), "white");
 
   const other = await context.newPage();
   await other.emulateMedia({ colorScheme: "dark" });
   await other.goto(base);
   await other.getByLabel("로컬 인증 토큰").waitFor();
   await opener.click();
+  assert.ok(await editor.getByRole("radio",{name:"백",exact:true}).isChecked());
   await pick("하늘");
   const skyLight = await preview.evaluate(canvas);
   await apply.click();
+  await opener.and(page.locator(":focus")).waitFor();
+  assert.equal(await sample.inputValue(), "편집 중인 설정");
   await other.locator("html[data-palette=sky][data-theme=light]").waitFor();
   assert.equal(await root.evaluate(canvas), skyLight);
   await page.reload();
@@ -330,17 +349,21 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
     const files = editor.getByRole("region", { name: "사용자 테마 JSON" });
     const bounds = await files.boundingBox();
     const footer = await apply.boundingBox();
+    const menu = await opener.boundingBox();
     assert.ok(footer.y + footer.height <= height);
     assert.ok(await editor.locator(".palette-content").evaluate(el => el.scrollWidth <= el.clientWidth));
     if (width === 1440) {
+      assert.ok(menu.x + menu.width <= controls.x);
       assert.ok(chat.x >= controls.x + controls.width && chat.width >= 1.8 * controls.width);
       assert.ok(chat.height >= 400 && chat.y + chat.height <= footer.y);
     } else {
+      assert.ok(menu.y + menu.height <= controls.y);
       assert.ok(controls.y + controls.height <= chat.y && chat.y + chat.height <= bounds.y);
       assert.ok(chat.width >= width * .85 && chat.y + chat.height <= footer.y);
       assert.ok(await editor.locator(".palette-option").first().evaluate(el => el.clientHeight >= 44));
       await files.scrollIntoViewIfNeeded();
       assert.deepEqual(await apply.boundingBox(), footer);
+      assert.deepEqual(await opener.boundingBox(), menu);
     }
     for (const brightness of ["light", "dark"]) {
       await mode.selectOption(brightness);
@@ -355,7 +378,8 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
     await mode.focus();
     await page.keyboard.press("Tab");
     assert.ok(await editor.locator(".palette-option:has(:focus-visible)").evaluate(el => getComputedStyle(el).outlineStyle !== "none"));
-    await editor.getByRole("button", { name: "테마 닫기" }).click();
+    await editor.getByRole("button", { name: "취소",exact:true }).click();
+    await opener.and(page.locator(":focus")).waitFor();
   }
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "등록 모델 선택" }).click();
@@ -364,6 +388,43 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   await page.emulateMedia({ colorScheme: "dark" });
   assert.notEqual(await dialog.evaluate(canvas), lightDialog);
   assert.deepEqual(pageErrors, []);
+});
+
+test("Ctrl+K 테마에서 적용·취소하면 초안의 선택 위치로 돌아가고 좁은 창에서도 설정을 옮길 수 있다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  const settings = page.getByRole("dialog",{name:"설정",exact:true});
+  const editor = settings.getByRole("region",{name:"테마",exact:true});
+  const menu = settings.getByRole("button",{name:"테마",pressed:true,exact:true});
+  const apply = editor.getByRole("button",{name:"테마 적용"});
+  const visible = locator=>locator.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth &&
+      el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  });
+  await page.getByRole("button",{name:"첫 대화 시작"}).click();
+  await draft.fill("테마를 고르고 이어 쓰기");
+  await draft.evaluate(el=>el.setSelectionRange(2,6));
+  for (const [width,height,action] of [[1366,768,"취소"],[320,480,"Escape"],[375,812,"테마 적용"]]) {
+    await page.setViewportSize({width,height});
+    await draft.press("Control+k");
+    const search = page.getByRole("combobox",{name:"명령 검색"});
+    await search.fill("테마");
+    await search.press("Enter");
+    await page.getByRole("radio",{name:"자주",exact:true}).check();
+    assert.ok(await editor.isVisible());
+    assert.equal(await page.locator("html").getAttribute("data-palette"),"white");
+    await editor.getByRole("region",{name:"사용자 테마 JSON"}).scrollIntoViewIfNeeded();
+    assert.ok(await visible(menu) && await visible(apply));
+    assert.ok(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    if (action==="Escape") await page.keyboard.press(action);
+    else await editor.getByRole("button",{name:action,exact:true}).click();
+    await draft.and(page.locator(":focus")).waitFor();
+    assert.deepEqual(await draft.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,6]);
+    assert.equal(await draft.inputValue(),"테마를 고르고 이어 쓰기");
+    assert.equal(await page.locator("html").getAttribute("data-palette"),action==="테마 적용"?"plum":"white");
+  }
+  assert.deepEqual(pageErrors,[]);
 });
 
 test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져오기·기본 복원한다", async t => {
@@ -375,8 +436,8 @@ test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져�
   }
   await openSettings();
   const open = page.getByRole("button", { name: "테마", exact: true });
-  const editor = page.getByRole("dialog", { name: "테마", exact: true });
-  const upload = editor.getByLabel("테마 JSON 가져오기");
+  const editor = page.getByRole("dialog", {name:"설정",exact:true}).getByRole("region", {name:"테마",exact:true});
+  const upload = editor.getByRole("button",{name:"테마 JSON 가져오기"});
   const preview = editor.locator(".palette-chat");
   const canvas = el => getComputedStyle(el).backgroundColor;
   const root = page.locator("html");
@@ -388,10 +449,17 @@ test("사용자 테마 JSON을 미리보고 적용·내보내기·다시 가져�
     assert.equal(file.suggestedFilename(), "AGS-theme.json");
     return JSON.parse(await readFile(await file.path(), "utf8"));
   }
-  const importFile = data => upload.setInputFiles({
-    name: "palette.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
-  });
+  async function importFile(data) {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), upload.click()]);
+    await chooser.setFiles({
+      name: "palette.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
+    });
+  }
   await open.click();
+  await page.setViewportSize({width:1024,height:650});
+  const files = editor.getByRole("region",{name:"사용자 테마 JSON"});
+  assert.ok(await files.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(await upload.isVisible());
   await editor.getByRole("radio", { name: "하늘", exact: true }).check();
   const builtin = await exportFile();
   assert.equal(builtin.base, "sky");
