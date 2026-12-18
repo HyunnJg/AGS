@@ -3492,7 +3492,7 @@ test("mock 대화에서 한 번 허용한 폴더 검색의 근거와 기록을 �
   await page.reload();
   await openFolderReadOptions(page);
   await dialog.getByText(registered, { exact: true }).waitFor();
-  const badge = page.getByRole("button", {name:"이번 전송 · 로컬 폴더 조회", exact:true});
+  const badge = page.getByRole("button", {name:"폴더 읽기 · 1회 허용 · 로컬 폴더 조회", exact:true});
   await grant.click();
   await badge.click();
   await dialog.getByRole("button", {name:"이번 전송 허용 해제"}).click();
@@ -3600,7 +3600,7 @@ test("이번 전송 허용은 확인 중 취소하거나 폴더를 재등록하�
   assert.ok((await req.post(`${base}/api/sessions`, {headers,data:{provider:"mock",model:"",sectionId}})).ok());
   await page.reload();
   await page.getByRole("navigation", {name:"대화 목록"}).getByRole("button", {name:"새 대화"}).click();
-  const badge = page.getByRole("button",{name:/^이번 전송 · /});
+  const badge = page.getByRole("button",{name:/^폴더 읽기 · 1회 허용 · /});
   async function allow() {
     const dialog = await openFolderReadOptions(page);
     await dialog.getByRole("button",{name:"이번 전송에 허용"}).click();
@@ -3654,7 +3654,7 @@ test("자동 조회를 지원하지 않는 연결에서 수동 첨부 방법을 
   await page.getByRole("navigation", { name: "대화 목록" }).getByRole("button", { name: "새 대화" }).click();
   for (const [provider, label] of [["openrouter", "OpenRouter"], ["custom", "사용자 지정 API"]]) {
     await chooseChatModel(page, provider, "fixture");
-    await openFolderReadOptions(page);
+    await page.getByRole("button",{name:"폴더 읽기 · 미지원",exact:true}).click();
     await page.getByText(`${label} 연결에서는 작업 폴더 자동 조회`, { exact: false }).filter({ hasText: "현재 대화에 첨부" }).waitFor();
     assert.equal(await page.getByRole("radio").count(), 0);
     await page.getByRole("button", {name:"파일 줄 첨부"}).click();
@@ -3803,7 +3803,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   const req = page.request;
   assert.ok((await req.put(`${base}/api/settings/connections/${provider}`, { headers,
     data: { revision: 0, baseUrl: "", defaultModel: "fixture", key: `synthetic-${provider}` } })).ok());
-  const folder = await mkdtemp(join(tmpdir(), "ags-shared-names-"));
+  const folder = await mkdtemp(join(tmpdir(), "ags-shared-names-" + "전시기록".repeat(9)));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await writeFile(join(folder, "안내.md"), "로컬에서만 볼 본문");
   await writeFile(join(folder, ".hidden.md"), "숨긴 문서");
@@ -4143,10 +4143,19 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     await page.getByText(/서로 다른 문서에서 첫 일치 줄/).waitFor();
     assert.equal(await candidateGrant.isChecked(), true);
     await approve();
-    const badge = page.getByRole("button", {name:`이번 전송 · ${providerLabel}에 최대 3개 문서의 일치 위치 공유`,exact:true});
+    const badge = page.getByRole("button", {name:`폴더 읽기 · 1회 허용 · ${providerLabel}에 최대 3개 문서의 일치 위치 공유`,exact:true});
+    await page.setViewportSize({width:320,height:600});
+    assert.ok((await badge.innerText()).includes(`${providerLabel}에 최대 3개 문서의 일치 위치 공유`));
+    assert.equal(await badge.getAttribute("aria-description"),root);
+    assert.ok((await badge.boundingBox()).height<100,"긴 폴더명이 대화 영역을 가림");
     await badge.click();
     assert.ok(await candidateGrant.isChecked());
+    await options.getByText(root,{exact:true}).waitFor();
+    await options.getByRole("button",{name:"이번 전송 허용 해제"}).scrollIntoViewIfNeeded();
+    const close = await options.getByRole("button",{name:"이번 전송 구성 닫기"}).boundingBox();
+    assert.ok(close.y >= (await options.boundingBox()).y,"허용 범위를 보는 동안 닫기 버튼이 가려짐");
     await page.keyboard.press("Escape");
+    await page.setViewportSize({width:1440,height:850});
     await input.fill("전시 개막의 후보 문서 위치들을 찾아줘");
     await input.press("Enter");
     const turn = page.getByRole("article").filter({ hasText: "전시 개막의 후보 문서 위치들을 찾아줘" });
@@ -4278,12 +4287,11 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   const draft = page.getByRole("textbox", { name: "메시지", exact: true });
   const composer = page.locator(".conversation:visible .composer");
   const controls = composer.getByRole("group", {name:"대화 프리셋"});
-  const edit = controls.getByRole("button", {name:"지침 편집"});
+  assert.equal(await controls.getByRole("button", {name:"지침 편집"}).count(),0);
   const picker = controls.getByRole("combobox", {name:"분야 프리셋", exact:true});
   const name = "내 회의록 · " + "회의 결정 및 근거 정리 ".repeat(5).trim();
   await draft.fill("이어서 작성");
-  await edit.focus();
-  await page.keyboard.press("Enter");
+  await picker.selectOption({label:"지침 편집…"});
   const editor = page.getByRole("dialog", { name: "프리셋 지침 편집" });
   await editor.getByLabel("분야 지침").waitFor();
   await page.waitForFunction(() => document.querySelector(".preset-editor-form textarea")?.value.length > 0);
@@ -4292,7 +4300,7 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   await editor.getByRole("button", { name: "저장하고 적용" }).click();
   await editor.waitFor({ state:"hidden" });
   await controls.getByText("내 분야 프리셋", {exact:true}).waitFor();
-  await edit.and(page.locator(":focus")).waitFor();
+  await picker.and(page.locator(":focus")).waitFor();
   assert.equal(await picker.locator("option:checked").textContent(), name);
   const modelButton = composer.getByRole("button", {name:"등록 모델 선택"});
   await modelButton.click();
@@ -4312,9 +4320,7 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
     for (const control of [modelButton, presetChip]) {
       assert.ok(await control.locator(".chip-value").evaluate(el => el.clientWidth > 0), `${width}px에서 선택한 이름이 가려짐`);
     }
-    const compact = width <= 375;
-    assert.equal(await edit.isVisible(),!compact);
-    for (const chip of compact ? [modelButton,presetChip] : [modelButton,presetChip,edit]) {
+    for (const chip of [modelButton,presetChip]) {
       const box = await chip.boundingBox();
       assert.ok(box.x >= visibleTools.x - 1 && box.x + box.width <= visibleTools.x + visibleTools.width + 1);
       assert.equal(box.height, model.height);
@@ -4328,22 +4334,15 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
     await modelButton.focus();
     await page.keyboard.press("Tab");
     await picker.and(page.locator(":focus")).waitFor();
-    if (compact) {
-      await picker.selectOption({label:"지침 편집…"});
-      await editor.waitFor();
-      await page.keyboard.press("Escape");
-      await picker.and(page.locator(":focus")).waitFor();
-      assert.equal(await picker.locator("option:checked").textContent(),name);
-    } else {
-      await page.keyboard.press("Tab");
-      await edit.and(page.locator(":focus")).waitFor();
-    }
+    await picker.selectOption({label:"지침 편집…"});
+    await editor.waitFor();
+    await page.keyboard.press("Escape");
+    await picker.and(page.locator(":focus")).waitFor();
+    assert.equal(await picker.locator("option:checked").textContent(),name);
+    await page.keyboard.press("Tab");
+    await sendButton.and(page.locator(":focus")).waitFor();
   }
   assert.equal(await draft.inputValue(), "이어서 작성");
-  await edit.click();
-  await editor.waitFor();
-  await page.keyboard.press("Escape");
-  await edit.and(page.locator(":focus")).waitFor();
   const previewResponse = await page.request.post(base + "/api/sessions/" + active + "/context-preview", {
     headers, data: { message: "기록", limits: { turns: 0, inputBudget: null, outputBudget: null } }
   });
@@ -4357,7 +4356,7 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   assert.equal(await draft.inputValue(), "이어서 작성");
   assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), active);
   await page.reload();
-  await page.getByRole("button", {name:"지침 편집"}).click();
+  await picker.selectOption({label:"지침 편집…"});
   await page.waitForFunction(() => document.querySelector(".preset-editor-form textarea")?.value === "합의된 결정만 기록하세요.");
   assert.deepEqual(pageErrors, []);
 });

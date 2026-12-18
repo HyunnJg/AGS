@@ -7,7 +7,7 @@ import { once } from "node:events";
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import test from "node:test";
 import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions } from "./fixtures/browser-workspace.mjs";
 
@@ -1070,7 +1070,7 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
     await page.keyboard.press("Escape");
     if (width === 375) await closeSidebar(page);
   }
-  assert.equal(await page.locator(".composer").getByRole("button", {name:/폴더 읽기|대화 작업/}).count(), 0);
+  assert.equal(await page.locator(".composer .actions").getByRole("button", {name:/폴더 읽기|대화 작업/}).count(), 0);
   assert.deepEqual(pageErrors, []);
 });
 
@@ -1202,6 +1202,67 @@ test("전송 전 빠진 구간과 대체한 폴더 답변을 원문으로 확인
   assert.deepEqual(pageErrors,[]);
 });
 
+test("입력창에서 폴더 읽기 범위를 먼저 확인하고 다음 전송 한 번만 허용한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button",{name,exact:true});
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  const off = button("폴더 읽기 · 끔");
+  const summary = page.getByRole("button",{name:/^이번 전송 구성/});
+  const requests = [];
+  page.on("request", r => {
+    const path = new URL(r.url()).pathname;
+    if (/\/(workspace-read|chat)$/.test(path)) requests.push(path.split("/").at(-1));
+  });
+  await page.setViewportSize({width:1440,height:800});
+  await button("프로젝트 파일 바로가기").click();
+  await button("예제 프로젝트로 둘러보기").click();
+  await startSectionChat(page);
+  await draft.fill("폴더 목록");
+  await off.waitFor({timeout:3000});
+  for (const width of [1440,1200,1000,375,320]) {
+    if (width === 375) await button("패널 닫기").click();
+    await page.setViewportSize({width,height:740});
+    const left = await summary.boundingBox();
+    const right = await off.boundingBox();
+    assert.ok(left.y === right.y && left.x + left.width <= right.x && right.x + right.width <= width);
+    for (const control of [summary,off]) {
+      assert.ok(await control.evaluate(el=>el.scrollWidth<=el.clientWidth+1),width+"px에서 전송 상태 잘림");
+      if (width<768) assert.ok((await control.boundingBox()).height>=44);
+    }
+    const add = await button("자료 추가").boundingBox();
+    const send = await button("전송 ↑").boundingBox();
+    assert.ok(Math.abs(add.y + add.height/2 - send.y - send.height/2) < 1,width+"px에서 전송 줄 정렬");
+  }
+  const permission = page.getByRole("region",{name:"이번 전송의 폴더 읽기"});
+  await draft.focus();
+  await draft.evaluate(input=>input.setSelectionRange(1,4,"backward"));
+  await page.keyboard.press("Shift+Tab");
+  await off.and(page.locator(":focus")).waitFor();
+  await page.keyboard.press("Enter");
+  await permission.and(page.locator(":focus")).waitFor({timeout:3000});
+  await permission.getByText("로컬 조회 · 외부 전송 없음").waitFor();
+  await page.keyboard.press("Escape");
+  await off.and(page.locator(":focus")).waitFor();
+  assert.deepEqual(requests,[]);
+  await off.click();
+  await button("이번 전송에 허용").click();
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.deepEqual(await draft.evaluate(input=>[input.selectionStart,input.selectionEnd,input.selectionDirection]),
+    [1,4,"backward"]);
+  const active = button("폴더 읽기 · 1회 허용 · 로컬 폴더 조회");
+  assert.match(await active.innerText(),/1회 허용/);
+  assert.ok(await active.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.deepEqual(requests,["workspace-read"]);
+  await active.click();
+  await page.keyboard.press("Escape");
+  await active.and(page.locator(":focus")).waitFor();
+  await draft.press("Enter");
+  await off.waitFor({timeout:5000});
+  assert.deepEqual(requests,["workspace-read","chat"]);
+  assert.equal(await button("이번 전송 허용 해제").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("이번 전송 구성에서 폴더를 확인하고 허용·해제해도 초안과 저장한 첨부는 유지된다", async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const button = (name, root=page) => root.getByRole("button",{name,exact:true});
@@ -1211,7 +1272,7 @@ test("이번 전송 구성에서 폴더를 확인하고 허용·해제해도 초
   const sends = [];
   page.on("request",r=>{ if (/\/(chat|workspace-read)$/.test(r.url())) sends.push(r.url()); });
   await button("첫 대화 시작").click();
-  await openFolderReadOptions(page);
+  await button("폴더 읽기 · 연결 필요").click();
   await button("작업 폴더 연결",dialog).click();
   await page.getByRole("dialog",{name:"작업 폴더 연결",exact:true}).waitFor();
   await page.keyboard.press("Escape");
@@ -1239,10 +1300,12 @@ test("이번 전송 구성에서 폴더를 확인하고 허용·해제해도 초
   await openFolderReadOptions(page);
   await dialog.getByText(/저장한 첨부 1개 · 이번 입력 0개/).waitFor();
   await dialog.getByText(/예산으로 제외 1개/).waitFor();
+  const folder = await dialog.locator(".read-path").innerText();
   await button("이번 전송에 허용",dialog).click();
-  const badge = button("이번 전송 · 로컬 폴더 조회");
+  const badge = button("폴더 읽기 · 1회 허용 · 로컬 폴더 조회");
   await badge.waitFor();
-  assert.match(await badge.innerText(),/로컬 폴더 조회.+/);
+  assert.match(await badge.innerText(),/로컬 폴더 조회/);
+  assert.ok((await badge.innerText()).includes(basename(folder)));
   assert.equal(await badge.evaluate(el=>el.scrollWidth - el.clientWidth),0);
   await button("이번 전송 허용 해제").click();
   await draft.and(page.locator(":focus")).waitFor();
@@ -2190,7 +2253,7 @@ for (const width of [390, 1280]) {
     await openFolderReadOptions(page);
     await page.getByText(/문구 검색은 “검색어”/).waitFor();
     await page.getByRole("button", {name:"이번 전송에 허용"}).click();
-    await page.getByRole("button", {name:"이번 전송 · 로컬 폴더 조회"}).waitFor();
+    await page.getByRole("button", {name:"폴더 읽기 · 1회 허용 · 로컬 폴더 조회"}).waitFor();
     const draft = page.getByRole("textbox", { name: "메시지", exact: true });
     await draft.fill("“인쇄본”을 언제 어디로 옮겼는지 찾아줘");
     await draft.press("Enter");
@@ -5168,7 +5231,7 @@ test("배포 예제의 전시 기록을 질문하고 대화·활동·호출 로�
   assert.equal((await page.request.post(base + "/api/projects/example", {headers, data:{}})).status(), 409);
   await startSectionChat(page);
   const grant = page.getByRole("button", {name:"이번 전송에 허용"});
-  const badge = page.getByRole("button", {name:"이번 전송 · 로컬 폴더 조회"});
+  const badge = page.getByRole("button", {name:"폴더 읽기 · 1회 허용 · 로컬 폴더 조회"});
   await openFolderReadOptions(page);
   await page.getByText(/문구 검색은 “검색어”/).waitFor();
   await grant.click();

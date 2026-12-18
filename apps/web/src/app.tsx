@@ -465,14 +465,10 @@ function Conversation({
     if (lastSearch && (!visible || lastSearch.scope !== searchScope)) setLastSearch(undefined);
   },[visible,lastSearch,searchScope]);
   const [tool, setTool] = useState<"model" | "preset" | "options" | "web" | null>(null);
-  const presetEditButton = useRef<HTMLButtonElement>(null);
+  const presetPicker = useRef<HTMLSelectElement>(null);
   function closePresetEditor() {
-    setTool(null);
-    requestAnimationFrame(() => {
-      const button = presetEditButton.current;
-      const target = button?.checkVisibility() ? button : button?.closest("fieldset")?.querySelector("select");
-      target?.focus({ preventScroll: true });
-    });
+    flushSync(() => setTool(null));
+    presetPicker.current?.focus({ preventScroll: true });
   }
   const [excerpt, setExcerpt] = useState<{ opener: HTMLElement; file?: FileStart; mention?: Mention }>();
   const [folder, setFolder] = useState<{ opener: HTMLElement; drop?: FolderDrop }>();
@@ -758,7 +754,7 @@ function Conversation({
                 <span className="chip-value">{session.model || providerNames[session.provider]}</span>
                 <span aria-hidden="true">▾</span>
               </button>
-              <ComposerPreset value={session.preset} customPresets={customPresets} editButton={presetEditButton}
+              <ComposerPreset value={session.preset} customPresets={customPresets} picker={presetPicker}
                 disabled={!ready || busy || remoteStreaming || savingPreset}
                 change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
             </div>

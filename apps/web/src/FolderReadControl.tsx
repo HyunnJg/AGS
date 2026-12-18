@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useLayoutEffect, useRef, useState } from "react";
 import {
   candidateShareFor, contextShareFor, lineShareFor, providerNames, searchShareFor, workspaceToolModes,
   type ProviderId,
@@ -32,7 +32,13 @@ export function grantLabel(provider: ProviderId, grant: ReadGrant) {
   return `${providerNames[provider]}에 ${option?.label ?? "폴더 정보"} 공유`;
 }
 
-export function FolderReadControl({ token, session, folder, connected, grant, apply, navigate }: {
+export function readStatus(provider: ProviderId, connected: boolean, folder: string | null | undefined) {
+  if (!workspaceToolModes[provider]) return "미지원";
+  return connected && folder ? "끔" : "연결 필요";
+}
+
+export function FolderReadControl({ ref, token, session, folder, connected, grant, apply, navigate }: {
+  ref: Ref<HTMLElement>;
   token: string;
   session: Session;
   folder: string | null | undefined;
@@ -54,7 +60,7 @@ export function FolderReadControl({ token, session, folder, connected, grant, ap
   const selected = options.find(option => option.mode && option.mode === mode);
   const status = grant
     ? mode === grant.mode ? "이번 전송 허용" : `${options.find(option => option.mode === grant.mode)?.short} 허용 중`
-    : !supported ? "미지원" : !connected || !folder ? "연결 필요" : "끔";
+    : readStatus(provider,connected,folder);
 
   async function approve() {
     if (!mode || !folder || loading) return;
@@ -77,7 +83,7 @@ export function FolderReadControl({ token, session, folder, connected, grant, ap
     }
   }
 
-  return <section className="read-permission" aria-label="이번 전송의 폴더 읽기">
+  return <section ref={ref} tabIndex={-1} className="read-permission" aria-label="이번 전송의 폴더 읽기">
     <div className="read-heading"><strong>폴더 읽기</strong><span>{status}</span></div>
     {!supported ? <>
       <p>{name} 연결에서는 작업 폴더 자동 조회를 지원하지 않습니다. 파일에서 필요한 줄을 선택해 ‘현재 대화에 첨부’를 누르세요.</p>
@@ -104,6 +110,7 @@ export function FolderReadControl({ token, session, folder, connected, grant, ap
         <p>{selected?.detail ?? "모델이 요청할 때 보낼 범위를 하나 고르세요."}</p>
       </>}
       {error && <p role="alert">{error}</p>}
+      <small>허용한 범위는 다음 메시지를 한 번 보내면 해제됩니다.</small>
       <footer>
         {grant && <button type="button" onClick={() => apply(undefined)}>이번 전송 허용 해제</button>}
         {(!grant || mode !== grant.mode) && <button type="button" className="primary" disabled={!mode || loading} onClick={() => void approve()}>
