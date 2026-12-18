@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import type {
   Project,
@@ -16,7 +16,7 @@ export type SearchBookmark = SearchPage & { scope: string; selected: string; top
 export type SearchReturn = {
   previous: SearchBookmark | undefined;
   clear: () => void;
-  finish: (bookmark: SearchBookmark) => void;
+  finish: (bookmark?: SearchBookmark) => void;
 };
 
 export function searchResultKey(hit: SearchHit, end: number) {
@@ -30,7 +30,7 @@ export function WorkspaceSearch({
   folder,
   open,
 }: {
-  inline?: { selected: string; clear: () => void; previous: SearchPage | undefined };
+  inline?: { selected: string; clear: () => void; previous: SearchPage | undefined; browse: ReactNode };
   project: Project;
   token: string;
   folder: string;
@@ -75,7 +75,7 @@ export function WorkspaceSearch({
         token,
         `/api/projects/${project.id}/search`,
         "POST",
-        { path: scope, root: project.root, query, caseSensitive },
+        { path: scope, root: project.root, rootKey: project.rootKey, query, caseSensitive },
         controller.signal,
       );
       const data: SearchData = await response.json();
@@ -137,6 +137,11 @@ export function WorkspaceSearch({
         <button type="submit" disabled={busy || !query.trim()}>
           {inline ? "파일 검색" : "검색"}
         </button>
+        {inline && (result || error) && <button type="button" onClick={() => {
+          reset();
+          setQuery("");
+          input.current?.focus();
+        }}>검색 지우기</button>}
         {busy && (
           <button type="button" onClick={reset}>
             검색 중단
@@ -180,11 +185,13 @@ export function WorkspaceSearch({
       )}
     </>
   );
-  return inline ? <div className="workspace-search" data-start={!result || undefined}>
-      {!result && <h3>작업 폴더에서 찾기</h3>}
-      {content}
-      {!result && !busy && !error && <p>검색 결과에서 원문을 확인하고 필요한 줄만 대화에 첨부하세요.</p>}
-    </div>
+  return inline ? <>
+      <div className="workspace-search" data-start={!result && !inline.selected || undefined}>
+        {!result && <h3>작업 폴더에서 찾기</h3>}
+        {content}
+      </div>
+      <div hidden={!!result || busy}>{inline.browse}</div>
+    </>
     : <details ref={details} className="workspace-search">
         <summary>파일 내용 검색</summary>
         {content}

@@ -923,10 +923,21 @@ export class SessionStore {
     return !!this.db.prepare("SELECT 1 FROM sections WHERE id=?").get(id);
   }
   linkRoot(id: string, previous: string | null, root: RegisteredRoot | null, writable = false) {
-    const update = this.db
-      .prepare("UPDATE projects SET root=?,identity=?,writeGrant=? WHERE id=? AND root IS ?")
-      .run(root?.path ?? null, root?.identity ?? null, root && writable ? randomUUID() : null, id, previous);
-    if (update.changes !== 1) return false;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const before = this.project(id);
+      const update = this.db
+        .prepare("UPDATE projects SET root=?,identity=?,writeGrant=? WHERE id=? AND root IS ?")
+        .run(root?.path ?? null, root?.identity ?? null, root && writable ? randomUUID() : null, id, previous);
+      // Keep old activity for audit, but never reuse its relative paths across roots.
+      if (update.changes === 1 && before?.root && (before.root !== root?.path || before.identity !== root?.identity))
+        this.recordFileActivity(id, "root_changed", null, null);
+      this.db.exec("COMMIT");
+      if (update.changes !== 1) return false;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
     this.rootRegistrations.delete(id);
     return true;
   }

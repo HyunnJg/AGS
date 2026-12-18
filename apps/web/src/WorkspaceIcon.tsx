@@ -1,4 +1,5 @@
 const icons = {
+  document: "M14 2H5v20h14V7l-5-5Zm0 0v5h5M8 12h8m-8 4h5",
   command: "m3 8 4 4-4 4M10 6h11M10 12h8M10 18h11",
   tasks: "M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6",
   media: "M6 3h15v14H6zM3 7v13h14M12 7l4 3-4 3z",

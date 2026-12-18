@@ -4,6 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
+import { recentLocations } from "../packages/contracts/src/workspace.ts";
+
+test("최근 자료는 성공한 첨부 범위를 중복 없이 보여 주고 연결이 바뀌면 이전 기록을 제외한다", t => {
+  const tmp = mkdtempSync(join(tmpdir(), "ags-recent-materials-"));
+  const store = new SessionStore(join(tmp, "sessions.sqlite"));
+  t.after(() => { store.close(); rmSync(tmp, {recursive:true,force:true}); });
+  const project = store.addProject("게임 기획");
+  const root = { path: "/example", identity: "1:2" };
+  const recent = () => recentLocations(store.fileActivity(project));
+  store.linkRoot(project, null, root);
+  for (const start of [1,2,3,4,5,6,6,4])
+    store.recordFileActivity(project, "attach", "기획.md", null, start, start + 1);
+  store.recordFileActivity(project, "attach", "비공개.md", "outside_workspace", 10, 11);
+  assert.equal(store.linkRoot(project, "/wrong", null), false);
+  store.linkRoot(project, root.path, root, true);
+  assert.deepEqual(recent().map(r=>r.start), [4,6,5,3,2]);
+  store.linkRoot(project, root.path, {...root,identity:"2:3"});
+  assert.deepEqual(recent(), []);
+  assert.ok(store.fileActivity(project).some(row=>row.path === "기획.md"));
+  store.recordFileActivity(project, "attach", "기획.md", null, 11, 12);
+  assert.deepEqual(recent(), [{path:"기획.md",start:11,end:12}]);
+  store.linkRoot(project, root.path, null);
+  store.linkRoot(project, null, root);
+  assert.deepEqual(recent(), []);
+});
 
 test("폴더 방문과 바로가기는 프로젝트마다 보존하고 연결 대상이 바뀌면 비운다", t => {
   const tmp = mkdtempSync(join(tmpdir(), "ags-locations-"));

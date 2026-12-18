@@ -4779,6 +4779,113 @@ async function memoryComparisonWorkspace(t) {
   return {page,api,pageErrors,open,calls,folder,allow:()=>{allowed=true;}};
 }
 
+for (const width of [1440,320]) {
+  test(`프로젝트 자료 첫 화면에서 최근 자료·즐겨찾기·연결 폴더를 둘러보고 검색 후 돌아온다 (${width}px)`, async t=>{
+    const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+    const folder=await mkdtemp(join(tmpdir(),"ags-materials-browse-"));
+    t.after(()=>rm(folder,{recursive:true,force:true}));
+    await cp(resolve("examples/P2-game-design"),folder,{recursive:true});
+    await mkdir(join(folder,"기획"));
+    await writeFile(join(folder,"기획","안내.md"),"현재 폴더에서 고른 원문");
+    const api=async(method,route,data)=>{
+      const res=await page.request.fetch(`${base}/api/${route}`,{method,data,headers:{authorization:"Bearer "+token}});
+      assert.ok(res.ok(),route);
+      return res.json();
+    };
+    const {id}=await api("POST","projects",{name:"게임 기획"});
+    const project=`projects/${id}`;
+    const section=await api("POST",project+"/sections",{name:"출시 검토"});
+    const old=await api("POST","sessions",{sectionId:section.id});
+    const {root}=await api("PUT",project+"/root",{previous:null,path:folder});
+    const {rootKey}=await api("GET",project+"/shortcuts");
+    const path="02-출시-결정.md";
+    const {version}=await api("POST",project+"/file",{path,root,start:79});
+    await api("POST",project+"/attach",{path,version,root,start:79,end:80,session:old.id});
+    await api("PUT",project+"/shortcuts",{rootKey,path:"기획",kind:"folder",pinned:true});
+    await api("PUT",project+"/shortcuts",{rootKey,path,kind:"file",pinned:true});
+    const session=await api("POST","sessions",{sectionId:section.id});
+    await page.setViewportSize({width,height:740});
+    await page.reload();
+    await page.waitForFunction(id=>sessionStorage.getItem("ags-session")===id,session.id);
+    const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+    await draft.fill("이어서 작성할 초안");
+    await draft.evaluate(el=>el.setSelectionRange(1,4,"backward"));
+    const activity=()=>api("GET",project+"/activity");
+    const before=await activity();
+    const overview=await api("GET",project+"/materials");
+    assert.deepEqual(Object.keys(overview).sort(),["directory","favorites","recent","recentFolders","rootKey"]);
+    assert.deepEqual(overview.recent,[{path,start:79,end:80}]);
+    assert.deepEqual(overview.directory.entries.find(e=>e.name===path),{name:path,kind:"file"});
+    assert.deepEqual(overview.recentFolders,[]);
+    const calls=[];
+    page.on("request",r=>{
+      if(r.method()==="POST" && !r.url().endsWith("/context-preview")) calls.push(new URL(r.url()).pathname.split("/").pop());
+    });
+    const dialog=page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+    const button=(name,scope=dialog)=>scope.getByRole("button",{name,exact:true});
+    const region=name=>dialog.getByRole("region",{name,exact:true});
+    const search=dialog.getByLabel("검색 문구");
+    const recent=button(path+" · 79–80줄",region("최근 자료"));
+    const favorites=region("즐겨찾기");
+    const directory=region("연결된 폴더");
+    await openProjectMaterials(page);
+    await recent.waitFor({timeout:3200});
+    await button(path,directory).waitFor();
+    assert.ok(await button(path,favorites).isVisible());
+    assert.ok(await dialog.evaluate(el=>[el,...el.querySelectorAll(".material-list")].every(n=>n.scrollWidth<=n.clientWidth+1)));
+    assert.deepEqual(await activity(),before);
+    assert.deepEqual(calls,[]);
+    await button("기획",favorites).click();
+    const file=button("안내.md",directory);
+    await file.waitFor();
+    assert.deepEqual(calls,["entries"]);
+    await search.fill("달빛 여관 귀환");
+    await button("파일 검색").click();
+    await button("79–80줄 함께 열기").click();
+    await dialog.getByText("79–80줄 · 범위 직접 입력").waitFor();
+    if(width<760) await button("목록으로").click();
+    await button("검색 지우기").click();
+    await search.and(page.locator(":focus")).waitFor();
+    assert.equal(await search.inputValue(),"");
+    await file.click();
+    await dialog.getByText("현재 폴더에서 고른 원문",{exact:true}).waitFor();
+    if(width<760){
+      await button("목록으로").click();
+      await file.and(page.locator(":focus")).waitFor({timeout:2500});
+    }
+    await button("상위 폴더",directory).click();
+    await button("기획",directory).waitFor();
+    await recent.click();
+    await dialog.getByText("79–80줄 · 범위 직접 입력").waitFor();
+    assert.match(await dialog.locator(".material-reader:visible").innerText(),/하루 한 번, 무료/);
+    assert.equal(calls.filter(a=>a==="file").length,3);
+    assert.ok(calls.every(a=>["entries","search","file"].includes(a)));
+    await button("첨부하고 초안으로").click();
+    await draft.and(page.locator(":focus")).waitFor({timeout:3000});
+    assert.deepEqual(await draft.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd,el.selectionDirection]),["이어서 작성할 초안",1,4,"backward"]);
+    const refs=await api("GET",`sessions/${session.id}/references`);
+    assert.deepEqual(refs.map(r=>[r.path,r.start,r.end]),[[path,79,80]]);
+    await openProjectMaterials(page);
+    await recent.waitFor();
+    const other=join(folder,"다른 폴더");
+    await mkdir(other);
+    await writeFile(join(other,path),"바뀐 폴더의 동명 문서");
+    await api("PUT",project+"/root",{previous:root,path:other});
+    await button(path,favorites).click();
+    await dialog.getByText(/연결 폴더가 바뀌었습니다/).waitFor({timeout:3000});
+    assert.doesNotMatch(await dialog.innerText(),/바뀐 폴더의 동명 문서/);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+    await openProjectMaterials(page);
+    await button(path,directory).waitFor();
+    assert.equal(await recent.count(),0);
+    assert.equal(await button(path,favorites).count(),0);
+    await region("최근 자료").getByText(/첨부한 파일과 줄 범위/).waitFor();
+    await favorites.getByText(/별표로 고정/).waitFor();
+    assert.deepEqual(pageErrors,[]);
+  });
+}
+
 for (const width of [1280,360]) {
   test(`결정 검색에서 근거를 첨부하고 초안 선택과 검색 위치를 복원한다 (${width}px)`, async t => {
     const {page,base,token,pageErrors}=await openBrowserWorkspace(t);

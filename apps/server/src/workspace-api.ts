@@ -4,7 +4,7 @@ import { stateText } from "./section-state.ts";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
-import { canBookmark, maxReferenceChars, type FileCandidates } from "../../../packages/contracts/src/workspace.ts";
+import { canBookmark, maxReferenceChars, recentLocations, type FileCandidates, type MaterialOverview } from "../../../packages/contracts/src/workspace.ts";
 import { newWebLinkInput } from "../../../packages/contracts/src/web-links.ts";
 import { compareGitHubDocument, githubHead } from "./github-document.ts";
 import { githubDocument } from "../../../packages/contracts/src/github-document.ts";
@@ -180,7 +180,7 @@ export async function workspaceApi(
     return json(store.addProjectChatPreset(project, body.name.trim(), body, body.preset), 201);
   }
   const route =
-    /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|file-names|shortcuts|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
+    /^\/api\/projects(?:\/([a-f0-9-]{36})\/(sections|root|entries|file|file-names|shortcuts|materials|search|activity|attach|state-source|edit|propose|approve))?$/.exec(
       path,
     );
   if (!route) throw new WorkspaceError(404, "unknown_route");
@@ -193,10 +193,10 @@ export async function workspaceApi(
     if (!project.root || !project.identity) throw new WorkspaceError(409, "no_workspace_folder");
     return json({rootKey:sourceRootKey({path:project.root,identity:project.identity}), ...store.shortcuts(id)});
   }
-  const method = action === "root" || action === "shortcuts" ? "PUT" : "POST";
+  const method = action === "materials" ? "GET" : action === "root" || action === "shortcuts" ? "PUT" : "POST";
   if (action === "shortcuts" && req.method !== method) return allow("GET, PUT");
   if (req.method !== method) return allow(id ? method : "GET, POST");
-  const body = await readBody(req, action === "propose" ? 6 * 1024 * 1024 + 8192 : undefined);
+  const body = method === "GET" ? {} : await readBody(req, action === "propose" ? 6 * 1024 * 1024 + 8192 : undefined);
   if (!body || typeof body !== "object") throw new WorkspaceError(400, "invalid_workspace_request");
   if (!id || action === "sections") {
     if (!("name" in body) || typeof body.name !== "string" || !body.name.trim() || body.name.length > 100)
@@ -229,6 +229,15 @@ export async function workspaceApi(
       if (current?.root !== root.path || current.identity !== root.identity)
         throw new WorkspaceError(409, "folder_changed");
     };
+    if (action === "materials") {
+      const directory = await listEntries(root, "", 0);
+      checkActive();
+      return json({
+        rootKey: sourceRootKey(root), ...store.shortcuts(id), recent: recentLocations(store.fileActivity(id)), directory,
+      } satisfies MaterialOverview);
+    }
+    if ("rootKey" in body && body.rootKey !== sourceRootKey(root))
+      throw new WorkspaceError(409, "folder_changed");
     if (action === "file-names") {
       if (!("root" in body) || ("query" in body) === ("droppedPath" in body))
         throw new WorkspaceError(400, "invalid_workspace_request");
@@ -245,7 +254,7 @@ export async function workspaceApi(
     if (!("path" in body) || typeof body.path !== "string" || body.path.length > 4096)
       throw new WorkspaceError(400, "invalid_path");
     if (action === "shortcuts") {
-      if (!("rootKey" in body) || body.rootKey !== sourceRootKey(root)) throw new WorkspaceError(409,"folder_changed");
+      if (!("rootKey" in body)) throw new WorkspaceError(409,"folder_changed");
       if (!("kind" in body) || (body.kind !== "file" && body.kind !== "folder") ||
           !("pinned" in body) || typeof body.pinned !== "boolean" || !canBookmark({kind:body.kind,path:body.path}))
         throw new WorkspaceError(400,"invalid_shortcut");
@@ -366,8 +375,6 @@ export async function workspaceApi(
     const count = action === "file" && "count" in body ? body.count : 80;
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > 80)
       throw new WorkspaceError(400, "invalid_range");
-    if ("rootKey" in body && body.rootKey !== sourceRootKey(root))
-      throw new WorkspaceError(409, "folder_changed");
     const context = "context" in body ? body.context : false;
     if (typeof context !== "boolean" || (context && (action !== "file" || !version)))
       throw new WorkspaceError(400, "invalid_range");

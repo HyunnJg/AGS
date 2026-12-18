@@ -1,19 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
-import type { FileActivity } from "../../../packages/contracts/src/workspace.ts";
+import { recentLocations, type FileActivity, type RecentLocation } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
-
-type Location = { path: string; start: number; end: number };
-
-function recentLocations(rows: FileActivity[]) {
-  const locations: Location[] = [];
-  for (const { action, error, path, start, end } of rows) {
-    if (action !== "attach" || error || !path || start === null || end === null) continue;
-    if (locations.some(item => item.path === path && item.start === start && item.end === end)) continue;
-    locations.push({ path, start, end });
-    if (locations.length === 5) break;
-  }
-  return locations;
-}
 
 type ProjectProps = { token: string; project: string };
 
@@ -55,7 +42,7 @@ function RecentActivityChoices({ token, project, title, empty, inline = false, c
 }
 
 export function RecentAttachments({ token, project, openFile, inline = false }: ProjectProps & {
-  openFile: (location: Location) => void;
+  openFile: (location: RecentLocation) => void;
   inline?: boolean;
 }) {
   return <RecentActivityChoices token={token} project={project} inline={inline} title="최근 첨부 위치"
@@ -71,6 +58,7 @@ export function RecentAttachments({ token, project, openFile, inline = false }: 
 function recentSaveFolders(rows: FileActivity[]) {
   const folders = new Set<string>();
   for (const { action, path, error } of rows) {
+    if (action === "root_changed") break;
     if ((action !== "create" && action !== "write") || error || !path) continue;
     folders.add(path.split("/").slice(0, -1).join("/"));
     if (folders.size === 5) break;

@@ -511,7 +511,7 @@ function Conversation({
     webOpener.current = opener;
     setTool("web");
   }
-  function returnFromSearch(bookmark:SearchBookmark) {
+  function returnFromSearch(bookmark?:SearchBookmark) {
     const input = composerInput.current;
     const position = draftPosition.current;
     flushSync(()=>{
