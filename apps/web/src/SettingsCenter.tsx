@@ -261,6 +261,25 @@ export function SettingsCenter({
   const featureSelected = featurePages.includes(section);
   const category = featureSelected ? "기능·확장" : section;
   const layout = useRef<HTMLDivElement>(null);
+  // Keep the previous form mounted while previewing, including unsaved edits.
+  const [themeOpen, setThemeOpen] = useState(initialSection === "테마");
+  const themeButton = useRef<HTMLButtonElement>(null);
+  const previousTop = useRef(0);
+  function selectCategory(item: string) {
+    if (item === "테마") {
+      if (!themeOpen) previousTop.current = layout.current?.scrollTop ?? 0;
+      setThemeOpen(true);
+      return;
+    }
+    previousTop.current = 0;
+    setThemeOpen(false);
+    setSection(item === "기능·확장" ? "확장 관리" : item);
+  }
+  function finishTheme() {
+    if (selected === "테마") return close(); // Direct command palette entry.
+    setThemeOpen(false);
+    themeButton.current?.focus({preventScroll:true});
+  }
   const [role,setRole] = useState<ProviderRole>("chat");
   const [provider, setProvider] = useState<ProviderId>(session?.provider ?? "mock");
   const [model, setModel] = useState(() => options.find(option => option.id === provider)?.defaultModel ?? "");
@@ -269,8 +288,9 @@ export function SettingsCenter({
   const enabled = options.some((o) => o.id === provider && o.enabled);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset the shared scroll area when the visible category changes.
   useLayoutEffect(() => {
-    if (layout.current) layout.current.scrollTop = 0;
-  }, [section]);
+    if (layout.current) layout.current.scrollTop = themeOpen ? 0 : previousTop.current;
+    if (!themeOpen) previousTop.current = 0;
+  }, [section, themeOpen]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -284,7 +304,8 @@ export function SettingsCenter({
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        if (!saving) close();
+        if (themeOpen) finishTheme();
+        else if (!saving) close();
       }}
     >
       <header>
@@ -296,19 +317,21 @@ export function SettingsCenter({
       <div className="settings-layout" ref={layout}>
         <fieldset disabled={saving} className="settings-rail" aria-label="설정 분류">
           {["AI 제공자", "테마", "작업 바로가기", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능", ...enabledExtensions.map(item => item.id)].map(
-            (item) => item === "테마" ? <ThemeSetting key={item} /> : (
+            (item) => (
               <button
                 type="button"
                 key={item}
-                aria-pressed={category === item}
-                onClick={() => setSection(item === "기능·확장" ? "확장 관리" : item)}
+                ref={item === "테마" ? themeButton : undefined}
+                aria-pressed={(themeOpen ? "테마" : category) === item}
+                onClick={() => selectCategory(item)}
               >
                 {item.startsWith("user-") && "사용자 · "}{enabledExtensions.find(plugin => plugin.id === item)?.title ?? item}
               </button>
             ),
           )}
         </fieldset>
-        <section className="settings-content"><div className="settings-detail">
+        {themeOpen && <ThemeSetting close={finishTheme} />}
+        {section !== "테마" && <section className="settings-content" hidden={themeOpen}><div className="settings-detail">
           <h3>{section === "고급 기능" ? "로컬 서버" : extension?.title ?? category}</h3>
           {featureSelected && (
             <fieldset className="settings-tabs" aria-label="기능·확장 항목">
@@ -427,7 +450,7 @@ export function SettingsCenter({
           ) : (
             <Runtime token={token} />
           )}
-        </div></section>
+        </div></section>}
       </div>
     </dialog>
   );

@@ -4,7 +4,6 @@ import { CommandPalette, type Destination } from "./CommandPalette.tsx";
 import { SkillReader, type SkillPosition } from "./DocumentSkills.tsx";
 import { availableShortcuts, useRail, type Shortcut } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
-import { ThemeDialog } from "./ThemeSetting.tsx";
 import { workspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import { desktop, restored, useDesktopResume } from "./desktop.ts";
 import { GroundingSources } from "./GroundingSources.tsx";
@@ -1025,7 +1024,6 @@ function Workspace({ token }: { token: string }) {
     return true;
   }
   const [settings, setSettings] = useState<string>();
-  const [themeOpen,setThemeOpen] = useState(false);
   const [skill,setSkill] = useState<SkillPosition>();
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListButton = useRef<HTMLButtonElement>(null);
@@ -1132,11 +1130,11 @@ function Workspace({ token }: { token: string }) {
   const [paletteOrigin,setPaletteOrigin] = useState<HTMLElement>();
   const dialogOrigin = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (settings || skill || themeOpen || records || workListOpen || !dialogOrigin.current) return;
+    if (settings || skill || records || workListOpen || !dialogOrigin.current) return;
     const opener = dialogOrigin.current;
     dialogOrigin.current = null;
     if (!mediaKind && opener.checkVisibility()) opener.focus({preventScroll:true});
-  },[settings,skill,themeOpen,records,workListOpen,mediaKind]);
+  },[settings,skill,records,workListOpen,mediaKind]);
   function openSkillReview(position:SkillPosition,ids:string[]=[]) {
     if (!currentSession) return;
     if (ids.length && !mediaReview.current?.selectReferences(ids)) return;
@@ -1334,7 +1332,6 @@ function Workspace({ token }: { token: string }) {
           case "new": void create(); return;
           case "tasks": dialogOrigin.current = opener; setWorkListOpen(true); return;
           case "records": dialogOrigin.current = opener; setRecords("all"); return;
-          case "theme": dialogOrigin.current = opener; setThemeOpen(true); return;
           case "studio": openMedia(mediaTab,opener); return;
           case "image": case "video": openMedia(target.id,opener); return;
         }
@@ -1454,7 +1451,6 @@ function Workspace({ token }: { token: string }) {
         project={currentSession?.sectionId && !running.includes(id) && remoteId !== id ?
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}
         choose={chooseDestination} cancel={()=>setPaletteOrigin(undefined)}/>}
-      {themeOpen && <ThemeDialog close={()=>setThemeOpen(false)} />}
       {skill && !mediaKind && <SkillReader key={currentSession?.id} token={token} position={skill} session={currentSession?.id ?? ""}
         sectionId={currentSession?.sectionId ?? null}
         close={()=>setSkill(undefined)} navigate={(destination,index,ids)=>{

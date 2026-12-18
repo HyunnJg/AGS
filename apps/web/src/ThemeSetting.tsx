@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { palettes, parseThemeJson, maxThemeBytes, type TokenTheme, type BuiltinPalette } from "../../../packages/contracts/src/theme.ts";
-import { createPortal } from "react-dom";
-import { ChatDialog } from "./ChatDialog.tsx";
 import { downloadBlob } from "./download.ts";
 import { exportBuiltinTheme } from "./theme-export.ts";
 import {
   currentMode, currentPalette, modes, modeValue, savePreferences, subscribe, themeProperties,
-  type Mode, type PalettePreference, type Selection,
+  type Mode, type Selection,
 } from "./theme-preferences.ts";
 
-function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PalettePreference; close: () => void }) {
+export function ThemeSetting({close}: {close: () => void}) {
+  const mode = useSyncExternalStore(subscribe, currentMode);
+  const palette = useSyncExternalStore(subscribe, currentPalette);
+  const activeTheme = palette.selected === "custom" ? palette.custom?.name : palettes[palette.selected];
   const [modeDraft, setModeDraft] = useState<Mode>();
   const [paletteDraft, setPaletteDraft] = useState<Selection>();
   const [imported, setImported] = useState<TokenTheme>();
@@ -17,6 +18,7 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PaletteP
   const [reading, setReading] = useState(false);
   const request = useRef(0);
   const preview = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const custom = imported ?? palette.custom;
   const previewMode = modeDraft ?? mode;
   // A storage reset in another tab can remove the custom slot while this editor is open.
@@ -69,9 +71,13 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PaletteP
     }
   }
 
-  return <ChatDialog title="테마" close={close} className="palette-editor">
+  return <section aria-labelledby="theme-heading" className="palette-editor">
     <div className="palette-content">
       <div className="palette-controls">
+        <div className="palette-heading">
+          <h3 id="theme-heading">테마</h3>
+          <small>적용 중 · {activeTheme} · {modes[mode]}</small>
+        </div>
         <label className="palette-mode">화면 밝기
           <select value={previewMode} onChange={e => setModeDraft(modeValue(e.target.value))}>
             {Object.entries(modes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -100,7 +106,7 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PaletteP
         </fieldset>
       </div>
       <section className="palette-preview" aria-label="채팅 미리보기">
-        <h3>채팅 미리보기</h3>
+        <h4>채팅 미리보기</h4>
         <div className="palette-chat" ref={preview} data-palette={base} data-theme={previewMode}
           style={themeProperties(previewCustom) as CSSProperties}>
           <div className="palette-chat-header">{name} · {modes[previewMode]}</div>
@@ -115,55 +121,24 @@ function PaletteEditor({ mode, palette, close }: { mode: Mode; palette: PaletteP
         </div>
       </section>
       <section className="theme-files" aria-label="사용자 테마 JSON">
-        <label>테마 JSON 가져오기
-          <input type="file" accept=".json,application/json" onChange={e => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (file) void importFile(file);
-          }} />
-        </label>
-        <div>
-          <button type="button" disabled={reading} onClick={exportFile}>미리본 테마 내보내기</button>
-          <button type="button" onClick={() => { choose("white"); setModeDraft("system"); }}>기본 테마로 복원</button>
-        </div>
+        <input hidden ref={fileInput} type="file" accept=".json,application/json" onChange={e => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importFile(file);
+        }} />
+        <button type="button" onClick={() => fileInput.current?.click()}>테마 JSON 가져오기</button>
+        <button type="button" disabled={reading} onClick={exportFile}>미리본 테마 내보내기</button>
+        <button type="button" onClick={() => { choose("white"); setModeDraft("system"); }}>기본 테마로 복원</button>
         {reading && <output>테마 파일을 읽는 중…</output>}
         {error && <p role="alert">{error}</p>}
       </section>
     </div>
     <footer className="palette-footer">
+      <button type="button" onClick={close}>취소</button>
       <button type="button" className="primary" disabled={!changed || reading} onClick={() => {
         savePreferences(previewMode !== mode ? previewMode : undefined, paletteChanged ? { selected, custom: previewCustom ?? palette.custom } : undefined);
         close();
       }}>테마 적용</button>
     </footer>
-  </ChatDialog>;
-}
-
-export function ThemeDialog({close}:{close:()=>void}) {
-  const mode = useSyncExternalStore(subscribe, currentMode);
-  const palette = useSyncExternalStore(subscribe, currentPalette);
-  return <PaletteEditor mode={mode} palette={palette} close={close} />;
-}
-
-export function ThemeSetting() {
-  const mode = useSyncExternalStore(subscribe, currentMode);
-  const palette = useSyncExternalStore(subscribe, currentPalette);
-  const [open, setOpen] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  useEffect(() => {
-    if (!open && returnFocus.current) {
-      opener.current?.focus({ preventScroll: true });
-      returnFocus.current = false;
-    }
-  }, [open]);
-  const activeTheme = palette.selected === "custom" ? palette.custom?.name : palettes[palette.selected];
-  const description = `현재 테마 · ${activeTheme} · ${modes[mode]}`;
-  return <>
-    <button type="button" ref={opener} aria-haspopup="dialog" aria-description={description} title={description} onClick={() => setOpen(true)}>테마</button>
-    {open && createPortal(<ThemeDialog close={() => {
-      returnFocus.current = true;
-      setOpen(false);
-    }} />, document.body)}
-  </>;
+  </section>;
 }
