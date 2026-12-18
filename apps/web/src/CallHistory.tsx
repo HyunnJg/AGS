@@ -332,12 +332,11 @@ export function CallHistory({ token, currentSession, view, providerScope }: {
     </>
   );
   if (view === "usage") return (
-    <div className="call-logs usage-totals">
-      <button type="button" className="usage-refresh" onClick={() => reload()}>사용량 새로고침</button>
-      <h4>프로젝트별 월간 API 사용량</h4>
-      <MonthlyUsage token={token} refreshKey={query} />
-      <details>
+    <div className="call-logs usage-totals usage-page">
+      <MonthlyUsage token={token} refreshKey={query} reload={() => reload()} />
+      <details className="usage-breakdown">
         <summary>최근 100건의 필터별 토큰 사용량</summary>
+        <p>조회 월과 관계없이 최근에 보관된 호출 기록 최대 100건에만 필터가 적용됩니다.</p>
         {error && <p role="alert">{error}</p>}
         {!rows && !error && <output>목록을 읽는 중…</output>}
         {rows && <>{filterBar}<UsageTotals rows={visibleRows} /></>}

@@ -552,6 +552,79 @@ test("실패한 턴에서 해당 호출의 본문을 열고 작성하던 대화�
   assert.deepEqual(pageErrors, []);
 });
 
+test("API 사용량에서 월간 보고 범위와 비교 막대가 상세 표에 맞고 최근 필터·빈 달과 구분된다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  const model = "long-model-".repeat(16);
+  const rows = [
+    {projectId:"a",projectName:"전시",provider:"openai",model,kind:"chat",calls:4,
+      tokens:{inputTokens:{total:"800",reports:4},outputTokens:{total:"0",reports:1},
+        totalTokens:{total:"600",reports:3},cachedInputTokens:{total:"120",reports:2}}},
+    {projectId:"a",projectName:"전시",provider:"gemini",model,kind:"review",calls:1,
+      tokens:{inputTokens:{total:"200",reports:1},totalTokens:{total:"300",reports:1}}},
+    {projectId:"",projectName:null,provider:"custom",model:"local",kind:"chat",calls:2,tokens:{}},
+  ];
+  await page.route("**/api/usage/monthly?*",route=>{
+    const month = new URL(route.request().url()).searchParams.get("month");
+    if (month === "2000-01") return route.fulfill({json:[]});
+    if (month === "2000-02") return route.fulfill({status:503,json:{}});
+    if (month === "2000-03") return route.fulfill({json:rows.slice(2)});
+    return route.fulfill({json:rows});
+  });
+  const button = name=>page.getByRole("button",{name,exact:true});
+  await button("기록").click();
+  await button("API 사용량").click();
+  const monthly = page.getByRole("region",{name:"월간 API 사용량"});
+  const month = monthly.getByLabel("조회 월 (UTC)");
+  await month.waitFor();
+  const metric = name=>monthly.getByRole("button",{name:new RegExp(name)});
+  const chart = monthly.getByRole("list");
+  const items = chart.getByRole("listitem");
+  await metric("전체 토큰").waitFor({timeout:4000});
+  assert.match(await metric("전체 토큰").innerText(),/900.*4 \/ 7건/s);
+  assert.match(await metric("입력 토큰").innerText(),/1,000.*5 \/ 7건/s);
+  assert.match(await metric("출력 토큰").innerText(),/\b0\b.*1 \/ 7건/s);
+  assert.match(await items.nth(2).innerText(),/미보고/);
+  const widths = await chart.locator(".usage-fill").evaluateAll(bars=>bars.map(bar=>bar.getBoundingClientRect().width));
+  assert.equal(widths.length,2);
+  assert.ok(widths[0]>0 && Math.abs(widths[0]-2*widths[1])<1);
+  await button("프로젝트별").click();
+  assert.equal(await items.count(),2);
+  assert.match(await items.first().innerText(),/전시.*900.*4 \/ 5건/s);
+  await metric("호출 수").click();
+  assert.match(await items.first().innerText(),/전시.*5건/s);
+  await button("모델별").click();
+  assert.equal(await items.count(),3);
+  await page.emulateMedia({colorScheme:"dark"});
+  await page.setViewportSize({width:320,height:640});
+  await monthly.getByText(/월간 상세 내역/).click();
+  await monthly.locator("summary").filter({hasText:"OpenAI"}).click();
+  await monthly.getByRole("row",{name:/^합계 600 3 \/ 4건/}).waitFor();
+  await monthly.getByRole("row",{name:/^출력 0 1 \/ 4건/}).waitFor();
+  await page.getByText("최근 100건의 필터별 토큰 사용량",{exact:true}).click();
+  await page.getByRole("group",{name:"호출 필터"}).getByLabel("공급자").selectOption("gemini");
+  assert.equal(await items.count(),3);
+  assert.ok(await page.locator(".records-center .settings-layout").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await month.fill("2000-01");
+  await monthly.getByText(/집계된 모델 API 호출이 없습니다/).waitFor();
+  assert.equal(await items.count(),0);
+  await month.fill("2000-03");
+  await items.first().waitFor();
+  assert.equal(await button("모델별").getAttribute("aria-pressed"),"true");
+  assert.equal(await items.count(),1);
+  assert.match(await items.first().innerText(),/local.*2건/s);
+  await metric("전체 토큰").click();
+  assert.match(await items.first().innerText(),/미보고/);
+  assert.equal(await chart.locator(".usage-fill").count(),0);
+  await month.fill("2000-02");
+  await monthly.getByRole("alert").waitFor();
+  assert.equal(await metric("전체 토큰").count(),0);
+  await page.unroute("**/api/usage/monthly?*");
+  await button("사용량 새로고침").click();
+  await monthly.getByText(/집계된 모델 API 호출이 없습니다/).waitFor();
+  assert.equal(await month.inputValue(),"2000-02");
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("AI 제공자는 역할에 맞는 공급자와 연결 상태를 표시하고 전환·취소·기록 복귀로 저장하거나 생성하지 않는다", async t => {
   const {page,pageErrors} = await openBrowserWorkspace(t);
   const writes = [];
@@ -2834,6 +2907,7 @@ test(
     assert.equal(await logPicker.count(), 0);
     const monthly = page.getByRole("region", { name: "월간 API 사용량" });
     await monthly.getByLabel("조회 월 (UTC)").fill(new Date(sample.started + sample.durationMs).toISOString().slice(0, 7));
+    await monthly.getByText(/월간 상세 내역/).click();
     const monthlyChat = monthly.locator("summary").filter({ hasText: projectName }).filter({ hasText: /ui\/test-model · 채팅 · \d+건$/ });
     await monthlyChat.click();
     await monthly.getByRole("row", { name: /^캐시 읽기 0 / }).waitFor();
