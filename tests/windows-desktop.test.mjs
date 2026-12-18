@@ -205,12 +205,12 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await page.getByRole("button",{name:"현재 대화 첨부 위로"}).click();
   await page.getByRole("button",{name:"설정 닫기"}).click();
   // Windows can constrain the initial window to a runner's display. Exercise both layouts explicitly.
-  async function setContentWidth(width) {
+  async function setContentWidth(width, currentPage = page) {
     await desktop.evaluate(({ BrowserWindow }, target) => {
       const window = BrowserWindow.getAllWindows()[0];
       window.webContents.setZoomFactor(window.getContentSize()[0] / target);
     }, width);
-    await page.waitForFunction(target => Math.abs(innerWidth - target) < 2, width);
+    await currentPage.waitForFunction(target => Math.abs(innerWidth - target) < 2, width);
   }
   const widthToggle = page.getByRole("button", { name: "대화 폭 넓게 보기" });
   const textSize = () => input.evaluate(el=>{
@@ -316,6 +316,10 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await resumed.getByLabel("영상 프롬프트").fill("세로 영상 초안");
   await resumed.getByRole("button",{name:"미디어 작업실 닫기"}).click();
   const project = await api(resumed, "POST", "/api/projects", { name: "현재 위치" });
+  const materials = join(temp, "교정 자료");
+  await mkdir(materials);
+  await writeFile(join(materials, "교정표.md"), "교정 목록\n확정한 인쇄 일정을 확인합니다.");
+  await api(resumed, "PUT", `/api/projects/${project.id}/root`, { previous:null, path:materials });
   const section = (await api(resumed, "GET", "/api/projects")).sections.find(s => s.projectId === project.id);
   await api(resumed, "PUT", `/api/sessions/${first}/section`, { sectionId: section.id });
   await close(resumed);
@@ -342,6 +346,26 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await moved.getByLabel("영상 프롬프트").inputValue(),"세로 영상 초안");
   await button("미디어 작업실 닫기").click();
   await openProjectMaterials(moved);
+  await button("파일").click();
+  await button("교정표.md").click();
+  await button("2줄 선택").click();
+  const documentSize = async width => {
+    await setContentWidth(width, moved);
+    return moved.locator(".material-reader:visible pre").evaluate(el=>{
+      const css = parseFloat(getComputedStyle(el).fontSize);
+      return {css,physical:css*devicePixelRatio};
+    });
+  };
+  const fullDocument = await documentSize(1920);
+  const zoomedDocument = await documentSize(1024);
+  assert.ok(zoomedDocument.css < fullDocument.css && zoomedDocument.physical > fullDocument.physical);
+  assert.equal(await button("2줄 선택").getAttribute("aria-pressed"),"true");
+  await button("현재 대화에 첨부").scrollIntoViewIfNeeded();
+  assert.ok(await button("현재 대화에 첨부").evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  }));
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
   await button("웹 링크").click();
   await button("링크 추가").click();
   await moved.getByLabel("링크 이름").fill("웹 검토");
