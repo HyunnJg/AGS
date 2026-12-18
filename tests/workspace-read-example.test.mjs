@@ -1024,6 +1024,60 @@ test("자료 모음에서 같은 섹션의 링크만 다시 열고 확인한 발
   assert.deepEqual(pageErrors,[]);
 });
 
+test("사이드바에서 명령 팔레트와 대화 필터를 구분하고 패널을 열어도 새 대화와 새 프로젝트가 한 줄에 남는다", async t => {
+  const {page,pageErrors}=await openBrowserWorkspace(t);
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const launch=button("명령 팔레트 열기");
+  const palette=page.getByRole("combobox",{name:"명령 검색"});
+  const filter=page.getByRole("searchbox",{name:"대화 목록 검색"});
+  const focused=el=>el.and(page.locator(":focus")).waitFor({timeout:3000});
+  await page.setViewportSize({width:1440,height:760});
+  await button("첫 대화 시작").click();
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("사이드바 점검 초안");
+  await draft.press("F8");
+  const panel=page.locator(".workspace-panel[open]");
+  await panel.waitFor();
+  for (const width of [1440,1200,1000,375,320]) {
+    await page.setViewportSize({width,height:640});
+    if (width<=1000) await openSidebar(page);
+    await launch.waitFor();
+    const [chat,project]=await Promise.all(["＋ 새 대화","＋ 새 프로젝트"].map(name=>button(name).boundingBox()));
+    assert.equal(chat.y,project.y,"생성 버튼을 한 줄에 배치");
+    assert.ok(chat.x+chat.width<=project.x);
+    assert.match(await launch.innerText(),/명령 팔레트/);
+    assert.equal(await launch.locator("kbd").innerText(),"Ctrl+K");
+    assert.equal(await launch.getAttribute("aria-keyshortcuts"),"Control+K Meta+K");
+    assert.ok(await page.locator("aside, aside .list-heading button, aside .command-launch").evaluateAll(els=>
+      els.every(el=>el.scrollWidth<=el.clientWidth+1)));
+    if (width<=375) {
+      const bar=await launch.boundingBox();
+      assert.equal(bar.height,44,"서랍 상단 명령 팔레트가 한 줄이어야 함");
+      assert.ok(Math.min(chat.height,project.height,(await filter.boundingBox()).height)>=44);
+    }
+    await launch.click();
+    await focused(palette);
+    await palette.press("Escape");
+    await focused(launch);
+    await filter.fill("제목 필터");
+    await filter.evaluate(el=>el.setSelectionRange(1,3));
+    await filter.press("Control+k");
+    await focused(palette);
+    assert.equal(await palette.inputValue(),"");
+    await palette.press("Escape");
+    await focused(filter);
+    assert.deepEqual(await filter.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd]),["제목 필터",1,3]);
+    await filter.fill("");
+    if (width<=1000) await closeSidebar(page);
+    if (width===1000) {
+      await draft.press("F8");
+      await panel.waitFor({state:"hidden"});
+    }
+  }
+  assert.equal(await draft.inputValue(),"사이드바 점검 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지하며 목록만 스크롤한다", async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:`Bearer ${token}`};
@@ -1040,9 +1094,9 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
   const nav = page.getByRole("navigation", {name:"대화 목록"});
   const footer = page.getByRole("region", {name:"작업실 메뉴"});
   const labels = ["작업 목록", "미디어 작업실", "기록", "설정"];
-  for (const width of [1440,375]) {
+  for (const width of [1440,375,320]) {
     await page.setViewportSize({width, height:812});
-    if (width === 375) await openSidebar(page);
+    if (width < 840) await openSidebar(page);
     const size = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     const parent = await size(nav.getByRole("button", {name:"전시 준비", exact:true}));
     const child = await size(nav.getByRole("button", {name:"인쇄 교정", exact:true}));
@@ -1054,8 +1108,28 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
       const button = buttons.nth(index).and(footer.getByRole("button", {name:label, exact:true}));
       const bounds = await button.boundingBox();
       assert.ok(bounds && bounds.y >= previousBottom && bounds.y + bounds.height <= 812);
-      assert.ok((await button.locator('span[aria-hidden=true]').first().innerText()).trim());
+      assert.equal(await button.locator('svg[aria-hidden=true]').count(),1);
+      assert.ok(width<840 ? bounds.height>=44 : bounds.height<=36);
       previousBottom = bounds.y + bounds.height;
+    }
+    const row=nav.locator(".group-heading").filter({has:page.getByRole("button",{name:"인쇄 교정",exact:true})});
+    const manage=row.getByRole("button",{name:/섹션 관리$/});
+    const create=row.getByRole("button",{name:/대화 만들기$/});
+    const visible=control=>control.evaluate(el=>Number(getComputedStyle(el).opacity)>0);
+    await page.mouse.move(width-1,1);
+    if (width>=840) {
+      assert.ok(!await visible(manage));
+      await row.hover();
+      assert.ok(await visible(manage) && await visible(create));
+      await page.mouse.move(width-1,1);
+      await row.getByRole("button",{name:"인쇄 교정",exact:true}).press("Tab");
+      await manage.and(page.locator(":focus")).waitFor({timeout:3000});
+      assert.ok(await visible(manage) && await visible(create));
+    } else {
+      for (const control of [manage,create,nav.getByRole("button",{name:"대화 관리",exact:true})]) {
+        const bounds=await control.boundingBox();
+        assert.ok(await visible(control) && bounds.width>=44 && bounds.height>=44);
+      }
     }
     const before = await footer.boundingBox();
     await nav.evaluate(el => { el.scrollTop = 0; });
@@ -1068,7 +1142,7 @@ test("프로젝트·섹션·대화의 글자 위계와 고정 메뉴를 유지�
     const menu = page.getByRole("dialog", {name:"전시 준비 / 자료 1 섹션 대화", exact:true});
     assert.equal(await menu.getByRole("button", {name:"폴더 읽기"}).count(), 0);
     await page.keyboard.press("Escape");
-    if (width === 375) await closeSidebar(page);
+    if (width < 840) await closeSidebar(page);
   }
   assert.equal(await page.locator(".composer .actions").getByRole("button", {name:/폴더 읽기|대화 작업/}).count(), 0);
   assert.deepEqual(pageErrors, []);

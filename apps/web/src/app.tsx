@@ -1355,18 +1355,23 @@ function Workspace({ token }: { token: string }) {
   return (
     <main className={panel.side && activePage ? "layout with-workspace" : "layout"} data-wide-chat={wideChat}>
       <ConversationSidebar drawer={sidebar}>
-        <div className="brand">
-          <Mark />
-          <span className="brand-name">AI General Staff</span><span className="brand-short">AGS</span>
+        <div className="sidebar-heading">
+          <div className="brand">
+            <Mark />
+            <span className="brand-name">AI General Staff</span><span className="brand-short">AGS</span>
+          </div>
           <button type="button" className="command-launch" aria-label="명령 팔레트 열기" aria-keyshortcuts="Control+K Meta+K"
-            title="명령 팔레트 열기 (Ctrl+K)" aria-haspopup="dialog" disabled={!ready || locked}
-            onClick={event=>setPaletteOrigin(event.currentTarget)}><WorkspaceIcon name="search" size={19}/></button>
-          <button type="button" className="sidebar-close" aria-label="대화 목록 닫기" onClick={() => sidebar.current?.close()}>닫기</button>
+            title="명령, 대화, 파일 찾기 (Ctrl+K)" aria-haspopup="dialog" disabled={!ready || locked}
+            onClick={event=>setPaletteOrigin(event.currentTarget)}>
+            <WorkspaceIcon name="command" size={18}/>명령 팔레트<kbd>Ctrl+K</kbd>
+          </button>
+          <button type="button" className="sidebar-close" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={() => sidebar.current?.close()}>
+            <WorkspaceIcon name="close" size={19}/>
+          </button>
         </div>
         <div className="list-heading">
-          <h2 className="nav-label">대화 목록</h2>
-          <button type="button" className="new" disabled={locked || !ready} onClick={() => void create()}>＋ 새 대화</button>
-          <button type="button" className="new" disabled={!ready} aria-controls="project-workspace" onClick={e => {
+          <button type="button" disabled={locked || !ready} onClick={() => void create()}>＋ 새 대화</button>
+          <button type="button" disabled={!ready} aria-controls="project-workspace" onClick={e => {
             panelOpener.current = e.currentTarget;
             showProject("files", { action: "create" });
           }}>＋ 새 프로젝트</button>
@@ -1433,9 +1438,15 @@ function Workspace({ token }: { token: string }) {
         </section>}
         <section className="sidebar-tools" aria-label="작업실 메뉴">
           <WorkListButton token={token} buttonRef={workListButton} disabled={!ready || locked} open={workListOpen} show={() => setWorkListOpen(true)}/>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={event => openMedia(mediaTab,event.currentTarget)}><span aria-hidden="true">🎬</span>미디어 작업실</button>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}><span aria-hidden="true">🗂️</span>기록</button>
-          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings("AI 제공자")}><span aria-hidden="true">⚙️</span>설정</button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={event => openMedia(mediaTab,event.currentTarget)}>
+            <WorkspaceIcon name="media" size={18}/>미디어 작업실
+          </button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setRecords("all")}>
+            <WorkspaceIcon name="history" size={18}/>기록
+          </button>
+          <button type="button" aria-haspopup="dialog" disabled={!ready || locked} onClick={() => setSettings("AI 제공자")}>
+            <WorkspaceIcon name="adjust" size={18}/>설정
+          </button>
         </section>
       </ConversationSidebar>
       {paletteOrigin && <CommandPalette token={token} available={available} sessions={sessions} extensions={extensions.items}
