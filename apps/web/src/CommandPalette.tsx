@@ -120,9 +120,18 @@ export function CommandPalette({token,available,sessions,session,project,extensi
   const activeId = current ? `${list}-${index}` : undefined;
   useLayoutEffect(() => {
     const el = dialog.current;
+    // Closing a native dialog can reset a search input's selection when restoring focus.
+    const origin = document.activeElement;
+    const range = origin instanceof HTMLInputElement && origin.type === "search"
+      ? {input:origin, start:origin.selectionStart, end:origin.selectionEnd, direction:origin.selectionDirection}
+      : undefined;
     el?.showModal();
     input.current?.focus();
-    return () => el?.close();
+    return () => {
+      el?.close();
+      if (range && document.activeElement === range.input && range.start !== null && range.end !== null)
+        range.input.setSelectionRange(range.start,range.end,range.direction ?? "none");
+    };
   },[]);
   useLayoutEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({block:"nearest"});

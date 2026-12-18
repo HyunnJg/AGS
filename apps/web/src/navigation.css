@@ -1,19 +1,30 @@
-.brand .mark, .brand button { flex:none; }
+.sidebar-heading { display:grid; flex:none; gap:var(--space-3); margin-bottom:var(--space-2); }
 .layout aside .brand { container-type:inline-size; }
 .brand-short { display:none; }
 .brand-name { white-space:nowrap; }
-@container (width < 215px) {
+@container (width < 172px) {
   .brand-name { display:none; }
   .brand-short { display:inline; }
 }
-.sidebar-drawer .brand-name { display:none; }
-.sidebar-drawer .brand-short { display:inline; }
-.brand .command-launch {
-  margin-inline-start:auto; padding:0; width:34px; height:34px; display:grid; place-items:center;
-  border:0; background:transparent; color:var(--text-muted);
+.sidebar-drawer .sidebar-heading { grid-template-columns:34px 1fr 44px; align-items:center; gap:var(--space-1-5); }
+.sidebar-drawer .brand .brand-short, .sidebar-drawer .brand-name { display:none; }
+.sidebar-drawer .command-launch { gap:var(--space-1); }
+@media (width < 360px) {
+  .sidebar-drawer .command-launch svg { display:none; }
 }
-.brand .command-launch:hover { background:var(--surface-hover); color:var(--text); }
-.brand .command-launch + .sidebar-close { margin-inline-start:0; }
+.command-launch {
+  display:flex; align-items:center; gap:var(--space-2); white-space:nowrap;
+  min-height:var(--sidebar-control);
+  padding:var(--space-1) var(--space-2); border:0;
+  background:var(--surface-hover); font-size:.9375rem; font-weight:600;
+}
+.command-launch svg { color:var(--accent-text); flex:none; }
+.command-launch kbd {
+  margin-inline-start:auto; padding:0 var(--space-1-5); border:1px solid var(--border-control);
+  border-radius:5px; background:var(--surface); color:var(--text-muted);
+  font-family:inherit; font-size:.8rem; font-weight:500; line-height:1.6;
+}
+.command-launch:is(:hover,:focus-visible) { background:var(--accent-tint); color:var(--accent-text); }
 
 .command-palette {
   width:min(620px,calc(100vw - 24px)); max-width:none; padding:0;
@@ -72,7 +83,6 @@
 .rail-settings h4 { margin:var(--space-6) 0 0; }
 .rail-notice { display:block; color:var(--text-muted); font-size:.9rem; }
 @media (width < 768px) {
-  .brand .command-launch { width:44px; height:44px; }
   .command-palette { margin-top:var(--space-3); max-height:calc(100dvh - 24px); }
   .command-palette .command-groups button, .command-palette .command-search button {
     min-height:40px; padding:var(--space-1) var(--space-2);

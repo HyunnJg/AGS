@@ -1,4 +1,8 @@
 const icons = {
+  command: "m3 8 4 4-4 4M10 6h11M10 12h8M10 18h11",
+  tasks: "M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6",
+  media: "M6 3h15v14H6zM3 7v13h14M12 7l4 3-4 3z",
+  history: "M3 5v5h5M3.5 10a9 9 0 1 1 .5 6M12 7v5l3 2",
   width: "M3 5v14M21 5v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3",
   copy: "M8 8h12v13H8zM15 8V3H3v12h5",
   more: "M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2M19 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2",

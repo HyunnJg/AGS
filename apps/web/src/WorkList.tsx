@@ -5,6 +5,7 @@ import { mediaTypes, type MediaTask } from "../../../packages/contracts/src/medi
 import { createdAt, statusText } from "./MediaHistory.tsx";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
+import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { prStates, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
 import { PrReview } from "./PrReview.tsx";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
@@ -53,7 +54,8 @@ export function WorkListButton({token, disabled, open, show, buttonRef}: {
   const {rows,error} = useTaskItems(token, !disabled && !open, false);
   const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length + (rows.prApprovalCount ?? 0) : 0;
   return <button ref={buttonRef} type="button" aria-haspopup="dialog" disabled={disabled} onClick={show}
-    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}><span aria-hidden="true">📋</span>작업 목록
+    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}>
+    <WorkspaceIcon name="tasks" size={18}/>작업 목록
     {count > 0 && <span className="task-count" aria-hidden="true">{count}</span>}
   </button>;
 }
