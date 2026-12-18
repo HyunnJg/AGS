@@ -552,6 +552,77 @@ test("실패한 턴에서 해당 호출의 본문을 열고 작성하던 대화�
   assert.deepEqual(pageErrors, []);
 });
 
+test("AI 제공자는 역할에 맞는 공급자와 연결 상태를 표시하고 전환·취소·기록 복귀로 저장하거나 생성하지 않는다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const writes = [];
+  page.on("request",r=>{
+    if (r.method()!=="GET") writes.push([r.method(),new URL(r.url()).pathname]);
+  });
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const chat = page.getByRole("combobox",{name:"대화 공급자"});
+  const settings = page.getByRole("dialog",{name:"설정",exact:true});
+  const values = picker=>picker.locator("option").evaluateAll(rows=>rows.map(o=>o.value).sort());
+  await button("설정").click();
+  assert.ok(await chat.isVisible());
+  assert.deepEqual(await values(chat),["anthropic","custom","gemini","mock","openai","openrouter"]);
+  assert.equal(await button("로컬 mock 연결 설정").count(),0);
+  await chat.selectOption("openai");
+  const key = page.getByLabel("API 키",{exact:true});
+  await key.fill("unsaved-fixture");
+  await button("연결 취소").click();
+  const edit = button("OpenAI 연결 설정");
+  await edit.and(page.locator(":focus")).waitFor();
+  await edit.click();
+  assert.equal(await key.inputValue(),"");
+  await key.fill("draft-for-openai");
+  await chat.selectOption("custom");
+  await page.getByLabel("API 기본 주소").waitFor();
+  assert.equal(await key.inputValue(),"");
+  await settings.getByText("주소 미등록",{exact:true}).waitFor();
+  await page.route("**/api/settings/connections/gemini",async route=>{
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),needsKey:true}});
+  },{times:1});
+  await chat.selectOption("gemini");
+  await settings.getByText("키 재입력 필요",{exact:true}).waitFor();
+  await page.route("**/api/settings/connections/openai",route=>route.fulfill({status:503,json:{}}),{times:1});
+  await chat.selectOption("openai");
+  await button("연결 설정 다시 읽기").waitFor();
+  assert.equal(await settings.getByText("키 미등록",{exact:true}).count(),0);
+  await button("연결 설정 다시 읽기").click();
+  await settings.getByText("키 미등록",{exact:true}).waitFor();
+  await page.route("**/api/settings/speech",route=>route.fulfill({status:503,json:{}}),{times:1});
+  await button("음성 모델").click();
+  await settings.getByText(/음성 설정을 읽지 못했습니다/).waitFor();
+  await button("OpenAI 최근 호출 보기").click();
+  await button("OpenAI 설정으로 돌아가기").click();
+  await button("다시 읽기").click();
+  await settings.getByLabel("목소리").waitFor();
+  await page.setViewportSize({width:320,height:560});
+  for (const [role, name] of [["대화","OpenAI"],["임베딩","Voyage AI"],["음성","OpenAI"],["이미지","OpenAI"],["영상","Google Gemini"]]) {
+    await button(role+" 모델").click();
+    if (role==="임베딩") {
+      const picker = settings.getByRole("combobox",{name:"임베딩 공급자"});
+      await picker.selectOption("voyage");
+      assert.deepEqual(await values(picker),["custom","gemini","openai","openrouter","voyage"]);
+    } else if (role!=="대화") {
+      await settings.getByText(name,{exact:true}).waitFor();
+      assert.equal(await settings.getByRole("combobox",{name:/공급자/}).count(),0);
+    }
+    await settings.getByText("키 미등록",{exact:true}).waitFor();
+    const recent = button(name+" 최근 호출 보기");
+    assert.ok(await button(name+" 연결 설정").isVisible());
+    assert.ok(await settings.locator(".settings-layout").evaluate(el=>el.scrollWidth<=el.clientWidth+1),role);
+    await recent.click();
+    await button(name+" 설정으로 돌아가기").click();
+    await recent.and(page.locator(":focus")).waitFor();
+    assert.equal(await button(role+" 모델").getAttribute("aria-pressed"),"true");
+  }
+  await button("설정 닫기").click();
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 설정과 대화로 돌아온다", async t => {
   let requests = 0;
   const fixture = createServer((req, res) => {
@@ -573,7 +644,7 @@ test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 
   const message = page.getByLabel("메시지", {exact:true});
   await message.fill("돌아와서 이어 쓸 초안");
   await page.getByRole("button", {name:"설정", exact:true}).click();
-  await page.getByRole("button", {name:"OpenAI", exact:true}).click();
+  await page.getByLabel("대화 공급자").selectOption("openai");
   await page.getByText("공급자 키와 접근 권한을 확인하세요.", {exact:false}).first().waitFor();
   await page.getByText("연결 설정", {exact:true}).click();
   const keyInput = page.getByLabel("API 키", {exact:true});
@@ -599,7 +670,7 @@ test("공급자 최근 호출에서 실패 원문을 확인하고 편집 중인 
   assert.ok(await shortcut.evaluate(el => el === document.activeElement));
   assert.equal(await settingsLayout.evaluate(el => el.scrollTop), scrollBefore);
   assert.equal(requests, 1);
-  await page.getByRole("button", {name:"Google Gemini", exact:true}).click();
+  await page.getByLabel("대화 공급자").selectOption("gemini");
   await page.getByRole("button", {name:"Google Gemini 최근 호출 보기"}).click();
   await page.getByText("이 공급자의 최근 호출 기록이 없습니다.").waitFor();
   assert.equal(await detail.count(), 0);
@@ -1735,7 +1806,7 @@ test(
     assert.deepEqual((await inputCells.allTextContents()).slice(1), ["1", "0"]);
     await page.keyboard.press("Escape");
     await settingsButton.click();
-    await page.getByRole("button", { name: "사용자 지정 API", exact: true }).click();
+    await page.getByLabel("대화 공급자").selectOption("custom");
     await page.getByLabel("API 기본 주소").fill(`http://127.0.0.1:${fake.address().port}/v1`);
     await page.getByLabel("기본 모델 ID").fill("ui/test-model");
     await page.getByLabel("API 키", { exact: true }).fill("fixture-only");
@@ -2920,7 +2991,7 @@ test(
     assert.deepEqual(await (await page.request.get(`${base}/api/call-logs/export`, { headers })).json(), []);
     await page.getByRole("button", { name: "기록 닫기" }).click();
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "OpenAI", exact: true }).click();
+    await page.getByLabel("대화 공급자").selectOption("openai");
     await page.getByLabel("API 키", { exact: true }).fill("openai-ui-fixture");
     assert.equal(await page.getByLabel("API 기본 주소").count(), 0);
     const previousSelection = await quick.textContent();
@@ -2968,7 +3039,7 @@ test(
     await other.getByLabel("로컬 인증 토큰").fill(token);
     await other.getByRole("button", {name:"작업실 열기"}).click();
     await other.getByRole("button", {name:"설정", exact:true}).click();
-    await other.getByRole("button", {name:"OpenAI", exact:true}).click();
+    await other.getByLabel("대화 공급자").selectOption("openai");
     await other.getByLabel("모델 ID", {exact:true}).fill("ui/alternate");
     await other.getByRole("button", {name:"선택 모델을 기본값으로 저장"}).click();
     await other.getByText("공급자 기본 모델 · ui/alternate", {exact:true}).waitFor();
@@ -3033,7 +3104,7 @@ test(
     assert.ok(reviewLog.body.includes('"total_tokens":24'));
     assert.ok(!JSON.stringify(directLogs).includes("openai-ui-fixture"));
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "Google Gemini", exact: true }).click();
+    await page.getByLabel("대화 공급자").selectOption("gemini");
     await page.getByLabel("API 키", {exact:true}).fill("gemini-ui-fixture");
     await page.getByLabel("기본 모델 ID").fill("gemini-fixture");
     await page.getByRole("button", {name:"연결 저장"}).click();
@@ -3113,7 +3184,7 @@ test(
     assert.match(nativeReview.body, /usageMetadata/);
     assert.ok(!JSON.stringify(nativeLogs).includes("gemini-ui-fixture"));
     await page.getByRole("button", {name:"설정",exact:true}).click();
-    await page.getByRole("button", {name:"Anthropic (Claude)",exact:true}).click();
+    await page.getByLabel("대화 공급자").selectOption("anthropic");
     await page.getByLabel("API 키", {exact:true}).fill("anthropic-ui-fixture");
     await page.getByLabel("기본 모델 ID").fill("claude-fixture");
     await page.getByRole("button", {name:"연결 저장"}).click();
@@ -4665,7 +4736,7 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
   const rect = await settings.boundingBox();
   assert.equal(rect.width, page.viewportSize().width);
   assert.equal(rect.height, page.viewportSize().height);
-  await settings.getByRole("button", {name:"Google Gemini", exact:true}).click();
+  await settings.getByLabel("대화 공급자").selectOption("gemini");
   const pin = settings.getByRole("button", {name:"gemini-extra 사용 목록"});
   await pin.scrollIntoViewIfNeeded();
   await pin.focus();

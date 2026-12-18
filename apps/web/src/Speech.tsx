@@ -3,7 +3,7 @@ import { maxSpeechText, speechModels, speechVoices, type SpeechSettings } from "
 import type { ProviderOption } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
-import { ProviderConnection } from "./ProviderConnection.tsx";
+import { ProviderActions, ProviderConnection, ProviderPicker, type OpenProviderHistory } from "./ProviderConnection.tsx";
 
 const path = "/api/settings/speech";
 function useSpeechSettings(token: string) {
@@ -25,16 +25,20 @@ function useSpeechSettings(token: string) {
   return { view, setView, error, setError, reload: () => refresh(n => n + 1) };
 }
 
-export function SpeechOptions({ token, onOptions }: { token: string; onOptions: (options: ProviderOption[]) => void }) {
+export function SpeechOptions({ token, onOptions, openHistory, onBusy }: {
+  token:string; onOptions:(options:ProviderOption[])=>void; openHistory:OpenProviderHistory; onBusy:(value:boolean)=>void;
+}) {
   const { view, setView, error, setError, reload } = useSpeechSettings(token);
-  const [busy, setBusy] = useState(false);
+  const [busy, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
-  return <section aria-label="OpenAI 음성 설정">
-    <h4>OpenAI</h4>
+  function setBusy(value:boolean) { setPending(value); onBusy(value); }
+  return <section className="provider-setup" aria-label="OpenAI 음성 설정">
+    <ProviderPicker value="openai" />
+    {view ? <ProviderConnection key={`connection:${view.revision}`} token={token} provider="openai" enabled={view.hasKey} locked={busy}
+      openHistory={openHistory} onBusy={setBusy} onSave={options => { onOptions(options); setSaved(false); reload(); }} />
+      : <ProviderActions provider="openai" status={error ? "상태 확인 필요" : "확인 중…"} openHistory={openHistory} disabled={!error} />}
     {error && <p role="alert">{error} <button type="button" onClick={reload}>다시 읽기</button></p>}
-    {view && <>
-      <ProviderConnection key={view.revision} token={token} provider="openai" enabled={view.hasKey} locked={busy}
-        onBusy={setBusy} onSave={options => { onOptions(options); setSaved(false); reload(); }} />
+    {view &&
       <form key={view.revision} onChange={() => setSaved(false)} onSubmit={async e => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -53,7 +57,7 @@ export function SpeechOptions({ token, onOptions }: { token: string; onOptions: 
         </fieldset>
         {saved && <output>음성 설정을 저장했습니다.</output>}
       </form>
-    </>}
+    }
   </section>;
 }
 

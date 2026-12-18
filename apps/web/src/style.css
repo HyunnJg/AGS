@@ -639,20 +639,16 @@ header h2 {
   }
 }
 .settings-tabs,
-.provider-pills,
 .limit-fields {
   border: 0;
   margin: 0;
   padding: 0;
   min-width: 0;
 }
-.settings-tabs,
-.provider-pills {
+.settings-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-}
-.settings-tabs {
   margin-bottom: var(--space-4);
   border-bottom: 1px solid var(--border);
 }
@@ -667,20 +663,6 @@ header h2 {
   border-color: var(--accent);
   color: var(--accent-text);
   font-weight: 650;
-}
-.provider-pills legend {
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-bottom: var(--space-1);
-}
-.provider-pills button {
-  border-radius: 16px;
-  padding: var(--space-1) var(--space-3);
-  font-size: 0.85rem;
-}
-.provider-pills button[aria-pressed="true"] {
-  background: var(--accent-tint);
-  border-color: var(--accent-border);
 }
 .refresh-models {
   justify-self: end;
@@ -1184,7 +1166,7 @@ header h2 {
   border-radius: 8px;
 }
 .provider-connection summary { cursor: pointer; font-weight: 600; }
-.provider-connection fieldset { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; border: 0; }
+.provider-connection fieldset { display: grid; min-width: 0; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; border: 0; }
 .provider-connection button { justify-self: start; }
 .provider-connection .remove-provider-key { display: flex; align-items: center; gap: var(--space-1-5); }
 .provider-connection .remove-provider-key input { width: auto; }
@@ -1630,18 +1612,15 @@ header h2 {
   line-height: 1.65;
 }
 .messages .user-message { padding: .5em 1em; }
-.reply-actions, .provider-history-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5);
+.reply-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1);
   margin-block: var(--space-1-5);
 }
-.reply-actions { gap: var(--space-1); }
 .reply-actions output:empty { position: absolute; }
 .reply-actions output { order: 1; font-size: .875rem; color: var(--text-muted); }
-.reply-actions > button, .provider-history-row > button {
+.reply-actions > button {
   margin: 0; min-height: 2rem; padding: var(--space-1) var(--space-2);
   font-size: .875rem; line-height: 1.4;
-}
-.reply-actions > button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
   border: 0; background: transparent; color: var(--text-muted); white-space: nowrap;
 }
@@ -1674,7 +1653,6 @@ header h2 {
   .workspace-panel header button, .section-conversations button {
     min-height: 44px;
   }
-  .provider-history-row > button { min-height: 44px; }
   .review-editor textarea, .review-editor select {
     font-size: 1.067rem;
     line-height: 1.6;
