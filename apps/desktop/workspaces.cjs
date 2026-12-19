@@ -74,7 +74,7 @@ function openMode(folder) {
 
 function workspacePicker(window, directory, inform, confirm, available) {
   const file = join(app.getPath("userData"), "recent-workspaces.bin");
-  let revision = 0;
+  let activation;
   function recent() {
     try {
       const list = JSON.parse(safeStorage.decryptString(readFileSync(file)));
@@ -86,18 +86,26 @@ function workspacePicker(window, directory, inform, confirm, available) {
     return null;
   }
 
-  function remember(folder) {
-    revision++;
-    const list = recent();
-    if (list?.[0] === folder) return;
+  function saveRecent(list) {
+    if (!list.length) return rmSync(file, { force: true });
     const pending = `${file}.${randomUUID()}.tmp`;
     try {
-      if (!list) throw new Error("Unreadable history");
-      const updated = [folder, ...list.filter(path => relative(folder, path) !== "")].slice(0, limit);
-      writeFileSync(pending, safeStorage.encryptString(JSON.stringify(updated)), { flag: "wx", flush: true });
+      writeFileSync(pending, safeStorage.encryptString(JSON.stringify(list)), { flag: "wx", flush: true });
       renameSync(pending, file);
-    } catch {
+    } catch (error) {
       try { rmSync(pending, { force: true }); } catch { /* Keep the previous list. */ }
+      throw error;
+    }
+  }
+
+  function remember(folder) {
+    activation = undefined;
+    const list = recent();
+    if (list?.[0] === folder) return;
+    try {
+      if (!list) throw new Error("Unreadable history");
+      saveRecent([folder, ...list.filter(path => relative(folder, path) !== "")].slice(0, limit));
+    } catch {
       inform("최근 목록에 저장하지 못했습니다.", `작업실 폴더는 그대로 사용할 수 있습니다. 폴더에서 직접 선택하세요.\n\n${folder}`);
     }
   }
@@ -115,13 +123,15 @@ function workspacePicker(window, directory, inform, confirm, available) {
       });
       child.on("error", failed);
       if (mode === "focus-only") {
-        // A delayed activation must not undo a newer selection or a clear.
-        const request = ++revision;
+        // Ignore a late result after a newer selection, a clear or removal of this folder.
+        const request = { folder };
+        activation = request;
         child.on("exit", code => {
-          if (window.isDestroyed()) return;
+          if (window.isDestroyed() || activation !== request) return;
+          activation = undefined;
           if (code !== 0) {
             inform("다른 프로그램에서 사용 중인 작업실입니다.", "사용 중인 서버나 프로그램을 종료한 뒤 다시 여세요.");
-          } else if (addToRecent && request === revision) remember(folder);
+          } else if (addToRecent) remember(folder);
         });
       } else if (addToRecent) remember(folder);
       child.unref();
@@ -153,12 +163,26 @@ function workspacePicker(window, directory, inform, confirm, available) {
     }
   }
 
+  function forget(folder) {
+    if (window.isDestroyed() || !available() || !confirm("최근 목록에서 뺄까요?",
+      `현재 목록에서만 뺍니다. 폴더와 대화, 초안은 그대로 남습니다.\n\n${workspaceLabel(folder)}\n${folder}`, "목록에서 빼기")) return;
+    try {
+      // A folder may have moved or be offline. Only consult the current encrypted list.
+      const list = recent();
+      if (!list) throw new Error("Unreadable history");
+      if (list.includes(folder)) saveRecent(list.filter(path => path !== folder));
+      if (activation && relative(activation.folder, folder) === "") activation = undefined;
+    } catch {
+      inform("최근 목록에서 빼지 못했습니다.", "목록을 다시 열거나 폴더 권한을 확인하세요.");
+    }
+  }
+
   function clear() {
     if (window.isDestroyed() || !available() || !confirm("최근 목록을 비울까요?",
       "이 작업실의 목록만 지웁니다. 폴더와 대화는 그대로 남습니다.", "목록 비우기")) return;
     try {
-      rmSync(file, { force: true });
-      revision++;
+      saveRecent([]);
+      activation = undefined;
     } catch { inform("목록을 비우지 못했습니다.", "폴더 권한을 확인하세요."); }
   }
 
@@ -167,14 +191,19 @@ function workspacePicker(window, directory, inform, confirm, available) {
     const items = [{ label: "폴더에서 선택…", click: () => choose() }, { type: "separator" }];
     if (list?.length) {
       items.push({ label: "최근 작업실", enabled: false });
+      const submenu = [];
       for (const folder of list) {
         const name = `${basename(folder)}   ·   ${basename(dirname(folder))}   (${workspaceLabel(folder)})`;
-        items.push({ label: name.replaceAll("&", "&&"), click: () => choose(folder) });
+        const label = name.replaceAll("&", "&&");
+        items.push({ label, click: () => choose(folder) });
+        submenu.push({ label, click: () => forget(folder) });
       }
+      items.push({ type: "separator" }, { label: "최근 목록에서 빼기", submenu });
     } else {
       items.push({ label: list ? "최근 작업실 없음" : "최근 목록을 읽을 수 없습니다", enabled: false });
+      if (!list) items.push({ type: "separator" });
     }
-    if (!list || list.length) items.push({ type: "separator" }, { label: "최근 목록 비우기…", click: clear });
+    if (!list || list.length) items.push({ label: "최근 목록 비우기…", click: clear });
     Menu.buildFromTemplate(items).popup({ window });
   }
 

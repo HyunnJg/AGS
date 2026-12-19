@@ -178,6 +178,7 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
       };
       dialog.showMessageBoxSync = (...args) => {
         const options = args.at(-1);
+        globalThis.detail = options.detail;
         globalThis.questions.push(options.message);
         return config.confirm && globalThis.questions.length === 1 ? 1 : options.cancelId;
       };
@@ -295,6 +296,12 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
     return fixture.desktop.evaluate(()=>globalThis.menus.at(-1).map(item=>item.label));
   }
   const pick = index => fixture.desktop.evaluate((_electron,i)=>globalThis.menus.at(-1)[i].click(),index);
+  const forget = (label,menuIndex=-1) => fixture.desktop.evaluate((_electron,[text,i])=>{
+    const menu = globalThis.menus.at(i).find(item=>item.label==="최근 목록에서 빼기");
+    const selected = menu?.submenu.items.find(item=>item.label===text);
+    if (!selected) throw new Error("최근 작업실 개별 제거 메뉴 누락");
+    selected.click();
+  },[label,menuIndex]);
   await other.evaluate(el=>el.click());
   await dialogs({});
   const firstMenu = await menu();
@@ -307,7 +314,8 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await dialogs({confirm:true});
   await menu();
   await pick(index);
-  assert.deepEqual(await launches(),[[[],await realpath(destination),"0","1"]]);
+  const originalPath = await realpath(destination);
+  assert.deepEqual(await launches(),[[[],originalPath,"0","1"]]);
   assert.equal(await active(reopened),id);
   const moved = join(parent,"이전 작업실 & 검토");
   await rename(destination,moved);
@@ -354,6 +362,21 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   assert.equal((await launches())[1][1],await realpath(moved));
   await folder(moved);
   assert.equal((await menu()).filter(text=>text?.includes("이전 작업실")).length,1);
+  // Both the moved folder and the old, unreachable path are still listed.
+  const stale = firstMenu[index];
+  const snapshot = await readFile(recentFile);
+  await dialogs({});
+  await forget(stale);
+  await question(/최근 목록에서 뺄까요/);
+  assert.ok((await fixture.desktop.evaluate(()=>globalThis.detail)).includes(originalPath));
+  assert.deepEqual(await readFile(recentFile),snapshot);
+  const beforeRemoval = await menu();
+  await dialogs({confirm:true});
+  // The first menu was built before the new location was added. Keep that newer entry.
+  await forget(stale,0);
+  assert.deepEqual(await menu(),beforeRemoval.filter(text=>text!==stale));
+  assert.ok(!(await readdir(parent)).includes(names[0]));
+  assert.equal((await launches()).length,3);
   for (let i=1;i<=5;i++) {
     const next = join(parent,`예제 ${i}`);
     await mkdir(next);
@@ -366,8 +389,23 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await dialogs({});
   await pick(updated.indexOf("최근 목록 비우기…"));
   assert.deepEqual(await menu(),updated);
+  const middle = updated.find(text=>text?.includes("예제 3"));
+  const database = join(parent,"예제 3","sessions.sqlite");
+  const contents = await readFile(database);
+  await dialogs({confirm:true});
+  await forget(middle);
+  assert.deepEqual(await menu(),updated.filter(text=>text!==middle));
+  assert.deepEqual(await readFile(database),contents);
+  assert.ok(!(await readFile(recentFile)).includes(Buffer.from("예제 4")));
+  // An old menu must not overwrite history that became unreadable after it opened.
   await writeFile(recentFile,"손상된 목록");
-  assert.ok((await menu()).includes("최근 목록을 읽을 수 없습니다"));
+  await dialogs({confirm:true});
+  await forget(updated.find(text=>text?.includes("예제 4")));
+  await question(/최근 목록에서 빼지 못했습니다/);
+  assert.equal(await readFile(recentFile,"utf8"),"손상된 목록");
+  const unreadable = await menu();
+  assert.ok(unreadable.includes("최근 목록을 읽을 수 없습니다"));
+  assert.ok(!unreadable.includes("최근 목록에서 빼기"));
   await folder(moved);
   await question(/최근 목록에 저장하지 못했습니다/);
   assert.equal((await launches()).length,9);
@@ -440,7 +478,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
         globalThis.confirmed = options.detail;
         return 1;
       }
-      return options.buttons.includes("목록 비우기") ? 1 : 0;
+      return options.buttons.includes("목록 비우기") || options.buttons.includes("목록에서 빼기") ? 1 : 0;
     };
   },folder);
   async function select(text) {
@@ -460,6 +498,26 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   }
   const label = second.slice("AGS · ".length);
   const history = join(await source.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin");
+  const holdActivation = () => source.desktop.evaluate(()=>{
+    globalThis.finish = undefined;
+    const cp = process.getBuiltinModule("node:child_process");
+    const spawn = cp.spawn;
+    cp.spawn = (exe,args,options) => {
+      if (exe !== process.execPath || options.env.AGS_DESKTOP_REOPEN !== "focus-only") return spawn(exe,args,options);
+      cp.spawn = spawn;
+      return { on(event,callback) { if (event==="exit") globalThis.finish = callback; }, unref() {} };
+    };
+  });
+  async function removeWhileWaiting() {
+    await button("다른 작업실 열기").click();
+    await source.desktop.evaluate(()=>{
+      const remove = globalThis.options.find(item=>item.label==="최근 목록에서 빼기");
+      remove.submenu.items[0].click();
+      globalThis.finish(0);
+    });
+    await button("다른 작업실 열기").click();
+    return source.desktop.evaluate(()=>globalThis.options.map(item=>item.label));
+  }
   for (const [index,item] of ["폴더에서 선택…",label].entries()) {
     await target.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].minimize());
     await until(()=>target.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMinimized()));
@@ -480,6 +538,14 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     assert.equal(await message(b).inputValue(),"복원본 초안");
     assert.equal(await target.desktop.evaluate(title),second);
   }
+  // A late activation result cannot bring back the last entry after it was removed.
+  await holdActivation();
+  await select(label);
+  assert.ok((await removeWhileWaiting()).includes("최근 작업실 없음"));
+  await assert.rejects(readFile(history),{code:"ENOENT"});
+  await select("폴더에서 선택…");
+  await until(()=>readFile(history).then(()=>true,()=>false));
+  assert.equal(await message(b).inputValue(),"복원본 초안");
   await target.close(b);
   // The picker reopens a closed workspace by its physical path, not the launch spelling.
   const resumed = await target.open(folder);
@@ -506,16 +572,14 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     await select("폴더에서 선택…");
     await until(()=>source.desktop.evaluate(()=>globalThis.prompts.some(text=>text.includes("사용 중"))));
     assert.deepEqual(await readFile(history),previous);
+    // Simulate a successful handoff for a different path while removing the original.
+    await holdActivation();
+    await select("폴더에서 선택…");
+    const remaining = await removeWhileWaiting();
+    assert.ok(remaining.some(text=>text?.includes("외부 DB")));
+    assert.ok(!remaining.some(text=>text?.includes(label)));
     // Hold the handoff result until after the user has explicitly cleared the list.
-    await source.desktop.evaluate(()=>{
-      const cp = process.getBuiltinModule("node:child_process");
-      const spawn = cp.spawn;
-      cp.spawn = (exe,args,options) => {
-        if (exe !== process.execPath || options.env.AGS_DESKTOP_REOPEN !== "focus-only") return spawn(exe,args,options);
-        cp.spawn = spawn;
-        return { on(event,callback) { if (event==="exit") globalThis.finish = callback; }, unref() {} };
-      };
-    });
+    await holdActivation();
     await select("폴더에서 선택…");
     await select("최근 목록 비우기…");
     await source.desktop.evaluate(()=>globalThis.finish(0));
