@@ -295,7 +295,7 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   const index = firstMenu.findIndex(text=>text?.includes(names[0]));
   assert.ok(index>=0);
   await pick(index);
-  await question(/새 창에서 열까요/);
+  await question(/작업실을 열까요/);
   assert.deepEqual(await launches(),[]);
   await dialogs({confirm:true});
   await menu();
@@ -371,6 +371,117 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await assert.rejects(readFile(recentFile),{code:"ENOENT"});
   assert.ok((await readdir(moved)).includes("sessions.sqlite"));
   await close(reopened);
+});
+
+test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유지하고 외부 DB 잠금은 거부한다", {timeout:60_000}, async t => {
+  const source = await desktopFixture(t);
+  const target = await desktopFixture(t);
+  target.env.APPDATA = source.env.APPDATA;
+  const name = "같은 폴더 이름";
+  const a = await source.open(join(source.temp,name));
+  const b = await target.open(join(target.temp,name));
+  const folder = await realpath(join(target.temp,name));
+  const button = label => a.getByRole("button",{name:label,exact:true});
+  await button("첫 대화 시작").click();
+  await b.getByRole("button",{name:"첫 대화 시작"}).click();
+  await message(a).fill("원본 초안");
+  await message(b).fill("복원본 초안");
+  assert.equal(await message(a).inputValue(),"원본 초안");
+  assert.equal(await message(b).inputValue(),"복원본 초안");
+  const title = ({BrowserWindow}) => BrowserWindow.getAllWindows()[0].getTitle();
+  const first = await source.desktop.evaluate(title);
+  const second = await target.desktop.evaluate(title);
+  assert.notEqual(first,second);
+  for (const text of [first,second]) assert.match(text,/^AGS · 작업실 [0-9A-F]{6}$/);
+  assert.equal(await b.title(),"AGS · 작업실");
+  // Check the default label without ever launching the user's real workspace.
+  assert.equal(await source.desktop.evaluate(({app})=>{
+    const path = process.getBuiltinModule("node:path");
+    const load = process.getBuiltinModule("node:module").createRequire(path.join(app.getAppPath(),"main.cjs"));
+    return load("./workspaces.cjs").workspaceLabel(path.join(process.getBuiltinModule("node:os").homedir(),".ags","private"));
+  }),"기본 작업실");
+  await target.desktop.evaluate(({app})=>{
+    globalThis.activations = 0;
+    app.on("second-instance",()=>globalThis.activations++);
+  });
+  await button("설정").click();
+  await button("고급 기능").click();
+  // Only the picker and confirmations are simulated. Run the real single-instance handoff.
+  await source.desktop.evaluate(({dialog,Menu},path)=>{
+    globalThis.prompts = [];
+    Menu.prototype.popup = function(){ globalThis.options = this.items; };
+    dialog.showOpenDialogSync = ()=>[path];
+    dialog.showMessageBoxSync = (_window,options)=>{
+      globalThis.prompts.push(options.message);
+      if (options.buttons.includes("작업실 열기")) {
+        globalThis.confirmed = options.detail;
+        return 1;
+      }
+      return options.buttons.includes("목록 비우기") ? 1 : 0;
+    };
+  },folder);
+  async function select(text) {
+    await button("다른 작업실 열기").click();
+    await source.desktop.evaluate((_electron,label)=>{
+      const selected = globalThis.options.find(item=>item.label?.includes(label));
+      if (!selected) throw new Error("Missing workspace menu item");
+      selected.click();
+    },text);
+  }
+  async function until(check) {
+    for (let i=0;i<120;i++) {
+      if (await check()) return;
+      await new Promise(resolve=>setTimeout(resolve,75));
+    }
+    assert.fail("작업실 전환 시간 초과");
+  }
+  const label = second.slice("AGS · ".length);
+  const history = join(await source.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin");
+  for (const [index,item] of ["폴더에서 선택…",label].entries()) {
+    await target.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].minimize());
+    await until(()=>target.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMinimized()));
+    assert.equal(await message(b).inputValue(),"복원본 초안");
+    await select(item);
+    assert.ok((await source.desktop.evaluate(()=>globalThis.confirmed)).includes(label));
+    await until(()=>target.desktop.evaluate(({BrowserWindow},count)=>globalThis.activations===count &&
+      !BrowserWindow.getAllWindows()[0].isMinimized(),index+1));
+    await until(()=>readFile(history).then(()=>true,()=>false));
+    assert.equal(target.desktop.windows().length,1);
+    assert.equal(await message(b).inputValue(),"복원본 초안");
+    assert.equal(await target.desktop.evaluate(title),second);
+  }
+  await target.close(b);
+
+  // A different app may hold the lock. Do not start an AGS server or create a recent entry.
+  const external = join(source.temp,"외부 DB");
+  await mkdir(external);
+  const locked = new DatabaseSync(join(external,"sessions.sqlite"));
+  const previous = await readFile(history);
+  try {
+    locked.exec("BEGIN EXCLUSIVE; CREATE TABLE sample(id INTEGER)");
+    await source.desktop.evaluate(({dialog},path)=>{dialog.showOpenDialogSync=()=>[path];},external);
+    await select("폴더에서 선택…");
+    await until(()=>source.desktop.evaluate(()=>globalThis.prompts.some(text=>text.includes("사용 중"))));
+    assert.deepEqual(await readFile(history),previous);
+    // Hold the handoff result until after the user has explicitly cleared the list.
+    await source.desktop.evaluate(()=>{
+      const cp = process.getBuiltinModule("node:child_process");
+      const spawn = cp.spawn;
+      cp.spawn = (exe,args,options) => {
+        if (exe !== process.execPath || options.env.AGS_DESKTOP_REOPEN !== "focus-only") return spawn(exe,args,options);
+        cp.spawn = spawn;
+        return { on(event,callback) { if (event==="exit") globalThis.finish = callback; }, unref() {} };
+      };
+    });
+    await select("폴더에서 선택…");
+    await select("최근 목록 비우기…");
+    await source.desktop.evaluate(()=>globalThis.finish(0));
+    await assert.rejects(readFile(history),{code:"ENOENT"});
+  } finally { locked.close(); }
+  await button("설정 닫기").click();
+  assert.equal(await message(a).inputValue(),"원본 초안");
+  assert.equal(await source.desktop.evaluate(title),first);
+  await source.close(a);
 });
 
 test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 120_000 }, async t => {

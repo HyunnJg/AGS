@@ -1,31 +1,50 @@
 const { app, dialog, Menu, safeStorage } = require("electron");
 const childProcess = require("node:child_process");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } = require("node:fs");
+const { homedir } = require("node:os");
 const { basename, dirname, isAbsolute, join, relative } = require("node:path");
 const { sessionSchemaVersion } = require("./package.json");
 
 const limit = 5;
+const defaultDirectory = join(homedir(), ".ags", "private");
+
+// Keep the existing profile key. Window titles must not expose folder names or chat content.
+function workspaceProfile(directory) {
+  return createHash("sha256").update(directory.toLowerCase()).digest("hex");
+}
+
+function workspaceLabel(directory) {
+  return relative(defaultDirectory, directory) === "" ? "기본 작업실" :
+    `작업실 ${workspaceProfile(directory).slice(0,6).toUpperCase()}`;
+}
 
 // The normal server can initialize an empty DB. A folder selected here must already be an AGS workspace.
-function checkWorkspace(folder) {
+function openMode(folder) {
   const file = join(folder, "sessions.sqlite");
   if (!lstatSync(file).isFile()) throw new Error("Missing workspace");
   const { DatabaseSync } = require("node:sqlite");
-  const db = new DatabaseSync(file, { readOnly: true });
+  let db;
   try {
+    db = new DatabaseSync(file, { readOnly: true });
     const version = db.prepare("PRAGMA user_version").get().user_version;
     if (version < 1 || version > sessionSchemaVersion) throw new Error("Unsupported workspace");
     db.prepare("SELECT id,title,preset FROM sessions LIMIT 0");
     db.prepare("SELECT session_id,message,reply,status FROM turns LIMIT 0");
     db.prepare("SELECT session,project,path,version FROM file_references LIMIT 0");
+    return "1";
+  } catch (error) {
+    // SQLite BUSY can mean a running desktop owns the exclusive lock. Only try activation.
+    if (error.code === "ERR_SQLITE_ERROR" && error.errcode === 5) return "focus-only";
+    throw error;
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
 function workspacePicker(window, directory, inform, confirm, available) {
   const file = join(app.getPath("userData"), "recent-workspaces.bin");
+  let revision = 0;
   function recent() {
     try {
       const list = JSON.parse(safeStorage.decryptString(readFileSync(file)));
@@ -38,7 +57,9 @@ function workspacePicker(window, directory, inform, confirm, available) {
   }
 
   function remember(folder) {
+    revision++;
     const list = recent();
+    if (list?.[0] === folder) return;
     const pending = `${file}.${randomUUID()}.tmp`;
     try {
       if (!list) throw new Error("Unreadable history");
@@ -51,41 +72,52 @@ function workspacePicker(window, directory, inform, confirm, available) {
     }
   }
 
-  function open(folder) {
+  function open(folder, addToRecent = false) {
     const failed = () => {
       if (!window.isDestroyed()) inform("작업실을 열 수 없습니다.",
         `폴더 위치와 AGS 버전을 확인하세요. 이미 열려 있다면 해당 창을 사용하세요.\n\n${folder}`);
     };
     try {
-      checkWorkspace(folder);
+      const mode = openMode(folder);
       const child = childProcess.spawn(process.execPath, [], {
         detached: true, stdio: "ignore",
-        env: { ...process.env, AGS_STATE_DIR: folder, AGS_PORT: "0", AGS_DESKTOP_REOPEN: "1" },
+        env: { ...process.env, AGS_STATE_DIR: folder, AGS_PORT: "0", AGS_DESKTOP_REOPEN: mode },
       });
       child.on("error", failed);
+      if (mode === "focus-only") {
+        // A delayed activation must not undo a newer selection or a clear.
+        const request = ++revision;
+        child.on("exit", code => {
+          if (window.isDestroyed()) return;
+          if (code !== 0) {
+            inform("다른 프로그램에서 사용 중인 작업실입니다.", "사용 중인 서버나 프로그램을 종료한 뒤 다시 여세요.");
+          } else if (addToRecent && request === revision) remember(folder);
+        });
+      } else if (addToRecent) remember(folder);
       child.unref();
-      return true;
     } catch {
       failed();
-      return false;
     }
   }
 
   function choose(path) {
     if (window.isDestroyed() || !available()) return;
     try {
-      const folder = path ?? dialog.showOpenDialogSync(window, {
+      const selected = path ?? dialog.showOpenDialogSync(window, {
         title: "기존 AGS 작업실 폴더 선택", properties: ["openDirectory"],
       })?.[0];
-      if (!folder || !confirm("작업실을 새 창에서 열까요?",
-        `본인이 만든 작업실만 여세요. 이전 버전의 데이터는 열 때 업데이트됩니다.\n\n${folder}`, "새 창에서 열기")) return;
+      if (!selected) return;
+      // Only resolve a saved path after confirmation. The OS picker is an explicit selection.
+      const folder = path ?? realpathSync.native(selected);
+      if (!confirm("작업실을 열까요?",
+        `열려 있으면 해당 창으로 이동합니다. 본인이 만든 작업실만 여세요. 이전 버전의 데이터는 열 때 업데이트됩니다.\n\n${workspaceLabel(folder)}\n${folder}`, "작업실 열기")) return;
       const actual = realpathSync.native(folder);
       if (relative(realpathSync.native(directory), actual) === "") {
         inform("현재 작업실입니다.", "다른 작업실 폴더를 선택하세요.");
         return;
       }
-      if (path && relative(path, actual) !== "") throw new Error("Folder changed");
-      if (open(actual)) remember(actual);
+      if (relative(folder, actual) !== "") throw new Error("Folder changed");
+      open(actual, true);
     } catch {
       inform("작업실을 열 수 없습니다.", "이동한 작업실은 폴더에서 다시 선택하세요.");
     }
@@ -94,8 +126,10 @@ function workspacePicker(window, directory, inform, confirm, available) {
   function clear() {
     if (window.isDestroyed() || !available() || !confirm("최근 목록을 비울까요?",
       "이 작업실의 목록만 지웁니다. 폴더와 대화는 그대로 남습니다.", "목록 비우기")) return;
-    try { rmSync(file, { force: true }); }
-    catch { inform("목록을 비우지 못했습니다.", "폴더 권한을 확인하세요."); }
+    try {
+      rmSync(file, { force: true });
+      revision++;
+    } catch { inform("목록을 비우지 못했습니다.", "폴더 권한을 확인하세요."); }
   }
 
   function show() {
@@ -104,7 +138,7 @@ function workspacePicker(window, directory, inform, confirm, available) {
     if (list?.length) {
       items.push({ label: "최근 작업실", enabled: false });
       for (const folder of list) {
-        const name = `${basename(folder)}   ·   ${basename(dirname(folder))}`;
+        const name = `${basename(folder)}   ·   ${basename(dirname(folder))}   (${workspaceLabel(folder)})`;
         items.push({ label: name.replaceAll("&", "&&"), click: () => choose(folder) });
       }
     } else {
@@ -117,4 +151,4 @@ function workspacePicker(window, directory, inform, confirm, available) {
   return { show, remember, open };
 }
 
-module.exports = { workspacePicker };
+module.exports = { defaultDirectory, workspaceProfile, workspaceLabel, workspacePicker };

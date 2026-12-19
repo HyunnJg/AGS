@@ -226,7 +226,7 @@ function Runtime({ token, streaming }: { token: string; streaming: boolean }) {
       <h4>작업실 백업과 복원</h4>
       <div>
         <p>최근 작업실을 다시 열거나 폴더에서 직접 선택합니다.
-          <small>다른 작업실은 새 창에서 열립니다. 기본 작업실은 바뀌지 않습니다.</small>
+          <small>이미 열려 있으면 해당 창으로 이동하고, 닫혀 있으면 새 창에서 엽니다.</small>
         </p>
         <button type="button" data-ags-backup="reopen" aria-haspopup="menu">다른 작업실 열기</button>
       </div>

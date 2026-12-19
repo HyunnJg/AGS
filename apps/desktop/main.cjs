@@ -1,13 +1,13 @@
 const { app, BrowserWindow, clipboard, dialog, shell } = require("electron");
 const { spawn } = require("node:child_process");
-const { createHash, randomBytes } = require("node:crypto");
-const { homedir } = require("node:os");
+const { randomBytes } = require("node:crypto");
 const { join, resolve } = require("node:path");
 const { attachResume } = require("./resume.cjs");
 const { attachBackup } = require("./backup.cjs");
+const { defaultDirectory, workspaceProfile, workspaceLabel } = require("./workspaces.cjs");
 
-const directory = resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private"));
-const profile = createHash("sha256").update(directory.toLowerCase()).digest("hex");
+const directory = resolve(process.env.AGS_STATE_DIR || defaultDirectory);
+const profile = workspaceProfile(directory);
 app.setPath("userData", join(app.getPath("appData"), "AGS", profile));
 
 let window;
@@ -40,13 +40,14 @@ function fail(reason) {
 
 function openWorkspace(origin, token) {
   window = new BrowserWindow({
-    title: "AGS", width: 1280, height: 860, show: false,
+    title: `AGS · ${workspaceLabel(directory)}`, width: 1280, height: 860, show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       partition: "ags-workspace",
     },
   });
+  window.on("page-title-updated", event => event.preventDefault());
   window.removeMenu();
   const web = window.webContents;
   const trusted = event => event.senderFrame === web.mainFrame && web.mainFrame.url === `${origin}/`;
@@ -118,6 +119,9 @@ function launch() {
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
+} else if (process.env.AGS_DESKTOP_REOPEN === "focus-only") {
+  // A busy DB without an existing desktop instance must never start a second server.
+  app.exit(1);
 } else {
   app.on("second-instance", () => {
     if (!window || window.isDestroyed()) return;
