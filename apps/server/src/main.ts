@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pickWindowsFolder } from "./windows-folder.ts";
@@ -17,9 +17,14 @@ function timeoutValue(raw: string | undefined, fallback: number) {
 try {
   const port = localPort(process.env.AGS_PORT);
   const directory = resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private"));
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const desktop = process.env.AGS_DESKTOP_IPC === "1" && process.send !== undefined;
+  const reopening = desktop && process.env.AGS_DESKTOP_REOPEN === "1";
+  const database = join(directory, "sessions.sqlite");
+  if (!reopening) mkdirSync(directory, { recursive: true, mode: 0o700 });
   const connections = new Connections(directory, process.env);
-  const store = new SessionStore(join(directory, "sessions.sqlite"));
+  // The folder can disappear between selection and the new desktop process starting.
+  if (reopening && !lstatSync(database).isFile()) throw new Error("missing_workspace");
+  const store = new SessionStore(database);
   const server = createChatServer(
     process.env.AGS_LOCAL_TOKEN ?? "",
     undefined,
@@ -29,7 +34,6 @@ try {
     { totalTimeoutMs: timeoutValue(process.env.AGS_TIMEOUT_MS, 600_000), stateDirectory: directory, connections,
       ...(process.platform === "win32" && process.env.AGS_DESKTOP_PICKER === "1" && { pickFolder: pickWindowsFolder }) },
   );
-  const desktop = process.env.AGS_DESKTOP_IPC === "1" && process.send !== undefined;
   server.once("error", (error: NodeJS.ErrnoException) => {
     store.close();
     if (desktop && process.connected) process.send?.({ error: error.code === "EADDRINUSE" ? "port" : "startup" });

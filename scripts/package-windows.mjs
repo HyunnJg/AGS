@@ -50,8 +50,9 @@ try {
   await rm(join(stage, "resources/default_app.asar"), { force: true });
   const app = join(stage, "resources/app");
   await mkdir(app, { recursive: true });
-  await writeFile(join(app, "package.json"), JSON.stringify({ name: "ags", productName: "AGS", main: "main.cjs", type: "module" }));
-  for (const name of ["main.cjs", "preload.cjs", "resume.cjs", "backup.cjs"]) {
+  const { sessionSchemaVersion } = await import("../dist/apps/server/src/sessions.js");
+  await writeFile(join(app, "package.json"), JSON.stringify({ name: "ags", productName: "AGS", main: "main.cjs", type: "module", sessionSchemaVersion }));
+  for (const name of ["main.cjs", "preload.cjs", "resume.cjs", "backup.cjs", "workspaces.cjs"]) {
     await copyFile(join(root, "apps/desktop", name), join(app, name));
   }
   await copyFile(process.execPath, join(app, "node.exe"));

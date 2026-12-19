@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -10,6 +10,28 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const entry = fileURLToPath(new URL("../dist/apps/server/src/main.js", import.meta.url));
+
+test("선택한 작업실이 실행 전에 사라져도 새 작업실을 만들지 않는다", {timeout:10_000}, async t => {
+  const temp = await mkdtemp(join(tmpdir(), "ags-reopen-"));
+  t.after(()=>rm(temp, {recursive:true,force:true}));
+  for (const directory of [join(temp,"이동한 작업실"),temp]) {
+    const child = spawn(process.execPath,[entry],{
+      env:{...process.env,AGS_PORT:"0",AGS_STATE_DIR:directory,AGS_LOCAL_TOKEN:randomBytes(32).toString("hex"),
+        AGS_DESKTOP_IPC:"1",AGS_DESKTOP_REOPEN:"1"},
+      stdio:["ignore","ignore","ignore","ipc"],
+    });
+    const exited = once(child,"exit");
+    try {
+      const [reply] = await once(child,"message",{signal:AbortSignal.timeout(4000)});
+      assert.deepEqual(reply,{error:"startup"});
+    } finally {
+      if (child.connected) child.disconnect();
+      const [code] = await exited;
+      assert.equal(code,1);
+    }
+    assert.deepEqual(await readdir(temp),[]);
+  }
+});
 
 test("빌드한 서버가 loopback에 바인딩하고 비밀값을 출력하지 않는다", { timeout: 10_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "ags-entry-"));

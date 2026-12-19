@@ -1,5 +1,6 @@
 const { dialog } = require("electron");
-const { execFile, spawn } = require("node:child_process");
+const { execFile } = require("node:child_process");
+const { workspacePicker } = require("./workspaces.cjs");
 const { existsSync, realpathSync } = require("node:fs");
 const { dirname, isAbsolute, join, relative, sep } = require("node:path");
 const { promisify } = require("node:util");
@@ -31,6 +32,7 @@ function attachBackup(window, directory, trusted) {
       type: "warning", message, detail, buttons: ["취소", action], defaultId: 0, cancelId: 0,
     }) === 1;
   }
+  const picker = workspacePicker(window, directory, inform, confirm, () => !pendingFile && !restoring);
 
   function chooseExport() {
     const file = dialog.showSaveDialogSync(window, {
@@ -62,7 +64,7 @@ function attachBackup(window, directory, trusted) {
       inform("현재 작업실 밖의 폴더를 선택하세요.", "복원본은 별도 폴더에 보관합니다.");
       return;
     }
-    const destination = join(parent, "AGS-복원-" + stamp());
+    const destination = join(realpathSync.native(parent), `AGS-복원-${stamp()}`);
     if (!confirm("새 폴더에 복원할까요?",
       `본인이 만든 백업인지 확인하세요. 현재 작업실은 그대로 유지됩니다.\n\n백업 파일\n${file}\n\n새 작업실\n${destination}`,
       "새 폴더에 복원")) return;
@@ -74,18 +76,13 @@ function attachBackup(window, directory, trusted) {
       restoring = false;
       window.setProgressBar(-1);
     }
+    picker.remember(destination);
     const open = dialog.showMessageBoxSync(window, {
       type: "info", message: "새 작업실을 복원했습니다.",
       detail: `${destination}\n\n새 창에서 열 수 있습니다. API 키와 폴더 쓰기 권한은 다시 설정하세요. 기본 작업실은 바뀌지 않습니다.`,
       buttons: ["닫기", "복원본 열기"], defaultId: 0, cancelId: 0,
     });
-    if (open === 1) {
-      const child = spawn(process.execPath, [], {
-        detached: true, stdio: "ignore", env: { ...process.env, AGS_STATE_DIR: destination, AGS_PORT: "0" },
-      });
-      child.on("error", () => inform("복원한 작업실을 열지 못했습니다.", destination));
-      child.unref();
-    }
+    if (open === 1) picker.open(destination);
   }
 
   window.on("close", event => {
@@ -98,9 +95,11 @@ function attachBackup(window, directory, trusted) {
     try {
       if (action === "export") chooseExport();
       if (action === "restore") await restore();
+      if (action === "reopen") picker.show();
     } catch {
       // Do not surface CLI stderr or backup contents.
       if (action === "restore") inform("백업을 복원하지 못했습니다.", "파일 형식과 백업 버전, 폴더 권한을 확인하세요.");
+      else if (action === "reopen") inform("작업실 목록을 열지 못했습니다.", "다시 시도하세요.");
       else {
         pendingFile = undefined;
         inform("백업 위치를 선택하지 못했습니다.", "파일 경로와 폴더 권한을 확인하세요.");
