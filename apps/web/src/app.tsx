@@ -1336,6 +1336,7 @@ function Workspace({ token }: { token: string }) {
     if (sidebar.current?.open) sidebar.current.close();
     const opener = paletteOrigin.checkVisibility() ? paletteOrigin : sidebarLauncher.current ?? paletteOrigin;
     switch (target.type) {
+      case "desktop": return; // Preload handles the trusted gesture. Only dismiss the palette here.
       case "panel": goToTool(target.id,opener,false); return;
       case "skill": dialogOrigin.current=opener; setSkill({id:target.id}); return;
       case "file": launcher.current?.file(target.file,opener); return;
@@ -1470,6 +1471,7 @@ function Workspace({ token }: { token: string }) {
         </section>
       </ConversationSidebar>
       {paletteOrigin && <CommandPalette token={token} available={available} sessions={sessions} extensions={extensions.items}
+        workspaceMenu={!!desktop && ready && !locked}
         session={currentSession?.id ?? ""}
         project={currentSession?.sectionId && !running.includes(id) && remoteId !== id ?
           sidebarCatalog?.projects.find(project=>project.id === currentSession.projectId) : undefined}

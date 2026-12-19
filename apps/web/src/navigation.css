@@ -94,5 +94,4 @@
 @media (width < 450px) {
   .command-groups { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }
   .command-palette .command-groups button { padding-inline:var(--space-half); }
-  .command-groups button:last-child { grid-column:span 2; }
 }

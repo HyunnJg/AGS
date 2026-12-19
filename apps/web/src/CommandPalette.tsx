@@ -13,6 +13,7 @@ type Group = typeof groups[number];
 type Action = "new" | "tasks" | "records" | "studio" | "image" | "video";
 export type Destination =
   | {type:"action"; id:Action}
+  | {type:"desktop"; id:"reopen"}
   | {type:"panel"; id:Shortcut}
   | {type:"session" | "settings" | "plugin" | "skill"; id:string}
   | {type:"file"; file:FileStart};
@@ -51,13 +52,14 @@ function useFiles(token:string, project:Project | undefined, query:string) {
   return answer?.key === key ? answer : undefined;
 }
 
-export function CommandPalette({token,available,sessions,session,project,extensions,choose,cancel}:{
+export function CommandPalette({token,available,sessions,session,project,extensions,workspaceMenu,choose,cancel}:{
   token:string;
   session:string;
   available:Shortcut[];
   sessions:Session[];
   project:Project | undefined;
   extensions:LocalExtension[];
+  workspaceMenu:boolean;
   choose:(target:Destination)=>void;
   cancel:()=>void;
 }) {
@@ -73,6 +75,10 @@ export function CommandPalette({token,available,sessions,session,project,extensi
   const answer = useFiles(token,project,fileQuery);
   const skills = useSkillList(token,true,session);
   const entries:Entry[] = [...fixed];
+  if (workspaceMenu) entries.push({
+    group:"작업실",label:"다른 작업실 열기",detail:"최근 작업실 전환 · 폴더에서 선택",
+    target:{type:"desktop",id:"reopen"},
+  });
   for (const id of available) entries.push({
     group:"명령", target:{type:"panel",id},
     label:railLabels[id],
@@ -119,16 +125,17 @@ export function CommandPalette({token,available,sessions,session,project,extensi
   const activeId = current ? `${list}-${index}` : undefined;
   useLayoutEffect(() => {
     const el = dialog.current;
-    // Closing a native dialog can reset a search input's selection when restoring focus.
+    // Closing a native dialog can reset the selection in the draft or sidebar search.
     const origin = document.activeElement;
-    const range = origin instanceof HTMLInputElement && origin.type === "search"
-      ? {input:origin, start:origin.selectionStart, end:origin.selectionEnd, direction:origin.selectionDirection}
+    const range = origin instanceof HTMLTextAreaElement || (origin instanceof HTMLInputElement && origin.type === "search")
+      ? {input:origin, value:origin.value, start:origin.selectionStart, end:origin.selectionEnd, direction:origin.selectionDirection}
       : undefined;
     el?.showModal();
     input.current?.focus();
     return () => {
       el?.close();
-      if (range && document.activeElement === range.input && range.start !== null && range.end !== null)
+      if (range && document.activeElement === range.input && range.input.value === range.value &&
+          range.start !== null && range.end !== null)
         range.input.setSelectionRange(range.start,range.end,range.direction ?? "none");
     };
   },[]);
@@ -146,6 +153,7 @@ export function CommandPalette({token,available,sessions,session,project,extensi
     <div className="command-search">
       <WorkspaceIcon name="search" size={21}/>
       <input ref={input} role="combobox" aria-label="명령 검색" autoComplete="off" aria-autocomplete="list"
+        data-ags-backup={!composing && current?.target.type==="desktop" ? current.target.id : undefined}
         aria-controls={list} aria-expanded="true" aria-activedescendant={activeId} value={text} maxLength={255}
         placeholder="명령, 대화, 파일 찾기" onChange={e=>{setText(e.target.value);setCursor(undefined);}}
         onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
@@ -153,7 +161,7 @@ export function CommandPalette({token,available,sessions,session,project,extensi
           if (composing || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.key === "Enter") {
             e.preventDefault();
-            if (current && !e.repeat) choose(current.target);
+            if (current && !e.repeat && (current.target.type!=="desktop" || e.isTrusted)) choose(current.target);
           } else if (current && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault();
             setCursor(idOf(results[(index+(e.key === "ArrowDown" ? 1 : -1)+results.length)%results.length]));
@@ -167,7 +175,10 @@ export function CommandPalette({token,available,sessions,session,project,extensi
     </div>
     <div role="listbox" aria-label="검색 결과" id={list} className="command-list">
       {results.map((row,i)=><button type="button" key={idOf(row)} role="option" tabIndex={-1}
-        aria-selected={i===index} id={`${list}-${i}`} onClick={()=>choose(row.target)}>
+        data-ags-backup={row.target.type==="desktop" ? row.target.id : undefined}
+        aria-selected={i===index} id={`${list}-${i}`} onClick={e=>{
+          if (row.target.type!=="desktop" || e.isTrusted) choose(row.target);
+        }}>
         <span>{row.label}{row.detail && row.detail!==row.label && <small>{row.detail}</small>}</span>
         <small>{row.group}</small>
       </button>)}
