@@ -317,7 +317,10 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
     cp.spawn = (exe,args,options)=>{
       if (exe !== process.execPath) return start(exe,args,options);
       globalThis.launches.push([args,options.env.AGS_STATE_DIR,options.env.AGS_PORT,options.env.AGS_DESKTOP_REOPEN]);
-      return {on(){},unref(){}};
+      const child = new (process.getBuiltinModule("node:events").EventEmitter)();
+      child.unref = ()=>{};
+      if (options.stdio[3]==="ipc") queueMicrotask(()=>child.emit("message","workspace-shown"));
+      return child;
     };
     return app.getPath("userData");
   });
@@ -761,7 +764,12 @@ test("다른 작업실에서 기본 작업실을 한 번만 표시하고 최근 
       const mode = options.env.AGS_DESKTOP_REOPEN;
       globalThis.launches.push([options.env.AGS_STATE_DIR,mode]);
       // Only run the real handoff. Don't leave an untracked window on the runner.
-      if (mode !== "focus-only") return {on(){},unref(){}};
+      if (mode !== "focus-only") {
+        const child = new (process.getBuiltinModule("node:events").EventEmitter)();
+        child.unref = ()=>{};
+        if (options.stdio[3]==="ipc") queueMicrotask(()=>child.emit("message","workspace-shown"));
+        return child;
+      }
       const child = spawn(exe,args,options);
       globalThis.exit = new Promise(resolve=>child.once("exit",resolve));
       return child;
@@ -825,7 +833,7 @@ test("다른 작업실에서 기본 작업실을 한 번만 표시하고 최근 
   await other.close(a);
 });
 
-test("옮긴 최근 작업실은 두 경로를 확인하고 실행한 뒤 목록에서 교체한다", {timeout:60_000}, async t => {
+test("옮긴 최근 작업실은 두 경로를 확인하고 창이 표시된 뒤 목록에서 교체한다", {timeout:60_000}, async t => {
   const fixture = await desktopFixture(t);
   const root = await realpath(fixture.temp);
   const old = join(root,"이전 위치");
@@ -851,6 +859,9 @@ test("옮긴 최근 작업실은 두 경로를 확인하고 실행한 뒤 목록
       const child = new (process.getBuiltinModule("node:events").EventEmitter)();
       child.unref = ()=>{};
       globalThis.launch = [options.env.AGS_STATE_DIR,options.env.AGS_DESKTOP_REOPEN];
+      child.connected = options.stdio[3]==="ipc";
+      child.disconnect = ()=>{ child.connected = false; child.emit("disconnect"); };
+      globalThis.connected = ()=>child.connected;
       globalThis.finish = (event,code)=>child.emit(event,code);
       return child;
     };
@@ -898,15 +909,36 @@ test("옮긴 최근 작업실은 두 경로를 확인하고 실행한 뒤 목록
   const recent = ()=>fixture.desktop.evaluate(({safeStorage},file)=>JSON.parse(
     safeStorage.decryptString(process.getBuiltinModule("node:fs").readFileSync(file))),history);
   assert.deepEqual((await locate(moved)).launch,[moved,"1"]);
-  assert.deepEqual(await readFile(history),before);
   await fixture.desktop.evaluate(()=>globalThis.finish("spawn"));
+  // The server or loadURL can fail after Windows has created the process.
+  assert.deepEqual(await recent(),[others[0],old,...others.slice(1)]);
+  assert.ok(await fixture.desktop.evaluate(()=>globalThis.connected()));
+  await fixture.desktop.evaluate(()=>{
+    globalThis.finish("disconnect");
+    globalThis.finish("exit",0);
+    globalThis.finish("message","workspace-shown");
+  });
+  assert.deepEqual(await readFile(history),before);
+  await locate(moved);
+  await fixture.desktop.evaluate(()=>globalThis.finish("message","unrelated"));
+  assert.deepEqual(await readFile(history),before);
+  assert.equal(await fixture.desktop.evaluate(()=>globalThis.connected()),false);
+  // A newer selection supersedes the first request even if both target the same folder.
+  await locate(moved);
+  await fixture.desktop.evaluate(()=>{globalThis.late = globalThis.finish;});
+  await locate(moved);
+  await fixture.desktop.evaluate(()=>globalThis.late("message","workspace-shown"));
+  assert.deepEqual(await readFile(history),before);
+  await fixture.desktop.evaluate(()=>globalThis.finish("message","workspace-shown"));
   assert.deepEqual(await recent(),[moved,...others]);
+  assert.equal(await fixture.desktop.evaluate(()=>globalThis.connected()),false);
   await assert.rejects(realpath(old),{code:"ENOENT"});
   const lock = new DatabaseSync(join(moved,"sessions.sqlite"));
   try {
     lock.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE");
     const activation = ()=>locate(moved,true,"다른 위치 2");
     assert.deepEqual((await activation()).launch,[moved,"focus-only"]);
+    assert.equal(await fixture.desktop.evaluate(()=>globalThis.connected()),false);
     await fixture.desktop.evaluate(()=>globalThis.finish("exit",1));
     assert.deepEqual(await recent(),[moved,...others]);
     await activation();
@@ -922,6 +954,16 @@ test("옮긴 최근 작업실은 두 경로를 확인하고 실행한 뒤 목록
     });
     assert.deepEqual(await recent(),[others[0],others[2],others[3]]);
   } finally { lock.close(); }
+  // A direct selection also waits for its window and cannot repopulate a cleared list.
+  await menu();
+  await fixture.desktop.evaluate(()=>globalThis.menu.find(item=>item.label==="폴더에서 선택…").click());
+  assert.deepEqual(await recent(),[others[0],others[2],others[3]]);
+  await menu();
+  await fixture.desktop.evaluate(()=>{
+    globalThis.menu.find(item=>item.label==="최근 목록 비우기…").click();
+    globalThis.finish("message","workspace-shown");
+  });
+  await assert.rejects(readFile(history),{code:"ENOENT"});
   await fixture.close(page);
 });
 
