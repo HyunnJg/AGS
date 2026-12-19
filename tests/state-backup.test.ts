@@ -95,6 +95,51 @@ test("공개 PR 검토 회차는 링크·두 커밋·변경분별로 세고 최�
   } finally {reopened.close();}
 });
 
+test("백업 미리보기는 건수만 공개하고 확인 후 교체된 정상 백업도 복원하지 않는다", t => {
+  const root = mkdtempSync(join(tmpdir(), "ags-preview-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root,"비공개 원본");
+  const file = join(root,"목록 확인.ags-backup");
+  const target = join(root,"새 경로");
+  const run = (...args:string[]) => spawnSync(process.execPath, ["scripts/state-backup.ts",...args], {
+    encoding:"utf8", env:{...process.env,AGS_STATE_DIR:source},
+  });
+  mkdirSync(source);
+  const db = new SessionStore(join(source,"sessions.sqlite"));
+  db.addProject("프로젝트 이름 비공개");
+  const chat = db.create();
+  db.begin(chat,"one","비공개 질문");
+  db.setSessionArchived(db.create().id,true);
+  db.close();
+  assert.equal(run("export",file).status,0);
+  const original = readFileSync(file,"utf8");
+  const before = readdirSync(root);
+  const preview = run("preview",file);
+  assert.equal(preview.status,0,preview.stderr);
+  const payload = original.slice(0,original.lastIndexOf('["sha256"'));
+  const digest = createHash("sha256").update(payload).digest("hex");
+  assert.deepEqual(JSON.parse(preview.stdout),{projects:1,sessions:2,turns:1,digest});
+  assert.doesNotMatch(preview.stdout+preview.stderr,/비공개|목록 확인/);
+  assert.deepEqual(readdirSync(root),before);
+  assert.equal(readFileSync(file,"utf8"),original);
+
+  const changed = payload.replace("비공개 질문","새로운 질문");
+  const updated = createHash("sha256").update(changed).digest("hex");
+  assert.notEqual(updated,digest);
+  for (const broken of [payload,original+"[]\n",original.replace("비공개 질문","새로운 질문"),"비공개 질문"]) {
+    writeFileSync(file,broken);
+    const failed = run("preview",file);
+    assert.notEqual(failed.status,0);
+    assert.equal(failed.stdout,"");
+    assert.doesNotMatch(failed.stderr,/비공개|새로운 질문|목록 확인/);
+  }
+  writeFileSync(file,changed+JSON.stringify(["sha256",updated])+"\n");
+  assert.equal(run("restore",file,target,"--expect-sha256="+digest).status,2);
+  assert.deepEqual(readdirSync(root),before);
+  assert.equal(run("restore",file,target,"--expect-sha256="+updated).status,0);
+  assert.ok(existsSync(join(target,"sessions.sqlite")));
+});
+
 test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설정·원본 사본을 복원한다", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ags-backup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -371,6 +416,8 @@ test("백업은 키와 쓰기 권한을 분리하고 새 폴더에 대화·설�
     const legacyFile = join(dir, `v${version}.ags-backup`), legacyDir = join(dir, `v${version}-restored`);
     const digest = createHash("sha256").update(contents).digest("hex");
     writeFileSync(legacyFile, `${contents}${JSON.stringify(["sha256", digest])}\n`);
+    // The independent review has its own session and turn.
+    if (version === 5) assert.deepEqual(JSON.parse(run("preview",legacyFile).stdout),{projects:1,sessions:3,turns:2,digest});
     const legacyRestore = run("restore", legacyFile, legacyDir);
     assert.equal(legacyRestore.status, 0, legacyRestore.stderr);
     const legacy = new SessionStore(join(legacyDir, "sessions.sqlite"));

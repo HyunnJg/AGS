@@ -34,6 +34,7 @@ const videoChunkBytes = 384 * 1024;
 const format = "AGS-private-state";
 const backupName = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.bak$/;
 class BackupError extends Error {}
+class BackupChanged extends BackupError {}
 const invalid = () => new BackupError("백업 형식 또는 무결성 검사에 실패했습니다.");
 
 function schema(db: DatabaseSync) {
@@ -162,31 +163,71 @@ function exportState(source: string, destination: string) {
   }
 }
 
-async function restoreInto(file: string, stage: string) {
-  const path = join(stage, "sessions.sqlite");
-  new SessionStore(path).close();
-  const db = new DatabaseSync(path);
+// Preview and restore must agree on exactly which records the user confirmed.
+async function* backupRecords(file: string, expectedDigest?: string) {
   const stream = createReadStream(file, { encoding: "utf8" });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  const hash = createHash("sha256");
+  let header = false, verified = false;
   try {
-    const remaining = tables(db);
-    db.exec("PRAGMA foreign_keys=ON; BEGIN; PRAGMA defer_foreign_keys=ON");
-    for (const table of remaining.keys()) db.exec(`DELETE FROM "${table}"`);
-    const hash = createHash("sha256");
-    let legacyTitles = false;
-    let legacySections = false;
-    let legacyCheckpointTimes = false;
-    let header = false,
-      verified = false;
-    let insert: StatementSync | undefined;
-    let grantIndex = -1;
     for await (const line of lines) {
       const record = JSON.parse(line);
       if (!Array.isArray(record) || verified) throw invalid();
       const [kind, key, value] = record;
       if (!header) {
-        if (kind !== format || key !== 1 || (!Number.isInteger(value) || value < 5 || value > schema(db)))
+        if (kind !== format || key !== 1 || !Number.isInteger(value) || value < 5 || value > sessionSchemaVersion)
           throw new BackupError("이 AGS 버전에서 복원할 수 없는 백업 형식 또는 DB 버전입니다.");
+        header = true;
+      } else if (kind === format) throw invalid();
+      if (kind === "sha256") {
+        if (key !== hash.digest("hex")) throw invalid();
+        if (expectedDigest !== undefined && key !== expectedDigest)
+          throw new BackupChanged("확인한 백업 파일이 바뀌었습니다.");
+        verified = true;
+      } else hash.update(`${line}\n`);
+      yield record;
+    }
+    if (!verified) throw invalid();
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+}
+
+// Count records without opening the live DB or materializing backup contents on disk.
+async function preview(file: string) {
+  const counts = { projects: 0, sessions: 0, turns: 0 };
+  const missing = new Set(Object.keys(counts));
+  let table = "", digest = "";
+  for await (const [kind, key, value] of backupRecords(file)) {
+    if (kind === "table" && typeof key === "string" && Array.isArray(value)) {
+      table = key;
+      if (Object.hasOwn(counts, table) && !missing.delete(table)) throw invalid();
+    } else if (kind === "row" && table) {
+      if (table === "projects" || table === "sessions" || table === "turns") counts[table]++;
+    } else if (kind === "sha256") digest = key;
+    else if (kind !== format && kind !== "video" && kind !== "connection" && kind !== "original") throw invalid();
+  }
+  if (missing.size) throw invalid();
+  return { ...counts, digest };
+}
+
+async function restoreInto(file: string, stage: string, expectedDigest?: string) {
+  const path = join(stage, "sessions.sqlite");
+  new SessionStore(path).close();
+  const db = new DatabaseSync(path);
+  try {
+    const remaining = tables(db);
+    db.exec("PRAGMA foreign_keys=ON; BEGIN; PRAGMA defer_foreign_keys=ON");
+    for (const table of remaining.keys()) db.exec(`DELETE FROM "${table}"`);
+    let legacyTitles = false;
+    let legacySections = false;
+    let legacyCheckpointTimes = false;
+    let insert: StatementSync | undefined;
+    let grantIndex = -1;
+    for await (const record of backupRecords(file, expectedDigest)) {
+      const [kind, key, value] = record;
+      if (kind === format) {
         // v5 shared_prompt rows predate the language column. SQLite supplies its default on insert.
         if (value === 5 || value === 6) remaining.delete("custom_presets");
         if (value === 5) remaining.set("shared_prompt", ["id", "prompt"]);
@@ -219,11 +260,8 @@ async function restoreInto(file: string, stage: string) {
           remaining.set("checkpoints", ["session", "first", "last", "path", "version", "saved"]);
         }
         legacyTitles = value < 9;
-        header = true;
       } else if (kind === "sha256") {
-        if (remaining.size || key !== hash.digest("hex")) throw invalid();
-        verified = true;
-        continue;
+        if (remaining.size) throw invalid();
       } else if (kind === "table") {
         const columns = remaining.get(key);
         if (
@@ -268,10 +306,8 @@ async function restoreInto(file: string, stage: string) {
         mkdirSync(backups, { recursive: true, mode: 0o700 });
         writeFileSync(join(backups, key), Buffer.from(value, "base64"), { flag: "wx", mode: 0o600 });
       } else throw invalid();
-      hash.update(`${line}\n`);
     }
     if (
-      !verified ||
       db.prepare("PRAGMA foreign_key_check").get() ||
       db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok"
     )
@@ -285,17 +321,15 @@ async function restoreInto(file: string, stage: string) {
     if (legacyTitles) migrateUntitledSessions(db);
     db.exec("COMMIT");
   } finally {
-    lines.close();
-    stream.destroy();
     db.close();
   }
 }
 
-async function restore(file: string, destination: string) {
+async function restore(file: string, destination: string, expectedDigest?: string) {
   if (existsSync(destination)) throw new BackupError("복원 대상은 아직 존재하지 않는 새 폴더여야 합니다.");
   const stage = mkdtempSync(join(dirname(destination), ".ags-restore-"));
   try {
-    await restoreInto(file, stage);
+    await restoreInto(file, stage, expectedDigest);
     if (existsSync(destination)) throw new BackupError("복원 대상이 이미 있습니다.");
     renameSync(stage, destination);
   } finally {
@@ -303,17 +337,20 @@ async function restore(file: string, destination: string) {
   }
 }
 
-const [command, file, target, extra] = process.argv.slice(2);
+const [command, file, target, extra, ...rest] = process.argv.slice(2);
 try {
   if (command === "export" && file && !target) {
     exportState(resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private")), resolve(file));
     console.log("백업을 저장했습니다 ·", resolve(file));
-  } else if (command === "restore" && file && target && !extra) {
-    await restore(resolve(file), resolve(target));
+  } else if (command === "preview" && file && target === undefined) {
+    console.log(JSON.stringify(await preview(resolve(file))));
+  } else if (command === "restore" && file && target && !rest.length &&
+    (extra === undefined || /^--expect-sha256=[a-f0-9]{64}$/.test(extra))) {
+    await restore(resolve(file), resolve(target), extra?.slice("--expect-sha256=".length));
     console.log("복원을 완료했습니다 ·", resolve(target));
   } else
     throw new BackupError(
-      "사용법: state-backup export <새 백업 파일> 또는 restore <백업 파일> <새 상태 폴더>",
+      "사용법: state-backup export <새 백업 파일> 또는 preview <백업 파일> 또는 restore <백업 파일> <새 상태 폴더> [--expect-sha256=<SHA-256>]",
     );
 } catch (error) {
   // Database and parser errors can contain private text or values from the backup.
@@ -323,5 +360,5 @@ try {
       ? error.message
       : "작업을 완료하지 못했습니다. AGS를 종료하고 파일 경로·권한·백업 상태를 확인하세요.",
   );
-  process.exitCode = 1;
+  process.exitCode = error instanceof BackupChanged ? 2 : 1;
 }
