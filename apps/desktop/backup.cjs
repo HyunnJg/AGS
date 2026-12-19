@@ -23,7 +23,7 @@ function backupCommand(directory, ...args) {
 
 function attachBackup(window, directory, trusted) {
   let pendingFile;
-  let restoring = false;
+  let activity;
   const inform = (message, detail) => dialog.showMessageBoxSync(window, {
     type: "info", message, detail, buttons: ["확인"], cancelId: 0,
   });
@@ -32,7 +32,7 @@ function attachBackup(window, directory, trusted) {
       type: "warning", message, detail, buttons: ["취소", action], defaultId: 0, cancelId: 0,
     }) === 1;
   }
-  const picker = workspacePicker(window, directory, inform, confirm, () => !pendingFile && !restoring);
+  const picker = workspacePicker(window, directory, inform, confirm, () => !pendingFile && !activity);
 
   function chooseExport() {
     const file = dialog.showSaveDialogSync(window, {
@@ -51,11 +51,32 @@ function attachBackup(window, directory, trusted) {
     window.close();
   }
 
+  async function runStep(message, ...args) {
+    activity = message;
+    window.setProgressBar(2);
+    try {
+      return await backupCommand(directory, ...args);
+    } finally {
+      activity = undefined;
+      window.setProgressBar(-1);
+    }
+  }
+
   async function restore() {
     const [file] = dialog.showOpenDialogSync(window, {
       title: "복원할 AGS 백업 선택", properties: ["openFile"], filters,
     }) ?? [];
     if (!file) return;
+    let summary;
+    try {
+      const { stdout } = await runStep("백업 파일을 확인하고 있습니다.", "preview", file);
+      summary = JSON.parse(stdout);
+      if (![summary.projects, summary.sessions, summary.turns].every(n => Number.isSafeInteger(n) && n >= 0) ||
+          typeof summary.digest !== "string" || !/^[a-f0-9]{64}$/.test(summary.digest)) throw new Error("Invalid preview");
+    } catch {
+      inform("백업 파일을 확인하지 못했습니다.", "파일이 손상되지 않았는지, 현재 AGS에서 열 수 있는 백업인지 확인하세요.");
+      return;
+    }
     const [parent] = dialog.showOpenDialogSync(window, {
       title: "새 작업실을 만들 상위 폴더 선택", properties: ["openDirectory"],
     }) ?? [];
@@ -65,16 +86,16 @@ function attachBackup(window, directory, trusted) {
       return;
     }
     const destination = join(realpathSync.native(parent), `AGS-복원-${stamp()}`);
+    const counts = `프로젝트 ${summary.projects}개 · 대화 ${summary.sessions}개 · 총 ${summary.turns}턴`;
     if (!confirm("새 폴더에 복원할까요?",
-      `본인이 만든 백업인지 확인하세요. 현재 작업실은 그대로 유지됩니다.\n\n백업 파일\n${file}\n\n새 작업실\n${destination}`,
+      `${counts}\n보관한 대화와 독립 검토도 포함합니다.\n\n본인이 만든 백업인지 확인하세요. 현재 작업실은 그대로 유지됩니다.\n\n백업 파일\n${file}\n\n새 작업실\n${destination}`,
       "새 폴더에 복원")) return;
-    restoring = true;
-    window.setProgressBar(2);
     try {
-      await backupCommand(directory, "restore", file, destination);
-    } finally {
-      restoring = false;
-      window.setProgressBar(-1);
+      await runStep("백업을 복원하고 있습니다.", "restore", file, destination, `--expect-sha256=${summary.digest}`);
+    } catch (error) {
+      if (error.code !== 2) throw error;
+      inform("확인한 백업 파일이 바뀌었습니다.", "새 작업실을 만들지 않았습니다. 백업을 다시 선택하고 내용을 확인하세요.");
+      return;
     }
     picker.remember(destination);
     const open = dialog.showMessageBoxSync(window, {
@@ -86,12 +107,12 @@ function attachBackup(window, directory, trusted) {
   }
 
   window.on("close", event => {
-    if (!restoring) return;
+    if (!activity) return;
     event.preventDefault();
-    inform("백업을 복원하고 있습니다.", "완료한 뒤 창을 닫아 주세요.");
+    inform(activity, "완료한 뒤 창을 닫아 주세요.");
   });
   window.webContents.ipc.on("ags:workspace-backup", async (event, action) => {
-    if (pendingFile || restoring || !trusted(event)) return;
+    if (pendingFile || activity || !trusted(event)) return;
     try {
       if (action === "export") chooseExport();
       if (action === "restore") await restore();

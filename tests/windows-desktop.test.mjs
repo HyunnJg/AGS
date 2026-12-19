@@ -167,22 +167,29 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
     await button(page,"백업 파일 만들기").waitFor({timeout:4000});
   }
   // Only replace the OS pickers. Use the shipped executable, server and backup format.
-  async function dialogs({save, source, confirm=false}) {
+  async function dialogs({save, source, confirm=false, replaceWith}) {
     await fixture.desktop.evaluate(({dialog}, config) => {
       globalThis.questions = [];
+      globalThis.parentPicks = 0;
       dialog.showErrorBox = title => globalThis.questions.push(title);
       dialog.showSaveDialogSync = () => config.save;
       dialog.showOpenDialogSync = (_window, options) => {
-        if (options.properties.includes("openDirectory")) return [config.parent];
+        if (options.properties.includes("openDirectory")) {
+          globalThis.parentPicks++;
+          return [config.parent];
+        }
         return config.source ? [config.source] : undefined;
       };
       dialog.showMessageBoxSync = (...args) => {
         const options = args.at(-1);
         globalThis.detail = options.detail;
         globalThis.questions.push(options.message);
+        if (config.replaceWith && options.buttons.includes("새 폴더에 복원")) {
+          process.getBuiltinModule("node:fs").copyFileSync(config.replaceWith,config.source);
+        }
         return config.confirm && globalThis.questions.length === 1 ? 1 : options.cancelId;
       };
-    },{save,source,parent,confirm});
+    },{save,source,parent,confirm,replaceWith});
   }
   async function question(pattern) {
     const limit = Date.now()+8000;
@@ -246,10 +253,29 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await dialogs({source:file});
   await restore.click();
   await question(/새 폴더에 복원/);
+  const summary = await fixture.desktop.evaluate(()=>globalThis.detail);
+  assert.match(summary,/프로젝트 \d+개.*대화 1개.*1턴/);
+  assert.ok(summary.includes(file) && summary.includes(parent));
+  assert.doesNotMatch(summary,/전시 인쇄본 확정|미전송 교정 메모|[a-f0-9]{64}/);
   assert.deepEqual(await readdir(parent),[]);
   await dialogs({source:occupied,confirm:true});
   await restore.click();
-  await question(/복원하지 못했습니다/);
+  await question(/백업 파일을 확인하지 못했습니다/);
+  assert.equal(await fixture.desktop.evaluate(()=>globalThis.parentPicks),0);
+  assert.deepEqual(await readdir(parent),[]);
+  // Replace the file at confirmation with another valid backup with the same counts.
+  const alternate = join(temp,"교체할 백업.ags-backup");
+  const payload = data.slice(0,data.lastIndexOf('["sha256"')).replaceAll("전시 인쇄본 확정","다른 인쇄본 확정");
+  const digest = createHash("sha256").update(payload).digest("hex");
+  await writeFile(alternate,payload+JSON.stringify(["sha256",digest])+"\n");
+  const selected = join(temp,"선택한 백업.ags-backup");
+  await copyFile(file,selected);
+  await dialogs({source:selected,confirm:true,replaceWith:alternate});
+  await restore.click();
+  await question(/백업 파일이 바뀌었습니다/);
+  assert.equal(await active(original),id);
+  const recent = join(await fixture.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin");
+  await assert.rejects(readFile(recent),{code:"ENOENT"});
   assert.deepEqual(await readdir(parent),[]);
   await dialogs({source:file,confirm:true});
   await restore.click();
