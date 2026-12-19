@@ -8,7 +8,7 @@ export function SessionRow({ token, session, running, update, trackRename, move,
   token: string;
   session: Session;
   running: boolean;
-  update: (patch: Partial<Session>) => void;
+  update: (patch: Partial<Session>, leaving?: HTMLButtonElement) => void;
   trackRename: (id: string, title: string) => (restoreFocus: boolean) => void;
   move: () => void;
   deleted: (id: string) => void;
@@ -92,19 +92,26 @@ export function SessionRow({ token, session, running, update, trackRename, move,
     items[(next + items.length) % items.length]?.focus();
   }
 
+  function applyArchive(archived: boolean) {
+    const button = trigger.current;
+    const ownsFocus = button && (button === document.activeElement || menu.current?.contains(document.activeElement));
+    update({ archived }, ownsFocus && archived !== Boolean(session.archived) ? button : undefined);
+  }
+
   async function archive() {
+    // Keep the pending menu item focusable so a failed request can be retried in place.
+    if (saving) return;
     setSaving(true);
     setError("");
     try {
       const archived = !session.archived;
       await api(token, `/api/sessions/${session.id}/archive`, "PUT", { archived });
-      closeMenu();
-      update({ archived });
+      applyArchive(archived);
     } catch (e) {
       setError(e instanceof Error ? e.message : "보관 상태를 변경하지 못했습니다.");
       try {
         const data = await (await api(token, `/api/sessions/${session.id}`)).json();
-        update({ archived: data.session.archived });
+        applyArchive(data.session.archived);
       } catch { /* Preserve the original error if the session cannot be refreshed. */ }
     } finally {
       setSaving(false);
@@ -131,7 +138,8 @@ export function SessionRow({ token, session, running, update, trackRename, move,
         }}>이름 변경</button>
         <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" disabled={running || saving}
           onClick={() => { closeMenu(); move(); }}>섹션으로 이동…</button>
-        <button type="button" role="menuitem" tabIndex={-1} disabled={running || saving} onClick={() => void archive()}>
+        <button type="button" role="menuitem" tabIndex={-1} disabled={running} aria-disabled={saving || undefined}
+          onClick={() => void archive()}>
           {session.archived ? "보관함에서 복원" : "대화 보관"}
         </button>
         <DeleteConversation token={token} id={session.id} disabled={running || saving} closeMenu={closeMenu}
