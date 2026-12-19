@@ -1,14 +1,14 @@
 const { app, BrowserWindow, clipboard, dialog, shell } = require("electron");
 const { spawn } = require("node:child_process");
-const { createHash, randomBytes } = require("node:crypto");
-const { homedir } = require("node:os");
+const { randomBytes } = require("node:crypto");
 const { join, resolve } = require("node:path");
 const { attachResume } = require("./resume.cjs");
 const { attachBackup } = require("./backup.cjs");
+const { defaultDirectory, workspaceIdentity, workspaceProfile, workspaceLabel } = require("./workspaces.cjs");
 
-const directory = resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private"));
-const profile = createHash("sha256").update(directory.toLowerCase()).digest("hex");
-app.setPath("userData", join(app.getPath("appData"), "AGS", profile));
+const directory = resolve(process.env.AGS_STATE_DIR || defaultDirectory);
+const identity = workspaceIdentity(directory);
+const profiles = join(app.getPath("appData"), "AGS");
 
 let window;
 let server;
@@ -40,13 +40,14 @@ function fail(reason) {
 
 function openWorkspace(origin, token) {
   window = new BrowserWindow({
-    title: "AGS", width: 1280, height: 860, show: false,
+    title: `AGS · ${workspaceLabel(identity)}`, width: 1280, height: 860, show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       partition: "ags-workspace",
     },
   });
+  window.on("page-title-updated", event => event.preventDefault());
   window.removeMenu();
   const web = window.webContents;
   const trusted = event => event.senderFrame === web.mainFrame && web.mainFrame.url === `${origin}/`;
@@ -116,9 +117,15 @@ function launch() {
   });
 }
 
+// Acquire the instance lock for the physical folder, then keep the original profile for saved drafts.
+app.setPath("userData", join(profiles, workspaceProfile(identity)));
 if (!app.requestSingleInstanceLock()) {
   app.quit();
+} else if (process.env.AGS_DESKTOP_REOPEN === "focus-only") {
+  // A busy DB without an existing desktop instance must never start a second server.
+  app.exit(1);
 } else {
+  app.setPath("userData", join(profiles, workspaceProfile(directory)));
   app.on("second-instance", () => {
     if (!window || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
