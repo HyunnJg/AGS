@@ -3884,6 +3884,25 @@ test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에�
   assert.deepEqual(pageErrors, []);
 });
 
+async function expectSectionMoveFocus(dialog, close, target) {
+  // Capture the first focus after removal, before a later frame can mask a missed return.
+  const snapshot = await dialog.evaluateHandle(element => {
+    const state = { focused: null };
+    const observer = new MutationObserver(() => {
+      if (element.isConnected) return;
+      observer.disconnect();
+      state.focused = document.activeElement;
+    });
+    observer.observe(element.parentNode, { childList: true });
+    return state;
+  });
+  await close();
+  await dialog.waitFor({ state: "detached" });
+  const restored = await target.evaluate((element, state) => element === state.focused, snapshot);
+  await snapshot.dispose();
+  assert.ok(restored, "섹션 이동 창이 닫힐 때 복귀 대상에 초점이 있어야 합니다.");
+}
+
 test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 소속을 다시 확인한다", { timeout: 60_000 }, async t => {
   const { page, base, token, pageErrors } = await openBrowserWorkspace(t);
   const headers = { authorization: `Bearer ${token}` };
@@ -3897,7 +3916,7 @@ test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 
   assert.ok((await page.request.put(`${path}/title`, { headers, data: { previous: created.title, title } })).ok());
   await page.reload();
   await draft.fill("현재 대화의 초안");
-  const trigger = page.locator(".session-row").filter({ has: page.getByRole("button", { name: title, exact: true }) })
+  const trigger = page.locator(".session-row").filter({ has: page.getByRole("button", { name: title }) })
     .getByRole("button", { name: "대화 관리" });
   const dialog = page.getByRole("dialog", { name: "섹션으로 이동", exact: true });
   const target = dialog.getByRole("combobox", { name: "이동할 섹션" });
@@ -3908,8 +3927,7 @@ test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 
   }
   await openMove();
   await dialog.getByText(/프로젝트를 만들면/).waitFor();
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.activeElement?.classList.contains("manage-session"));
+  await expectSectionMoveFocus(dialog, () => page.keyboard.press("Escape"), trigger);
   for (const name of ["도감", "전시"]) {
     assert.ok((await page.request.post(`${base}/api/projects`, { headers, data: {name} })).ok());
   }
@@ -3918,10 +3936,9 @@ test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 
   const sectionUrl = `${path}/section`;
   const changes = [];
   page.on("request", req => { if (req.url() === sectionUrl && req.method() === "PUT") changes.push(req.postDataJSON()); });
-  async function move(sectionId, revision) {
+  async function move(sectionId, revision, focus = trigger) {
     await target.selectOption(sectionId ?? "");
-    await submit.click();
-    await dialog.waitFor({ state: "hidden" });
+    await expectSectionMoveFocus(dialog, () => submit.click(), focus);
     const {session} = await (await page.request.get(path, { headers })).json();
     assert.equal(session.sectionRevision, revision);
     assert.equal(session.sectionId, sectionId);
@@ -3930,8 +3947,12 @@ test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 
   }
   await openMove();
   await move(first.id, 1);
+  const search = page.getByRole("searchbox", { name: "대화 목록 검색" });
+  await search.fill("도감");
   await openMove();
-  await move(second.id, 2);
+  await move(second.id, 2, search);
+  assert.equal(await trigger.count(), 0);
+  await search.fill("");
   assert.deepEqual(changes, [
     { sectionId: first.id, previousSectionId: null, sectionRevision: 0 },
     { sectionId: second.id, previousSectionId: first.id, sectionRevision: 1 },
@@ -3951,7 +3972,7 @@ test("대화 행에서 섹션을 연결·이동·해제하고 충돌 시 현재 
   await draft.fill("이동할 대화의 초안");
   await openMove();
   await target.selectOption(second.id);
-  await submit.click();
+  await expectSectionMoveFocus(dialog, () => submit.click(), trigger);
   await page.locator(".conversation:visible header").getByText("전시 / 일반", { exact: true }).waitFor();
   assert.equal(await draft.inputValue(), "이동할 대화의 초안");
   const wrongSource = await page.request.put(sectionUrl, { headers, data: {
@@ -5442,11 +5463,17 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
   await select.selectOption({label:"전시 준비 예제"});
   await button("STATUS.md",picker).waitFor();
   await page.keyboard.press("Escape");
+  const move=page.getByRole("dialog",{name:"섹션으로 이동",exact:true});
+  const viewport = page.viewportSize();
+  await page.setViewportSize({width:375,height:812});
   await open();
   await button("기존 섹션에 연결",menu).click();
-  const move=page.getByRole("dialog",{name:"섹션으로 이동",exact:true});
+  await expectSectionMoveFocus(move, () => page.keyboard.press("Escape"), add);
+  await page.setViewportSize(viewport);
+  await open();
+  await button("기존 섹션에 연결",menu).click();
   await move.getByLabel("이동할 섹션").selectOption({index:1});
-  await button("이동",move).click();
+  await expectSectionMoveFocus(move, () => button("이동",move).click(), add);
   await add.and(page.locator(":focus")).waitFor();
   const label=await page.locator(".conversation:visible .section-label").innerText();
   assert.equal(await page.locator(".conversation:visible header").getByRole("button",{name:/파일 열기$/}).count(),0);
