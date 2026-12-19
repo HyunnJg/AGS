@@ -562,12 +562,11 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     globalThis.focusRequests = 0;
     window.focus = () => { globalThis.focusRequests++; focus(); };
   });
-  await button("설정").click();
-  await button("고급 기능").click();
   // Only the picker and confirmations are simulated. Run the real single-instance handoff.
   await source.desktop.evaluate(({dialog,Menu},path)=>{
     globalThis.prompts = [];
-    Menu.prototype.popup = function(){ globalThis.options = this.items; };
+    globalThis.popups = 0;
+    Menu.prototype.popup = function(){ globalThis.popups++; globalThis.options = this.items; };
     dialog.showOpenDialogSync = ()=>[path];
     dialog.showMessageBoxSync = (_window,options)=>{
       globalThis.prompts.push(options.message);
@@ -578,8 +577,9 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
       return options.buttons.includes("목록 비우기") || options.buttons.includes("목록에서 빼기") ? 1 : 0;
     };
   },folder);
-  async function select(text) {
-    await button("다른 작업실 열기").click();
+  async function select(text,fromPalette=false) {
+    if (fromPalette) await openFromPalette();
+    else await button("다른 작업실 열기").click();
     await source.desktop.evaluate((_electron,label)=>{
       const selected = globalThis.options.find(item=>item.label?.includes(label));
       if (!selected) throw new Error("Missing workspace menu item");
@@ -599,6 +599,47 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   },count);
   const label = second.slice("AGS · ".length);
   const history = join(await source.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin");
+  async function openFromPalette() {
+    await button("설정 닫기").click();
+    const input = message(a);
+    const command = a.getByRole("combobox",{name:"명령 검색"});
+    const option = a.getByRole("option",{name:/다른 작업실 열기/});
+    const popupCount = ()=>source.desktop.evaluate(()=>globalThis.popups);
+    const count = await popupCount();
+    const saved = await readFile(history);
+    const selection = ()=>input.evaluate(el=>[document.activeElement===el,el.selectionStart,el.selectionEnd,el.selectionDirection]);
+    await input.evaluate(el=>{el.focus();el.setSelectionRange(1,4,"backward");});
+    assert.deepEqual(await selection(),[true,1,4,"backward"]);
+    await a.keyboard.press("Control+k");
+    await command.fill("최근 작업실");
+    await option.waitFor({timeout:2500});
+    assert.ok(!(await a.getByRole("dialog",{name:"명령 팔레트"}).innerText()).includes(label));
+    await command.dispatchEvent("compositionstart");
+    await command.press("Enter");
+    await command.dispatchEvent("compositionend");
+    await command.dispatchEvent("keydown",{key:"Enter"});
+    await option.evaluate(el=>el.click());
+    assert.equal(await popupCount(),count);
+    await command.press("Enter");
+    await until("Ctrl+K에서 메뉴 열기",async()=>await popupCount()===count+1);
+    await command.waitFor({state:"hidden"});
+    assert.equal(await input.inputValue(),"원본 초안");
+    assert.deepEqual(await selection(),[true,1,4,"backward"]);
+    assert.deepEqual(await readFile(history),saved);
+    // Dismiss without picking anything, then use the same menu in a narrow window.
+    const size = await a.evaluate(()=>({width:innerWidth,height:innerHeight}));
+    await a.setViewportSize({width:375,height:812});
+    await a.keyboard.press("Control+k");
+    await a.getByRole("dialog",{name:"명령 팔레트"}).getByRole("button",{name:"작업실",exact:true}).click();
+    assert.ok(await option.evaluate(el=>innerWidth===375 && el.scrollWidth<=el.clientWidth &&
+      el.getBoundingClientRect().height>=44));
+    await option.click();
+    await until("작업실 검색 결과에서 메뉴 열기",async()=>await popupCount()===count+2);
+    await command.waitFor({state:"hidden"});
+    assert.deepEqual(await selection(),[true,1,4,"backward"]);
+    assert.deepEqual(await readFile(history),saved);
+    await a.setViewportSize(size);
+  }
   const holdActivation = () => source.desktop.evaluate(()=>{
     globalThis.finish = undefined;
     const cp = process.getBuiltinModule("node:child_process");
@@ -621,6 +662,8 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   }
   // The editor can be ready before loadURL finishes. A late show() undoes minimize().
   await until("대상 창 첫 표시",()=>visibleAfter(0));
+  await button("설정").click();
+  await button("고급 기능").click();
   for (const [index,item] of ["폴더에서 선택…",label].entries()) {
     const route = index ? "최근 목록" : "폴더 선택";
     // Only drive the setup state. The selection and the restore under test run once.
@@ -631,7 +674,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
       return false;
     }));
     assert.equal(await message(b).inputValue(),"복원본 초안");
-    await select(item);
+    await select(item,index===1);
     assert.ok((await source.desktop.evaluate(()=>globalThis.confirmed)).includes(label));
     await until(`${route} 후 기존 창 복원`,()=>visibleAfter(index+1));
     assert.ok(await target.desktop.evaluate(()=>globalThis.activations.at(-1)),`${route} 요청 전에 창이 이미 복원됨`);
@@ -647,6 +690,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     assert.equal(await message(b).inputValue(),"복원본 초안");
     assert.equal(await target.desktop.evaluate(title),second);
   }
+  await button("설정").click();
   // A late activation result cannot bring back the last entry after it was removed.
   await holdActivation();
   await select(label);

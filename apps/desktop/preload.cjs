@@ -11,6 +11,13 @@ if (process.isMainFrame) {
       ipcRenderer.send("ags:workspace-backup", action);
     }
   }, true);
+  // The palette keeps keyboard focus on its search input, not on the selected option.
+  window.addEventListener("keydown", event => {
+    if (event.isTrusted && event.key === "Enter" && !event.repeat && !event.isComposing && event.keyCode !== 229 &&
+        event.target.matches?.('.command-palette input[role="combobox"][data-ags-backup="reopen"]:enabled')) {
+      ipcRenderer.send("ags:workspace-backup", "reopen");
+    }
+  }, true);
   // Only the real, single-item drop currently being dispatched to the composer.
   let drop;
   window.addEventListener("drop", event => {

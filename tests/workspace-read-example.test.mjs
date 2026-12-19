@@ -2177,6 +2177,7 @@ test("명령 팔레트가 한글 조합과 초안 위치를 지키고 대화·�
   await page.keyboard.press("Control+k");
   await focused(search);
   await search.fill("작업실");
+  assert.equal(await page.getByRole("option",{name:/다른 작업실 열기/}).count(),0);
   await search.press("ArrowDown");
   await page.getByRole("option",{name:/이미지/,selected:true}).waitFor();
   await search.dispatchEvent("compositionstart");
@@ -2197,9 +2198,11 @@ test("명령 팔레트가 한글 조합과 초안 위치를 지키고 대화·�
   await page.getByRole("heading",{name:"모든 대화의 기본값",exact:true}).waitFor();
   await button("설정 닫기").click();
   await focused(draft);
+  await draft.evaluate(el=>el.setSelectionRange(2,6,"backward"));
   await page.keyboard.press("Control+k");
   await search.press("Escape");
   await focused(draft);
+  assert.deepEqual(await draft.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection]),[2,6,"backward"]);
   assert.equal(await draft.inputValue(),"첫 대화에서 이어 쓸 초안");
   const original = await page.evaluate(()=>sessionStorage.getItem("ags-session"));
   await button("＋ 새 대화").click();
@@ -2209,8 +2212,14 @@ test("명령 팔레트가 한글 조합과 초안 위치를 지키고 대화·�
   await openSidebar(page);
   await button("명령 팔레트 열기").click();
   const palette = page.getByRole("dialog",{name:"명령 팔레트"});
+  for (const width of [320,375]) {
+    await page.setViewportSize({width,height:812});
+    const rows = await palette.locator(".command-groups button").evaluateAll(items=>
+      new Set(items.map(item=>item.getBoundingClientRect().top)).size);
+    assert.equal(rows,2,`${width}px에서 명령 분류를 두 줄로 표시`);
+    assert.ok(await palette.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  }
   await palette.getByRole("button",{name:"대화",exact:true}).click();
-  assert.ok(await palette.evaluate(el=>el.scrollWidth<=el.clientWidth));
   await palette.getByRole("option").last().click();
   await page.waitForFunction(id=>sessionStorage.getItem("ags-session")===id,original);
   assert.equal(await draft.inputValue(),"첫 대화에서 이어 쓸 초안");
