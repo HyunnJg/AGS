@@ -158,7 +158,10 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   const {temp, open, close} = fixture;
   const file = join(temp, "전시 예제 & 교정.ags-backup");
   const parent = join(temp, "복원 위치");
-  await mkdir(parent);
+  // The picker may return a short path. Exercise the same alias distinction on every runner.
+  const actual = join(temp, "실제 복원 위치");
+  await mkdir(actual);
+  await symlink(actual,parent,"junction");
   let page = await open();
   const button = (page,name) => page.getByRole("button",{name,exact:true});
   async function controls(page) {
@@ -171,6 +174,7 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
     await fixture.desktop.evaluate(({dialog}, config) => {
       globalThis.questions = [];
       globalThis.parentPicks = 0;
+      globalThis.restorePath = undefined;
       dialog.showErrorBox = title => globalThis.questions.push(title);
       dialog.showSaveDialogSync = () => config.save;
       dialog.showOpenDialogSync = (_window, options) => {
@@ -184,8 +188,9 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
         const options = args.at(-1);
         globalThis.detail = options.detail;
         globalThis.questions.push(options.message);
-        if (config.replaceWith && options.buttons.includes("새 폴더에 복원")) {
-          process.getBuiltinModule("node:fs").copyFileSync(config.replaceWith,config.source);
+        if (options.buttons.includes("새 폴더에 복원")) {
+          globalThis.restorePath = options.detail.split("\n").at(-1);
+          if (config.replaceWith) process.getBuiltinModule("node:fs").copyFileSync(config.replaceWith,config.source);
         }
         return config.confirm && globalThis.questions.length === 1 ? 1 : options.cancelId;
       };
@@ -255,7 +260,8 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await question(/새 폴더에 복원/);
   const summary = await fixture.desktop.evaluate(()=>globalThis.detail);
   assert.match(summary,/프로젝트 \d+개.*대화 1개.*1턴/);
-  assert.ok(summary.includes(file) && summary.includes(parent));
+  assert.ok(summary.split("\n").includes(file));
+  assert.equal(dirname(await fixture.desktop.evaluate(()=>globalThis.restorePath)),await realpath(actual));
   assert.doesNotMatch(summary,/전시 인쇄본 확정|미전송 교정 메모|[a-f0-9]{64}/);
   assert.deepEqual(await readdir(parent),[]);
   await dialogs({source:occupied,confirm:true});
@@ -283,8 +289,9 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   const names = await readdir(parent);
   assert.equal(names.length,1);
   assert.equal(await active(original),id);
-  await close(original);
   const destination = join(parent,names[0]);
+  assert.equal(await fixture.desktop.evaluate(()=>globalThis.restorePath),await realpath(destination));
+  await close(original);
   const restored = await open(destination);
   await restored.locator(".session-link").filter({hasText:"전시 인쇄본 확정"}).click();
   await restored.getByText("[mock] 수신한 메시지: 전시 인쇄본 확정",{exact:true}).waitFor();
