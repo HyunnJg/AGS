@@ -9,13 +9,30 @@ const { sessionSchemaVersion } = require("./package.json");
 const limit = 5;
 const defaultDirectory = join(homedir(), ".ags", "private");
 
+// Match picker paths even when the launcher received a junction or a Windows short name.
+// On first launch only an ancestor may exist. The server still owns directory creation.
+function workspaceIdentity(directory) {
+  let current = directory;
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), relative(current, directory));
+    } catch (error) {
+      const parent = dirname(current);
+      if (error.code !== "ENOENT" || parent === current) return directory;
+      current = parent;
+    }
+  }
+}
+
+const defaultIdentity = workspaceIdentity(defaultDirectory);
+
 // Keep the existing profile key. Window titles must not expose folder names or chat content.
 function workspaceProfile(directory) {
   return createHash("sha256").update(directory.toLowerCase()).digest("hex");
 }
 
 function workspaceLabel(directory) {
-  return relative(defaultDirectory, directory) === "" ? "기본 작업실" :
+  return relative(defaultIdentity, directory) === "" ? "기본 작업실" :
     `작업실 ${workspaceProfile(directory).slice(0,6).toUpperCase()}`;
 }
 
@@ -151,4 +168,4 @@ function workspacePicker(window, directory, inform, confirm, available) {
   return { show, remember, open };
 }
 
-module.exports = { defaultDirectory, workspaceProfile, workspaceLabel, workspacePicker };
+module.exports = { defaultDirectory, workspaceIdentity, workspaceProfile, workspaceLabel, workspacePicker };

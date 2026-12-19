@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -379,8 +379,14 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   target.env.APPDATA = source.env.APPDATA;
   const name = "같은 폴더 이름";
   const a = await source.open(join(source.temp,name));
-  const b = await target.open(join(target.temp,name));
-  const folder = await realpath(join(target.temp,name));
+  // Windows can spell the temp directory with a short name. Exercise two paths on every runner.
+  const parent = join(target.temp,"실제 폴더");
+  const alias = join(target.temp,"연결 경로");
+  await mkdir(parent);
+  await symlink(parent,alias,"junction");
+  const originalPath = join(alias,name);
+  const b = await target.open(originalPath);
+  const folder = await realpath(join(parent,name));
   const button = label => a.getByRole("button",{name:label,exact:true});
   await button("첫 대화 시작").click();
   await b.getByRole("button",{name:"첫 대화 시작"}).click();
@@ -391,6 +397,8 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   const title = ({BrowserWindow}) => BrowserWindow.getAllWindows()[0].getTitle();
   const first = await source.desktop.evaluate(title);
   const second = await target.desktop.evaluate(title);
+  const stored = await target.desktop.evaluate(({app})=>app.getPath("userData"));
+  assert.equal(basename(stored),createHash("sha256").update(originalPath.toLowerCase()).digest("hex"));
   assert.notEqual(first,second);
   for (const text of [first,second]) assert.match(text,/^AGS · 작업실 [0-9A-F]{6}$/);
   assert.equal(await b.title(),"AGS · 작업실");
@@ -398,7 +406,8 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   assert.equal(await source.desktop.evaluate(({app})=>{
     const path = process.getBuiltinModule("node:path");
     const load = process.getBuiltinModule("node:module").createRequire(path.join(app.getAppPath(),"main.cjs"));
-    return load("./workspaces.cjs").workspaceLabel(path.join(process.getBuiltinModule("node:os").homedir(),".ags","private"));
+    const {workspaceLabel,workspaceIdentity} = load("./workspaces.cjs");
+    return workspaceLabel(workspaceIdentity(path.join(process.getBuiltinModule("node:os").homedir(),".ags","private")));
   }),"기본 작업실");
   await target.desktop.evaluate(({app})=>{
     globalThis.activations = 0;
@@ -451,6 +460,11 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     assert.equal(await target.desktop.evaluate(title),second);
   }
   await target.close(b);
+  const resumed = await target.open(originalPath);
+  await message(resumed).waitFor();
+  assert.equal(await message(resumed).inputValue(),"복원본 초안");
+  assert.equal(await target.desktop.evaluate(title),second);
+  await target.close(resumed);
 
   // A different app may hold the lock. Do not start an AGS server or create a recent entry.
   const external = join(source.temp,"외부 DB");
