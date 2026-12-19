@@ -4923,6 +4923,74 @@ test("현재 대화의 프리셋을 편집해 새 지침으로 적용하고 다�
   assert.deepEqual(pageErrors, []);
 });
 
+test("검색 중 다른 창에서 대화 이름을 바꿔도 새 이름을 다시 저장하거나 취소할 수 있다", async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("작성 중인 메시지");
+  const id = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const url = `${base}/api/sessions/${id}/title`;
+  const headers = {authorization: `Bearer ${token}`};
+  const search = page.getByRole("searchbox", {name:"대화 목록 검색"});
+  const field = page.getByRole("textbox", {name:"대화 이름", exact:true});
+  const trigger = page.getByRole("button", {name:"대화 관리", exact:true});
+  async function conflict(previous, title, proposed) {
+    await search.fill(previous);
+    await trigger.click();
+    await page.getByRole("menuitem", {name:"이름 변경"}).click();
+    await field.fill(proposed);
+    assert.ok((await page.request.put(url, {headers, data:{previous, title}})).ok());
+    await field.press("Enter");
+    await page.getByRole("heading", {name:title, exact:true}).waitFor();
+    assert.ok(await field.isVisible(), "검색 조건이 바뀌지 않았다면 충돌한 편집을 유지해야 합니다.");
+    await page.getByRole("alert").filter({hasText:title}).waitFor();
+    assert.equal(await field.inputValue(), proposed);
+    assert.ok(await field.evaluate(input => input === document.activeElement));
+  }
+  await conflict("새 대화", "다른 창의 이름", "내가 정한 이름");
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", {name:"내가 정한 이름", exact:true}).waitFor();
+  await page.getByText("일치하는 대화가 없습니다.", {exact:true}).waitFor();
+  assert.ok(await search.evaluate(input => input === document.activeElement));
+  assert.equal(await search.inputValue(), "새 대화");
+  await conflict("내가 정한 이름", "최종 제목", "저장하지 않을 이름");
+  await page.keyboard.press("Escape");
+  await field.waitFor({state:"detached"});
+  assert.ok(await search.evaluate(input => input === document.activeElement));
+  await search.fill("");
+  await page.getByRole("button", {name:"최종 제목", exact:true}).waitFor();
+  assert.equal(await draft.inputValue(), "작성 중인 메시지");
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), id);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("대화 이름 저장을 기다리며 메시지를 작성하면 응답이 초점을 가져가지 않는다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  await manageCurrent(page);
+  await page.getByRole("menuitem", {name:"이름 변경"}).click();
+  const field = page.getByRole("textbox", {name:"대화 이름", exact:true});
+  await field.fill("새로운 제목");
+  const release = Promise.withResolvers();
+  await page.route("**/sessions/*/title", async route => {
+    await release.promise;
+    await route.continue();
+  });
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  try {
+    await Promise.all([page.waitForRequest("**/sessions/*/title"), field.press("Enter")]);
+    await draft.fill("이어서");
+  } finally {
+    release.resolve();
+  }
+  await page.getByRole("heading", {name:"새로운 제목", exact:true}).waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await draft.evaluate(input => input === document.activeElement));
+  await page.keyboard.insertText(" 작성");
+  assert.equal(await draft.inputValue(), "이어서 작성");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("목록 메뉴는 누른 행에 붙고 다른 대화의 이름을 바꿔도 초안과 선택을 유지한다", async t => {
   const {page, base, token, context, pageErrors} = await openBrowserWorkspace(t);
   await page.getByRole("button", {name:"첫 대화 시작"}).click();
@@ -4948,6 +5016,7 @@ test("목록 메뉴는 누른 행에 붙고 다른 대화의 이름을 바꿔도
   await field.fill("이전 작업");
   await field.press("Enter");
   await other.getByRole("button", {name:"이전 작업",exact:true}).waitFor();
+  assert.ok(await trigger.evaluate(button => button === document.activeElement));
   assert.equal(await draft.inputValue(), "작성 중인 초안");
   assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), selectedId);
   await trigger.click();
@@ -5470,11 +5539,21 @@ test("입력창 자료 추가에서 미소속 대화를 연결하고 현재 섹�
   await button("기존 섹션에 연결",menu).click();
   await expectSectionMoveFocus(move, () => page.keyboard.press("Escape"), add);
   await page.setViewportSize(viewport);
+  // The composer still owns the return focus when a title editor is open in the sidebar.
+  const search = page.getByRole("searchbox", {name:"대화 목록 검색"});
+  const title = page.getByRole("textbox", {name:"대화 이름", exact:true});
+  await search.fill("새 대화");
+  await manageCurrent(page);
+  await page.getByRole("menuitem", {name:"이름 변경"}).click();
+  await title.fill("편집 중인 이름");
   await open();
   await button("기존 섹션에 연결",menu).click();
   await move.getByLabel("이동할 섹션").selectOption({index:1});
   await expectSectionMoveFocus(move, () => button("이동",move).click(), add);
   await add.and(page.locator(":focus")).waitFor();
+  assert.equal(await title.inputValue(), "편집 중인 이름");
+  await title.press("Escape");
+  await search.fill("");
   const label=await page.locator(".conversation:visible .section-label").innerText();
   assert.equal(await page.locator(".conversation:visible header").getByRole("button",{name:/파일 열기$/}).count(),0);
   for (const width of [320,375,999,1000,1366]) {
