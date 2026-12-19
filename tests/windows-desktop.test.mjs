@@ -451,6 +451,66 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await close(reopened);
 });
 
+test("백업 완료 후 선택한 작업실에서 초안을 이어 쓰고 DB가 교체되면 다시 열지 않는다", {timeout:60_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const folder = join(fixture.temp,"복원한 작업실");
+  const page = await fixture.open(folder);
+  await page.getByRole("button",{name:"첫 대화 시작"}).click();
+  await message(page).fill("저장할 교정 기록");
+  await message(page).press("Enter");
+  await page.getByRole("button",{name:"답변 복사"}).waitFor();
+  const id = await active(page);
+  const profile = await fixture.desktop.evaluate(({app})=>app.getPath("userData"));
+  const error = join(fixture.temp,"안내.txt");
+  async function exportAndContinue(current,file,replace=false) {
+    const button = name=>current.getByRole("button",{name,exact:true});
+    await button("설정").click();
+    await button("고급 기능").click();
+    await fixture.desktop.evaluate(({dialog},config)=>{
+      const fs = process.getBuiltinModule("node:fs");
+      dialog.showErrorBox = title=>fs.writeFileSync(config.error,title);
+      dialog.showSaveDialogSync = ()=>config.file;
+      dialog.showMessageBoxSync = (...args)=>{
+        const options = args.at(-1);
+        if (options.buttons.includes("종료하고 백업")) return 1;
+        if (!options.buttons.includes("작업실 다시 열기")) return options.cancelId;
+        globalThis.saved = options;
+        if (config.replace) {
+          fs.renameSync(config.db,config.db+".old");
+          fs.copyFileSync(config.db+".old",config.db);
+        }
+        return options.buttons.indexOf("작업실 다시 열기");
+      };
+    },{file,error,replace,db:join(folder,"sessions.sqlite")});
+    const event = fixture.desktop.waitForEvent(replace ? "close" : "window",{timeout:15000});
+    const [next] = await Promise.all([event,button("백업 파일 만들기").click()]);
+    return next;
+  }
+  const file = join(fixture.temp,"첫 저장.ags-backup");
+  await message(page).fill("백업 밖의 초안");
+  const next = await exportAndContinue(page,file);
+  await message(next).waitFor({timeout:10000});
+  assert.ok(page.isClosed());
+  assert.equal(fixture.desktop.windows().length,1);
+  assert.equal(await fixture.desktop.evaluate(({app})=>app.getPath("userData")),profile);
+  const saved = await fixture.desktop.evaluate(()=>globalThis.saved);
+  assert.equal(saved.buttons[saved.defaultId],"닫기");
+  assert.equal(saved.cancelId,saved.defaultId);
+  assert.ok(saved.detail.includes(file));
+  assert.equal(await active(next),id);
+  assert.equal(await message(next).inputValue(),"백업 밖의 초안");
+  const data = await readFile(file,"utf8");
+  assert.ok(data.includes("저장할 교정 기록") && !data.includes("백업 밖의 초안"));
+  await assert.rejects(readFile(join(profile,"recent-workspaces.bin")),{code:"ENOENT"});
+  await message(next).fill("다시 열고 보낸 기록");
+  await message(next).press("Enter");
+  await next.getByText("[mock] 수신한 메시지: 다시 열고 보낸 기록",{exact:true}).waitFor({timeout:10000});
+  const second = join(fixture.temp,"두 번째 저장.ags-backup");
+  await exportAndContinue(next,second,true);
+  assert.match(await readFile(error,"utf8"),/작업실을 다시 열 수 없습니다/);
+  assert.ok((await readFile(second,"utf8")).includes("다시 열고 보낸 기록"));
+});
+
 test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유지하고 외부 DB 잠금은 거부한다", {timeout:60_000}, async t => {
   const source = await desktopFixture(t);
   const target = await desktopFixture(t);
