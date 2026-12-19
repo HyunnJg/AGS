@@ -697,6 +697,134 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   await source.close(a);
 });
 
+test("다른 작업실에서 기본 작업실을 한 번만 표시하고 최근 목록을 건드리지 않고 돌아간다", {timeout:60_000}, async t => {
+  const other = await desktopFixture(t);
+  const home = await desktopFixture(t);
+  const root = await mkdtemp(join(tmpdir(),"ags home "));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}));
+  const user = join(await realpath(root),"테스트 홈");
+  const alias = join(user,".ags","private");
+  const folder = join(root,"실제 기본 폴더");
+  await mkdir(dirname(alias),{recursive:true});
+  // Keep Chromium's app data and temp paths under the same synthetic Windows profile.
+  const local = join(user,"AppData","Local");
+  const profileEnv = {USERPROFILE:user,APPDATA:join(user,"AppData","Roaming"),
+    LOCALAPPDATA:local,TEMP:join(local,"Temp"),TMP:join(local,"Temp")};
+  await mkdir(profileEnv.APPDATA,{recursive:true});
+  await mkdir(profileEnv.TEMP,{recursive:true});
+  Object.assign(other.env,profileEnv);
+  Object.assign(home.env,profileEnv);
+  // Let AGS save the draft in its original profile before moving the data folder.
+  const original = await home.open(alias);
+  await original.getByRole("button",{name:"첫 대화 시작"}).click();
+  await message(original).fill("기본 초안");
+  await message(original).blur();
+  const legacy = await home.desktop.evaluate(({app})=>app.getPath("userData"));
+  await home.close(original);
+  await rename(alias,folder);
+  await symlink(folder,alias,"junction");
+  const a = await other.open();
+  const b = await home.open(alias);
+  await a.getByRole("button",{name:"첫 대화 시작"}).click();
+  await message(a).fill("복원본 초안");
+  await message(b).waitFor();
+  assert.equal(await message(b).inputValue(),"기본 초안");
+  const shortcut = "기본 작업실 열기";
+  for (const [fixture,page] of [[other,a],[home,b]]) {
+    // Never select a shortcut that could point to the real user's data.
+    assert.ok(await fixture.desktop.evaluate((_electron,dir)=>process.getBuiltinModule("node:os").homedir()===dir,user));
+    await page.getByRole("button",{name:"설정",exact:true}).click();
+    await page.getByRole("button",{name:"고급 기능",exact:true}).click();
+    await fixture.desktop.evaluate(({Menu})=>{
+      Menu.prototype.popup = function(){ globalThis.menu = this.items; };
+    });
+  }
+  async function labels(fixture,page) {
+    await page.getByRole("button",{name:"다른 작업실 열기"}).click();
+    return fixture.desktop.evaluate(()=>globalThis.menu.map(item=>item.label));
+  }
+  assert.ok(!(await labels(home,b)).includes(shortcut));
+  assert.ok((await labels(other,a)).includes(shortcut));
+  const physical = await realpath(folder);
+  const history = join(await other.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin");
+  await home.desktop.evaluate(({app})=>{
+    globalThis.activations = 0;
+    app.on("second-instance",()=>globalThis.activations++);
+  });
+  await other.desktop.evaluate(({dialog},path)=>{
+    globalThis.launches = [];
+    dialog.showOpenDialogSync = ()=>[path];
+    const cp = process.getBuiltinModule("node:child_process");
+    const spawn = cp.spawn;
+    cp.spawn = (exe,args,options)=>{
+      if (exe !== process.execPath) return spawn(exe,args,options);
+      const mode = options.env.AGS_DESKTOP_REOPEN;
+      globalThis.launches.push([options.env.AGS_STATE_DIR,mode]);
+      // Only run the real handoff. Don't leave an untracked window on the runner.
+      if (mode !== "focus-only") return {on(){},unref(){}};
+      const child = spawn(exe,args,options);
+      globalThis.exit = new Promise(resolve=>child.once("exit",resolve));
+      return child;
+    };
+  },physical);
+  async function pick(label,approve=true) {
+    await labels(other,a);
+    return other.desktop.evaluate(async ({dialog},[text,confirmed])=>{
+      const prompts = [];
+      dialog.showMessageBoxSync = (_window,options)=>{
+        prompts.push(options.detail);
+        return confirmed && (options.buttons.includes("작업실 열기") || options.buttons.includes("목록 비우기")) ? 1 : 0;
+      };
+      globalThis.exit = undefined;
+      globalThis.menu.find(item=>item.label===text).click();
+      return {prompts, launches:globalThis.launches, code:await globalThis.exit};
+    },[label,approve]);
+  }
+  const cancelled = await pick(shortcut,false);
+  assert.ok(cancelled.prompts[0].includes("기본 작업실\n"+physical));
+  assert.deepEqual(cancelled.launches,[]);
+  assert.equal((await pick(shortcut)).code,0);
+  assert.equal(await home.desktop.evaluate(()=>globalThis.activations),1);
+  await b.getByRole("button",{name:"설정 닫기"}).click();
+  assert.equal(await message(b).inputValue(),"기본 초안");
+  await home.close(b);
+  await assert.rejects(readFile(history),{code:"ENOENT"});
+  const recentFolders = Array.from({length:5},(_,i)=>join(root,"최근 "+i));
+  await other.desktop.evaluate(({safeStorage},[file,list])=>{
+    process.getBuiltinModule("node:fs").writeFileSync(file,safeStorage.encryptString(JSON.stringify(list)));
+  },[history,recentFolders]);
+  const before = await readFile(history);
+  const {launches} = await pick(shortcut);
+  assert.deepEqual(launches,[[physical,"focus-only"],[physical,"default"]]);
+  assert.deepEqual(await readFile(history),before);
+  // Replay the menu's launch parameters in a managed window to verify draft recovery.
+  home.env.AGS_DESKTOP_REOPEN = launches[1][1];
+  const again = await home.open(launches[1][0]);
+  await message(again).waitFor();
+  assert.equal(await home.desktop.evaluate(({app})=>app.getPath("userData")),legacy);
+  assert.equal(await message(again).inputValue(),"기본 초안");
+  await home.close(again);
+  assert.deepEqual((await pick("폴더에서 선택…")).launches.at(-1),[physical,"default"]);
+  const recent = await labels(other,a);
+  assert.equal(recent.filter(label=>label?.includes("기본 작업실")).length,1);
+  assert.ok(!recent.includes(shortcut));
+  const listed = recent.find(label=>label?.includes("기본 작업실"));
+  assert.deepEqual((await pick(listed)).launches.at(-1),[physical,"default"]);
+  await pick("최근 목록 비우기…");
+  assert.ok((await labels(other,a)).includes(shortcut));
+  await rename(alias,alias+"-old");
+  assert.equal((await pick(shortcut)).launches.length,4);
+  await assert.rejects(realpath(alias),{code:"ENOENT"});
+  // A different valid workspace behind the same junction was never confirmed.
+  await mkdir(alias);
+  await copyFile(join(folder,"sessions.sqlite"),join(alias,"sessions.sqlite"));
+  assert.equal((await pick(shortcut)).launches.length,4);
+  await assert.rejects(readFile(history),{code:"ENOENT"});
+  await a.getByRole("button",{name:"설정 닫기"}).click();
+  assert.equal(await message(a).inputValue(),"복원본 초안");
+  await other.close(a);
+});
+
 test("이전 경로에 이미 저장된 초안은 실제 경로의 초안과 합치지 않는다", {timeout:60_000}, async t => {
   const fixture = await desktopFixture(t);
   const root = await realpath(fixture.temp);

@@ -4,10 +4,11 @@ const { randomBytes } = require("node:crypto");
 const { join, resolve } = require("node:path");
 const { attachResume } = require("./resume.cjs");
 const { attachBackup } = require("./backup.cjs");
-const { defaultDirectory, workspaceIdentity, workspaceProfile, hasWorkspaceState, workspaceLabel } = require("./workspaces.cjs");
+const { defaultDirectory, isDefault, workspaceIdentity, workspaceProfile, hasWorkspaceState, workspaceLabel } = require("./workspaces.cjs");
 
 const directory = resolve(process.env.AGS_STATE_DIR || defaultDirectory);
 const identity = workspaceIdentity(directory);
+const reopenDefault = process.env.AGS_DESKTOP_REOPEN === "default";
 const profiles = join(app.getPath("appData"), "AGS");
 
 let window;
@@ -135,14 +136,17 @@ function launch(reopen = false) {
 // A fresh workspace uses the physical folder for both the instance lock and saved state.
 const profile = join(profiles, workspaceProfile(identity));
 app.setPath("userData", profile);
-if (!app.requestSingleInstanceLock()) {
+if (reopenDefault && (!isDefault(directory) || !isDefault(identity))) {
+  dialog.showErrorBox("기본 작업실 위치가 바뀌었습니다", "다른 작업실 열기에서 폴더를 다시 확인하세요.");
+  app.exit(1);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else if (process.env.AGS_DESKTOP_REOPEN === "focus-only") {
   // A busy DB without an existing desktop instance must never start a second server.
   app.exit(1);
 } else {
   // Older versions could save drafts under an alias. Preserve them without combining profiles.
-  const previous = join(profiles, workspaceProfile(directory));
+  const previous = join(profiles, workspaceProfile(reopenDefault ? defaultDirectory : directory));
   if (previous !== profile && hasWorkspaceState(previous)) app.setPath("userData", previous);
   app.on("second-instance", () => {
     if (!window || window.isDestroyed()) return;
@@ -150,5 +154,5 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
   app.on("window-all-closed", stop);
-  app.whenReady().then(() => launch()).catch(() => fail("startup"));
+  app.whenReady().then(() => launch(reopenDefault)).catch(() => fail("startup"));
 }

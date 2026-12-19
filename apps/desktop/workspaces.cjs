@@ -25,6 +25,7 @@ function workspaceIdentity(directory) {
 }
 
 const defaultIdentity = workspaceIdentity(defaultDirectory);
+const isDefault = folder => relative(defaultIdentity, folder) === "";
 
 // Keep the existing profile key. Window titles must not expose folder names or chat content.
 function workspaceProfile(directory) {
@@ -45,7 +46,7 @@ function hasWorkspaceState(profile) {
 }
 
 function workspaceLabel(directory) {
-  return relative(defaultIdentity, directory) === "" ? "기본 작업실" :
+  return isDefault(directory) ? "기본 작업실" :
     `작업실 ${workspaceProfile(directory).slice(0,6).toUpperCase()}`;
 }
 
@@ -74,6 +75,7 @@ function openMode(folder) {
 
 function workspacePicker(window, directory, inform, confirm, available) {
   const file = join(app.getPath("userData"), "recent-workspaces.bin");
+  const atDefault = isDefault(workspaceIdentity(directory));
   let activation;
   function recent() {
     try {
@@ -117,11 +119,14 @@ function workspacePicker(window, directory, inform, confirm, available) {
     };
     try {
       const mode = openMode(folder);
+      // All entries labelled as the default workspace must recover the same profile.
+      const reopen = isDefault(folder) && mode === "1" ? "default" : mode;
       const child = childProcess.spawn(process.execPath, [], {
         detached: true, stdio: "ignore",
-        env: { ...process.env, AGS_STATE_DIR: folder, AGS_PORT: "0", AGS_DESKTOP_REOPEN: mode },
+        env: { ...process.env, AGS_STATE_DIR: folder, AGS_PORT: "0", AGS_DESKTOP_REOPEN: reopen },
       });
       child.on("error", failed);
+      activation = undefined;
       if (mode === "focus-only") {
         // Ignore a late result after a newer selection, a clear or removal of this folder.
         const request = { folder };
@@ -140,7 +145,7 @@ function workspacePicker(window, directory, inform, confirm, available) {
     }
   }
 
-  function choose(path) {
+  function choose(path, shortcut = false) {
     if (window.isDestroyed() || !available()) return;
     try {
       const selected = path ?? dialog.showOpenDialogSync(window, {
@@ -151,15 +156,17 @@ function workspacePicker(window, directory, inform, confirm, available) {
       const folder = path ?? realpathSync.native(selected);
       if (!confirm("작업실을 열까요?",
         `열려 있으면 해당 창으로 이동합니다. 본인이 만든 작업실만 여세요. 이전 버전의 데이터는 열 때 업데이트됩니다.\n\n${workspaceLabel(folder)}\n${folder}`, "작업실 열기")) return;
-      const actual = realpathSync.native(folder);
+      // Recheck the default path after approval in case its junction moved.
+      const actual = realpathSync.native(isDefault(folder) ? defaultDirectory : folder);
       if (relative(realpathSync.native(directory), actual) === "") {
         inform("현재 작업실입니다.", "다른 작업실 폴더를 선택하세요.");
         return;
       }
       if (relative(folder, actual) !== "") throw new Error("Folder changed");
-      open(actual, true);
+      open(actual, !shortcut);
     } catch {
-      inform("작업실을 열 수 없습니다.", "이동한 작업실은 폴더에서 다시 선택하세요.");
+      inform("작업실을 열 수 없습니다.", shortcut ?
+        "기본 작업실 위치를 확인하세요. 옮긴 작업실은 폴더에서 직접 선택하세요." : "이동한 작업실은 폴더에서 다시 선택하세요.");
     }
   }
 
@@ -188,7 +195,11 @@ function workspacePicker(window, directory, inform, confirm, available) {
 
   function show() {
     const list = recent();
-    const items = [{ label: "폴더에서 선택…", click: () => choose() }, { type: "separator" }];
+    const items = [{ label: "폴더에서 선택…", click: () => choose() }];
+    if (!atDefault && !list?.some(isDefault)) {
+      items.push({ label: "기본 작업실 열기", click: () => choose(defaultIdentity, true) });
+    }
+    items.push({ type: "separator" });
     if (list?.length) {
       items.push({ label: "최근 작업실", enabled: false });
       const submenu = [];
@@ -210,4 +221,4 @@ function workspacePicker(window, directory, inform, confirm, available) {
   return { show, remember, open };
 }
 
-module.exports = { defaultDirectory, workspaceIdentity, workspaceProfile, hasWorkspaceState, workspaceLabel, workspacePicker };
+module.exports = { defaultDirectory, isDefault, workspaceIdentity, workspaceProfile, hasWorkspaceState, workspaceLabel, workspacePicker };
