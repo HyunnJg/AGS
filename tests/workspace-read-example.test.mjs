@@ -2613,6 +2613,74 @@ test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보
   assert.deepEqual(pageErrors, []);
 });
 
+test("처음에 화면 스타일만 누락되면 한 번 복구하고 같은 탭의 초안과 답변 버튼을 표시한다", async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:1280, height:800});
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("합성 질문");
+  await draft.press("Enter");
+  const review = page.getByRole("button", {name:"문장 독립 검토", exact:true});
+  await review.waitFor();
+  await draft.fill("이어서 쓸 초안");
+  let requests = 0;
+  await page.route(base + "/app.css", route => {
+    if (++requests === 1) return route.fulfill({status:503, contentType:"text/plain", body:"Unavailable"});
+    return route.continue();
+  });
+  await page.reload();
+  await review.waitFor();
+  assert.equal(requests, 2);
+  assert.equal(await draft.inputValue(), "이어서 쓸 초안");
+  const buttons = await page.locator(".reply-actions > button").evaluateAll(items => items.map(el => {
+    const {top, height} = el.getBoundingClientRect();
+    return {top, height};
+  }));
+  assert.equal(buttons.length, 3);
+  assert.ok(buttons[0].height >= 30);
+  assert.deepEqual(buttons[0], buttons[1]);
+  assert.deepEqual(buttons[1], buttons[2]);
+  await page.reload();
+  await review.waitFor();
+  assert.equal(requests, 3, "정상 시작에서는 스타일을 한 번만 요청합니다.");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("스타일 재시도까지 실패하면 작업실 요청을 보류하고 사용자가 화면만 다시 불러온다", async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  const start = page.getByRole("button", {name:"첫 대화 시작"});
+  const retry = page.getByRole("button", {name:"화면 스타일 다시 불러오기"});
+  let requests = 0;
+  let documents = 0;
+  let apiCalls = 0;
+  page.on("request", request => {
+    if (request.isNavigationRequest()) documents++;
+    if (request.url().startsWith(base + "/api/")) apiCalls++;
+  });
+  await page.route(base + "/app.css", route => {
+    requests++;
+    if (requests === 1) return route.abort("failed");
+    if (requests <= 3) return route.fulfill({status:200, contentType:"text/css", body:"/* empty */"});
+    return route.continue();
+  });
+  await page.reload();
+  await retry.or(start).waitFor();
+  assert.equal(requests, 2);
+  assert.equal(apiCalls, 0);
+  await page.getByRole("alert").filter({hasText:"화면 스타일"}).waitFor();
+  await retry.and(page.locator(":focus")).waitFor();
+  await Promise.all([page.waitForResponse(base + "/app.css"), page.keyboard.press("Enter")]);
+  await retry.and(page.locator(":focus")).waitFor();
+  assert.equal(requests, 3);
+  assert.equal(apiCalls, 0);
+  await retry.click();
+  await start.waitFor();
+  assert.equal(requests, 4);
+  assert.equal(documents, 1);
+  assert.equal(await page.locator('link[rel="stylesheet"][href="/app.css"]').count(), 1);
+  assert.deepEqual(pageErrors, []);
+});
+
 for (const width of [390, 1280]) {
   test(`답변 문장 검토에서 근거를 확인하고 초안의 커서로 돌아온다 (${width}px)`, { timeout: 60_000 }, async t => {
     const { page, base, token, pageErrors } = await openBrowserWorkspace(t);

@@ -2246,3 +2246,6 @@ header h2 {
 .plugin-panel iframe { width: 100%; height: 10rem; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .plugin-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-panel button + button { margin-inline-start: var(--space-2); }
+
+/* Keep this marker after the application styles for the startup check. */
+:root { --ags-styles-ready: 1; }
