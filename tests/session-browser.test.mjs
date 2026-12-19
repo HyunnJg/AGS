@@ -3802,6 +3802,95 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
   assert.deepEqual(pageErrors, []);
 });
 
+test("대화 보관·복원 후 이웃 행이나 목록 전환 버튼에서 키보드 작업을 이어간다", async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button", {name, exact:true});
+  const menus = button("대화 관리");
+  await button("첫 대화 시작").click();
+  for (let i = 0; i < 2; i++) {
+    await menus.nth(i).waitFor();
+    await button("＋ 새 대화").click();
+  }
+  await menus.nth(2).waitFor();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("목록 정리 중에도 유지할 초안");
+  const selected = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const [first, middle, last] = await menus.evaluateAll(items => items.map(item => item.id));
+  const row = id => page.locator(`#${id}`);
+  async function change(id, action, target) {
+    await row(id).press("ArrowDown");
+    await page.getByRole("menuitem", {name:action}).press("Enter");
+    await row(id).waitFor({state:"detached"});
+    assert.ok(await target.evaluate(el => el === document.activeElement), `${action} 후 ${target} 복귀`);
+  }
+  await change(middle, "대화 보관", row(last));
+  await change(last, "대화 보관", row(first));
+  // Another client archived the remaining conversation first. Reconcile the 409 via GET.
+  const url = `${base}/api/sessions/${selected}/archive`;
+  assert.ok((await page.request.put(url, {headers:{authorization:`Bearer ${token}`}, data:{archived:true}})).ok());
+  const conflict = page.waitForResponse(url);
+  await change(first, "대화 보관", button("보관함 보기"));
+  assert.equal((await conflict).status(), 409);
+  await page.keyboard.press("Enter");
+  await row(middle).waitFor();
+  await page.setViewportSize({width:375, height:812});
+  await openSidebar(page);
+  await change(middle, "보관함에서 복원", row(last));
+  await change(last, "보관함에서 복원", row(first));
+  await change(first, "보관함에서 복원", button("일반 대화 보기"));
+  await page.keyboard.press("Enter");
+  await menus.nth(2).waitFor();
+  await closeSidebar(page);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), selected);
+  assert.equal(await draft.inputValue(), "목록 정리 중에도 유지할 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("보관 응답을 기다리며 이동한 입력 위치를 지키고 마지막 검색 결과 복원 후 검색칸으로 돌아간다", async t => {
+  const {page, pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button", {name, exact:true});
+  await button("첫 대화 시작").click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  const release = Promise.withResolvers();
+  const path = "**/sessions/*/archive";
+  let requests = 0;
+  page.on("request", req => {
+    if (req.method() === "PUT" && req.url().endsWith("/archive")) requests++;
+  });
+  await page.route(path, async route => {
+    await release.promise;
+    await route.continue();
+  }, {times:1});
+  try {
+    await manageCurrent(page);
+    await Promise.all([page.waitForRequest(path), page.getByRole("menuitem", {name:"대화 보관"}).click()]);
+    await page.keyboard.press("Enter");
+    await draft.fill("계속");
+  } finally {
+    release.resolve();
+  }
+  await button("보관함 보기").waitFor();
+  assert.equal(requests, 1);
+  assert.ok(await draft.evaluate(el => el === document.activeElement));
+  await page.keyboard.insertText(" 작성");
+  await button("보관함 보기").click();
+  const search = page.getByRole("searchbox", {name:"대화 목록 검색"});
+  await search.fill("새 대화");
+  await page.route(path, route => route.fulfill({status:409, json:{error:"archive_streaming"}}), {times:1});
+  await manageCurrent(page);
+  const restore = page.getByRole("menuitem", {name:"보관함에서 복원"});
+  await restore.click();
+  await page.getByRole("alert").filter({hasText:"응답이 끝난 뒤"}).waitFor();
+  await restore.and(page.locator(':not([aria-disabled="true"])')).waitFor();
+  assert.ok(await restore.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Enter");
+  await page.getByText("일치하는 대화가 없습니다.", {exact:true}).waitFor();
+  assert.ok(await search.evaluate(el => el === document.activeElement));
+  assert.equal(await search.inputValue(), "새 대화");
+  assert.equal(await draft.inputValue(), "계속 작성");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에서 대화 찾기", { timeout: 60_000 }, async (t) => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { authorization: `Bearer ${token}` };

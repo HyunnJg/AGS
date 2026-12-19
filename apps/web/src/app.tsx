@@ -920,6 +920,29 @@ function Workspace({ token }: { token: string }) {
   const [searchScope, setSearchScope] = useState<"title" | "body">("title");
   const terms = searchScope === "title" ? sessionQuery.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean) : [];
   const [showArchived, setShowArchived] = useState(false);
+  const focusAfterArchive = useRef<{ from: HTMLButtonElement; neighbor?: string }>(undefined);
+  function updateSessionRow(id: string, patch: Partial<Session>, leaving?: HTMLButtonElement) {
+    if (leaving) {
+      // Only rendered rows count. The stored session order ignores collapsed groups and sections.
+      const list = leaving.closest("nav");
+      const buttons = Array.from(list?.querySelectorAll<HTMLButtonElement>(".manage-session:not([hidden])") ?? []);
+      const index = buttons.indexOf(leaving);
+      if (index >= 0) {
+        const neighbor = buttons[index + 1] ?? buttons[index - 1];
+        focusAfterArchive.current = { from: leaving, neighbor: neighbor?.id };
+      }
+    }
+    setSessions(prev => prev.map(item => item.id === id ? {...item, ...patch} : item));
+  }
+  useLayoutEffect(() => {
+    const pending = focusAfterArchive.current;
+    if (!pending || pending.from.isConnected) return;
+    focusAfterArchive.current = undefined;
+    if (document.activeElement !== document.body) return;
+    const neighbor = pending.neighbor ? document.getElementById(pending.neighbor) : null;
+    const fallback = terms.length ? ".session-search input" : ".archive-list";
+    (neighbor ?? document.querySelector<HTMLElement>(fallback))?.focus();
+  });
   const visibleSessions = sessions.filter(session => {
     if (Boolean(session.archived) !== showArchived) return false;
     // A conflicting title from another window must not filter out the editor and its draft.
@@ -1463,7 +1486,7 @@ function Workspace({ token }: { token: string }) {
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
               trackRename={trackRename}
               move={() => setMove({id:s.id})}
-              update={patch => setSessions(prev => prev.map(item => item.id === s.id ? {...item, ...patch} : item))}
+              update={(patch, leaving) => updateSessionRow(s.id, patch, leaving)}
               deleted={key => { forgetSession(key); deletedChannel.current?.postMessage(key); }}>
               <button className="session-link"
                 type="button"

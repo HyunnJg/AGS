@@ -43,7 +43,7 @@ input::placeholder, textarea::placeholder {
   color: var(--text-muted);
 }
 a { color: var(--accent-text); }
-button:disabled {
+button:disabled, .session-menu button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
