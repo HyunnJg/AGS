@@ -71,6 +71,7 @@ import { maxMediaPrompt, mediaOutput, supportsReferenceImage, type MediaJob, typ
 import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
+import { StartupStyles } from "./StartupStyles.tsx";
 import "./style.css";
 
 function Mark() {
@@ -1745,4 +1746,4 @@ function App() {
 }
 const root = document.getElementById("root");
 initializeTheme();
-if (root) createRoot(root).render(<App />);
+if (root) createRoot(root).render(<StartupStyles><App /></StartupStyles>);

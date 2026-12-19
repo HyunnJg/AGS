@@ -175,8 +175,29 @@ export async function openBrowserWorkspace(t, providerPort, extensionPython = ""
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(e.message));
-  await page.goto(base);
-  await page.getByLabel("로컬 인증 토큰").fill(token);
+  // Capture only stylesheet outcomes. Never log request headers, response bodies or workspace URLs.
+  const css = new Map();
+  const received = response => {
+    if (response.url() === base + "/app.css") css.set(response.request(), response.status());
+  };
+  const failed = request => {
+    // A rejected response can emit both events for the same request.
+    if (request.url() === base + "/app.css") css.set(request, css.get(request) ?? "request failed");
+  };
+  const login = page.getByLabel("로컬 인증 토큰");
+  page.on("response", received);
+  page.on("requestfailed", failed);
+  try {
+    await page.goto(base);
+    await login.or(page.getByRole("button", {name:"화면 스타일 다시 불러오기"})).waitFor();
+    assert.ok(await login.isVisible(), "작업실 시작 시 화면 스타일을 적용하지 못했습니다.");
+  } finally {
+    page.off("response", received);
+    page.off("requestfailed", failed);
+    const outcomes = [...css.values()];
+    if (outcomes.length !== 1 || outcomes[0] !== 200) t.diagnostic(`/app.css: ${outcomes.join(" → ") || "no response"}`);
+  }
+  await login.fill(token);
   // The empty state appears before the workspace is ready. Some tests stop the
   // server immediately to seed the database, so finish the first task list read.
   const [tasks] = await Promise.all([
