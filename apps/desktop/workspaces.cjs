@@ -31,6 +31,19 @@ function workspaceProfile(directory) {
   return createHash("sha256").update(directory.toLowerCase()).digest("hex");
 }
 
+// Chromium can create an empty profile before AGS has saved anything.
+function hasWorkspaceState(profile) {
+  return ["resume.bin", "recent-workspaces.bin"].some(name => {
+    try {
+      lstatSync(join(profile, name));
+      return true;
+    } catch (error) {
+      // Leave errors other than absence to the existing recovery dialogs.
+      return error.code !== "ENOENT";
+    }
+  });
+}
+
 function workspaceLabel(directory) {
   return relative(defaultIdentity, directory) === "" ? "기본 작업실" :
     `작업실 ${workspaceProfile(directory).slice(0,6).toUpperCase()}`;
@@ -168,4 +181,4 @@ function workspacePicker(window, directory, inform, confirm, available) {
   return { show, remember, open };
 }
 
-module.exports = { defaultDirectory, workspaceIdentity, workspaceProfile, workspaceLabel, workspacePicker };
+module.exports = { defaultDirectory, workspaceIdentity, workspaceProfile, hasWorkspaceState, workspaceLabel, workspacePicker };

@@ -266,8 +266,10 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   await assert.rejects(readFile(join(await fixture.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin")),{code:"ENOENT"});
   await close(restored);
 
-  // The restore succeeded even though the user dismissed the offer to open it.
-  const reopened = await open();
+  // The recent list must follow the same workspace even when reopened through a junction.
+  const alias = join(temp,"다른 실행 경로");
+  await symlink(await realpath(fixture.env.AGS_STATE_DIR),alias,"junction");
+  const reopened = await open(alias);
   await controls(reopened);
   const other = button(reopened,"다른 작업실 열기");
   await other.waitFor({timeout:3000});
@@ -406,7 +408,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   const first = await source.desktop.evaluate(title);
   const second = await target.desktop.evaluate(title);
   const stored = await target.desktop.evaluate(({app})=>app.getPath("userData"));
-  assert.equal(basename(stored),createHash("sha256").update(originalPath.toLowerCase()).digest("hex"));
+  assert.equal(basename(stored),createHash("sha256").update(folder.toLowerCase()).digest("hex"));
   assert.notEqual(first,second);
   for (const text of [first,second]) assert.match(text,/^AGS · 작업실 [0-9A-F]{6}$/);
   assert.equal(await b.title(),"AGS · 작업실");
@@ -479,11 +481,19 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     assert.equal(await target.desktop.evaluate(title),second);
   }
   await target.close(b);
-  const resumed = await target.open(originalPath);
+  // The picker reopens a closed workspace by its physical path, not the launch spelling.
+  const resumed = await target.open(folder);
   await message(resumed).waitFor();
+  assert.equal(await target.desktop.evaluate(({app})=>app.getPath("userData")),stored);
   assert.equal(await message(resumed).inputValue(),"복원본 초안");
   assert.equal(await target.desktop.evaluate(title),second);
+  await message(resumed).fill("실제 경로에서 이어 쓴 초안");
+  await message(resumed).blur();
   await target.close(resumed);
+  const linked = await target.open(originalPath);
+  await message(linked).waitFor();
+  assert.equal(await message(linked).inputValue(),"실제 경로에서 이어 쓴 초안");
+  await target.close(linked);
 
   // A different app may hold the lock. Do not start an AGS server or create a recent entry.
   const external = join(source.temp,"외부 DB");
@@ -515,6 +525,44 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   assert.equal(await message(a).inputValue(),"원본 초안");
   assert.equal(await source.desktop.evaluate(title),first);
   await source.close(a);
+});
+
+test("이전 경로에 이미 저장된 초안은 실제 경로의 초안과 합치지 않는다", {timeout:60_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const root = await realpath(fixture.temp);
+  const original = join(root,"기존 경로");
+  const folder = join(root,"새 위치");
+  const profile = ({app}) => app.getPath("userData");
+  const first = await fixture.open(original);
+  await first.getByRole("button",{name:"첫 대화 시작"}).click();
+  await message(first).fill("이전 초안");
+  await message(first).blur();
+  const id = await active(first);
+  const legacy = await fixture.desktop.evaluate(profile);
+  await fixture.close(first);
+
+  // Preserve a real encrypted profile under the old spelling, as in a pre-upgrade launch.
+  await rename(original,folder);
+  await symlink(folder,original,"junction");
+  const current = await fixture.open(folder);
+  await message(current).waitFor();
+  assert.equal(await active(current),id);
+  assert.notEqual(await fixture.desktop.evaluate(profile),legacy);
+  assert.equal(await message(current).inputValue(),"");
+  await message(current).fill("독립된 새 초안");
+  await message(current).blur();
+  await fixture.close(current);
+
+  const saved = await fixture.open(original);
+  await message(saved).waitFor();
+  assert.equal(await fixture.desktop.evaluate(profile),legacy);
+  assert.equal(await active(saved),id);
+  assert.equal(await message(saved).inputValue(),"이전 초안");
+  await fixture.close(saved);
+  const reopened = await fixture.open(folder);
+  await message(reopened).waitFor();
+  assert.equal(await message(reopened).inputValue(),"독립된 새 초안");
+  await fixture.close(reopened);
 });
 
 test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 120_000 }, async t => {

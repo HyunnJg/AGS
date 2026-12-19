@@ -4,7 +4,7 @@ const { randomBytes } = require("node:crypto");
 const { join, resolve } = require("node:path");
 const { attachResume } = require("./resume.cjs");
 const { attachBackup } = require("./backup.cjs");
-const { defaultDirectory, workspaceIdentity, workspaceProfile, workspaceLabel } = require("./workspaces.cjs");
+const { defaultDirectory, workspaceIdentity, workspaceProfile, hasWorkspaceState, workspaceLabel } = require("./workspaces.cjs");
 
 const directory = resolve(process.env.AGS_STATE_DIR || defaultDirectory);
 const identity = workspaceIdentity(directory);
@@ -117,15 +117,18 @@ function launch() {
   });
 }
 
-// Acquire the instance lock for the physical folder, then keep the original profile for saved drafts.
-app.setPath("userData", join(profiles, workspaceProfile(identity)));
+// A fresh workspace uses the physical folder for both the instance lock and saved state.
+const profile = join(profiles, workspaceProfile(identity));
+app.setPath("userData", profile);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else if (process.env.AGS_DESKTOP_REOPEN === "focus-only") {
   // A busy DB without an existing desktop instance must never start a second server.
   app.exit(1);
 } else {
-  app.setPath("userData", join(profiles, workspaceProfile(directory)));
+  // Older versions could save drafts under an alias. Preserve them without combining profiles.
+  const previous = join(profiles, workspaceProfile(directory));
+  if (previous !== profile && hasWorkspaceState(previous)) app.setPath("userData", previous);
   app.on("second-instance", () => {
     if (!window || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
