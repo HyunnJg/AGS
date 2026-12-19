@@ -2613,6 +2613,85 @@ test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보
   assert.deepEqual(pageErrors, []);
 });
 
+for (const [list, label, width] of [["sessions", "대화 목록", 320], ["providers", "모델 목록", 1280]]) {
+  test(`작업실 시작 중 ${label} 실패를 본문에서 복구하고 쓰던 초안을 연다 (${width}px)`, async t => {
+    const {page, base, pageErrors} = await openBrowserWorkspace(t);
+    await page.setViewportSize({width, height:640});
+    await page.getByRole("button", {name:"첫 대화 시작"}).click();
+    const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+    await draft.fill("미전송 초안");
+    const calls = {sessions:0, providers:0, documents:0, writes:0};
+    page.on("request", request => {
+      if (request.isNavigationRequest()) calls.documents++;
+      if (request.method() !== "GET") calls.writes++;
+      if (request.url() === base + "/api/sessions") calls.sessions++;
+      if (request.url() === base + "/api/providers") calls.providers++;
+    });
+    let attempts = 0;
+    await page.route(base + "/api/" + list, route => {
+      if (++attempts === 1) return route.fulfill({status:503, body:"Unavailable"});
+      if (attempts === 2) return route.abort("failed");
+      return route.continue();
+    });
+    await page.reload();
+    const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+    const alert = page.getByRole("alert").filter({hasText:label});
+    await alert.waitFor();
+    await retry.and(page.locator(":focus")).waitFor();
+    assert.equal(await page.getByRole("button", {name:"첫 대화 시작"}).count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await Promise.all([page.waitForEvent("requestfailed", r => r.url() === base + "/api/" + list), retry.press("Enter")]);
+    await retry.and(page.locator(":focus")).waitFor();
+    await retry.click();
+    await draft.waitFor();
+    assert.equal(await draft.inputValue(), "미전송 초안");
+    assert.equal(await alert.count(), 0);
+    assert.deepEqual(calls, {sessions:1, providers:1, documents:1, writes:0, [list]:3});
+    assert.deepEqual(pageErrors, []);
+  });
+}
+
+test("목록 동시 실패 후 성공한 대화 목록은 유지하고 빈 모델 목록만 다시 읽는다", async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  let sessions = 0;
+  let providers = 0;
+  await page.route(base + "/api/sessions", route => ++sessions === 1 ? route.abort("failed") : route.continue());
+  await page.route(base + "/api/providers", route => {
+    if (++providers === 1) return route.fulfill({status:503});
+    if (providers === 2) return route.fulfill({json:[]});
+    return route.continue();
+  });
+  await page.reload();
+  const alert = page.getByRole("alert");
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await alert.filter({hasText:"대화 목록과 모델 목록"}).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await retry.click();
+  await alert.filter({hasText:/^모델 목록/}).waitFor();
+  await retry.click();
+  const start = page.getByRole("button", {name:"첫 대화 시작"});
+  await start.waitFor();
+  assert.ok(await start.isEnabled());
+  assert.equal(sessions, 2);
+  assert.equal(providers, 3);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업실 목록 재시도 중 인증이 만료되면 로그인으로 돌아간다", async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  let sessions = 0;
+  await page.route(base + "/api/sessions", route => route.fulfill({status:++sessions === 1 ? 503 : 401}));
+  await page.reload();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await retry.click();
+  await page.getByLabel("로컬 인증 토큰").waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-token") === null), true);
+  assert.equal(await retry.count(), 0);
+  assert.equal(sessions, 2);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("처음에 화면 스타일만 누락되면 한 번 복구하고 같은 탭의 초안과 답변 버튼을 표시한다", async t => {
   const {page, base, pageErrors} = await openBrowserWorkspace(t);
   await page.setViewportSize({width:1280, height:800});
