@@ -889,15 +889,30 @@ function Workspace({ token }: { token: string }) {
   }
   const [move, setMove] = useState<{ id: string; opener?: HTMLButtonElement }>();
   const moving = move && sessions.find(s => s.id === move.id);
-  const focusAfterMove = useRef<typeof move>(undefined);
+  const [editingTitles, setEditingTitles] = useState(() => new Map<string, string>());
+  const focusAfterEdit = useRef<typeof move>(undefined);
+  const trackRename = useCallback((id: string, title: string) => {
+    setEditingTitles(prev => new Map(prev).set(id, title));
+    return (restoreFocus: boolean) => {
+      if (restoreFocus) focusAfterEdit.current = {id};
+      setEditingTitles(prev => {
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
+    };
+  }, []);
   useLayoutEffect(() => {
-    const closed = focusAfterMove.current;
-    focusAfterMove.current = undefined;
-    if (move || !closed) return;
-    // The modal is gone and the conversation may have moved to a new row or left the search results.
+    const closed = focusAfterEdit.current;
+    if (!closed) return;
+    // Only the row's menu button is hidden while renaming. The composer stays available.
+    if (!closed.opener && editingTitles.has(closed.id)) return;
+    focusAfterEdit.current = undefined;
+    if (move) return;
+    // Resolve the row after the move dialog or title editor has gone and filtering has run.
     (closed.opener ?? document.getElementById(`manage-session-${closed.id}`) ??
       document.querySelector<HTMLInputElement>(".session-search input"))?.focus();
-  }, [move]);
+  }, [move, editingTitles]);
   function sectionChanged(linked: Session) {
     setSessions(prev => prev.map(s => s.id === linked.id ? { ...s, ...sectionFields(s, linked) } : s));
   }
@@ -907,7 +922,9 @@ function Workspace({ token }: { token: string }) {
   const [showArchived, setShowArchived] = useState(false);
   const visibleSessions = sessions.filter(session => {
     if (Boolean(session.archived) !== showArchived) return false;
-    const searchable = [session.title, session.sectionLabel, providerNames[session.provider], session.provider, session.model]
+    // A conflicting title from another window must not filter out the editor and its draft.
+    const title = editingTitles.get(session.id) ?? session.title;
+    const searchable = [title, session.sectionLabel, providerNames[session.provider], session.provider, session.model]
       .join(" ").normalize("NFC").toLowerCase();
     return terms.every(term => searchable.includes(term));
   });
@@ -1444,6 +1461,7 @@ function Workspace({ token }: { token: string }) {
           </>}
           archived={showArchived} renderRow={s => (
             <SessionRow key={s.id} token={token} session={s} running={running.includes(s.id) || remoteId === s.id}
+              trackRename={trackRename}
               move={() => setMove({id:s.id})}
               update={patch => setSessions(prev => prev.map(item => item.id === s.id ? {...item, ...patch} : item))}
               deleted={key => { forgetSession(key); deletedChannel.current?.postMessage(key); }}>
@@ -1545,7 +1563,7 @@ function Workspace({ token }: { token: string }) {
         append={appendPluginDraft} token={token} close={() => setWorkspacePath("")} />}
       {moving && <MoveSession key={moving.id} token={token} session={moving}
         running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {
-          focusAfterMove.current = move;
+          focusAfterEdit.current = move;
           setMove(undefined);
         }} />}
       {panel.projectPage && (

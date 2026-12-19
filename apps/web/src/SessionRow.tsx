@@ -4,11 +4,12 @@ import { api } from "./api.ts";
 import { ConversationTitle } from "./ConversationTitle.tsx";
 import { DeleteConversation } from "./DeleteConversation.tsx";
 
-export function SessionRow({ token, session, running, update, move, deleted, children }: {
+export function SessionRow({ token, session, running, update, trackRename, move, deleted, children }: {
   token: string;
   session: Session;
   running: boolean;
   update: (patch: Partial<Session>) => void;
+  trackRename: (id: string, title: string) => (restoreFocus: boolean) => void;
   move: () => void;
   deleted: (id: string) => void;
   children: ReactNode;
@@ -17,9 +18,20 @@ export function SessionRow({ token, session, running, update, move, deleted, chi
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [originalTitle, setOriginalTitle] = useState<string | null>(null);
+  const restoreAfterEdit = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useLayoutEffect(() => {
+    if (originalTitle === null) return;
+    // Release the search match even if changing the filter unmounts this row.
+    const finish = trackRename(session.id, originalTitle);
+    return () => {
+      finish(restoreAfterEdit.current);
+      restoreAfterEdit.current = false;
+    };
+  }, [originalTitle, session.id, trackRename]);
 
   useLayoutEffect(() => {
     const panel = menu.current;
@@ -100,12 +112,12 @@ export function SessionRow({ token, session, running, update, move, deleted, chi
   }
   return (
     <div className="session-row">
-      {editing ? <ConversationTitle token={token} id={session.id} title={session.title}
-        onTitle={title => update({title})} close={() => {
-          setEditing(false);
-          requestAnimationFrame(() => trigger.current?.focus({preventScroll:true}));
+      {originalTitle !== null ? <ConversationTitle token={token} id={session.id} title={originalTitle}
+        onTitle={title => update({title})} close={restore => {
+          restoreAfterEdit.current = restore;
+          setOriginalTitle(null);
         }} /> : children}
-      <button id={`manage-session-${session.id}`} ref={trigger} hidden={editing} type="button" className="manage-session" aria-label="대화 관리"
+      <button id={`manage-session-${session.id}`} ref={trigger} hidden={originalTitle !== null} type="button" className="manage-session" aria-label="대화 관리"
         title={`${session.title} 관리`} aria-description={session.title} aria-haspopup="menu"
         popoverTarget={menuId} aria-expanded={open}
         onKeyDown={e => {
@@ -115,7 +127,7 @@ export function SessionRow({ token, session, running, update, move, deleted, chi
         onToggle={e => setOpen(e.currentTarget.matches(":popover-open"))} onKeyDown={navigate}>
         <button type="button" role="menuitem" tabIndex={-1} disabled={saving} onClick={() => {
           closeMenu();
-          setEditing(true);
+          setOriginalTitle(session.title);
         }}>이름 변경</button>
         <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" disabled={running || saving}
           onClick={() => { closeMenu(); move(); }}>섹션으로 이동…</button>
