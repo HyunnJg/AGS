@@ -1,6 +1,7 @@
 import { mediaTypes } from "../../../packages/contracts/src/media.ts";
 import { SpeechOptions } from "./Speech.tsx";
 import { ThemeSetting } from "./ThemeSetting.tsx";
+import { desktop } from "./desktop.ts";
 import { RailSettings } from "./RailSettings.tsx";
 import type { useRail } from "./rail.ts";
 import { DeveloperApiSettings } from "./DeveloperApiSettings.tsx";
@@ -189,7 +190,7 @@ function ModelList({
   );
 }
 
-function Runtime({ token }: { token: string }) {
+function Runtime({ token, streaming }: { token: string; streaming: boolean }) {
   const [runtime, setRuntime] = useState<{
     idleTimeoutMs: number;
     totalTimeoutMs: number;
@@ -212,7 +213,7 @@ function Runtime({ token }: { token: string }) {
   }, [token]);
   if (error) return <p role="alert">서버 설정을 읽지 못했습니다.</p>;
   if (!runtime) return <output>불러오는 중…</output>;
-  return (
+  return <>
     <dl className="runtime">
       <dt>대화 저장 폴더</dt>
       <dd>{runtime.stateDirectory}</dd>
@@ -221,7 +222,24 @@ function Runtime({ token }: { token: string }) {
       <dt>요청 전체 시간 제한</dt>
       <dd>{runtime.totalTimeoutMs / 1000}초</dd>
     </dl>
-  );
+    {desktop && <section className="workspace-backup" aria-label="작업실 백업과 복원">
+      <h4>작업실 백업과 복원</h4>
+      <div>
+        <p>종료를 확인하면 대화와 설정, 첨부 발췌, 호출 기록을 파일 하나에 저장합니다.
+          <small>암호화되지 않은 파일입니다. 개인 폴더에 보관하세요.</small>
+          {streaming && <small>답변 생성이 끝난 뒤 백업할 수 있습니다.</small>}
+        </p>
+        <button type="button" data-ags-backup="export" disabled={streaming} aria-haspopup="dialog">백업 파일 만들기</button>
+      </div>
+      <div>
+        <p>선택한 폴더 안에 새 작업실을 만듭니다.
+          <small>현재 작업실을 유지하고 복원본은 새 창에서 열 수 있습니다.</small>
+        </p>
+        <button type="button" data-ags-backup="restore" aria-haspopup="dialog">백업에서 복원</button>
+      </div>
+      <small>등록한 API 키, 미전송 초안, 연결한 폴더의 원본 파일은 백업에 포함되지 않습니다.</small>
+    </section>}
+  </>;
 }
 
 export type SettingsPosition = { section: string; tab?: string; role?: ProviderRole };
@@ -499,7 +517,7 @@ export function SettingsCenter({
           ) : section === "독립 검토" ? (
             <CollaborationSetting token={token} />
           ) : (
-            <Runtime token={token} />
+            <Runtime token={token} streaming={streaming} />
           )}
         </div></section>}
       </div>

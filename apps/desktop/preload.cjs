@@ -6,6 +6,10 @@ if (process.isMainFrame) {
   let copyClick;
   window.addEventListener("click", event => {
     if (event.isTrusted && event.target.closest?.("button[data-ags-copy]")) copyClick = event;
+    const action = event.target.closest?.("button[data-ags-backup]:enabled")?.dataset.agsBackup;
+    if (event.isTrusted && (action === "export" || action === "restore")) {
+      ipcRenderer.send("ags:workspace-backup", action);
+    }
   }, true);
   // Only the real, single-item drop currently being dispatched to the composer.
   let drop;

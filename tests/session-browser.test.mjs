@@ -1798,6 +1798,7 @@ test(
     await page.getByRole("button", { name: "설정", exact: true }).click();
     await page.getByRole("button", { name: "고급 기능" }).click();
     await page.getByText(dir, { exact: true }).waitFor();
+    assert.equal(await page.getByRole("region", {name:"작업실 백업과 복원"}).count(), 0);
     const exportChat = page.getByRole("button", {name:"대화 Markdown 다운로드"});
     assert.equal(await exportChat.count(), 0);
     const optionsButton = page.getByRole("button", { name: "이 대화 설정", exact: true });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -114,7 +114,7 @@ async function checkClipboard(desktop, page) {
   await copy("개발자 키 복사", "fake-copy-example");
 }
 
-test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 120_000 }, async t => {
+async function desktopFixture(t) {
   const executablePath = resolve(process.env.AGS_DESKTOP_DIR || "dist/AGS-Desktop", "AGS.exe");
   const temp = await mkdtemp(join(tmpdir(), "ags desktop "));
   const env = {
@@ -129,8 +129,8 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     if (desktop) await desktop.evaluate(({ app }) => app.exit(1)).catch(() => {});
     await rm(temp, { recursive: true, force: true, maxRetries: 5 });
   });
-  async function open() {
-    desktop = await electron.launch({ executablePath, env, timeout: 20000 });
+  async function open(directory = env.AGS_STATE_DIR) {
+    desktop = await electron.launch({ executablePath, env:{...env, AGS_STATE_DIR:directory}, timeout: 20000 });
     const page = await desktop.firstWindow({ timeout: 15000 });
     page.setDefaultTimeout(10000);
     await page.waitForLoadState("domcontentloaded");
@@ -144,6 +144,124 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     desktop = undefined;
     await assert.rejects(fetch(base, { signal: AbortSignal.timeout(2000) }), /fetch failed/);
   }
+  return { executablePath, env, temp, open, close, get desktop() { return desktop; } };
+}
+
+test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더로만 복원한다", {timeout:90_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const {temp, open, close} = fixture;
+  const file = join(temp, "전시 예제 & 교정.ags-backup");
+  const parent = join(temp, "복원 위치");
+  await mkdir(parent);
+  let page = await open();
+  const button = (page,name) => page.getByRole("button",{name,exact:true});
+  async function controls(page) {
+    await button(page,"설정").click();
+    await button(page,"고급 기능").click();
+    await button(page,"백업 파일 만들기").waitFor({timeout:4000});
+  }
+  // Only replace the OS pickers. Use the shipped executable, server and backup format.
+  async function dialogs({save, source, confirm=false}) {
+    await fixture.desktop.evaluate(({dialog}, config) => {
+      globalThis.questions = [];
+      dialog.showErrorBox = title => globalThis.questions.push(title);
+      dialog.showSaveDialogSync = () => config.save;
+      dialog.showOpenDialogSync = (_window, options) => {
+        if (options.properties.includes("openDirectory")) return [config.parent];
+        return config.source ? [config.source] : undefined;
+      };
+      dialog.showMessageBoxSync = (...args) => {
+        const options = args.at(-1);
+        globalThis.questions.push(options.message);
+        return config.confirm && globalThis.questions.length === 1 ? 1 : options.cancelId;
+      };
+    },{save,source,parent,confirm});
+  }
+  async function question(pattern) {
+    const limit = Date.now()+8000;
+    do {
+      const questions = await fixture.desktop.evaluate(()=>globalThis.questions);
+      if (questions.some(q=>pattern.test(q))) return;
+      await new Promise(r=>setTimeout(r,50));
+    } while (Date.now()<limit);
+    assert.fail("데스크톱 확인 창 누락 "+pattern);
+  }
+  await button(page,"첫 대화 시작").click();
+  await message(page).fill("전시 인쇄본 확정");
+  await message(page).press("Enter");
+  await button(page,"답변 복사").waitFor();
+  const id = await active(page);
+  await message(page).fill("미전송 교정 메모");
+  await controls(page);
+  const save = () => button(page,"백업 파일 만들기");
+  await dialogs({save:file});
+  await save().evaluate(el=>el.click());
+  await save().click();
+  await question(/종료하고 백업/);
+  assert.equal(await fixture.desktop.evaluate(()=>globalThis.questions.length),1);
+  await assert.rejects(readFile(file),{code:"ENOENT"});
+  const occupied = join(temp,"기존.ags-backup");
+  await writeFile(occupied,"기존 파일");
+  await dialogs({save:occupied,confirm:true});
+  await save().click();
+  await question(/새 파일/);
+  assert.equal(await readFile(occupied,"utf8"),"기존 파일");
+  await dialogs({save:join(fixture.env.AGS_STATE_DIR,"내부.ags-backup"),confirm:true});
+  await save().click();
+  await question(/작업실 밖/);
+
+  // A cancelled beforeunload must not leave an export armed for a later normal close.
+  const resume = join(await fixture.desktop.evaluate(({app})=>app.getPath("userData")),"resume.bin");
+  await mkdir(resume);
+  page.on("dialog", () => {});
+  await dialogs({save:file,confirm:true});
+  await save().click();
+  await question(/초안을 저장하지 못했습니다/);
+  await rm(resume,{recursive:true});
+  await close(page);
+  await assert.rejects(readFile(file),{code:"ENOENT"});
+  page = await open();
+  await message(page).waitFor();
+  assert.equal(await message(page).inputValue(),"미전송 교정 메모");
+  await controls(page);
+  await dialogs({save:file,confirm:true});
+  const exited = fixture.desktop.waitForEvent("close",{timeout:15000});
+  await save().click();
+  await exited;
+  const data = await readFile(file,"utf8");
+  assert.ok(data.includes("전시 인쇄본 확정"));
+  assert.ok(!data.includes("미전송 교정 메모"));
+  const original = await open();
+  await message(original).waitFor();
+  assert.equal(await message(original).inputValue(),"미전송 교정 메모");
+  await controls(original);
+  const restore = button(original,"백업에서 복원");
+  await dialogs({source:file});
+  await restore.click();
+  await question(/새 폴더에 복원/);
+  assert.deepEqual(await readdir(parent),[]);
+  await dialogs({source:occupied,confirm:true});
+  await restore.click();
+  await question(/복원하지 못했습니다/);
+  assert.deepEqual(await readdir(parent),[]);
+  await dialogs({source:file,confirm:true});
+  await restore.click();
+  await question(/복원했습니다/);
+  const names = await readdir(parent);
+  assert.equal(names.length,1);
+  assert.equal(await active(original),id);
+  await close(original);
+  const restored = await open(join(parent,names[0]));
+  await restored.locator(".session-link").filter({hasText:"전시 인쇄본 확정"}).click();
+  await restored.getByText("[mock] 수신한 메시지: 전시 인쇄본 확정",{exact:true}).waitFor();
+  assert.equal(await active(restored),id);
+  assert.equal(await message(restored).inputValue(),"");
+  await close(restored);
+});
+
+test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 120_000 }, async t => {
+  const fixture = await desktopFixture(t);
+  const { executablePath, env, temp, open, close } = fixture;
   const page = await open();
   await page.getByRole("button", { name: "첫 대화 시작" }).click();
   const example=await api(page,"POST","/api/settings/skills/preview",{example:true});
@@ -157,7 +275,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   t.after(() => { if (other.exitCode === null) other.kill(); });
   const [code] = await once(other, "exit", { signal: AbortSignal.timeout(10000) });
   assert.equal(code, 0);
-  assert.equal(desktop.windows().length, 1);
+  assert.equal(fixture.desktop.windows().length, 1);
   async function checkConflict(directory, port, expected) {
     const app = join(dirname(executablePath), "resources/app");
     const child = spawn(join(app, "node.exe"), [join(app, "dist/apps/server/src/main.js")], {
@@ -177,12 +295,12 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   }
   await checkConflict(env.AGS_STATE_DIR, "0", "locked");
   await checkConflict(join(temp, "other"), new URL(page.url()).port, "port");
-  const file = join(await desktop.evaluate(({ app }) => app.getPath("userData")), "resume.bin");
+  const file = join(await fixture.desktop.evaluate(({ app }) => app.getPath("userData")), "resume.bin");
   // Block the atomic rename to exercise the failure dialog without touching real data.
   await mkdir(file);
   // Electron handles beforeunload. Prevent Playwright from accepting it a second time.
   page.on("dialog", () => {});
-  const prompt = await desktop.evaluate(({ BrowserWindow, dialog }) => {
+  const prompt = await fixture.desktop.evaluate(({ BrowserWindow, dialog }) => {
     return new Promise(resolve => {
       dialog.showMessageBoxSync = (_window, options) => {
         resolve(options.message);
@@ -206,7 +324,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await page.getByRole("button",{name:"설정 닫기"}).click();
   // Windows can constrain the initial window to a runner's display. Exercise both layouts explicitly.
   async function setContentWidth(width, currentPage = page) {
-    await desktop.evaluate(({ BrowserWindow }, target) => {
+    await fixture.desktop.evaluate(({ BrowserWindow }, target) => {
       const window = BrowserWindow.getAllWindows()[0];
       window.webContents.setZoomFactor(window.getContentSize()[0] / target);
     }, width);
@@ -329,7 +447,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     const r=el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
   }));
-  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
+  await fixture.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
   await resumed.getByRole("tab",{name:"영상",exact:true}).click();
   await resumed.getByRole("radio",{name:"세로 9:16"}).check();
   await resumed.getByLabel("영상 길이").selectOption("12");
@@ -349,7 +467,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await active(moved), first);
   assert.equal(await message(moved).inputValue(), "첫 대화만의 메모");
   // Verify the browser handoff without opening a real site on the user's machine.
-  await desktop.evaluate(({ shell }) => {
+  await fixture.desktop.evaluate(({ shell }) => {
     globalThis.browserLaunch = Promise.withResolvers();
     shell.openExternal = async url => { globalThis.browserLaunch.resolve(url); };
   });
@@ -386,7 +504,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
     const r=el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
   }));
-  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
+  await fixture.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
   await button("웹 링크").click();
   await button("링크 추가").click();
   await moved.getByLabel("링크 이름").fill("웹 검토");
@@ -395,8 +513,8 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   const external = moved.getByRole("link", {name:/웹 검토/});
   await external.waitFor();
   await external.click();
-  assert.equal(await desktop.evaluate(() => globalThis.browserLaunch.promise), "https://example.org/work#review");
-  assert.equal(desktop.windows().length, 1);
+  assert.equal(await fixture.desktop.evaluate(() => globalThis.browserLaunch.promise), "https://example.org/work#review");
+  assert.equal(fixture.desktop.windows().length, 1);
   await button("프로젝트 자료 닫기").click();
   assert.equal(await message(moved).inputValue(), "첫 대화만의 메모");
   await api(moved, "PUT", `/api/sessions/${first}/archive`, { archived: true });
@@ -425,6 +543,6 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   await deleted.getByRole("button", {name:"＋ 새 대화",exact:true}).click();
   await deleted.waitForFunction(id => sessionStorage.getItem("ags-session") !== id, beforeCopy);
   await deleted.getByText("무엇부터 시작할까요?", {exact:true}).waitFor();
-  await checkClipboard(desktop, deleted);
+  await checkClipboard(fixture.desktop, deleted);
   await close(deleted);
 });
