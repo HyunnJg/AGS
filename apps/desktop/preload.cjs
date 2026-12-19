@@ -7,7 +7,7 @@ if (process.isMainFrame) {
   window.addEventListener("click", event => {
     if (event.isTrusted && event.target.closest?.("button[data-ags-copy]")) copyClick = event;
     const action = event.target.closest?.("button[data-ags-backup]:enabled")?.dataset.agsBackup;
-    if (event.isTrusted && (action === "export" || action === "restore")) {
+    if (event.isTrusted && (action === "export" || action === "restore" || action === "reopen")) {
       ipcRenderer.send("ags:workspace-backup", action);
     }
   }, true);

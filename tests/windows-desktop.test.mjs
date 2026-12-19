@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { _electron as electron } from "playwright";
 import { openProjectMaterials } from "./fixtures/browser-workspace.mjs";
@@ -251,12 +252,125 @@ test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더�
   assert.equal(names.length,1);
   assert.equal(await active(original),id);
   await close(original);
-  const restored = await open(join(parent,names[0]));
+  const destination = join(parent,names[0]);
+  const restored = await open(destination);
   await restored.locator(".session-link").filter({hasText:"전시 인쇄본 확정"}).click();
   await restored.getByText("[mock] 수신한 메시지: 전시 인쇄본 확정",{exact:true}).waitFor();
   assert.equal(await active(restored),id);
   assert.equal(await message(restored).inputValue(),"");
+  await assert.rejects(readFile(join(await fixture.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin")),{code:"ENOENT"});
   await close(restored);
+
+  // The restore succeeded even though the user dismissed the offer to open it.
+  const reopened = await open();
+  await controls(reopened);
+  const other = button(reopened,"다른 작업실 열기");
+  await other.waitFor({timeout:3000});
+  // Capture native menu callbacks and launches without leaving secondary apps running on CI.
+  const history = await fixture.desktop.evaluate(({app,Menu})=>{
+    globalThis.menus = [];
+    Menu.prototype.popup = function() { globalThis.menus.push(this.items); };
+    const cp = process.getBuiltinModule("node:child_process");
+    globalThis.launches = [];
+    const start = cp.spawn;
+    cp.spawn = (exe,args,options)=>{
+      if (exe !== process.execPath) return start(exe,args,options);
+      globalThis.launches.push([args,options.env.AGS_STATE_DIR,options.env.AGS_PORT,options.env.AGS_DESKTOP_REOPEN]);
+      return {on(){},unref(){}};
+    };
+    return app.getPath("userData");
+  });
+  const recentFile = join(history,"recent-workspaces.bin");
+  assert.ok(!(await readFile(recentFile)).includes(Buffer.from(destination)));
+  const launches = () => fixture.desktop.evaluate(()=>globalThis.launches);
+  async function menu() {
+    await other.click();
+    return fixture.desktop.evaluate(()=>globalThis.menus.at(-1).map(item=>item.label));
+  }
+  const pick = index => fixture.desktop.evaluate((_electron,i)=>globalThis.menus.at(-1)[i].click(),index);
+  await other.evaluate(el=>el.click());
+  await dialogs({});
+  const firstMenu = await menu();
+  assert.equal(await fixture.desktop.evaluate(()=>globalThis.menus.length),1);
+  const index = firstMenu.findIndex(text=>text?.includes(names[0]));
+  assert.ok(index>=0);
+  await pick(index);
+  await question(/새 창에서 열까요/);
+  assert.deepEqual(await launches(),[]);
+  await dialogs({confirm:true});
+  await menu();
+  await pick(index);
+  assert.deepEqual(await launches(),[[[],await realpath(destination),"0","1"]]);
+  assert.equal(await active(reopened),id);
+  const moved = join(parent,"이전 작업실 & 검토");
+  await rename(destination,moved);
+  await dialogs({confirm:true});
+  await menu();
+  await pick(index);
+  await question(/열 수 없습니다/);
+  assert.deepEqual(await readdir(parent),[basename(moved)]);
+
+  async function folder(path) {
+    await dialogs({confirm:true});
+    await fixture.desktop.evaluate(({dialog},p)=>{dialog.showOpenDialogSync=()=>[p];},path);
+    await pick((await menu()).indexOf("폴더에서 선택…"));
+  }
+  await folder(parent);
+  await question(/열 수 없습니다/);
+  assert.deepEqual(await readdir(parent),[basename(moved)]);
+  await folder(fixture.env.AGS_STATE_DIR);
+  await question(/현재 작업실/);
+  const invalid = join(parent,"sessions.sqlite");
+  await writeFile(invalid,"사용자 문서");
+  await folder(parent);
+  await question(/열 수 없습니다/);
+  assert.equal(await readFile(invalid,"utf8"),"사용자 문서");
+  await rm(invalid);
+  const unrelated = new DatabaseSync(invalid);
+  unrelated.exec("CREATE TABLE example(id TEXT); PRAGMA user_version=1");
+  unrelated.close();
+  const before = await readFile(invalid);
+  await folder(parent);
+  await question(/열 수 없습니다/);
+  assert.deepEqual(await readFile(invalid),before);
+  const future = join(parent,"새 버전");
+  await mkdir(future);
+  await copyFile(join(moved,"sessions.sqlite"),join(future,"sessions.sqlite"));
+  const newer = new DatabaseSync(join(future,"sessions.sqlite"));
+  newer.exec("PRAGMA user_version=9999");
+  newer.close();
+  await folder(future);
+  await question(/열 수 없습니다/);
+  assert.equal((await launches()).length,1);
+  await folder(moved);
+  assert.equal((await launches()).length,2);
+  assert.equal((await launches())[1][1],await realpath(moved));
+  await folder(moved);
+  assert.equal((await menu()).filter(text=>text?.includes("이전 작업실")).length,1);
+  for (let i=1;i<=5;i++) {
+    const next = join(parent,`예제 ${i}`);
+    await mkdir(next);
+    await copyFile(join(moved,"sessions.sqlite"),join(next,"sessions.sqlite"));
+    await folder(next);
+  }
+  const updated = await menu();
+  assert.deepEqual(updated.filter(text=>text?.includes(" · ")).map(text=>text.split("   ·")[0]),
+    ["예제 5","예제 4","예제 3","예제 2","예제 1"]);
+  await dialogs({});
+  await pick(updated.indexOf("최근 목록 비우기…"));
+  assert.deepEqual(await menu(),updated);
+  await writeFile(recentFile,"손상된 목록");
+  assert.ok((await menu()).includes("최근 목록을 읽을 수 없습니다"));
+  await folder(moved);
+  await question(/최근 목록에 저장하지 못했습니다/);
+  assert.equal((await launches()).length,9);
+  assert.equal(await readFile(recentFile,"utf8"),"손상된 목록");
+  await dialogs({confirm:true});
+  await pick((await menu()).indexOf("최근 목록 비우기…"));
+  assert.ok((await menu()).includes("최근 작업실 없음"));
+  await assert.rejects(readFile(recentFile),{code:"ENOENT"});
+  assert.ok((await readdir(moved)).includes("sessions.sqlite"));
+  await close(reopened);
 });
 
 test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 정상 종료", { timeout: 120_000 }, async t => {
