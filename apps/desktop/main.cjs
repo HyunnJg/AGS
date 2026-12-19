@@ -4,6 +4,7 @@ const { createHash, randomBytes } = require("node:crypto");
 const { homedir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { attachResume } = require("./resume.cjs");
+const { attachBackup } = require("./backup.cjs");
 
 const directory = resolve(process.env.AGS_STATE_DIR || join(homedir(), ".ags", "private"));
 const profile = createHash("sha256").update(directory.toLowerCase()).digest("hex");
@@ -12,6 +13,7 @@ app.setPath("userData", join(app.getPath("appData"), "AGS", profile));
 let window;
 let server;
 let stopping = false;
+let backup;
 
 function stop() {
   if (stopping) return;
@@ -49,6 +51,7 @@ function openWorkspace(origin, token) {
   const web = window.webContents;
   const trusted = event => event.senderFrame === web.mainFrame && web.mainFrame.url === `${origin}/`;
   attachResume(web, trusted);
+  backup = attachBackup(window, directory, trusted);
   web.ipc.handle("ags:copy-text", async (event, text) => {
     if (stopping || !trusted(event) || typeof text !== "string") return false;
     await clipboard.writeText(text);
@@ -76,6 +79,7 @@ function openWorkspace(origin, token) {
       buttons: ["계속 작성", "저장 없이 닫기"], defaultId: 0, cancelId: 0,
     });
     if (choice === 1) event.preventDefault();
+    else backup.cancelExport();
   });
   window.on("closed", stop);
   window.loadURL(origin).then(() => window.show()).catch(() => fail("startup"));
@@ -100,9 +104,12 @@ function launch() {
     fail("startup");
   });
   // An explicitly disconnected IPC pipe can outlive the process's exit event.
-  server.once("exit", () => {
+  server.once("exit", async (code) => {
     clearTimeout(timeout);
-    if (stopping) return app.quit();
+    if (stopping) {
+      await backup?.afterShutdown(code === 0);
+      return app.quit();
+    }
     if (!window) return fail("startup");
     window.webContents.session.webRequest.onBeforeSendHeaders(null);
     dialog.showErrorBox("AGS 서버가 종료됐습니다", "쓰던 초안을 복사한 뒤 창을 닫고 다시 실행하세요.");

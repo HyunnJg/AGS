@@ -51,11 +51,11 @@ try {
   const app = join(stage, "resources/app");
   await mkdir(app, { recursive: true });
   await writeFile(join(app, "package.json"), JSON.stringify({ name: "ags", productName: "AGS", main: "main.cjs", type: "module" }));
-  for (const name of ["main.cjs", "preload.cjs", "resume.cjs"]) {
+  for (const name of ["main.cjs", "preload.cjs", "resume.cjs", "backup.cjs"]) {
     await copyFile(join(root, "apps/desktop", name), join(app, name));
   }
   await copyFile(process.execPath, join(app, "node.exe"));
-  for (const name of ["dist/apps/server", "dist/packages", "dist/web", "examples/P2-workspace", "examples/extensions",
+  for (const name of ["dist/apps/server", "dist/packages", "dist/web", "dist/scripts/state-backup.js", "examples/P2-workspace", "examples/extensions",
     "examples/skills/exhibition-promo/SKILL.md"]) {
     await cp(join(root, name), join(app, name), { recursive: true });
   }

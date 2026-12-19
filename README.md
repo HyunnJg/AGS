@@ -14,6 +14,8 @@
 
 종료 시 Windows 사용자 계정으로 암호화한 복원 파일을 `%APPDATA%\AGS\<데이터 폴더 경로의 해시>\resume.bin`에 저장합니다. 이 파일은 AGS 백업에 포함되지 않으며 다른 데이터 폴더와 공유하지 않습니다. 저장에 실패하면 **계속 작성**을 선택해 초안을 복사해 두세요. 강제 종료 시에는 직전 정상 종료 이후의 변경이 유실될 수 있습니다.
 
+**설정 → 고급 기능 → 작업실 백업과 복원**에서 [백업 파일을 만들거나 새 폴더로 복원](docs/USER_GUIDE.md#작업실-백업과-복원)할 수 있습니다. 백업은 창이 정상 종료된 뒤 저장됩니다. 대화와 첨부 발췌가 평문으로 담기므로 비공개 폴더를 선택하세요.
+
 소스에서 패키지를 만들려면 Windows x64에서 `.node-version`의 Node.js로 의존성을 설치하고 `pnpm run build`, `pnpm run desktop:package`를 실행하세요. 공식 Electron 배포본을 받아 SHA-256을 확인한 뒤 `dist/AGS-Desktop`을 만듭니다. 다시 빌드할 때는 `pnpm run desktop:package dist/AGS-Desktop-2`처럼 새 출력 폴더를 지정하세요.
 
 ### 브라우저로 열기
