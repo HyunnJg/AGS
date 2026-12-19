@@ -22,8 +22,11 @@ function stop() {
     app.quit();
     return;
   }
-  if (server.connected) server.disconnect();
-  setTimeout(() => server.kill(), 5000).unref();
+  // A backup can start another server in this process. Only stop the old child.
+  const child = server;
+  const force = setTimeout(() => child.kill(), 5000).unref();
+  child.once("exit", () => clearTimeout(force));
+  if (child.connected) child.disconnect();
 }
 
 const failures = {
@@ -60,7 +63,8 @@ function openWorkspace(origin, token) {
   });
   web.session.setPermissionRequestHandler((_web, _permission, respond) => respond(false));
   web.session.setPermissionCheckHandler(() => false);
-  web.session.webRequest.onBeforeSendHeaders((details, respond) => {
+  const requests = web.session.webRequest;
+  requests.onBeforeSendHeaders((details, respond) => {
     const { requestHeaders, url, frame } = details;
     if (!stopping && details.webContentsId === web.id && frame === web.mainFrame &&
         url.startsWith(`${origin}/api/`) && requestHeaders.Authorization === "Bearer ags-desktop") {
@@ -82,16 +86,21 @@ function openWorkspace(origin, token) {
     if (choice === 1) event.preventDefault();
     else backup.cancelExport();
   });
-  window.on("closed", stop);
-  window.loadURL(origin).then(() => window.show()).catch(() => fail("startup"));
+  window.on("closed", () => {
+    requests.onBeforeSendHeaders(null);
+    stop();
+  });
+  window.loadURL(origin).then(() => {
+    if (!web.isDestroyed()) window.show();
+  }).catch(() => { if (!web.isDestroyed()) fail("startup"); });
 }
 
-function launch() {
+function launch(reopen = false) {
   const token = randomBytes(32).toString("hex");
   server = spawn(join(__dirname, "node.exe"), [join(__dirname, "dist/apps/server/src/main.js")], {
     cwd: __dirname, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
     env: { ...process.env, AGS_STATE_DIR: directory, AGS_DESKTOP_PICKER: "1", AGS_DESKTOP_IPC: "1",
-      AGS_PORT: process.env.AGS_PORT || "0", AGS_LOCAL_TOKEN: token },
+      ...(reopen && { AGS_DESKTOP_REOPEN: "1" }), AGS_PORT: process.env.AGS_PORT || "0", AGS_LOCAL_TOKEN: token },
   });
   const timeout = setTimeout(() => fail("startup"), 60000);
   server.once("message", message => {
@@ -108,8 +117,14 @@ function launch() {
   server.once("exit", async (code) => {
     clearTimeout(timeout);
     if (stopping) {
-      await backup?.afterShutdown(code === 0);
-      return app.quit();
+      const resume = await backup?.afterShutdown(code === 0);
+      if (!resume) return app.quit();
+      // Keep the instance lock and the original profile, including any legacy drafts.
+      window = undefined;
+      backup = undefined;
+      stopping = false;
+      try { launch(true); } catch { fail("startup"); }
+      return;
     }
     if (!window) return fail("startup");
     window.webContents.session.webRequest.onBeforeSendHeaders(null);
@@ -135,5 +150,5 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
   app.on("window-all-closed", stop);
-  app.whenReady().then(launch).catch(() => fail("startup"));
+  app.whenReady().then(() => launch()).catch(() => fail("startup"));
 }
