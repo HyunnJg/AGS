@@ -132,6 +132,11 @@ async function desktopFixture(t) {
   });
   async function open(directory = env.AGS_STATE_DIR) {
     desktop = await electron.launch({ executablePath, env:{...env, AGS_STATE_DIR:directory}, timeout: 20000 });
+    // A real restore/focus request must not redirect the user's typing into the test app.
+    await desktop.evaluate(({ app, BrowserWindow }) => {
+      app.on("browser-window-created", (_event,window) => window.setFocusable(false));
+      for (const window of BrowserWindow.getAllWindows()) window.setFocusable(false);
+    });
     const page = await desktop.firstWindow({ timeout: 15000 });
     page.setDefaultTimeout(10000);
     await page.waitForLoadState("domcontentloaded");
@@ -392,6 +397,9 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   await b.getByRole("button",{name:"첫 대화 시작"}).click();
   await message(a).fill("원본 초안");
   await message(b).fill("복원본 초안");
+  // CDP can send keys even to a non-focusable native window. Leave neither editor active.
+  await message(a).blur();
+  await message(b).blur();
   assert.equal(await message(a).inputValue(),"원본 초안");
   assert.equal(await message(b).inputValue(),"복원본 초안");
   const title = ({BrowserWindow}) => BrowserWindow.getAllWindows()[0].getTitle();
@@ -409,9 +417,13 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     const {workspaceLabel,workspaceIdentity} = load("./workspaces.cjs");
     return workspaceLabel(workspaceIdentity(path.join(process.getBuiltinModule("node:os").homedir(),".ags","private")));
   }),"기본 작업실");
-  await target.desktop.evaluate(({app})=>{
+  await target.desktop.evaluate(({app,BrowserWindow})=>{
     globalThis.activations = 0;
     app.on("second-instance",()=>globalThis.activations++);
+    const window = BrowserWindow.getAllWindows()[0];
+    const focus = window.focus.bind(window);
+    globalThis.focusRequests = 0;
+    window.focus = () => { globalThis.focusRequests++; focus(); };
   });
   await button("설정").click();
   await button("고급 기능").click();
@@ -454,6 +466,13 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     assert.ok((await source.desktop.evaluate(()=>globalThis.confirmed)).includes(label));
     await until(()=>target.desktop.evaluate(({BrowserWindow},count)=>globalThis.activations===count &&
       !BrowserWindow.getAllWindows()[0].isMinimized(),index+1));
+    assert.deepEqual(await target.desktop.evaluate(({BrowserWindow})=>{
+      const window = BrowserWindow.getAllWindows()[0];
+      return [globalThis.focusRequests, window.isFocusable(), window.isFocused()];
+    }),[index+1,false,false]);
+    await b.keyboard.press(index ? "k" : "s");
+    assert.equal(await message(b).inputValue(),"복원본 초안");
+    await b.keyboard.press("Backspace");
     await until(()=>readFile(history).then(()=>true,()=>false));
     assert.equal(target.desktop.windows().length,1);
     assert.equal(await message(b).inputValue(),"복원본 초안");
