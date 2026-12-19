@@ -92,7 +92,12 @@ function openWorkspace(origin, token) {
     stop();
   });
   window.loadURL(origin).then(() => {
-    if (!web.isDestroyed()) window.show();
+    if (stopping || web.isDestroyed()) return;
+    window.show();
+    // The opener may already be gone. Its IPC channel is independent of the server's.
+    if (process.connected && ["1", "default"].includes(process.env.AGS_DESKTOP_REOPEN)) {
+      process.send("workspace-shown", () => {});
+    }
   }).catch(() => { if (!web.isDestroyed()) fail("startup"); });
 }
 

@@ -120,29 +120,43 @@ function workspacePicker(window, directory, inform, confirm, available) {
     };
     try {
       const mode = openMode(folder);
+      const handoff = mode === "focus-only";
+      const waitForWindow = addToRecent && !handoff;
       // All entries labelled as the default workspace must recover the same profile.
       const reopen = isDefault(folder) && mode === "1" ? "default" : mode;
       const child = childProcess.spawn(process.execPath, [], {
-        detached: true, stdio: "ignore",
+        detached: true, stdio: waitForWindow ? ["ignore", "ignore", "ignore", "ipc"] : "ignore",
         env: { ...process.env, AGS_STATE_DIR: folder, AGS_PORT: "0", AGS_DESKTOP_REOPEN: reopen },
       });
-      const handoff = mode === "focus-only";
-      const request = handoff || previous ? { folder, previous } : undefined;
+      const request = handoff || addToRecent ? { folder, previous } : undefined;
       activation = request;
-      child.on("error", () => {
+      const cancel = () => {
         if (activation === request) activation = undefined;
+      };
+      child.on("error", () => {
+        cancel();
         failed();
       });
-      if (request) {
-        // Don't discard a previous location until the new process starts or the existing window accepts.
-        child.on(handoff ? "exit" : "spawn", code => {
+      if (handoff) {
+        child.on("exit", code => {
           if (window.isDestroyed() || activation !== request) return;
           activation = undefined;
-          if (handoff && code !== 0) {
+          if (code !== 0) {
             inform("다른 프로그램에서 사용 중인 작업실입니다.", "사용 중인 서버나 프로그램을 종료한 뒤 다시 여세요.");
           } else if (addToRecent) remember(folder, previous);
         });
-      } else if (addToRecent) remember(folder);
+      } else if (waitForWindow) {
+        // A successful spawn can still fail to open the database or load the page.
+        child.once("disconnect", cancel);
+        child.once("exit", cancel);
+        child.once("message", message => {
+          if (message === "workspace-shown" && !window.isDestroyed() && activation === request) {
+            remember(folder, previous);
+          }
+          if (child.connected) child.disconnect();
+        });
+        child.channel?.unref();
+      }
       child.unref();
     } catch {
       failed();
