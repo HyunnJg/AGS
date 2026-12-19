@@ -6,7 +6,7 @@
 
 ## 외부 앱용 개발자 API
 
-**섹션 설정 → 외부 앱 공유**에서 공유할 발췌를 선택하고 읽기를 승인하면 앱 전용 키가 한 번 표시된다. 요청 주소는 **외부 앱 연결 방법**에서 확인한다. **설정 → 기능·확장 → 개발자 API**에서 발급한 키의 읽기 범위를 확인하거나 키를 회수할 수 있다. 같은 PC의 앱은 `GET /api/developer/v1/excerpts`에 `Authorization: Bearer <개발자 키>`를 보내면 된다. 응답은 다음과 같은 JSON이다.
+**이 대화 설정 → 외부 앱 공유**에서 공유할 발췌를 선택하고 읽기를 승인하면 앱 전용 키가 한 번 표시된다. 요청 주소는 **외부 앱 연결 방법**에서 확인한다. **설정 → 기능·확장 → 개발자 API**에서 발급한 키의 읽기 범위를 확인하거나 키를 회수할 수 있다. 같은 PC의 앱은 `GET /api/developer/v1/excerpts`에 `Authorization: Bearer <개발자 키>`를 보내면 된다. 응답은 다음과 같은 JSON이다.
 
 ```json
 {"excerpts":[{"id":"example-excerpt-id","text":"개막은 일요일로 확정했다."}]}
@@ -310,6 +310,7 @@ SQLite는 WAL과 synchronous=NORMAL을 사용한다. 스트림은 즉시 전송�
 | `POST /api/projects/folder-preview` | `{path}`로 서버의 폴더를 확인하고 정규화한 경로, 폴더 식별값, 제안 이름, 기존 연결을 `{path,key,name,matches:[{sectionId,label,writable}]}`로 반환한다. 프로젝트와 대화는 변경하지 않는다. |
 | `POST /api/projects/connect-folder` | 미소속 대화에서 `{sessionId,sectionRevision,path,key,writable,approved:true}`와 함께 새 프로젝트의 `name` 또는 기존 연결의 `sectionId` 중 하나만 보낸다. 기존 연결은 저장 권한이 일치해야 한다. 폴더 식별값, 중복, 대화 소속과 버전을 다시 확인하고 프로젝트·일반 섹션 생성과 대화 연결을 한 트랜잭션으로 처리한다. 성공 시 갱신된 대화를 반환한다. 폴더·권한이나 소속 충돌은 409다. 모델의 자동 조회를 허용하지 않는다. |
 | `POST /api/projects`, `POST /api/projects/{id}/sections` | `{name}`으로 생성하고 `{id}`를 반환한다. 프로젝트와 기본 ‘일반’ 섹션은 함께 생성한다. |
+| `PUT /api/projects/{id}/sections/{section}/name` | `{previous,name}`으로 이전 이름을 대조하고 앞뒤 공백을 제거한 이름을 저장해 `{name}`을 반환한다. 새 이름이 공백뿐이거나 100자를 넘으면 400, 해당 프로젝트의 섹션이 아니면 404다. 이전 이름이 다르면 409와 `{error:"section_name_changed",name}`으로 현재 이름을 알린다. 대화 소속과 `sectionRevision`은 그대로 유지한다. |
 | `GET /api/projects/{id}/sections/{section}/web-links` | 해당 섹션의 등록 링크를 등록순으로 반환한다. 각 항목은 `{id,name,url,revision,github?,githubAccount?}`이다. 자료 모음은 이 목록을 GitHub 고정 문서와 일반 웹 링크로 나눠 표시한다. 프로젝트와 섹션이 맞지 않으면 404다. |
 | `POST /api/projects/{id}/sections/{section}/web-links` | `{name,url}`로 등록한다. 이름은 최대 80자, HTTPS 주소는 정규화 후 최대 2,048자다. 사용자 정보와 주요 토큰·서명 매개변수는 거부한다. 잘못된 입력은 400, 성공하면 201과 버전 1의 항목을 반환한다. |
 | `PUT /api/projects/{id}/sections/{section}/web-links/{link}` | `{name,url,revision}`으로 수정하고 버전을 1 올린 항목을 반환한다. 수정·삭제 모두 섹션 안에서 해당 ID와 버전이 일치하지 않으면 409 `web_link_changed`다. |

@@ -598,6 +598,14 @@ export class SessionStore {
     this.db.prepare("INSERT INTO sections VALUES(?,?,?)").run(id, projectId, name);
     return id;
   }
+  renameSection(projectId: string, id: string, previous: string, name: string) {
+    const result = this.db.prepare("UPDATE sections SET name=? WHERE projectId=? AND id=? AND name=?")
+      .run(name, projectId, id, previous);
+    if (result.changes) return { changed: true, name };
+    const current = this.db.prepare("SELECT name FROM sections WHERE projectId=? AND id=?").get(projectId, id);
+    if (!current) throw new WorkspaceError(404, "unknown_section");
+    return { changed: false, name: String(current.name) };
+  }
   project(id: string) {
     return this.db.prepare("SELECT root,identity,writeGrant FROM projects WHERE id=?").get(id) as
       | { root: string | null; identity: string | null; writeGrant: string | null }

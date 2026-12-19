@@ -28,7 +28,7 @@ import {
 import { api } from "./api.ts";
 import { SkillManager } from "./DocumentSkills.tsx";
 
-const categories = ["AI 제공자", "테마", "작업 바로가기", "대화 설정", "기억·지식 검색", "기능·확장", "고급 기능"];
+const categories = ["AI 제공자", "테마", "작업 바로가기", "모든 대화의 기본값", "기억·지식 검색", "기능·확장", "고급 기능"];
 const featurePages = ["확장 관리", "작업 절차", "독립 검토", "개발자 API"];
 
 function ModelList({
@@ -315,7 +315,7 @@ export function SettingsCenter({
     // A plugin page can run code on mount. Only return to its manager.
     if (themeOpen) close({ section: "테마" });
     else if (embeddingVisit) returnToMemory();
-    else if (section === "대화 설정") close({ section, tab });
+    else if (section === "모든 대화의 기본값") close({ section, tab });
     else if (section === "AI 제공자") close({ section, role });
     else close({ section: categories.includes(category) ? section : "확장 관리" });
   }
@@ -397,8 +397,8 @@ export function SettingsCenter({
               ))}
             </fieldset>
           )}
-          {section === "대화 설정" && (
-            <fieldset disabled={saving} className="settings-tabs" aria-label="대화 설정 항목">
+          {section === "모든 대화의 기본값" && (
+            <fieldset disabled={saving} className="settings-tabs" aria-label="모든 대화의 기본값 항목">
               {["공용 지침", "분야 프리셋", "응답 언어", "답변 표시 규칙"].map((item) => (
                 <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>
                   {item}
@@ -408,13 +408,13 @@ export function SettingsCenter({
           )}
           {section === "작업 바로가기" ? (
             <RailSettings rail={rail} token={token} extensions={extensions} />
-          ) : section === "대화 설정" && tab === "분야 프리셋" ? (
+          ) : section === "모든 대화의 기본값" && tab === "분야 프리셋" ? (
             <PresetLibrary token={token} />
-          ) : section === "대화 설정" && tab === "답변 표시 규칙" ? (
+          ) : section === "모든 대화의 기본값" && tab === "답변 표시 규칙" ? (
             <DisplayRules token={token} onSaved={onRulesSaved} />
-          ) : section === "대화 설정" && tab === "응답 언어" ? (
+          ) : section === "모든 대화의 기본값" && tab === "응답 언어" ? (
             <LanguageSetting token={token} />
-          ) : section === "대화 설정" ? (
+          ) : section === "모든 대화의 기본값" ? (
             <SharedPrompt token={token} session={session} />
           ) : section === "AI 제공자" ? (
             <div>

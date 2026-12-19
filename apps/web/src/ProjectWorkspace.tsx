@@ -718,6 +718,7 @@ export type ProjectDestination =
   | { action: "create"; projectId?: never; sectionId?: never };
 
 export function ProjectWorkspace({
+  sectionNames,
   onCatalog,
   openActivity,
   referenceCount,
@@ -740,6 +741,7 @@ export function ProjectWorkspace({
   openSession,
 }: {
   destination: ProjectDestination | undefined;
+  sectionNames: ReadonlyMap<string, string>;
   onCatalog: (catalog: WorkspaceCatalog) => void;
   openActivity: (project: string) => void;
   referenceCount: number | undefined;
@@ -810,6 +812,7 @@ export function ProjectWorkspace({
   const missingSection = project && destination?.projectId === project.id && destination.sectionId
     && destination.sectionId === sectionId && !selectedSection;
   const section = selectedSection ?? (missingSection ? undefined : sections[0]);
+  const sectionName = section && (sectionNames.get(section.id) ?? section.name);
   const layout = useRef<HTMLDivElement>(null);
   const focused = useRef<ProjectDestination>(undefined);
   useLayoutEffect(() => {
@@ -855,7 +858,7 @@ export function ProjectWorkspace({
         {!catalog && !error && <small>불러오는 중…</small>}
         {project && <p className="project-breadcrumb"
           data-project={project.id} data-section={section?.id}>
-          <span>{project.name}</span>{section && <> / <span>{section.name}</span></>}
+          <span>{project.name}</span>{section && <> / <span>{sectionName}</span></>}
         </p>}
         {catalog && (!catalog.projects.length || action === "create") && <ProjectCreation first={!catalog.projects.length} token={token}
           refresh={async id => { await refresh(id); showProject("files"); }} />}
@@ -886,7 +889,7 @@ export function ProjectWorkspace({
       <div className="project-body knowledge-body" hidden={!knowledge}>
         {error && <p role="alert">{error}</p>}
         {!catalog && !error && <small>불러오는 중…</small>}
-        {project && <p>{project.name}{section && ` / ${section.name}`}</p>}
+        {project && <p>{project.name}{section && ` / ${sectionName}`}</p>}
         {project?.root && section ? (
           <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project}
             section={section} current={current} refresh={refresh} knowledge active={open && knowledge} />

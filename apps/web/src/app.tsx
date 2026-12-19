@@ -576,7 +576,7 @@ function Conversation({
         </div>
         <div className="chat-controls">
           {headerActions}
-          <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>섹션 설정</button>
+          <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화 설정</button>
         </div>
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
@@ -871,8 +871,22 @@ function Workspace({ token }: { token: string }) {
   const launcher = useRef<ConversationLauncher>(null);
   const sidebar = useRef<HTMLDialogElement>(null);
   const sidebarLauncher = useRef<HTMLButtonElement>(null);
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessionRows, setSessions] = useState<Session[]>([]);
   const [sidebarCatalog, setSidebarCatalog] = useState<WorkspaceCatalog>();
+  // A name change does not change membership or invalidate an in-flight chat response.
+  const sectionNames = useMemo(() => new Map(sidebarCatalog?.sections.map(s => [s.id, s.name])), [sidebarCatalog]);
+  const sessions = useMemo(() => sessionRows.map(row => {
+    const name = row.sectionId && sectionNames.get(row.sectionId);
+    if (!name || name === row.sectionName) return row;
+    return { ...row, sectionName: name, sectionLabel: `${row.projectName} / ${name}` };
+  }), [sessionRows, sectionNames]);
+  function sectionRenamed(id: string, name: string) {
+    setSidebarCatalog(catalog => catalog && {
+      ...catalog, sections: catalog.sections.map(s => s.id === id ? {...s, name} : s),
+    });
+    if (!sectionNames.has(id)) setSessions(rows => rows.map(row => row.sectionId === id
+      ? {...row, sectionName: name, sectionLabel: `${row.projectName} / ${name}`} : row));
+  }
   const [move, setMove] = useState<{ id: string; opener?: HTMLButtonElement }>();
   const moving = move && sessions.find(s => s.id === move.id);
   function sectionChanged(linked: Session) {
@@ -1409,8 +1423,9 @@ function Workspace({ token }: { token: string }) {
               showProject("files", {projectId, action});
             }
           }}
-          sectionAction={(project, section, label, chats) => <>
-            <SectionConversations section={section} label={label} chats={chats} current={currentSession}
+          sectionAction={(project, section, label, chats, name) => <>
+            <SectionConversations token={token} project={project} section={section} name={name} renamed={value=>sectionRenamed(section,value)}
+              label={label} chats={chats} current={currentSession}
               locked={locked || running.includes(id) || remoteId === id} changeSection={changeCurrentSection}
               openSession={chat => select(chat.id)} openFiles={opener => openProjectPanel(opener, {projectId:project, sectionId:section})} />
             <SectionChatMenu token={token} project={project}
@@ -1525,6 +1540,7 @@ function Workspace({ token }: { token: string }) {
         }} />}
       {panel.projectPage && (
         <ProjectWorkspace
+          sectionNames={sectionNames}
           referenceCount={referenceCount}
           onCatalog={setSidebarCatalog}
           destination={panel.destination}

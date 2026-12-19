@@ -23,6 +23,7 @@ const workspaceMessages: Record<string, string> = {
   invalid_web_link: "링크 이름과 HTTPS 주소를 확인하세요. 인증 정보가 포함된 주소는 등록할 수 없습니다.",
   web_link_changed: "다른 창에서 링크가 변경되거나 삭제됐습니다. 목록으로 돌아가 다시 확인하세요.",
   unknown_section: "이 프로젝트에서 섹션을 찾을 수 없습니다.",
+  invalid_name: "이름은 100자 이내로 입력하세요. 공백만 사용할 수 없습니다.",
   invalid_github_document: "GitHub 문서의 전체 커밋 SHA가 포함된 고정 링크를 확인하세요.",
   github_document_missing: "GitHub에서 문서를 찾을 수 없습니다. 커밋과 파일 경로, 읽기 권한을 확인하세요.",
   invalid_github_key: "github_pat_로 시작하는 GitHub 세분화 토큰을 입력하세요.",
@@ -278,6 +279,7 @@ export async function api(
       if (body.error === "github_auth_invalid" || body.error === "github_cli_login")
         throw new GitHubAuthError(workspaceMessages[body.error]);
       if (body.error === "write_conflict") throw new WriteConflict(workspaceMessages.write_conflict);
+      if (body.error === "section_name_changed") throw new TitleConflict(body.name);
       if (body.error === "search_result_changed")
         throw new SearchResultChanged(workspaceMessages.search_result_changed);
       throw new Error(

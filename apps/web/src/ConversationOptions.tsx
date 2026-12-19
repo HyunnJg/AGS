@@ -16,9 +16,9 @@ export function ConversationOptions({ token, session, turns, draft, references, 
 }) {
   const [page, setPage] = useState("컨텍스트 제어");
   const [issuing, setIssuing] = useState(false);
-  return <ChatDialog pending={issuing} title="섹션 설정" className="conversation-options" close={close}>
+  return <ChatDialog pending={issuing} title="이 대화 설정" className="conversation-options" close={close}>
     <div className="settings-detail">
-      <fieldset disabled={issuing} className="settings-tabs" aria-label="섹션 설정 항목">
+      <fieldset disabled={issuing} className="settings-tabs" aria-label="이 대화 설정 항목">
         {["컨텍스트 제어", "내보내기", "외부 앱 공유"].map(item => (
           <button key={item} type="button" aria-pressed={page === item} onClick={() => setPage(item)}>{item}</button>
         ))}

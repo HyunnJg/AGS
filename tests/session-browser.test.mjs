@@ -187,7 +187,7 @@ test("설정 본문과 지침 편집칸은 남는 공간을 쓰고 설정 메뉴
   const originalWidth = (await draft.boundingBox()).width;
   await page.getByRole("button",{name:"설정",exact:true}).click();
   const settings = page.getByRole("dialog",{name:"설정",exact:true});
-  await settings.getByRole("button",{name:"대화 설정",exact:true}).click();
+  await settings.getByRole("button",{name:"모든 대화의 기본값",exact:true}).click();
   const prompt = settings.getByLabel("모든 대화의 공용 지침");
   await prompt.fill("출처는 파일명과 줄 번호로 표시해 주세요.");
   async function measure(width) {
@@ -229,7 +229,7 @@ test("좁은 설정 화면에서 지침 편집 중 저장과 대화 복귀가 �
   const settings = page.getByRole("dialog",{name:"설정",exact:true});
   const button = name=>settings.getByRole("button",{name,exact:true});
   await page.getByRole("button",{name:"설정",exact:true}).click();
-  await button("대화 설정").click();
+  await button("모든 대화의 기본값").click();
   const prompt = settings.getByLabel("모든 대화의 공용 지침");
   const text = "검토한 근거와 결정 내용을 구분해 주세요.";
   await prompt.fill(text);
@@ -280,7 +280,7 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   const mode = editor.getByLabel("화면 밝기");
   const apply = editor.getByRole("button", { name: "테마 적용" });
   const pick = name => editor.getByRole("radio", { name, exact: true }).check();
-  await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+  await page.getByRole("button", { name: "모든 대화의 기본값", exact: true }).click();
   await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
   await page.getByText(/정규식 규칙은 모든 대화에 적용/).waitFor();
   const sample = page.getByLabel("테스트 문장");
@@ -311,7 +311,7 @@ test("테마 미리보기에서 밝기와 팔레트를 따로 적용하고 취�
   assert.equal(await layout.evaluate(el=>el.scrollTop),offset);
   await opener.click();
   await pick("자주");
-  await settings.getByRole("button", {name:"대화 설정",exact:true}).click();
+  await settings.getByRole("button", {name:"모든 대화의 기본값",exact:true}).click();
   assert.equal(await sample.inputValue(), "편집 중인 설정");
   assert.equal(await root.getAttribute("data-palette"), "white");
 
@@ -558,12 +558,12 @@ test("설정 복원은 마지막 분류와 하위 항목만 기억하고 명령�
   const selected = async name=>assert.equal(await button(name).getAttribute("aria-pressed",{timeout:3000}),"true",name);
   await button("첫 대화 시작").click();
   await button("설정").click();
-  await button("대화 설정").click();
+  await button("모든 대화의 기본값").click();
   const prompt = page.getByLabel("모든 대화의 공용 지침");
   await prompt.fill("저장하지 않은 문구");
   await page.keyboard.press("Escape");
   await button("설정").click();
-  await selected("대화 설정");
+  await selected("모든 대화의 기본값");
   assert.equal(await prompt.inputValue(),"");
   await button("응답 언어").click();
   await button("설정 닫기").click();
@@ -1124,10 +1124,10 @@ test("반복 로그를 접고 재시작한 뒤 새 대화에서 예산 밖 승�
   const open = async id => {
     await page.evaluate(value => sessionStorage.setItem("ags-session",value), id);
     await page.reload();
-    await page.getByRole("button",{name:"섹션 설정", exact:true}).click();
+    await page.getByRole("button",{name:"이 대화 설정", exact:true}).click();
   };
   await open(chat.id);
-  const options = page.getByRole("dialog",{name:"섹션 설정",exact:true});
+  const options = page.getByRole("dialog",{name:"이 대화 설정",exact:true});
   const setting = options.getByLabel("반복 로그 자동 정리");
   await setting.selectOption("1");
   await options.getByRole("button",{name:"전송 미리보기"}).click();
@@ -1245,7 +1245,7 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
       assert.ok(memory[1].includes(decision) && memory[1].includes(followup) && !memory[1].includes(proposal));
       await page.evaluate(session => sessionStorage.setItem("ags-session", session), fresh.id);
       await page.reload();
-      await page.getByRole("button", { name: "섹션 설정", exact: true }).click();
+      await page.getByRole("button", { name: "이 대화 설정", exact: true }).click();
       await page.getByRole("button", { name: "전송 미리보기" }).click();
       await page.getByText("섹션 기억 · 최근 1번째 구간 요약", {exact: true}).click();
       const openOriginal = page.getByRole("button", {name: "원본 대화 구간 열기"});
@@ -1257,7 +1257,7 @@ test("두 구간을 승인한 뒤 재시작하면 같은 섹션의 새 대화만
       await page.keyboard.press("Escape");
       await source.waitFor({state: "hidden"});
       await openOriginal.and(page.locator(":focus")).waitFor();
-      await page.getByRole("button", { name: "섹션 설정 닫기", exact: true }).click();
+      await page.getByRole("button", { name: "이 대화 설정 닫기", exact: true }).click();
     } else {
       assert.deepEqual(preview.checkpointSources, []);
       for (const text of [proposal, decision, followup]) assert.ok(!messages.some(m => m.includes(text)));
@@ -1800,10 +1800,10 @@ test(
     await page.getByText(dir, { exact: true }).waitFor();
     const exportChat = page.getByRole("button", {name:"대화 Markdown 다운로드"});
     assert.equal(await exportChat.count(), 0);
-    const optionsButton = page.getByRole("button", { name: "섹션 설정", exact: true });
+    const optionsButton = page.getByRole("button", { name: "이 대화 설정", exact: true });
     async function openExport() {
       await optionsButton.click();
-      await page.getByRole("dialog", { name: "섹션 설정", exact: true }).getByRole("button", { name: "내보내기", exact: true }).click();
+      await page.getByRole("dialog", { name: "이 대화 설정", exact: true }).getByRole("button", { name: "내보내기", exact: true }).click();
     }
     async function readMarkdownDownload(button = exportChat) {
       const pending = page.waitForEvent("download");
@@ -1811,7 +1811,7 @@ test(
       const file = await pending;
       return { name: file.suggestedFilename(), content: await readFile(await file.path(), "utf8") };
     }
-    await page.getByRole("button", {name: "대화 설정", exact: true}).click();
+    await page.getByRole("button", {name: "모든 대화의 기본값", exact: true}).click();
     await page.getByRole("button", {name: "분야 프리셋"}).click();
     const registeredPresets = page.getByRole("region", {name: "등록된 프리셋"});
     await registeredPresets.getByText("등록된 프리셋이 없습니다.").waitFor();
@@ -1943,7 +1943,7 @@ test(
     const settingsButton = page.getByRole("button", { name: "설정", exact: true });
     const presetTab = page.getByRole("button", { name: "분야 프리셋" });
     await settingsButton.click();
-    await page.getByRole("button", {name:"대화 설정", exact:true}).click();
+    await page.getByRole("button", {name:"모든 대화의 기본값", exact:true}).click();
     await presetTab.click();
     await savedProfile.click();
     await registeredPresets.getByRole("button", { name: "프리셋 보관" }).click();
@@ -1956,7 +1956,7 @@ test(
     assert.equal(await picker.inputValue(), "general");
     assert.equal(await picker.locator(`option[value="${profileId}"]`).count(), 0);
     await settingsButton.click();
-    await page.getByRole("button", {name:"대화 설정", exact:true}).click();
+    await page.getByRole("button", {name:"모든 대화의 기본값", exact:true}).click();
     await presetTab.click();
     await registeredPresets.getByText(archivedName, { exact: true }).click();
     await registeredPresets.getByRole("button", { name: "선택 목록에 복원" }).click();
@@ -1970,7 +1970,7 @@ test(
     assert.equal(await page.locator("article").count(), 1);
     await page.getByLabel("메시지").fill("오래 걸리는 요청");
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", {name:"대화 설정", exact:true}).click();
+    await page.getByRole("button", {name:"모든 대화의 기본값", exact:true}).click();
     await page.getByRole("button", { name: "공용 지침" }).click();
     await page.getByText("고정 지침 미리보기", {exact: true}).click();
     await page.locator(".context-preview pre").filter({hasText: "한국어로 답하세요."}).waitFor();
@@ -2226,7 +2226,7 @@ test(
     assert.ok(await page.getByRole("dialog", { name: "설정", exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth));
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+    await page.getByRole("button", { name: "모든 대화의 기본값", exact: true }).click();
     await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
     await page.getByRole("button", { name: "규칙 추가" }).click();
     await page.getByLabel("이름", { exact: true }).fill("응답 머리말");
@@ -2301,7 +2301,7 @@ test(
     await page.getByText(original, { exact: true }).waitFor();
     await openSidebar(page);
     await page.getByRole("button", { name: "설정", exact: true }).click();
-    await page.getByRole("button", { name: "대화 설정", exact: true }).click();
+    await page.getByRole("button", { name: "모든 대화의 기본값", exact: true }).click();
     await page.getByRole("button", { name: "답변 표시 규칙", exact: true }).click();
     await page.getByLabel("사용", { exact: true }).uncheck();
     const disabledRule = page.waitForResponse(
@@ -5015,11 +5015,11 @@ test("전체 화면에서 등록한 모델만 공급자별로 선택한다", { t
   await picker.getByRole("button", {name:"대화 모델 선택 닫기"}).click();
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   await draft.fill("다음 질문 초안");
-  await page.getByRole("button", {name:"섹션 설정", exact:true}).click();
-  const options = page.getByRole("dialog", {name:"섹션 설정", exact:true});
+  await page.getByRole("button", {name:"이 대화 설정", exact:true}).click();
+  const options = page.getByRole("dialog", {name:"이 대화 설정", exact:true});
   await options.waitFor();
   assert.equal(await options.getByRole("button", {name:"대화 모델", exact:true}).count(), 0);
-  await options.getByRole("button", {name:"섹션 설정 닫기"}).click();
+  await options.getByRole("button", {name:"이 대화 설정 닫기"}).click();
   await page.setViewportSize({width:375, height:812});
   await quick.click();
   await picker.getByLabel("등록 모델 검색").fill("gemini-extra");

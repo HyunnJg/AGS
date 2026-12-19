@@ -106,7 +106,7 @@ async function checkClipboard(desktop, page) {
   }] }));
   await page.route("**/api/settings/developer-keys", route => route.fulfill({ json: { secret: "fake-copy-example" } }));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await button("섹션 설정").click();
+  await button("이 대화 설정").click();
   await button("외부 앱 공유").click();
   await page.getByLabel("외부 앱 이름").fill("복사 시험");
   await page.getByRole("checkbox", { name: /예시.md/ }).check();
@@ -236,7 +236,7 @@ test("Windows 패키지에서 작업실 열기, 중복 실행, 초안 보호와 
   assert.equal(await page.locator("main").getAttribute("data-wide-chat"), "true");
   await page.getByRole("button", { name: "설정", exact: true }).click();
   const settings = page.getByRole("dialog", {name:"설정",exact:true});
-  await settings.getByRole("button", {name:"대화 설정",exact:true}).click();
+  await settings.getByRole("button", {name:"모든 대화의 기본값",exact:true}).click();
   const promptField = settings.getByLabel("모든 대화의 공용 지침");
   await promptField.fill("저장하지 않을 편집 내용");
   await setContentWidth(1920);
