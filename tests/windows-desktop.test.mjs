@@ -491,9 +491,10 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     return workspaceLabel(workspaceIdentity(path.join(process.getBuiltinModule("node:os").homedir(),".ags","private")));
   }),"기본 작업실");
   await target.desktop.evaluate(({app,BrowserWindow})=>{
-    globalThis.activations = 0;
-    app.on("second-instance",()=>globalThis.activations++);
     const window = BrowserWindow.getAllWindows()[0];
+    // Observe the precondition before AGS restores the window in its own listener.
+    globalThis.activations = [];
+    app.prependListener("second-instance",()=>globalThis.activations.push(window.isMinimized()));
     const focus = window.focus.bind(window);
     globalThis.focusRequests = 0;
     window.focus = () => { globalThis.focusRequests++; focus(); };
@@ -522,13 +523,17 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
       selected.click();
     },text);
   }
-  async function until(check) {
+  async function until(step,check) {
     for (let i=0;i<120;i++) {
       if (await check()) return;
       await new Promise(resolve=>setTimeout(resolve,75));
     }
-    assert.fail("작업실 전환 시간 초과");
+    assert.fail(`작업실 전환 시간 초과 · ${step}`);
   }
+  const visibleAfter = count => target.desktop.evaluate(({BrowserWindow},expected)=>{
+    const window = BrowserWindow.getAllWindows()[0];
+    return globalThis.activations.length===expected && window.isVisible() && !window.isMinimized();
+  },count);
   const label = second.slice("AGS · ".length);
   const history = join(await source.desktop.evaluate(({app})=>app.getPath("userData")),"recent-workspaces.bin");
   const holdActivation = () => source.desktop.evaluate(()=>{
@@ -551,14 +556,22 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     await button("다른 작업실 열기").click();
     return source.desktop.evaluate(()=>globalThis.options.map(item=>item.label));
   }
+  // The editor can be ready before loadURL finishes. A late show() undoes minimize().
+  await until("대상 창 첫 표시",()=>visibleAfter(0));
   for (const [index,item] of ["폴더에서 선택…",label].entries()) {
-    await target.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].minimize());
-    await until(()=>target.desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMinimized()));
+    const route = index ? "최근 목록" : "폴더 선택";
+    // Only drive the setup state. The selection and the restore under test run once.
+    await until(`${route} 전 최소화`,()=>target.desktop.evaluate(({BrowserWindow})=>{
+      const window = BrowserWindow.getAllWindows()[0];
+      if (window.isMinimized()) return true;
+      window.minimize();
+      return false;
+    }));
     assert.equal(await message(b).inputValue(),"복원본 초안");
     await select(item);
     assert.ok((await source.desktop.evaluate(()=>globalThis.confirmed)).includes(label));
-    await until(()=>target.desktop.evaluate(({BrowserWindow},count)=>globalThis.activations===count &&
-      !BrowserWindow.getAllWindows()[0].isMinimized(),index+1));
+    await until(`${route} 후 기존 창 복원`,()=>visibleAfter(index+1));
+    assert.ok(await target.desktop.evaluate(()=>globalThis.activations.at(-1)),`${route} 요청 전에 창이 이미 복원됨`);
     assert.deepEqual(await target.desktop.evaluate(({BrowserWindow})=>{
       const window = BrowserWindow.getAllWindows()[0];
       return [globalThis.focusRequests, window.isFocusable(), window.isFocused()];
@@ -566,7 +579,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     await b.keyboard.press(index ? "k" : "s");
     assert.equal(await message(b).inputValue(),"복원본 초안");
     await b.keyboard.press("Backspace");
-    await until(()=>readFile(history).then(()=>true,()=>false));
+    await until(`${route} 후 최근 목록 확인`,()=>readFile(history).then(()=>true,()=>false));
     assert.equal(target.desktop.windows().length,1);
     assert.equal(await message(b).inputValue(),"복원본 초안");
     assert.equal(await target.desktop.evaluate(title),second);
@@ -577,7 +590,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
   assert.ok((await removeWhileWaiting()).includes("최근 작업실 없음"));
   await assert.rejects(readFile(history),{code:"ENOENT"});
   await select("폴더에서 선택…");
-  await until(()=>readFile(history).then(()=>true,()=>false));
+  await until("제거한 작업실 다시 등록",()=>readFile(history).then(()=>true,()=>false));
   assert.equal(await message(b).inputValue(),"복원본 초안");
   await target.close(b);
   // The picker reopens a closed workspace by its physical path, not the launch spelling.
@@ -603,7 +616,7 @@ test("이미 열린 작업실로 이동하면 두 창의 제목과 초안을 유
     locked.exec("BEGIN EXCLUSIVE; CREATE TABLE sample(id INTEGER)");
     await source.desktop.evaluate(({dialog},path)=>{dialog.showOpenDialogSync=()=>[path];},external);
     await select("폴더에서 선택…");
-    await until(()=>source.desktop.evaluate(()=>globalThis.prompts.some(text=>text.includes("사용 중"))));
+    await until("외부 DB 잠금 안내",()=>source.desktop.evaluate(()=>globalThis.prompts.some(text=>text.includes("사용 중"))));
     assert.deepEqual(await readFile(history),previous);
     // Simulate a successful handoff for a different path while removing the original.
     await holdActivation();
