@@ -825,6 +825,106 @@ test("다른 작업실에서 기본 작업실을 한 번만 표시하고 최근 
   await other.close(a);
 });
 
+test("옮긴 최근 작업실은 두 경로를 확인하고 실행한 뒤 목록에서 교체한다", {timeout:60_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const root = await realpath(fixture.temp);
+  const old = join(root,"이전 위치");
+  const moved = join(root,"옮긴 작업실");
+  const first = await fixture.open(old);
+  await first.getByRole("button",{name:"첫 대화 시작"}).click();
+  await fixture.close(first);
+  await rename(old,moved);
+  const page = await fixture.open();
+  await page.getByRole("button",{name:"첫 대화 시작"}).click();
+  await page.getByRole("button",{name:"설정",exact:true}).click();
+  await page.getByRole("button",{name:"고급 기능"}).click();
+  const others = [1,2,3,4].map(i=>join(root,"다른 위치 "+i));
+  const history = await fixture.desktop.evaluate(({app,Menu,safeStorage},[previous,rest])=>{
+    const file = process.getBuiltinModule("node:path").join(app.getPath("userData"),"recent-workspaces.bin");
+    const list = [rest[0],previous,...rest.slice(1)];
+    process.getBuiltinModule("node:fs").writeFileSync(file,safeStorage.encryptString(JSON.stringify(list)));
+    Menu.prototype.popup = function(){ globalThis.menu = this.items; };
+    const cp = process.getBuiltinModule("node:child_process");
+    const spawn = cp.spawn;
+    cp.spawn = (exe,args,options)=>{
+      if (exe !== process.execPath) return spawn(exe,args,options);
+      const child = new (process.getBuiltinModule("node:events").EventEmitter)();
+      child.unref = ()=>{};
+      globalThis.launch = [options.env.AGS_STATE_DIR,options.env.AGS_DESKTOP_REOPEN];
+      globalThis.finish = (event,code)=>child.emit(event,code);
+      return child;
+    };
+    return file;
+  },[old,others]);
+  const before = await readFile(history);
+  const menu = ()=>page.getByRole("button",{name:"다른 작업실 열기"}).click();
+  async function locate(folder,approve=true,label="이전 위치") {
+    await menu();
+    return fixture.desktop.evaluate(({dialog},[path,accept,name])=>{
+      const prompts = [];
+      globalThis.launch = undefined;
+      dialog.showOpenDialogSync = ()=>path ? [path] : undefined;
+      dialog.showMessageBoxSync = (_window,options)=>{
+        prompts.push(options);
+        if (options.buttons.includes("교체하고 열기") && !accept) return options.cancelId;
+        return options.buttons.length===2 ? 1 : options.cancelId;
+      };
+      globalThis.menu.find(item=>item.label?.includes(name)).click();
+      return {prompts,launch:globalThis.launch};
+    },[folder,approve,label]);
+  }
+  const cancelled = await locate();
+  assert.deepEqual(cancelled.prompts[1].buttons,["취소","폴더 다시 선택…"]);
+  assert.equal(cancelled.prompts[1].defaultId,0);
+  assert.equal(cancelled.launch,undefined);
+  const declined = await locate(moved,false);
+  const confirmation = declined.prompts.at(-1);
+  assert.ok(confirmation.detail.includes(old) && confirmation.detail.includes(moved));
+  assert.match(confirmation.detail,/초안/);
+  assert.equal(confirmation.cancelId,0);
+  assert.equal(declined.launch,undefined);
+  assert.equal((await locate(root)).launch,undefined);
+  assert.equal((await locate(fixture.env.AGS_STATE_DIR)).launch,undefined);
+  assert.deepEqual(await readFile(history),before);
+  // An old path redirected to a different folder is not a missing folder.
+  await symlink(moved,old,"junction");
+  const redirected = await locate(moved);
+  assert.equal(redirected.prompts.length,2);
+  assert.equal(redirected.launch,undefined);
+  await rm(old);
+  assert.deepEqual((await locate(moved)).launch,[moved,"1"]);
+  await fixture.desktop.evaluate(()=>globalThis.finish("error"));
+  assert.deepEqual(await readFile(history),before);
+  const recent = ()=>fixture.desktop.evaluate(({safeStorage},file)=>JSON.parse(
+    safeStorage.decryptString(process.getBuiltinModule("node:fs").readFileSync(file))),history);
+  assert.deepEqual((await locate(moved)).launch,[moved,"1"]);
+  assert.deepEqual(await readFile(history),before);
+  await fixture.desktop.evaluate(()=>globalThis.finish("spawn"));
+  assert.deepEqual(await recent(),[moved,...others]);
+  await assert.rejects(realpath(old),{code:"ENOENT"});
+  const lock = new DatabaseSync(join(moved,"sessions.sqlite"));
+  try {
+    lock.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE");
+    const activation = ()=>locate(moved,true,"다른 위치 2");
+    assert.deepEqual((await activation()).launch,[moved,"focus-only"]);
+    await fixture.desktop.evaluate(()=>globalThis.finish("exit",1));
+    assert.deepEqual(await recent(),[moved,...others]);
+    await activation();
+    await fixture.desktop.evaluate(()=>globalThis.finish("exit",0));
+    assert.deepEqual(await recent(),[moved,others[0],others[2],others[3]]);
+    // Removing the destination while waiting must not replace the missing entry on a late reply.
+    await locate(moved,true,"다른 위치 3");
+    await menu();
+    await fixture.desktop.evaluate(()=>{
+      const remove = globalThis.menu.find(item=>item.label==="최근 목록에서 빼기");
+      remove.submenu.items[0].click();
+      globalThis.finish("exit",0);
+    });
+    assert.deepEqual(await recent(),[others[0],others[2],others[3]]);
+  } finally { lock.close(); }
+  await fixture.close(page);
+});
+
 test("이전 경로에 이미 저장된 초안은 실제 경로의 초안과 합치지 않는다", {timeout:60_000}, async t => {
   const fixture = await desktopFixture(t);
   const root = await realpath(fixture.temp);

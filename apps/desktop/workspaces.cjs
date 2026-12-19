@@ -100,19 +100,20 @@ function workspacePicker(window, directory, inform, confirm, available) {
     }
   }
 
-  function remember(folder) {
+  function remember(folder, previous) {
     activation = undefined;
     const list = recent();
-    if (list?.[0] === folder) return;
     try {
       if (!list) throw new Error("Unreadable history");
-      saveRecent([folder, ...list.filter(path => relative(folder, path) !== "")].slice(0, limit));
+      if (previous ? !list.includes(previous) : list[0] === folder) return;
+      const rest = list.filter(path => path !== previous && relative(folder, path) !== "");
+      saveRecent([folder, ...rest].slice(0, limit));
     } catch {
       inform("최근 목록에 저장하지 못했습니다.", `작업실 폴더는 그대로 사용할 수 있습니다. 폴더에서 직접 선택하세요.\n\n${folder}`);
     }
   }
 
-  function open(folder, addToRecent = false) {
+  function open(folder, { addToRecent = false, previous } = {}) {
     const failed = () => {
       if (!window.isDestroyed()) inform("작업실을 열 수 없습니다.",
         `폴더 위치와 AGS 버전을 확인하세요. 이미 열려 있다면 해당 창을 사용하세요.\n\n${folder}`);
@@ -125,18 +126,21 @@ function workspacePicker(window, directory, inform, confirm, available) {
         detached: true, stdio: "ignore",
         env: { ...process.env, AGS_STATE_DIR: folder, AGS_PORT: "0", AGS_DESKTOP_REOPEN: reopen },
       });
-      child.on("error", failed);
-      activation = undefined;
-      if (mode === "focus-only") {
-        // Ignore a late result after a newer selection, a clear or removal of this folder.
-        const request = { folder };
-        activation = request;
-        child.on("exit", code => {
+      const handoff = mode === "focus-only";
+      const request = handoff || previous ? { folder, previous } : undefined;
+      activation = request;
+      child.on("error", () => {
+        if (activation === request) activation = undefined;
+        failed();
+      });
+      if (request) {
+        // Don't discard a previous location until the new process starts or the existing window accepts.
+        child.on(handoff ? "exit" : "spawn", code => {
           if (window.isDestroyed() || activation !== request) return;
           activation = undefined;
-          if (code !== 0) {
+          if (handoff && code !== 0) {
             inform("다른 프로그램에서 사용 중인 작업실입니다.", "사용 중인 서버나 프로그램을 종료한 뒤 다시 여세요.");
-          } else if (addToRecent) remember(folder);
+          } else if (addToRecent) remember(folder, previous);
         });
       } else if (addToRecent) remember(folder);
       child.unref();
@@ -145,7 +149,7 @@ function workspacePicker(window, directory, inform, confirm, available) {
     }
   }
 
-  function choose(path, shortcut = false) {
+  function choose(path, { shortcut = false, previous } = {}) {
     if (window.isDestroyed() || !available()) return;
     try {
       const selected = path ?? dialog.showOpenDialogSync(window, {
@@ -154,16 +158,30 @@ function workspacePicker(window, directory, inform, confirm, available) {
       if (!selected) return;
       // Only resolve a saved path after confirmation. The OS picker is an explicit selection.
       const folder = path ?? realpathSync.native(selected);
-      if (!confirm("작업실을 열까요?",
-        `열려 있으면 해당 창으로 이동합니다. 본인이 만든 작업실만 여세요. 이전 버전의 데이터는 열 때 업데이트됩니다.\n\n${workspaceLabel(folder)}\n${folder}`, "작업실 열기")) return;
+      const notice = "열려 있으면 해당 창으로 이동합니다. 본인이 만든 작업실만 여세요. 이전 버전의 데이터는 열 때 업데이트됩니다.";
+      const location = `${workspaceLabel(folder)}\n${folder}`;
+      if (previous) {
+        if (!confirm("최근 목록의 위치를 바꾸고 열까요?",
+          `최근 목록만 바꿉니다. 파일과 미전송 초안은 옮기지 않습니다.\n${notice}\n\n이전 위치\n${previous}\n\n새 위치 · ${location}`, "교체하고 열기")) return;
+      } else if (!confirm("작업실을 열까요?", `${notice}\n\n${location}`, "작업실 열기")) return;
       // Recheck the default path after approval in case its junction moved.
-      const actual = realpathSync.native(isDefault(folder) ? defaultDirectory : folder);
+      let actual;
+      try {
+        actual = realpathSync.native(isDefault(folder) ? defaultDirectory : folder);
+      } catch (error) {
+        if (!path || isDefault(folder) || !["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+        if (confirm("작업실을 열 수 없습니다.",
+          `이 위치에 폴더가 없습니다. 작업실을 옮겼다면 새 위치를 선택하세요.\n\n${folder}`, "폴더 다시 선택…")) {
+          choose(undefined, { previous: folder });
+        }
+        return;
+      }
       if (relative(realpathSync.native(directory), actual) === "") {
         inform("현재 작업실입니다.", "다른 작업실 폴더를 선택하세요.");
         return;
       }
       if (relative(folder, actual) !== "") throw new Error("Folder changed");
-      open(actual, !shortcut);
+      open(actual, { addToRecent: !shortcut, previous });
     } catch {
       inform("작업실을 열 수 없습니다.", shortcut ?
         "기본 작업실 위치를 확인하세요. 옮긴 작업실은 폴더에서 직접 선택하세요." : "이동한 작업실은 폴더에서 다시 선택하세요.");
@@ -178,7 +196,7 @@ function workspacePicker(window, directory, inform, confirm, available) {
       const list = recent();
       if (!list) throw new Error("Unreadable history");
       if (list.includes(folder)) saveRecent(list.filter(path => path !== folder));
-      if (activation && relative(activation.folder, folder) === "") activation = undefined;
+      if (activation && (activation.previous === folder || relative(activation.folder, folder) === "")) activation = undefined;
     } catch {
       inform("최근 목록에서 빼지 못했습니다.", "목록을 다시 열거나 폴더 권한을 확인하세요.");
     }
@@ -197,7 +215,7 @@ function workspacePicker(window, directory, inform, confirm, available) {
     const list = recent();
     const items = [{ label: "폴더에서 선택…", click: () => choose() }];
     if (!atDefault && !list?.some(isDefault)) {
-      items.push({ label: "기본 작업실 열기", click: () => choose(defaultIdentity, true) });
+      items.push({ label: "기본 작업실 열기", click: () => choose(defaultIdentity, { shortcut: true }) });
     }
     items.push({ type: "separator" });
     if (list?.length) {
