@@ -42,7 +42,7 @@ export function EmbeddingSummary({ token, editing, edit }: {
   const { targets, ready, error, setError, refresh } = useTargets(token, editing);
   return <section className="embedding-summary" aria-label="의미 검색 모델">
     <h4>의미 검색 모델</h4>
-    <p>모델을 등록한 뒤 첨부 자료나 구간 요약을 비교할 때 선택하세요.</p>
+    <p>이 PC에 등록한 정보입니다. 실제 요청 결과는 공급자 설정의 ‘최근 호출 보기’에서 확인하세요.</p>
     {error && <div>
       <p role="alert">{error}</p>
       <button type="button" onClick={() => { setError(""); refresh(); }}>임베딩 설정 다시 읽기</button>
@@ -53,7 +53,7 @@ export function EmbeddingSummary({ token, editing, edit }: {
         const name = providerNames[provider];
         const action = !target ? "설정" : target.model ? "변경" : "등록";
         const status = !target ? error ? "확인 필요" : "확인 중…" :
-          !target.enabled ? "연결 필요" : target.hasKey ? "연결됨" : "키 없이 연결";
+          !target.enabled ? "연결 필요" : target.hasKey ? "키 등록됨" : "키 없이 사용";
         return <li key={provider}>
           <div>
             <strong>{name}</strong> <small>{status}</small>
@@ -133,9 +133,9 @@ export function EmbeddingSettings({token,onOptions,initialProvider = "openai",op
     </section>
     <section className="embedding-setting">
     <h3>임베딩 전용 모델</h3>
-    <p>저장한 모델은 첨부 자료와 구간 요약의 의미 검색에 사용됩니다.</p>
-    {target && <small>임베딩 모델 · {target.enabled
-      ? target.model ? "사용 가능 · " + target.model : "모델 선택 필요" : "연결 필요"}</small>}
+    <p>첨부 자료와 구간 요약의 의미 검색에 씁니다. 저장할 때는 공급자를 호출하지 않습니다.</p>
+    {ready && target && <small>{target.model ? "저장된 모델 · " + target.model
+      : target.enabled ? "임베딩 모델 · 모델 선택 필요" : "임베딩 모델 · 연결 필요"}</small>}
     {connectionDirty && <small>먼저 연결 변경을 저장하거나 취소하세요.</small>}
     {canList && <button type="button" disabled={!ready || !target?.enabled || busy || savingConnection || connectionDirty} onClick={() => void loadModels()}>
       임베딩 모델 목록 불러오기
