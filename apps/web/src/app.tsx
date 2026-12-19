@@ -889,6 +889,15 @@ function Workspace({ token }: { token: string }) {
   }
   const [move, setMove] = useState<{ id: string; opener?: HTMLButtonElement }>();
   const moving = move && sessions.find(s => s.id === move.id);
+  const focusAfterMove = useRef<typeof move>(undefined);
+  useLayoutEffect(() => {
+    const closed = focusAfterMove.current;
+    focusAfterMove.current = undefined;
+    if (move || !closed) return;
+    // The modal is gone and the conversation may have moved to a new row or left the search results.
+    (closed.opener ?? document.getElementById(`manage-session-${closed.id}`) ??
+      document.querySelector<HTMLInputElement>(".session-search input"))?.focus();
+  }, [move]);
   function sectionChanged(linked: Session) {
     setSessions(prev => prev.map(s => s.id === linked.id ? { ...s, ...sectionFields(s, linked) } : s));
   }
@@ -1536,9 +1545,8 @@ function Workspace({ token }: { token: string }) {
         append={appendPluginDraft} token={token} close={() => setWorkspacePath("")} />}
       {moving && <MoveSession key={moving.id} token={token} session={moving}
         running={running.includes(moving.id) || remoteId === moving.id} changed={sectionChanged} close={() => {
+          focusAfterMove.current = move;
           setMove(undefined);
-          requestAnimationFrame(() => (move.opener ?? document.getElementById(`manage-session-${moving.id}`) ??
-            document.querySelector<HTMLInputElement>(".session-search input"))?.focus());
         }} />}
       {panel.projectPage && (
         <ProjectWorkspace
