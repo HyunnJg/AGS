@@ -72,6 +72,7 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
+import { StartupLists, useStartupList } from "./StartupLists.tsx";
 import "./style.css";
 
 function Mark() {
@@ -954,12 +955,27 @@ function Workspace({ token }: { token: string }) {
   });
   const [id, setId] = useState("");
   const [searchHit, setSearchHit] = useState<TurnSearchHit>();
-  const [sessionsReady, setSessionsReady] = useState(false);
   const [locked, setLocked] = useState(false);
   const [error, setError] = useState("");
   const [options, setOptions] = useState<ProviderOption[]>([]);
-  const ready = sessionsReady && options.length > 0;
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
+  const sessionList = useStartupList<Session>(token, "/api/sessions", rows => {
+    setDrafts(restoreDrafts(rows));
+    setSessions(rows);
+    if (restored) {
+      const last = restored.session;
+      select(rows.find(s => s.id === last && !s.archived)?.id ?? "");
+    } else {
+      select(rows.find(s => s.id === sessionStorage.getItem("ags-session"))?.id ?? rows.find(s => !s.archived)?.id ?? "");
+    }
+  });
+  const applyOptions = useCallback((rows: ProviderOption[]) => {
+    if (!Array.isArray(rows) || !rows.length) throw new Error("모델 목록을 불러오지 못했습니다.");
+    setOptions(rows);
+  }, []);
+  const providerList = useStartupList(token, "/api/providers", applyOptions);
+  const sessionsReady = sessionList.state === "ready";
+  const ready = sessionsReady && providerList.state === "ready";
   useDesktopResume(sessionsReady, id, drafts);
   function saveDraft(id: string, text: string) {
     if (desktop) {
@@ -1144,6 +1160,7 @@ function Workspace({ token }: { token: string }) {
     setCustomPresets(rows => rows.map(row => row.id === id ? { ...row, archived: false } : row));
   }
   const [favorites, setFavorites] = useState<ModelSelection[]>([]);
+  const providersReady = useEffectEvent(() => providerList.state === "ready");
   useEffect(() => {
     if (settings) return;
     let pending: AbortController | undefined;
@@ -1160,7 +1177,7 @@ function Workspace({ token }: { token: string }) {
           if (!signal.aborted) setError(problem(e));
         }
       }
-      void read<ProviderOption[]>("/api/providers", setOptions);
+      if (providersReady()) void read<ProviderOption[]>("/api/providers", applyOptions);
       const revision = presetRevision.current;
       void read<CustomPresetSummary[]>("/api/settings/presets?includeArchived=1", rows => {
         if (revision === presetRevision.current) setCustomPresets(rows);
@@ -1176,7 +1193,7 @@ function Workspace({ token }: { token: string }) {
       pending?.abort();
       window.removeEventListener("focus", reload);
     };
-  }, [token, settings]);
+  }, [token, settings, applyOptions]);
   const currentSession = sessions.find((s) => s.id === id);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Never carry recent call filters into another project.
   useLayoutEffect(() => { usagePosition.current = {}; }, [currentSession?.projectId]);
@@ -1266,28 +1283,10 @@ function Workspace({ token }: { token: string }) {
     api(token, "/api/projects").then(response => response.json()).then((catalog: WorkspaceCatalog) => {
       if (alive) setSidebarCatalog(previous => previous ?? catalog);
     }).catch(e => { if (alive) setError(problem(e)); });
-    (async () => {
-      try {
-        const rows: Session[] = await (await api(token, "/api/sessions")).json();
-        if (alive) {
-          setDrafts(restoreDrafts(rows));
-          setSessions(rows);
-          if (restored) {
-            const last = restored.session;
-            select(rows.find(s => s.id === last && !s.archived)?.id ?? "");
-          } else {
-            select(rows.find(s => s.id === sessionStorage.getItem("ags-session"))?.id ?? rows.find(s => !s.archived)?.id ?? "");
-          }
-          setSessionsReady(true);
-        }
-      } catch (e) {
-        if (alive) setError(problem(e));
-      }
-    })();
     return () => {
       alive = false;
     };
-  }, [token, select]);
+  }, [token]);
   const deletedChannel = useRef<BroadcastChannel | null>(null);
   const forgetSession = useCallback((deleted: string) => {
     forgetPanelPage(deleted);
@@ -1724,9 +1723,11 @@ function Workspace({ token }: { token: string }) {
             <output>{restored.session && "마지막 대화가 보관되었거나 더 이상 열 수 없습니다. "}
               {sessions.length ? "대화 목록에서 이어 쓸 대화를 선택하세요." : "새 대화를 시작하세요."}</output>
           )}
-          <button type="button" className="primary" disabled={!ready || locked} onClick={() => void create()}>
-            {sessions.length ? "새 대화 시작" : "첫 대화 시작"}
-          </button>
+          {ready ? (
+            <button type="button" className="primary" disabled={locked} onClick={() => void create()}>
+              {sessions.length ? "새 대화 시작" : "첫 대화 시작"}
+            </button>
+          ) : <StartupLists sessions={sessionList} providers={providerList} />}
         </section>
       )}
       {ready && <WorkspaceRail active={activePage} available={available} layout={rail.layout} plugins={shortcuts("rail")}
