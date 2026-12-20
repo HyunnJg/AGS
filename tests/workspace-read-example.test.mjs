@@ -2613,6 +2613,17 @@ test("모바일 작업 패널 위로 답변 끝이 보이고 손잡이와 키보
   assert.deepEqual(pageErrors, []);
 });
 
+function trackStartupReads(page, base) {
+  const calls = {sessions:0, providers:0, documents:0, writes:0};
+  page.on("request", request => {
+    if (request.isNavigationRequest()) calls.documents++;
+    if (request.method() !== "GET") calls.writes++;
+    if (request.url() === base + "/api/sessions") calls.sessions++;
+    if (request.url() === base + "/api/providers") calls.providers++;
+  });
+  return calls;
+}
+
 for (const [list, label, width] of [["sessions", "대화 목록", 320], ["providers", "모델 목록", 1280]]) {
   test(`작업실 시작 중 ${label} 실패를 본문에서 복구하고 쓰던 초안을 연다 (${width}px)`, async t => {
     const {page, base, pageErrors} = await openBrowserWorkspace(t);
@@ -2620,13 +2631,7 @@ for (const [list, label, width] of [["sessions", "대화 목록", 320], ["provid
     await page.getByRole("button", {name:"첫 대화 시작"}).click();
     const draft = page.getByRole("textbox", {name:"메시지", exact:true});
     await draft.fill("미전송 초안");
-    const calls = {sessions:0, providers:0, documents:0, writes:0};
-    page.on("request", request => {
-      if (request.isNavigationRequest()) calls.documents++;
-      if (request.method() !== "GET") calls.writes++;
-      if (request.url() === base + "/api/sessions") calls.sessions++;
-      if (request.url() === base + "/api/providers") calls.providers++;
-    });
+    const calls = trackStartupReads(page, base);
     let attempts = 0;
     await page.route(base + "/api/" + list, route => {
       if (++attempts === 1) return route.fulfill({status:503, body:"Unavailable"});
@@ -2650,6 +2655,94 @@ for (const [list, label, width] of [["sessions", "대화 목록", 320], ["provid
     assert.deepEqual(pageErrors, []);
   });
 }
+
+test("작업실 시작 중 모델 목록이 늦어도 기다리면 처음 응답으로 열리고 초점을 빼앗지 않는다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  await page.clock.install();
+  const held = Promise.withResolvers();
+  const calls = trackStartupReads(page, base);
+  await page.route(base + "/api/providers", route => held.resolve(route), {times:1});
+  await page.reload();
+  const route = await held.promise;
+  const sidebar = page.getByRole("button", {name:"대화 목록 열기"});
+  await sidebar.focus();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await page.clock.fastForward(5000);
+  assert.equal(await retry.count(), 0);
+  await page.clock.fastForward(5000);
+  await page.getByRole("status").filter({hasText:/^모델 목록을 기다리고 있습니다/}).waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.ok(await sidebar.and(page.locator(":focus")).isVisible());
+  assert.ok(await retry.isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.clock.fastForward(30000);
+  await route.continue();
+  await page.getByRole("button", {name:"첫 대화 시작"}).waitFor();
+  assert.deepEqual(calls, {sessions:1, providers:1, documents:1, writes:0});
+  assert.equal(await retry.count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업실 시작 중 늦은 대화 목록만 취소하고 다시 읽어 같은 탭의 미전송 초안을 연다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("전송하지 않은 메모");
+  await page.clock.install();
+  const held = Promise.withResolvers();
+  const calls = trackStartupReads(page, base);
+  await page.route(base + "/api/sessions", route => held.resolve(route), {times:1});
+  const providers = page.waitForResponse(base + "/api/providers");
+  await page.reload();
+  const route = await held.promise;
+  await (await providers).finished();
+  await page.clock.fastForward(10000);
+  await page.getByRole("status").filter({hasText:"대화 목록을 기다리고 있습니다"}).waitFor();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await retry.and(page.locator(":focus")).waitFor();
+  const aborted = page.waitForEvent("requestfailed", request => request === route.request());
+  await retry.press("Enter");
+  await aborted;
+  await draft.waitFor();
+  await route.fulfill({json:[]});
+  assert.equal(await draft.inputValue(), "전송하지 않은 메모");
+  assert.deepEqual(calls, {sessions:2, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업실 시작 중 실패와 지연이 겹치면 재시도 범위를 안내하고 두 번째 지연도 복구한다", async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  await page.clock.install();
+  let sessions = 0;
+  let providers = 0;
+  await page.route(base + "/api/sessions", route => ++sessions === 1 ? route.fulfill({status:503}) : route.continue());
+  await page.route(base + "/api/providers", route => {
+    if (++providers > 2) return route.continue();
+  });
+  await page.reload();
+  await page.getByRole("alert").filter({hasText:"대화 목록"}).waitFor();
+  await page.clock.fastForward(10000);
+  const notice = page.getByRole("status").filter({hasText:/모델 목록.*두 목록/});
+  await notice.waitFor();
+  const box = await notice.boundingBox();
+  assert.ok(box.x >= 12 && box.x + box.width <= page.viewportSize().width - 12);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  const recovered = page.waitForResponse(base + "/api/sessions");
+  await retry.click();
+  await (await recovered).finished();
+  await page.getByRole("status").filter({hasText:"작업실을 열고 있습니다"}).waitFor();
+  assert.equal(await retry.count(), 0);
+  await page.clock.fastForward(10000);
+  await page.getByRole("status").filter({hasText:/^모델 목록을 기다리고 있습니다/}).waitFor();
+  await retry.click();
+  await page.getByRole("button", {name:"첫 대화 시작"}).waitFor();
+  assert.equal(sessions, 2);
+  assert.equal(providers, 3);
+  assert.deepEqual(pageErrors, []);
+});
 
 test("목록 동시 실패 후 성공한 대화 목록은 유지하고 빈 모델 목록만 다시 읽는다", async t => {
   const {page, base, pageErrors} = await openBrowserWorkspace(t);
