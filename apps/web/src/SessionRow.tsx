@@ -54,7 +54,10 @@ export function SessionRow({ token, session, running, update, trackRename, move,
       panel.style.top = `${Math.max(4, top)}px`;
     }
     position();
-    panel.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')?.focus({preventScroll:true});
+    // The popover can receive focus before its asynchronous toggle event arrives.
+    if (!panel.contains(document.activeElement)) {
+      panel.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')?.focus({preventScroll:true});
+    }
     const observer = new ResizeObserver(position);
     observer.observe(panel);
     observer.observe(button);

@@ -3802,6 +3802,26 @@ test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프�
   assert.deepEqual(pageErrors, []);
 });
 
+test("대화 메뉴가 열리자마자 보관으로 옮긴 초점을 유지하고 Enter로 보관한다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button", {name,exact:true});
+  await button("첫 대화 시작").click();
+  const trigger = button("대화 관리");
+  await trigger.focus();
+  // Move focus in the same turn, before the browser delivers the popover's toggle event.
+  await trigger.evaluate(opener => {
+    opener.click();
+    const items = opener.popoverTargetElement.querySelectorAll('[role="menuitem"]');
+    Array.from(items).find(item => item.textContent === "대화 보관").focus();
+  });
+  await trigger.and(page.locator('[aria-expanded="true"]')).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "대화 보관");
+  await page.keyboard.press("Enter");
+  await button("보관함 보기").and(page.locator(":focus")).waitFor();
+  assert.equal(await page.getByRole("textbox", {name:"대화 이름"}).count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("대화 보관·복원 후 이웃 행이나 목록 전환 버튼에서 키보드 작업을 이어간다", async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
   const button = name => page.getByRole("button", {name, exact:true});
