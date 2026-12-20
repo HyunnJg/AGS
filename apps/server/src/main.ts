@@ -43,17 +43,17 @@ try {
   });
   server.on("close", () => store.close());
   // Chromium can open a socket before it sends any HTTP request. Node's idle
-  // keep-alive cleanup can miss these sockets when the desktop window closes.
-  const desktopSockets = new Set<Socket>();
-  if (desktop) server.on("connection", socket => {
-    desktopSockets.add(socket);
-    socket.once("close", () => desktopSockets.delete(socket));
+  // keep-alive cleanup can miss these sockets during shutdown.
+  const sockets = new Set<Socket>();
+  server.on("connection", socket => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
   });
   const shutdown = () => {
     if (!server.listening) return;
     server.stopStreams();
     server.close();
-    for (const socket of desktopSockets) {
+    for (const socket of sockets) {
       if (socket.bytesRead === 0 && socket.bytesWritten === 0) socket.destroy();
     }
   };
