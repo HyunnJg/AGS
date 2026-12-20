@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync } from "node:fs";
+import type { Socket } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pickWindowsFolder } from "./windows-folder.ts";
@@ -41,10 +42,20 @@ try {
     process.exitCode = 1;
   });
   server.on("close", () => store.close());
+  // Chromium can open a socket before it sends any HTTP request. Node's idle
+  // keep-alive cleanup can miss these sockets during shutdown.
+  const sockets = new Set<Socket>();
+  server.on("connection", socket => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
   const shutdown = () => {
     if (!server.listening) return;
     server.stopStreams();
     server.close();
+    for (const socket of sockets) {
+      if (socket.bytesRead === 0 && socket.bytesWritten === 0) socket.destroy();
+    }
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);

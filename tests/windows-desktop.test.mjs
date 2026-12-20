@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -491,6 +492,10 @@ test("백업 완료 후 선택한 작업실에서 초안을 이어 쓰고 DB가 
   }
   const file = join(fixture.temp,"첫 저장.ags-backup");
   await message(page).fill("백업 밖의 초안");
+  // Model a browser preconnection that outlives the window without sending a request.
+  const idle = createConnection({host:"127.0.0.1", port:Number(new URL(page.url()).port)});
+  t.after(() => idle.destroy());
+  await once(idle, "connect");
   const next = await exportAndContinue(page,file);
   await message(next).waitFor({timeout:10000});
   assert.ok(page.isClosed());
