@@ -72,7 +72,7 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
-import { StartupLists, useStartupList } from "./StartupLists.tsx";
+import { StartupLists, StartupProjects, useStartupList } from "./StartupLists.tsx";
 import "./style.css";
 
 function Mark() {
@@ -1278,15 +1278,6 @@ function Workspace({ token }: { token: string }) {
     setId(id);
     sessionStorage.setItem("ags-session", id);
   }, []);
-  useEffect(() => {
-    let alive = true;
-    api(token, "/api/projects").then(response => response.json()).then((catalog: WorkspaceCatalog) => {
-      if (alive) setSidebarCatalog(previous => previous ?? catalog);
-    }).catch(e => { if (alive) setError(problem(e)); });
-    return () => {
-      alive = false;
-    };
-  }, [token]);
   const deletedChannel = useRef<BroadcastChannel | null>(null);
   const forgetSession = useCallback((deleted: string) => {
     forgetPanelPage(deleted);
@@ -1461,6 +1452,7 @@ function Workspace({ token }: { token: string }) {
           setShowArchived(Boolean(session.archived));
           select(hit.sessionId, true, hit);
         }} />}
+        {!sidebarCatalog && <StartupProjects token={token} onCatalog={catalog => setSidebarCatalog(previous => previous ?? catalog)} />}
         {(showArchived || sessions.some(s => s.archived)) && <button type="button" className="archive-list"
           aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}>
           {showArchived ? "일반 대화 보기" : "보관함 보기"}
