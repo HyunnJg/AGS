@@ -63,7 +63,8 @@ export function ImageThumbnail({job,token}: {job: MediaJob; token: string}) {
   const target = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setVisible(!!entry?.isIntersecting));
+    // A scroll or filter change can queue several observations for this one thumbnail.
+    const observer = new IntersectionObserver(entries => setVisible(!!entries.at(-1)?.isIntersecting));
     if (target.current) observer.observe(target.current);
     return () => observer.disconnect();
   }, []);

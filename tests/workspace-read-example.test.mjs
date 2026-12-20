@@ -7486,7 +7486,7 @@ test("미디어 갤러리는 보이는 순서로 이동하고 새 기록이 와�
   assert.deepEqual(pageErrors,[]);
 });
 
-test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭을 오갈 때만 유지한다", {timeout:60_000}, async t => {
+async function imageSelectionWorkspace(t) {
   const {page,base,token,dir,stop,start,pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};
   const button = name => page.getByRole("button",{name,exact:true});
@@ -7504,6 +7504,53 @@ test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭
     }
   } finally { db.close(); }
   await start(Number(new URL(base).port)); await page.reload();
+  return {page,base,headers,stop,start,pageErrors,button,tab,ids,png,second};
+}
+
+test("미디어 썸네일은 스크롤 전후 알림이 함께 와도 마지막에 보이는 카드만 읽는다", async t => {
+  const {page,base,button,ids,pageErrors} = await imageSelectionWorkspace(t);
+  // Batch the browser's actual observations across a scroll, without inventing visibility.
+  await page.evaluate(() => {
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(notify, options) {
+        const pending = new WeakMap();
+        super((entries, observer) => {
+          for (const entry of entries) {
+            const first = pending.get(entry.target);
+            if (first) {
+              pending.delete(entry.target);
+              notify([first, entry], observer);
+            } else {
+              pending.set(entry.target, entry);
+              entry.target.dataset.initiallyVisible = String(entry.isIntersecting);
+            }
+          }
+        }, options);
+      }
+    };
+  });
+  await button("미디어 작업실").click();
+  const list = page.getByRole("list",{name:"생성 기록"});
+  const top = button("결과 열기 · 시안 24");
+  const bottom = button("결과 열기 · 시안 0");
+  await top.locator('[data-initially-visible="true"]').waitFor({state:"attached"});
+  await bottom.locator('[data-initially-visible="false"]').waitFor({state:"attached"});
+  const result = i => base + "/api/images/" + ids[i] + "/result";
+  const reads = [];
+  page.on("request", request => {
+    if (request.url() === result(0)) reads.push("시안 0");
+    if (request.url() === result(24)) reads.push("시안 24");
+  });
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await bottom.locator("img").or(top.locator("img")).first().waitFor();
+  assert.deepEqual(reads, ["시안 0"]);
+  await bottom.locator("img").evaluate(img => img.decode());
+  assert.equal(await top.locator("img").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("미디어 선별은 재시작 후에도 남고 비교 쌍은 필터와 탭을 오갈 때만 유지한다", {timeout:60_000}, async t => {
+  const {page,base,headers,stop,start,pageErrors,button,tab,ids,png,second} = await imageSelectionWorkspace(t);
   await button("미디어 작업실").click();
   const list = page.getByRole("list",{name:"생성 기록"});
   const item = i => list.getByRole("listitem").filter({has:page.getByText("시안 "+i,{exact:true})});
