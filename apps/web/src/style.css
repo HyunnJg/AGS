@@ -206,6 +206,17 @@ a:focus-visible {
   margin: 0 0 var(--space-3);
   font-size: clamp(1.6rem, 3vw, 2.55rem);
 }
+.startup-notice {
+  margin: 0 var(--space-4);
+  text-align: center;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+.startup-notice span {
+  display: block;
+  color: var(--text-muted);
+  font-size: .875rem;
+}
 .conversation {
   container: conversation / inline-size;
   /* Resolve cqi on the reading column and the form, before the nested composer container. */
