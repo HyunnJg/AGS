@@ -1,13 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
+type StartupPath = "/api/sessions" | "/api/providers" | "/api/projects";
 type StartupList = {
   state: "loading" | "slow" | "failed" | "ready";
   retry(): void;
 };
 
-// The first two lists gate the workspace. Retrying one must never reapply the other's snapshot.
-export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[]) => void): StartupList {
+function useStartupRead<T>(token: string, path: StartupPath, apply: (data: T) => void) {
   const [state, setState] = useState<StartupList["state"]>("loading");
   const [attempt, setAttempt] = useState(0);
   const active = useRef<AbortController>(null);
@@ -20,10 +21,9 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
     const timer = window.setTimeout(() => setState("slow"), 10_000);
     async function load() {
       try {
-        const rows = await (await api(token, path, "GET", undefined, signal)).json();
+        const data = await (await api(token, path, "GET", undefined, signal)).json();
         if (signal.aborted) return;
-        if (!Array.isArray(rows)) throw new Error();
-        accept(rows);
+        accept(data);
         setState("ready");
       } catch {
         if (!signal.aborted) setState("failed");
@@ -43,7 +43,40 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
     setState("loading");
     setAttempt(previous => previous + 1);
   }
-  return { state, retry };
+  return { state, retry, attempt };
+}
+
+// Only sessions and providers gate the workspace.
+export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[]) => void): StartupList {
+  return useStartupRead(token, path, rows => {
+    if (!Array.isArray(rows)) throw new Error();
+    apply(rows);
+  });
+}
+
+export function StartupProjects({token, onCatalog}: {token: string; onCatalog(catalog: WorkspaceCatalog): void}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const {state, retry, attempt} = useStartupRead<WorkspaceCatalog>(token, "/api/projects", catalog => {
+    // Verify the fields the sidebar needs before replacing the tree built from sessions.
+    if (!Array.isArray(catalog?.projects) || !Array.isArray(catalog.sections) ||
+      catalog.projects.some(p => typeof p?.id !== "string" || typeof p.name !== "string") ||
+      catalog.sections.some(s => typeof s?.id !== "string" || typeof s.projectId !== "string" || typeof s.name !== "string")) {
+      throw new Error();
+    }
+    if (button.current && document.activeElement === button.current) {
+      button.current.closest("aside")?.querySelector<HTMLInputElement>(".session-search input")?.focus();
+    }
+    onCatalog(catalog);
+  });
+  if (state === "ready" || (state === "loading" && !attempt)) return null;
+  return <div className="sidebar-project-retry">
+    {state === "failed"
+      ? <span role="alert">프로젝트 목록을 불러오지 못했습니다.</span>
+      : <output>{state === "slow" ? "프로젝트 목록을 기다리고 있습니다." : "프로젝트 목록을 다시 읽고 있습니다."}</output>}
+    <button type="button" aria-disabled={state === "loading"} ref={button} onClick={retry}>
+      프로젝트 목록 다시 불러오기
+    </button>
+  </div>;
 }
 
 export function StartupLists({ sessions, providers }: { sessions: StartupList; providers: StartupList }) {

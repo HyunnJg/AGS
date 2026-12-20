@@ -3721,6 +3721,113 @@ test("섹션 ＋는 템플릿이 없을 때 한 번에 대화를 만들고 조�
   assert.deepEqual(pageErrors, []);
 });
 
+async function sidebarCatalogWorkspace(t) {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("이어서 쓸 초안");
+  const path = base + "/api/projects";
+  const created = await page.request.post(path, {headers:{authorization:"Bearer " + token}, data:{name:"교정"}});
+  assert.ok(created.ok());
+  const retry = page.getByRole("button", {name:"프로젝트 목록 다시 불러오기"});
+  const section = page.getByRole("button", {name:"교정 / 일반 대화 만들기", exact:true});
+  const reads = {projects:0, sessions:0, providers:0, writes:0, documents:0};
+  page.on("request", req => {
+    if (req.isNavigationRequest()) reads.documents++;
+    // Restoring or editing a draft schedules a read-only context estimate.
+    if (req.method() === "POST" && /^\/api\/sessions\/[a-f0-9-]{36}\/context-preview$/.test(new URL(req.url()).pathname)) return;
+    if (req.method() !== "GET") reads.writes++;
+    if (req.url() === path) reads.projects++;
+    if (req.url() === base + "/api/sessions") reads.sessions++;
+    if (req.url() === base + "/api/providers") reads.providers++;
+  });
+  return {page, path, draft, retry, section, reads, pageErrors};
+}
+
+test("사이드바 프로젝트 목록 실패 후 빈 섹션만 복구하고 쓰던 대화와 초안을 유지한다", {timeout:30_000}, async t => {
+  const {page, path, draft, retry, section, reads, pageErrors} = await sidebarCatalogWorkspace(t);
+  let attempts = 0;
+  await page.route(path, route => {
+    if (++attempts === 1) return route.fulfill({status:503});
+    if (attempts === 2) return route.fulfill({json:{projects:[]}});
+    if (attempts === 3) return route.fulfill({json:{projects:[], sections:[null]}});
+    return route.continue();
+  });
+  await page.reload();
+  assert.equal(await draft.inputValue(), "이어서 쓸 초안");
+  await draft.fill("계속 작성한 초안");
+  assert.equal(await section.count(), 0);
+  const sidebar = page.locator("aside");
+  await sidebar.getByRole("alert").filter({hasText:"프로젝트 목록"}).waitFor();
+  assert.ok(await draft.and(page.locator(":focus")).isVisible());
+  for (let i = 0; i < 2; i++) {
+    await Promise.all([page.waitForResponse(path), retry.press("Enter")]);
+    await sidebar.getByRole("alert").filter({hasText:"프로젝트 목록"}).waitFor();
+    await retry.and(page.locator(":focus")).waitFor();
+  }
+  await page.keyboard.press("Enter");
+  await section.waitFor();
+  await page.getByRole("searchbox", {name:"대화 목록 검색"}).and(page.locator(":focus")).waitFor();
+  assert.equal(await sidebar.getByRole("alert").count(), 0);
+  assert.equal(await retry.count(), 0);
+  assert.equal(await draft.inputValue(), "계속 작성한 초안");
+  assert.deepEqual(reads, {projects:4, sessions:1, providers:1, writes:0, documents:1});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("좁은 사이드바에서 지연된 프로젝트 목록을 다시 읽고 이전 응답을 무시한다", {timeout:30_000}, async t => {
+  const {page, path, draft, retry, section, reads, pageErrors} = await sidebarCatalogWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  await page.clock.install();
+  const held = Promise.withResolvers();
+  await page.route(path, route => held.resolve(route), {times:1});
+  await page.reload();
+  const route = await held.promise;
+  await draft.waitFor();
+  await openSidebar(page);
+  await page.clock.fastForward(10000);
+  await page.getByRole("status").filter({hasText:"프로젝트 목록을 기다리고 있습니다"}).waitFor();
+  assert.ok(await page.locator("aside").evaluate(el => el.scrollWidth <= el.clientWidth));
+  const cancelled = page.waitForEvent("requestfailed", request => request === route.request());
+  await retry.click();
+  await cancelled;
+  await section.waitFor();
+  await route.fulfill({json:{projects:[], sections:[]}});
+  assert.ok(await section.isVisible());
+  await closeSidebar(page);
+  assert.equal(await draft.inputValue(), "이어서 쓸 초안");
+  assert.deepEqual(reads, {projects:2, sessions:1, providers:1, writes:0, documents:1});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업 패널에서 먼저 읽은 프로젝트 목록을 유지하고 사이드바 재시도를 끝낸다", {timeout:30_000}, async t => {
+  const {page, path, draft, retry, section, reads, pageErrors} = await sidebarCatalogWorkspace(t);
+  const held = Promise.withResolvers();
+  let attempts = 0;
+  await page.route(path, route => {
+    if (++attempts === 1) return route.abort("failed");
+    if (attempts === 2) return held.resolve(route);
+    return route.continue();
+  });
+  await page.reload();
+  await draft.waitFor();
+  await retry.click();
+  const route = await held.promise;
+  const cancelled = page.waitForEvent("requestfailed", request => request === route.request());
+  await page.getByRole("status").filter({hasText:"프로젝트 목록을 다시 읽고 있습니다"}).waitFor();
+  assert.ok(await retry.isDisabled());
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", {name:/^작업 패널 /}).click();
+  await page.locator(".project-breadcrumb").filter({hasText:"교정"}).waitFor();
+  await cancelled;
+  await route.fulfill({json:{projects:[], sections:[]}});
+  await section.waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await draft.inputValue(), "이어서 쓸 초안");
+  assert.deepEqual(reads, {projects:3, sessions:1, providers:1, writes:0, documents:1});
+  assert.deepEqual(pageErrors, []);
+});
+
 test("사이드바에서 빈 섹션에 첫 대화를 만들고 프로젝트 프리셋을 적용한다", { timeout: 60_000 }, async t => {
   const { page, token, base, pageErrors } = await openBrowserWorkspace(t);
   const headers = { authorization: `Bearer ${token}` };
