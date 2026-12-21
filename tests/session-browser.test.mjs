@@ -4272,6 +4272,100 @@ test("대화 내용을 읽다가 다른 대화로 이동하면 요청을 취소�
   assert.deepEqual(pageErrors, []);
 });
 
+test("열린 대화의 본문 검색을 갱신할 때 다른 대화의 답변을 거부하고 같은 턴으로 복귀한다", {timeout:30_000}, async t => {
+  const {page, path, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  await page.getByRole("combobox", {name:"대화 검색 범위"}).selectOption("body");
+  const query = page.getByRole("searchbox", {name:"본문 검색어"});
+  const results = page.getByRole("dialog", {name:"대화 본문 검색"});
+  async function findQuestion() {
+    await query.fill("기록에 남긴 질문");
+    await query.press("Enter");
+    const hit = results.getByRole("button").filter({hasText:/1턴.*질문/}).first();
+    await Promise.all([page.waitForResponse(path), hit.click()]);
+  }
+  await page.route(path, async route => {
+    const data = await (await route.fetch()).json();
+    data.session.id = crypto.randomUUID();
+    data.turns[0].reply = "다른 대화의 답변";
+    await route.fulfill({json:data});
+  }, {times:1});
+  const notice = page.getByText("대화 내용을 갱신하지 못했습니다. 본문을 다시 검색하세요.");
+  await findQuestion();
+  await notice.waitFor({timeout:5000});
+  assert.match(await page.locator(".reply").innerText(), /기록에 남긴 질문/);
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  await findQuestion();
+  await notice.waitFor({state:"hidden"});
+  await page.locator("article:focus .user-message").waitFor();
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.deepEqual(reads, {history:2, sessions:0, providers:0, documents:0, writes:2});
+  assert.deepEqual(pageErrors, []);
+});
+
+async function remoteAnswerWorkspace(t, clock = false) {
+  const workspace = await conversationHistoryWorkspace(t);
+  const {page, path} = workspace;
+  if (clock) await page.clock.install();
+  const first = Promise.withResolvers();
+  let snapshot;
+  await page.route(path, async route => {
+    if (snapshot) return first.resolve(route);
+    snapshot = await (await route.fetch()).json();
+    snapshot.turns[0].status = "streaming";
+    snapshot.turns[0].reply = "다른 창에서 작성 중";
+    await route.fulfill({json:snapshot});
+  });
+  await page.reload();
+  const refresh = await first.promise;
+  await page.getByText("응답 중", {exact:true}).waitFor();
+  return {...workspace, snapshot, refresh};
+}
+
+test("다른 창의 답변 갱신은 진행 중인 턴이 빠지거나 잘못된 기록을 건너뛰고 완료될 때까지 전송을 막는다", {timeout:30_000}, async t => {
+  const {page, path, draft, reads, pageErrors, snapshot, refresh} = await remoteAnswerWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  const send = page.getByRole("button", {name:"전송 ↑"});
+  const notice = page.getByText("답변을 갱신하지 못했습니다. 자동으로 다시 확인합니다.");
+  const next = Promise.withResolvers();
+  let attempts = 0;
+  await page.route(path, route => {
+    if (++attempts === 1) return route.fulfill({json:{...snapshot, turns:[null]}});
+    if (attempts === 2) return route.fulfill({json:{...snapshot, turns:[...snapshot.turns, ...snapshot.turns]}});
+    return next.resolve(route);
+  });
+  await refresh.fulfill({json:{...snapshot, turns:[]}});
+  await notice.waitFor({timeout:5000});
+  assert.ok(await notice.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight && el.scrollWidth <= el.clientWidth));
+  assert.equal(await page.locator(".reply").count(), 1);
+  assert.ok(await send.isDisabled());
+  const last = await next.promise;
+  assert.equal(await page.locator(".reply").innerText(), "다른 창에서 작성 중");
+  await draft.fill("확인 중에 이어 쓴 초안");
+  await draft.press("Enter");
+  await last.continue();
+  await page.getByRole("button", {name:"답변 복사", exact:true}).waitFor();
+  assert.equal(await notice.count(), 0);
+  assert.ok(await send.isEnabled());
+  assert.equal(await draft.inputValue(), "확인 중에 이어 쓴 초안");
+  assert.deepEqual(reads, {history:5, sessions:1, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("다른 창의 답변 갱신이 느려도 조회를 겹치지 않고 대화를 떠날 때 취소한다", {timeout:30_000}, async t => {
+  const {page, draft, reads, refresh, pageErrors} = await remoteAnswerWorkspace(t, true);
+  await page.clock.fastForward(1800);
+  await draft.fill("갱신 중에도 쓰는 초안");
+  assert.equal(reads.history, 2);
+  const cancelled = page.waitForEvent("requestfailed", request => request === refresh.request());
+  await page.getByRole("button", {name:"＋ 새 대화", exact:true}).click();
+  await cancelled;
+  await draft.fill("다른 대화의 초안");
+  await refresh.fulfill({status:404, json:{error:"unknown_session"}});
+  assert.equal(await draft.inputValue(), "다른 대화의 초안");
+  assert.equal(await page.locator(".reply").count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("대화 내용 복구 후 진행 중인 답변이 끝나야 초안을 보낼 수 있다", {timeout:30_000}, async t => {
   const {page, path, draft, retry, reads, pageErrors} = await conversationHistoryWorkspace(t);
   const held = Promise.withResolvers();

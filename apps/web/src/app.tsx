@@ -74,7 +74,7 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
-import { SentHistory, StartupHistory, type StartupList, StartupLists, StartupModels, StartupProjects, useStartupList } from "./StartupLists.tsx";
+import { checkedHistory, type HistoryResponse, SentHistory, StartupHistory, type StartupList, StartupLists, StartupModels, StartupProjects, useStartupList } from "./StartupLists.tsx";
 import "./style.css";
 
 function Mark() {
@@ -325,32 +325,44 @@ function Conversation({
     return () => onRemoteActivity(session.id, false);
   }, [remoteStreaming, session.id, onRemoteActivity]);
   const loadedHit = useRef<TurnSearchHit | undefined>(undefined);
-  const showHistory = useCallback((rows: Turn[]) => {
+  const [refreshNotice, setRefreshNotice] = useState("");
+  function showHistory(rows: Turn[]) {
     loadedHit.current = searchHit;
     setTurns(rows);
-    if (searchHit && !rows.some(t => t.id === searchHit.turnId)) {
-      setError("검색한 턴을 찾을 수 없습니다. 본문을 다시 검색하세요.");
-    }
-  }, [searchHit]);
+    setRefreshNotice(searchHit && !rows.some(t => t.id === searchHit.turnId)
+      ? "검색한 턴을 찾을 수 없습니다. 본문을 다시 검색하세요." : "");
+  }
+  const acceptRefresh = useEffectEvent((data: HistoryResponse) => {
+    const rows = checkedHistory(data, session.id).turns;
+    // The server returns the full history in insertion order, including any live turn.
+    if (turns.some((turn, index) => rows[index]?.id !== turn.id)) throw new Error();
+    showHistory(rows);
+  });
   useEffect(() => {
     // StartupHistory owns the first read. Refresh only for a new search hit or a live reply.
     if (!ready || busy || (!remoteStreaming && (!searchHit || loadedHit.current === searchHit))) return;
-    let alive = true;
+    const controller = new AbortController();
+    let timer: number | undefined;
     async function read() {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
       try {
-        const data = await (await api(token, path)).json();
-        if (alive && !sending.current) showHistory(data.turns);
-      } catch (e) {
-        if (alive) setError(problem(e));
+        const data = await (await api(token, path, "GET", undefined, signal)).json();
+        signal.throwIfAborted();
+        if (!sending.current) acceptRefresh(data);
+      } catch {
+        if (controller.signal.aborted || sending.current) return;
+        loadedHit.current = searchHit;
+        setRefreshNotice(remoteStreaming ? "답변을 갱신하지 못했습니다. 자동으로 다시 확인합니다."
+          : "대화 내용을 갱신하지 못했습니다. 본문을 다시 검색하세요.");
       }
+      if (remoteStreaming && !controller.signal.aborted) timer = window.setTimeout(read, 600);
     }
     void read();
-    const timer = remoteStreaming ? setInterval(read, 600) : undefined;
     return () => {
-      alive = false;
-      clearInterval(timer);
+      controller.abort();
+      window.clearTimeout(timer);
     };
-  }, [path, token, remoteStreaming, searchHit, ready, busy, showHistory]);
+  }, [path, token, remoteStreaming, searchHit, ready, busy]);
   useEffect(() => {
     if (!visible || !turns.length) return;
     if (searchHit) {
@@ -390,6 +402,7 @@ function Conversation({
     setBusy(true);
     activity(session.id, true);
     setError("");
+    setRefreshNotice("");
     let turnId = "";
     try {
       const workspaceScope = session.sectionId && toolMode ? readGrant?.scope : undefined;
@@ -721,6 +734,7 @@ function Conversation({
         {references.error && <p role="alert">{references.error}</p>}
       </ChatDialog>}
       <div className="composer">
+        {refreshNotice && (remoteStreaming || searchHit) && <output className="send-controls sent-history">{refreshNotice}</output>}
         {visible && <StartupModels providers={providerList} input={composerInput} />}
         {historyCheck && <SentHistory token={token} sessionId={session.id} turnId={historyCheck.turnId}
           onStalled={() => activity(session.id, false)}
