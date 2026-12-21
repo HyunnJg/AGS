@@ -2617,6 +2617,8 @@ function trackStartupReads(page, base) {
   const calls = {sessions:0, providers:0, documents:0, writes:0};
   page.on("request", request => {
     if (request.isNavigationRequest()) calls.documents++;
+    // A debounced estimate from the old draft can arrive between restart and reload.
+    if (request.method() === "POST" && /^\/api\/sessions\/[a-f0-9-]{36}\/context-preview$/.test(new URL(request.url()).pathname)) return;
     if (request.method() !== "GET") calls.writes++;
     if (request.url() === base + "/api/sessions") calls.sessions++;
     if (request.url() === base + "/api/providers") calls.providers++;

@@ -3941,6 +3941,10 @@ test("모델 목록이 늦어도 기존 답변과 초안을 열고 좁은 화면
   const held = Promise.withResolvers();
   await page.route(new URL("/api/providers", path).href, route => held.resolve(route), {times:1});
   await page.reload();
+  let previews = 0;
+  page.on("request", request => {
+    if (request.url() === path + "/context-preview") previews++;
+  });
   const route = await held.promise;
   await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor({timeout:5000});
   assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
@@ -3960,11 +3964,16 @@ test("모델 목록이 늦어도 기존 답변과 초안을 열고 좁은 화면
   const send = page.getByRole("button", {name:"전송 ↑"});
   assert.ok(await send.isDisabled());
   assert.ok(await draft.evaluate(el => el === document.activeElement));
+  assert.equal(previews, 0);
+  const estimate = page.waitForRequest(path + "/context-preview");
   await route.continue();
   await retry.waitFor({state:"hidden"});
   assert.ok(await send.isEnabled());
   assert.equal(await draft.inputValue(), "수정 중인 초안");
   assert.deepEqual(await draft.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 1, 4]);
+  await page.clock.fastForward(1000);
+  await estimate;
+  assert.equal(previews, 1);
   assert.deepEqual(reads, {history:1, sessions:1, providers:1, documents:1, writes:0});
   assert.deepEqual(pageErrors, []);
 });
