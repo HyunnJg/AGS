@@ -2711,6 +2711,62 @@ test("재시작 후 대화 ID가 누락된 목록은 채팅·이미지·영상 �
   assert.deepEqual(pageErrors, []);
 });
 
+test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확인하고 복구한다", {timeout:30_000}, async t => {
+  const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
+  const button = name => page.getByRole("button", {name, exact:true});
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  const selected = () => page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const saved = () => page.evaluate(() => Object.fromEntries(
+    Object.entries(sessionStorage).filter(([key]) => key.startsWith("ags-draft:"))
+  ));
+  await button("첫 대화 시작").click();
+  await draft.fill("보관한 대화의 메모");
+  const first = await selected();
+  await button("＋ 새 대화").click();
+  await page.locator(".session-row").nth(1).waitFor();
+  const second = await selected();
+  await button("미디어 작업실").click();
+  await page.getByLabel("이미지 프롬프트").fill("포스터 문구");
+  await page.getByRole("tab", {name:"영상", exact:true}).click();
+  await page.getByLabel("영상 프롬프트").fill("도입부");
+  await button("미디어 작업실 닫기").click();
+  const headers = {authorization:"Bearer " + token};
+  const url = base + "/api/sessions";
+  assert.ok((await page.request.put(url + "/" + first + "/archive", {headers, data:{archived:true}})).ok());
+  const before = await saved();
+  assert.equal(Object.keys(before).length, 3);
+  await stop();
+  await start(Number(new URL(base).port));
+  const extra = await (await page.request.post(url, {headers, data:{provider:"mock", model:""}})).json();
+  const checks = [];
+  page.on("request", request => {
+    if (request.url() === url + "/presence") checks.push(request.postDataJSON());
+  });
+  await page.route(url, route => route.fulfill({json:[extra]}), {times:1});
+  await page.reload();
+  const problem = page.getByRole("alert").filter({hasText:"대화 목록"});
+  await problem.waitFor();
+  assert.deepEqual(await saved(), before);
+  assert.equal(await selected(), second);
+  assert.equal(await draft.count(), 0);
+  assert.equal(checks.length, 1);
+  assert.deepEqual(Object.keys(checks[0]), ["ids"]);
+  assert.deepEqual(checks[0].ids.sort(), [first, second].sort());
+  await button("다시 불러오기").click();
+  await draft.waitFor();
+  assert.equal(await selected(), second);
+  await button("미디어 작업실").click();
+  assert.equal(await page.getByLabel("영상 프롬프트").inputValue(), "도입부");
+  await page.getByRole("tab", {name:"이미지", exact:true}).click();
+  assert.equal(await page.getByLabel("이미지 프롬프트").inputValue(), "포스터 문구");
+  await button("미디어 작업실 닫기").click();
+  await button("보관함 보기").click();
+  await page.locator(".session-link").click();
+  assert.equal(await draft.inputValue(), "보관한 대화의 메모");
+  assert.equal(checks.length, 1);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("재시작 후 모델 목록만 실패해도 같은 섹션의 대화를 옮겨 다니며 각 초안을 이어 쓴다", {timeout:30_000}, async t => {
   const {page,base,token,stop,start,pageErrors}=await openBrowserWorkspace(t);
   const headers={authorization:"Bearer "+token};

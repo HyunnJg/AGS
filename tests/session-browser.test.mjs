@@ -3880,10 +3880,99 @@ async function conversationHistoryWorkspace(t) {
     if (request.url() === path) reads.history++;
     if (request.url() === base + "/api/sessions") reads.sessions++;
     if (request.url() === base + "/api/providers") reads.providers++;
-    if (request.method() !== "GET" && request.url() !== path + "/context-preview") reads.writes++;
+    if (request.method() === "POST" && [path + "/context-preview", base + "/api/sessions/presence"].includes(request.url())) return;
+    if (request.method() !== "GET") reads.writes++;
   });
   return {page, path, id, draft, retry, reads, pageErrors};
 }
+
+test("대화 존재 확인은 요청한 ID의 상태만 반환하고 인증·형식·개수를 확인한다", async t => {
+  const {page, base, token} = await openBrowserWorkspace(t);
+  const path = base + "/api/sessions";
+  const url = path + "/presence";
+  const headers = {authorization:"Bearer " + token};
+  const {id} = await (await page.request.post(path, {headers})).json();
+  const absent = "00000000-0000-4000-8000-000000000000";
+  const data = {ids:[absent, id]};
+  assert.equal((await page.request.post(url, {data})).status(), 401);
+  assert.equal((await page.request.get(url, {headers})).status(), 405);
+  for (const payload of [{}, {ids:[]}, {ids:[null]}, {ids:["bad"]}, {ids:[id, id]}, {ids:[id], draft:"제외"},
+    {ids:Array.from({length:129}, () => crypto.randomUUID())}]) {
+    assert.equal((await page.request.post(url, {headers, data:payload})).status(), 400);
+  }
+  const check = async () => {
+    const response = await page.request.post(url, {headers, data});
+    assert.equal(response.status(), 200);
+    assert.deepEqual(await response.json(), {sessions:[{id:absent, exists:false}, {id, exists:true}]});
+  };
+  await check();
+  assert.ok((await page.request.put(path + "/" + id + "/archive", {headers, data:{archived:true}})).ok());
+  await check();
+});
+
+test("초안 정리 전에 누락 확인이 실패하면 선택을 지키고 늦은 요청은 재시도 때 취소한다", {timeout:30_000}, async t => {
+  const {page, path, id, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  const url = new URL("/api/sessions", path).href;
+  await page.clock.install();
+  const held = Promise.withResolvers();
+  const invalid = [
+    {status:503}, {json:{sessions:[]}}, {json:{sessions:[{id, exists:"false"}]}},
+    {json:{sessions:[{id:"other", exists:false}]}}, {json:{sessions:[{id, exists:true}]}}
+  ];
+  let attempts = 0;
+  await page.route(url, route => route.fulfill({json:[]}), {times:invalid.length + 1});
+  await page.route(url + "/presence", route => {
+    const reply = invalid[attempts++];
+    return reply ? route.fulfill(reply) : held.resolve(route);
+  });
+  await page.reload();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  const error = page.getByRole("alert").filter({hasText:"대화 목록"});
+  for (let i = 0; i < invalid.length; i++) {
+    await error.waitFor({timeout:5000});
+    assert.equal(attempts, i + 1);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), id);
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), "ags-draft:" + id), "아직 보내지 않은 초안");
+    assert.equal(reads.history, 0);
+    await retry.press("Enter");
+  }
+  const previous = await held.promise;
+  await page.clock.fastForward(10_000);
+  await page.getByRole("status").filter({hasText:"대화 목록을 기다리고 있습니다"}).waitFor();
+  const cancelled = page.waitForEvent("requestfailed", request => request === previous.request());
+  await retry.press("Enter");
+  await cancelled;
+  await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor();
+  await previous.fulfill({json:{sessions:[{id, exists:false}]}});
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.equal(attempts, invalid.length + 1);
+  assert.deepEqual(reads, {history:1, sessions:invalid.length + 2, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("대화 존재 확인의 마지막 묶음이 실패해도 앞선 초안을 지우지 않는다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  const url = base + "/api/sessions/presence";
+  const batches = [];
+  await page.route(url, route => {
+    batches.push(route.request().postDataJSON().ids.length);
+    return batches.length === 2 ? route.fulfill({status:503}) : route.continue();
+  });
+  await page.evaluate(() => {
+    for (let i = 0; i < 129; i++) sessionStorage.setItem("ags-draft:" + crypto.randomUUID(), "복원 전 메모");
+    sessionStorage.setItem("ags-draft:media:image:", "대화 없이 시작한 초안");
+  });
+  const count = () => page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("ags-draft:")).length);
+  await page.reload();
+  await page.getByRole("alert").filter({hasText:"대화 목록"}).waitFor();
+  assert.equal(await count(), 130);
+  await page.getByRole("button", {name:"다시 불러오기", exact:true}).click();
+  await page.getByRole("button", {name:"첫 대화 시작"}).waitFor();
+  assert.deepEqual(batches, [128, 1, 128, 1]);
+  assert.equal(await count(), 1);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-draft:media:image:")), "대화 없이 시작한 초안");
+  assert.deepEqual(pageErrors, []);
+});
 
 test("마지막 대화를 API로 삭제한 뒤 정상적인 빈 목록을 받으면 해당 초안을 정리한다", {timeout:30_000}, async t => {
   const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
@@ -3897,7 +3986,8 @@ test("마지막 대화를 API로 삭제한 뒤 정상적인 빈 목록을 받으
   const headers = {authorization:"Bearer " + token};
   const {confirmation} = await (await page.request.post(path + "/delete-preview", {headers})).json();
   assert.ok((await page.request.delete(path, {headers, data:{confirmation}})).ok());
-  await page.reload();
+  const [check] = await Promise.all([page.waitForResponse(base + "/api/sessions/presence"), page.reload()]);
+  assert.deepEqual(await check.json(), {sessions:[{id, exists:false}]});
   await start.waitFor();
   assert.equal(await page.evaluate(k => sessionStorage.getItem(k), key), null);
   assert.equal(await page.getByRole("alert").count(), 0);

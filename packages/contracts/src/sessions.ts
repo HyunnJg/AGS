@@ -74,6 +74,19 @@ export interface Turn extends ModelSelection {
   preset: Preset;
 }
 
+export const maxSessionPresenceIds = 128;
+
+export function isWorkspaceId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+}
+
+export function isSessionPresenceRequest(value: unknown): value is {ids: string[]} {
+  if (!value || typeof value !== "object" || !("ids" in value) || Object.keys(value).length !== 1) return false;
+  const {ids} = value;
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= maxSessionPresenceIds &&
+    ids.every(isWorkspaceId) && new Set(ids).size === ids.length;
+}
+
 export const maxTurnSearchQuery = 160;
 export const maxTurnSearchResults = 30;
 export interface TurnSearchHit {

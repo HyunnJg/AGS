@@ -228,6 +228,7 @@
 | GET /api/sessions | 보관한 세션을 포함한 최신 생성순 목록. `archived`는 보관 여부. 세션의 `projectId`, `projectName`, `sectionId`, `sectionName`은 프로젝트·섹션별 목록에 쓰며 미소속이면 null이다. `sectionLabel`은 표시용 전체 이름이다. |
 | POST /api/sessions | 기본 설정 또는 선택한 프로젝트 작업 템플릿으로 빈 세션 생성 (201) |
 | POST /api/sessions/search | `{query}`로 저장된 질문·답변을 검색한다. `{results,truncated}`를 반환한다. |
+| POST /api/sessions/presence | 로컬 인증 후 `{ids: string[]}`으로 중복 없는 대화 UUID 1~128개를 조회한다. 응답은 요청 순서대로 `{sessions: [{id, exists}]}`이며 보관 대화도 `exists: true`다. 제목·본문·초안을 주고받지 않는다. 잘못된 ID, 개수, 중복, 추가 필드는 400 `invalid_session_ids`로 거부한다. |
 | GET /api/sessions/{id} | 세션 설정과 시간순 턴 기록 |
 | PATCH /api/sessions/{id} | JSON의 preset 값 변경. 다음 턴부터 적용 |
 | POST /api/sessions/{id}/delete-preview | 일반 대화와 보관된 대화 모두 제목, 턴 수, 섹션 기억에서 빠질 저장 요약 수와 연결된 완료 기록 수(`completions`), 삭제 확인값(`confirmation`)을 반환한다. 응답·검토·요약 중이면 409. |
