@@ -2785,6 +2785,58 @@ test("작업실 목록 재시도 중 인증이 만료되면 로그인으로 돌�
   assert.deepEqual(pageErrors, []);
 });
 
+// The login probe and the first conversation list use the same URL.
+for (const [stage,api,occurrence,fault,expected] of [
+  ["인증","sessions",1,"http","인증 HTTP 503"],
+  ["대화 목록","sessions",2,"disconnect","대화 목록 연결 실패"],
+  ["모델 목록","providers",1,"empty","모델 목록 응답 확인 실패"],
+  ["작업 목록","tasks",1,"disconnect","작업 목록 연결 실패"],
+  ["작업 목록","tasks",1,"broken","작업 목록 응답 확인 실패"],
+]) {
+  test(`작업실 진입 검사에서 ${stage} 실패를 구분하고 민감한 내용을 남기지 않는다 (${fault})`,async t=>{
+    const {base,token,context,openWorkspace}=await prepareBrowserWorkspace(t);
+    const diagnostics=[];
+    let attempts=0;
+    await context.route(base+"/api/"+api,r=>{
+      if (++attempts!==occurrence) return r.continue();
+      if (fault==="disconnect") return r.abort("connectionfailed");
+      if (fault==="empty") return r.fulfill({json:[]});
+      return r.fulfill({status:fault==="http"?503:200,body:"SENSITIVE_FIXTURE_"+token});
+    });
+    await assert.rejects(openWorkspace(line=>diagnostics.push(line)),error=>{
+      assert.ok(error.message.includes(expected),stage+" 실패 단계 누락");
+      const logs=[...diagnostics,error.message].join("\n");
+      assert.ok(!logs.includes(token) && !logs.includes(base) && !logs.includes("SENSITIVE_FIXTURE_"));
+      return true;
+    });
+    assert.equal(attempts,occurrence,"실패한 첫 요청을 다음 조회로 대체하지 않는다");
+  });
+}
+
+test("작업실 진입 검사는 첫 대화 버튼이 보여도 작업 목록을 끝까지 읽고 독립된 프로젝트 조회는 기다리지 않는다",async t=>{
+  const {base,context,openWorkspace}=await prepareBrowserWorkspace(t);
+  const held=Promise.withResolvers();
+  const task=Promise.withResolvers();
+  const diagnostics=[];
+  let opened=false;
+  await context.route(base+"/api/projects",r=>r.fulfill({status:503}));
+  await context.route(base+"/api/tasks",async r=>{
+    task.resolve(r.request().frame().page());
+    await held.promise;
+    return r.continue();
+  },{times:1});
+  const ready=openWorkspace(line=>diagnostics.push(line)).then(result=>{opened=true;return result;});
+  try {
+    const page=await Promise.race([task.promise,ready.then(result=>result.page)]);
+    await page.getByRole("button",{name:"첫 대화 시작"}).waitFor();
+    await page.getByRole("button",{name:"프로젝트 목록 다시 불러오기"}).waitFor();
+    assert.equal(opened,false);
+  } finally {held.resolve();}
+  const {pageErrors}=await ready;
+  assert.deepEqual(pageErrors,[]);
+  assert.deepEqual(diagnostics,[]);
+});
+
 test("검사 첫 문서의 연결만 한 번 끊기면 새 탭에서 로그인 화면을 열고 진단을 남긴다", async t => {
   const {base, context, openLogin} = await prepareBrowserWorkspace(t);
   const documents = [];
