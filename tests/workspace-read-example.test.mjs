@@ -9,7 +9,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import test from "node:test";
-import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, prepareBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function reviewWorkspace(t) {
   const head="a".repeat(40),baseSha="b".repeat(40);
@@ -2783,6 +2783,81 @@ test("작업실 목록 재시도 중 인증이 만료되면 로그인으로 돌�
   assert.equal(await retry.count(), 0);
   assert.equal(sessions, 2);
   assert.deepEqual(pageErrors, []);
+});
+
+test("검사 첫 문서의 연결만 한 번 끊기면 새 탭에서 로그인 화면을 열고 진단을 남긴다", async t => {
+  const {base, context, openLogin} = await prepareBrowserWorkspace(t);
+  const documents = [];
+  const diagnostics = [];
+  let styles = 0;
+  let api = 0;
+  context.on("request", request => {
+    if (request.url() === base + "/app.css") styles++;
+    if (request.url().startsWith(base + "/api/")) api++;
+  });
+  await context.route(base + "/", route => {
+    documents.push(route.request().frame().page());
+    return documents.length === 1 ? route.abort("connectionfailed") : route.continue();
+  });
+  const {page, login, pageErrors} = await openLogin(line => diagnostics.push(line));
+  assert.equal(documents.length, 2);
+  assert.ok(documents[0].isClosed());
+  assert.ok(documents[1] === page);
+  assert.equal(await login.inputValue(), "");
+  assert.equal(styles, 1);
+  assert.equal(api, 0);
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(diagnostics, ["GET /: ERR_CONNECTION_FAILED (1/2)"]);
+});
+
+test("검사 첫 문서의 연결이 계속 끊기면 두 번째 실패를 그대로 알린다", async t => {
+  const {base, context, openLogin} = await prepareBrowserWorkspace(t);
+  const diagnostics = [];
+  let documents = 0;
+  await context.route(base + "/", route => {
+    documents++;
+    return route.abort("connectionfailed");
+  });
+  await assert.rejects(openLogin(line => diagnostics.push(line)), /ERR_CONNECTION_FAILED/);
+  assert.equal(documents, 2);
+  assert.deepEqual(diagnostics, ["GET /: ERR_CONNECTION_FAILED (1/2)", "GET /: ERR_CONNECTION_FAILED (2/2)"]);
+});
+
+test("검사 첫 문서의 HTTP 오류·요청 취소·연결 거절·서버 종료에는 재접속하지 않는다", async t => {
+  const {base, context, openLogin, stop} = await prepareBrowserWorkspace(t);
+  for (const [failure, expected] of [
+    ["http", /GET \/.*503/], ["aborted", /ERR_ABORTED/],
+    ["connectionrefused", /ERR_CONNECTION_REFUSED/], ["exit", /ERR_CONNECTION_FAILED/],
+  ]) {
+    let documents = 0;
+    await context.route(base + "/", route => {
+      documents++;
+      if (failure === "http") return route.fulfill({status:503, body:"unavailable"});
+      return route.abort(failure === "exit" ? "connectionfailed" : failure);
+    });
+    if (failure === "exit") await stop();
+    await assert.rejects(openLogin(() => {}), expected);
+    assert.equal(documents, 1, failure);
+    await context.unroute(base + "/");
+  }
+});
+
+test("검사 첫 문서 응답 뒤 스타일 연결이 끊기면 문서는 유지하고 앱이 스타일만 복구한다", async t => {
+  const {base, context, openLogin} = await prepareBrowserWorkspace(t);
+  const diagnostics = [];
+  let styles = 0;
+  let documents = 0;
+  context.on("request", request => {
+    if (request.isNavigationRequest()) documents++;
+  });
+  await context.route(base + "/app.css", route => {
+    return ++styles === 1 ? route.abort("connectionfailed") : route.continue();
+  });
+  const {login} = await openLogin(line => diagnostics.push(line));
+  assert.ok(await login.isVisible());
+  assert.equal(documents, 1);
+  assert.equal(styles, 2);
+  assert.deepEqual(diagnostics, ["/app.css: request failed → 200"]);
 });
 
 test("처음에 화면 스타일만 누락되면 한 번 복구하고 같은 탭의 초안과 답변 버튼을 표시한다", async t => {

@@ -106,7 +106,7 @@ export async function checkFolderStatus(page, allowed = false) {
   await dialog.getByRole("button", {name:"이번 전송 구성 닫기"}).click();
 }
 
-export async function openBrowserWorkspace(t, providerPort, extensionPython = "", fixtureOpenAI = false) {
+export async function prepareBrowserWorkspace(t, providerPort, extensionPython = "", fixtureOpenAI = false) {
   const workspace = await mkdtemp(join(tmpdir(), "ags-browser-"));
   const dir = join(workspace, "private");
   const token = randomBytes(32).toString("hex");
@@ -171,32 +171,15 @@ export async function openBrowserWorkspace(t, providerPort, extensionPython = ""
   const base = await start(0);
   const context = await browser.newContext();
   context.setDefaultTimeout(20_000);
-  const page = await context.newPage();
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
-  const pageErrors = [];
-  page.on("pageerror", (e) => pageErrors.push(e.message));
-  // Capture only stylesheet outcomes. Never log request headers, response bodies or workspace URLs.
-  const css = new Map();
-  const received = response => {
-    if (response.url() === base + "/app.css") css.set(response.request(), response.status());
-  };
-  const failed = request => {
-    // A rejected response can emit both events for the same request.
-    if (request.url() === base + "/app.css") css.set(request, css.get(request) ?? "request failed");
-  };
-  const login = page.getByLabel("로컬 인증 토큰");
-  page.on("response", received);
-  page.on("requestfailed", failed);
-  try {
-    await page.goto(base);
-    await login.or(page.getByRole("button", {name:"화면 스타일 다시 불러오기"})).waitFor();
-    assert.ok(await login.isVisible(), "작업실 시작 시 화면 스타일을 적용하지 못했습니다.");
-  } finally {
-    page.off("response", received);
-    page.off("requestfailed", failed);
-    const outcomes = [...css.values()];
-    if (outcomes.length !== 1 || outcomes[0] !== 200) t.diagnostic(`/app.css: ${outcomes.join(" → ") || "no response"}`);
-  }
+  const isRunning = () => child?.exitCode === null && child.signalCode === null;
+  const openLogin = diagnostic => openWorkspaceLogin(context, base, diagnostic, isRunning);
+  return { dir, token, start, stop, base, context, openLogin };
+}
+
+export async function openBrowserWorkspace(t, ...options) {
+  const { dir, token, start, stop, base, context, openLogin } = await prepareBrowserWorkspace(t, ...options);
+  const { page, login, pageErrors } = await openLogin(line => t.diagnostic(line));
   await login.fill(token);
   // The empty state appears before the workspace is ready. Some tests stop the
   // server immediately to seed the database, so finish the first task list read.
@@ -208,4 +191,58 @@ export async function openBrowserWorkspace(t, providerPort, extensionPython = ""
   await tasks.json();
   await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
   return { dir, token, start, stop, base, context, page, pageErrors };
+}
+
+async function initialConnectionFailed(request, page, base) {
+  return request?.failure()?.errorText === "net::ERR_CONNECTION_FAILED" &&
+    request.isNavigationRequest() && request.frame() === page.mainFrame() &&
+    request.method() === "GET" && request.url() === base + "/" &&
+    !request.redirectedFrom() && (await request.response()) === null;
+}
+
+async function openWorkspaceLogin(context, base, diagnostic, isRunning) {
+  const pageErrors = [];
+  // Never include headers, response bodies or workspace URLs in diagnostics.
+  const css = new Map();
+  const received = response => {
+    if (response.url() === base + "/app.css") css.set(response.request(), response.status());
+  };
+  const failed = request => {
+    // A rejected response can emit both events for the same request.
+    if (request.url() === base + "/app.css") css.set(request, css.get(request) ?? "request failed");
+  };
+  for (const attempt of [1, 2]) {
+    const page = await context.newPage();
+    let first;
+    page.once("request", request => { first = request; });
+    page.on("pageerror", e => pageErrors.push(e.message));
+    page.on("response", received);
+    page.on("requestfailed", failed);
+    let response;
+    try {
+      response = await page.goto(base);
+      assert.equal(response?.status(), 200, `GET /: HTTP ${response?.status() ?? "no response"}`);
+      const login = page.getByLabel("로컬 인증 토큰");
+      await login.or(page.getByRole("button", {name:"화면 스타일 다시 불러오기"})).waitFor();
+      assert.ok(await login.isVisible(), "작업실 시작 시 화면 스타일을 적용하지 못했습니다.");
+      return { page, login, pageErrors };
+    } catch (error) {
+      if (!response && await initialConnectionFailed(first, page, base)) {
+        diagnostic(`GET /: ERR_CONNECTION_FAILED (${attempt}/2)`);
+        if (attempt === 1 && isRunning()) {
+          // Reusing the tab races Chromium's own navigation to its error page.
+          await page.close();
+          continue;
+        }
+      }
+      throw error;
+    } finally {
+      page.off("response", received);
+      page.off("requestfailed", failed);
+      if (response?.status() === 200) {
+        const outcomes = [...css.values()];
+        if (outcomes.length !== 1 || outcomes[0] !== 200) diagnostic(`/app.css: ${outcomes.join(" → ") || "no response"}`);
+      }
+    }
+  }
 }
