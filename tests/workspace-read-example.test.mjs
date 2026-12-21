@@ -4693,8 +4693,22 @@ test("외부 작업실 패키지를 설치해 기록을 저장하고 재시작 �
   await panel.getByText("저장한 기록이 없습니다.").waitFor();
   await button("프로젝트 수첩 닫기").click();
   await openSidebar(page);
-  await manage(); await button("프로젝트 수첩 끄기").click(); await button("설정 닫기").click();
-  assert.equal(await button("프로젝트 수첩").count(),0);
+  await manage();
+  // Closing settings can finish before the toggle reaches the server.
+  const pending = Promise.withResolvers();
+  await page.route(base + "/api/settings/extensions/" + source.id, route => pending.resolve(route), {times:1});
+  await button("프로젝트 수첩 끄기").click();
+  const toggle = await pending.promise;
+  assert.equal(toggle.request().method(), "PUT");
+  assert.equal(toggle.request().postDataJSON().enabled, false);
+  await button("설정 닫기").click();
+  await button("설정").waitFor();
+  const saved = page.waitForResponse(r => r.request() === toggle.request());
+  await toggle.continue();
+  assert.equal((await saved).status(), 200);
+  await page.getByRole("button", {name:"프로젝트 수첩", exact:true, includeHidden:true}).waitFor({state:"detached"});
+  await manage();
+  await button("프로젝트 수첩 권한 확인하고 켜기").waitFor();
   assert.deepEqual(pageErrors,[]);
 });
 
