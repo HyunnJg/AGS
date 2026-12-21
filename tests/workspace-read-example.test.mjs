@@ -4690,6 +4690,7 @@ async function pausedTask(t, narrow = false) {
   });
   return {page, pageErrors, draft, list, task, saved, calls, history:base + history, path:base + item.workflowPath,
     readRun:id => api("GET", item.workflowPath + "/history/" + id),
+    startRun:input => api("POST", item.workflowPath + "/start", {approved:true, input, target:{provider:"mock", model:""}}),
     detail:list.getByRole("region", {name:"실행 상세"}),
     retry:list.getByRole("button", {name:"저장된 단계 다시 읽기"}),
     restore:list.getByRole("button", {name:"이 단계의 승인 화면 복원"})};
@@ -4925,6 +4926,135 @@ test("승인 단계로 바로 들어가면 저장된 문구와 대조하고 호�
   assert.ok(await reason.isVisible());
   assert.equal(await invoke.count(), 0);
   assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"], ["POST", "/invoke"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
+async function approvedTask(t, narrow = false) {
+  const context = await pausedTask(t, narrow);
+  const {page, path, task, list, restore, readRun, calls} = context;
+  const invoke = list.getByRole("button", {name:"이 문구로 한 번 호출"});
+  const recent = list.getByRole("region", {name:"방금 승인한 단계"});
+  const open = recent.getByRole("button", {name:"이 실행 기록 확인"});
+  const back = list.getByRole("button", {name:"작업 목록으로"});
+  await task.click();
+  await restore.click();
+  const [request] = await Promise.all([page.waitForRequest(path + "/invoke"), invoke.click()]);
+  const id = request.postDataJSON().run;
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  await open.waitFor({timeout:4000});
+  await t.waitFor(async () => assert.equal((await readRun(id)).run.status, "completed"));
+  assert.equal(calls.filter(([,suffix]) => suffix === "/history/" + id).length, 0);
+  return {...context, invoke, recent, open, back, id};
+}
+
+test("방금 승인한 단계에서 복원한 시도의 결과를 읽고 목록을 닫으면 바로가기와 배지가 남지 않는다", {timeout:35_000}, async t => {
+  const {page, pageErrors, draft, list, calls, detail, invoke, restore, recent, open, back, id, saved} = await approvedTask(t, true);
+  assert.notEqual(id, saved.run.id);
+  const title = list.getByRole("heading", {name:"문구 검토 순서", exact:true});
+  assert.equal(await title.count(), 0);
+  assert.match(await recent.innerText(), /문구 검토 순서/);
+  assert.match(await recent.innerText(), /2단계.*review/);
+  assert.equal(await list.locator("pre").count(), 0);
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await open.and(page.locator(":focus")).isVisible());
+  assert.ok(await open.evaluate(el => el.getBoundingClientRect().height >= 44));
+  const start = calls.length;
+  await open.press("Enter");
+  await detail.getByRole("heading", {name:"저장된 결과"}).waitFor();
+  assert.equal(await title.count(), 1);
+  const refresh = list.getByRole("button", {name:"실행 기록 다시 읽기"});
+  assert.equal((await back.boundingBox()).width, (await refresh.boundingBox()).width);
+  assert.match(await detail.locator("pre").innerText(), /검토할 초안/);
+  assert.equal(await invoke.count(), 0);
+  assert.equal(await restore.count(), 0);
+  await back.click();
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  assert.equal(await title.count(), 0);
+  assert.ok(await open.and(page.locator(":focus")).isVisible());
+  assert.deepEqual(calls.slice(start), [["GET", "/history/" + id]]);
+  await list.getByRole("button", {name:"작업 목록 닫기"}).click();
+  const tasks = page.getByRole("button", {name:"작업 목록", exact:true});
+  await tasks.locator(".task-count").waitFor({state:"detached"});
+  await tasks.click();
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  assert.equal(await recent.count(), 0);
+  await list.getByRole("button", {name:"작업 목록 닫기"}).click();
+  await closeSidebar(page);
+  assert.equal(await draft.inputValue(), "작업 목록을 닫고 이어 쓸 초안");
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"], ["POST", "/invoke"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("방금 승인한 단계는 같은 절차에 새 실행이 있어도 원래 결과를 열고 새 승인이 성공할 때만 교체된다", {timeout:35_000}, async t => {
+  const {pageErrors, list, calls, detail, invoke, recent, open, back, id, startRun, readRun} = await approvedTask(t);
+  const second = await startRun("다음 문서 검토");
+  const pending = list.getByRole("listitem").getByRole("button", {name:/문구 검토 순서.*review/});
+  await pending.waitFor();
+  await open.click();
+  assert.match(await detail.locator("pre").innerText(), /검토할 초안/);
+  assert.deepEqual(calls.at(-1), ["GET", "/history/" + id]);
+  await back.click();
+  await pending.click();
+  await invoke.click();
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  await t.waitFor(async () => assert.equal((await readRun(second.id)).run.status, "completed"));
+  assert.equal(await recent.count(), 1);
+  await open.click();
+  assert.match(await detail.locator("pre").innerText(), /다음 문서 검토/);
+  assert.deepEqual(calls.at(-1), ["GET", "/history/" + second.id]);
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"], ["POST", "/invoke"], ["POST", "/invoke"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("방금 승인한 단계의 결과를 보는 중에 다른 호출의 접수 응답이 늦게 와도 화면을 바꾸지 않는다", {timeout:35_000}, async t => {
+  const {page, pageErrors, list, path, calls, invoke, detail, open, back, startRun, id} = await approvedTask(t);
+  await startRun("나중에 승인한 문구");
+  await list.getByRole("listitem").getByRole("button", {name:/문구 검토 순서.*review/}).click();
+  const held = Promise.withResolvers();
+  await page.route(path + "/invoke", async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    held.resolve({route,response});
+  }, {times:1});
+  await invoke.click();
+  const {route,response} = await held.promise;
+  await back.click();
+  await open.click();
+  assert.match(await detail.locator("pre").innerText(), /검토할 초안/);
+  const received = page.waitForEvent("requestfinished", request => request === route.request());
+  await route.fulfill({response});
+  await received;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await detail.isVisible());
+  await back.click();
+  await open.click();
+  assert.match(await detail.locator("pre").innerText(), /검토할 초안/);
+  assert.deepEqual(calls.at(-1), ["GET", "/history/" + id]);
+  assert.equal(calls.filter(([,suffix]) => suffix === "/invoke").length, 2);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("방금 승인한 단계는 승인 누락 기록을 거부하고 재조회 중 목록으로 돌아가면 조회만 취소한다", {timeout:35_000}, async t => {
+  const {page, pageErrors, list, calls, path, detail, invoke, open, back, id, saved} = await approvedTask(t);
+  const record = path + "/history/" + id;
+  const held = Promise.withResolvers();
+  await page.route(record, route => held.resolve(route), {times:1});
+  await page.route(record, route => route.fulfill({json:{
+    run:{...saved.run, id, status:"awaiting"}, canRestore:false, trace:{taskId:saved.run.id, calls:[]},
+  }}), {times:1});
+  const start = calls.length;
+  await open.click();
+  await list.getByRole("alert").filter({hasText:"실행 기록을 확인하지 못했습니다"}).waitFor({timeout:4000});
+  assert.equal(await detail.count(), 0);
+  assert.equal(await invoke.count(), 0);
+  await list.getByRole("button", {name:"실행 기록 다시 읽기"}).click();
+  const pending = await held.promise;
+  const cancelled = page.waitForEvent("requestfailed", request => request === pending.request());
+  await back.click();
+  await cancelled;
+  await open.click();
+  await detail.getByRole("heading", {name:"저장된 결과"}).waitFor();
+  assert.deepEqual(calls.slice(start), Array(3).fill(["GET", "/history/" + id]));
   assert.deepEqual(pageErrors, []);
 });
 
