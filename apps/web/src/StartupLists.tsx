@@ -1,56 +1,17 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
-import { api } from "./api.ts";
+import { type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 
-type StartupPath = "/api/sessions" | "/api/providers" | "/api/projects" | `/api/sessions/${string}`;
 type StartupList = {
-  state: "loading" | "slow" | "failed" | "ready";
+  state: ReadState;
   retry(): void;
 };
 
-function useStartupRead<T>(token: string, path: StartupPath, apply: (data: T) => void) {
-  const [state, setState] = useState<StartupList["state"]>("loading");
-  const [attempt, setAttempt] = useState(0);
-  const active = useRef<AbortController>(null);
-  const accept = useEffectEvent(apply);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Only an explicit retry starts a new read, not the slow notice.
-  useEffect(() => {
-    const controller = new AbortController();
-    active.current = controller;
-    const { signal } = controller;
-    const timer = window.setTimeout(() => setState("slow"), 10_000);
-    async function load() {
-      try {
-        const data = await (await api(token, path, "GET", undefined, signal)).json();
-        if (signal.aborted) return;
-        accept(data);
-        setState("ready");
-      } catch {
-        if (!signal.aborted) setState("failed");
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    void load();
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [token, path, attempt]);
-  function retry() {
-    if (state !== "failed" && state !== "slow") return;
-    active.current?.abort();
-    setState("loading");
-    setAttempt(previous => previous + 1);
-  }
-  return { state, retry, attempt };
-}
-
 // Only sessions and providers gate the workspace.
 export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[]) => void): StartupList {
-  return useStartupRead(token, path, rows => {
+  return useRetryableRead(token, path, rows => {
     if (!Array.isArray(rows)) throw new Error();
     apply(rows);
   });
@@ -59,7 +20,7 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
 type HistoryResponse = {session: Session; turns: Turn[]};
 
 function useHistoryRead(token: string, sessionId: string, apply: (data: HistoryResponse) => void) {
-  return useStartupRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => {
+  return useRetryableRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => {
     if (data?.session?.id !== sessionId || typeof data.session.title !== "string" || !Array.isArray(data.turns) ||
       data.turns.some(t => typeof t?.id !== "string" || typeof t.message !== "string" ||
         typeof t.reply !== "string" || typeof t.provider !== "string" || typeof t.model !== "string" ||
@@ -124,7 +85,7 @@ export function SentHistory({token, sessionId, turnId, onStalled, onReady}: {
 
 export function StartupProjects({token, onCatalog}: {token: string; onCatalog(catalog: WorkspaceCatalog): void}) {
   const button = useRef<HTMLButtonElement>(null);
-  const {state, retry, attempt} = useStartupRead<WorkspaceCatalog>(token, "/api/projects", catalog => {
+  const {state, retry, attempt} = useRetryableRead<WorkspaceCatalog>(token, "/api/projects", catalog => {
     // Verify the fields the sidebar needs before replacing the tree built from sessions.
     if (!Array.isArray(catalog?.projects) || !Array.isArray(catalog.sections) ||
       catalog.projects.some(p => typeof p?.id !== "string" || typeof p.name !== "string") ||

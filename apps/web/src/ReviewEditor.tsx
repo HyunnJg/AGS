@@ -14,6 +14,7 @@ import {
 import { turnStatusLabel, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { FileReference, Project, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
+import { useRetryableRead } from "./useRetryableRead.ts";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
 import { FileWrite } from "./FileWrite.tsx";
 import { GroundingSources } from "./GroundingSources.tsx";
@@ -33,21 +34,61 @@ const states = {
   failed: "검토 실패",
 };
 
+// A focus refresh must not reload the review or discard edits to a pending file.
+function useReviewFolder(token: string, open: boolean, {sectionId, projectId, sectionRevision}: Session, reviewId?: string) {
+  const [project, setProject] = useState<Project>();
+  const path = open && sectionId ? "/api/projects" : null;
+  const scope = JSON.stringify([projectId, sectionId, sectionRevision, reviewId]);
+  const {state, retry, refresh} = useRetryableRead<WorkspaceCatalog>(token, path, catalog => {
+    const parent = catalog.sections.find(s => s.id === sectionId)?.projectId;
+    const next = catalog.projects.find(p => p.id === parent);
+    if (!parent || parent !== projectId || !next || typeof next.writable !== "boolean" ||
+      (next.root === null ? next.writable : typeof next.root !== "string" || !next.root) ||
+      (next.rootKey !== undefined && typeof next.rootKey !== "string")) throw new Error();
+    setProject(next);
+  }, scope);
+  useEffect(() => {
+    if (!path) return;
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [path, refresh]);
+  return {
+    project: sectionId && project?.id === projectId ? project : undefined,
+    state: sectionId ? state : "ready" as const,
+    retry,
+  };
+}
+
+type ReviewFolder = ReturnType<typeof useReviewFolder>;
+
+function FolderStatus({project, state, retry}: ReviewFolder) {
+  if (state === "loading") return <output>저장 권한을 확인하고 있습니다.</output>;
+  if (state === "failed" || state === "slow") return <div className="review-folder-check">
+    {state === "failed" ? <span role="alert">작업 폴더의 저장 권한을 확인하지 못했습니다.</span>
+      : <output>저장 권한 확인이 늦어지고 있습니다.</output>}
+    <button type="button" onClick={retry}>저장 권한 다시 확인</button>
+  </div>;
+  if (!project?.root) return <small>프로젝트 섹션에서 작업 폴더를 승인형 저장으로 연결하면 검토 결과를 파일로 저장할 수 있습니다.</small>;
+  if (!project.writable) return <small>작업 폴더가 읽기 전용입니다. 파일을 저장하려면 승인형 저장을 허용하세요.</small>;
+  return null;
+}
+
 function ReviewResult({
   showMedia,
   token,
   review,
   requester,
-  project,
+  folder,
   insert,
 }: {
   token: string;
   review: Review;
   showMedia: ShowMedia;
   requester: string;
-  project: Project | undefined;
+  folder: ReviewFolder;
   insert: (value: string) => void;
 }) {
+  const {project} = folder;
   const [excerpt, setExcerpt] = useState(review.reply);
   const [notice, setNotice] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
@@ -79,38 +120,38 @@ function ReviewResult({
             반영할 검토 내용
             <textarea rows={4} value={excerpt} onChange={(e) => setExcerpt(e.target.value)} />
           </label>
-          <button
-            type="button"
-            disabled={!excerpt.trim()}
-            onClick={() => {
-              insert(excerpt.trim());
-              setNotice("현재 대화 입력창에 추가했습니다.");
-            }}
-          >
-            입력창에 추가
-          </button>
-          {review.acknowledged || acknowledged ? <small>확인 완료</small> :
-            <button type="button" disabled={saving} onClick={() => void acknowledge()}>확인 완료</button>}
-          {ackError && <p role="alert">{ackError}</p>}
-          {(!project?.root || !project.writable) && (
-            <small>
-              프로젝트 섹션에서 작업 폴더를 승인형 저장으로 연결하면 검토 결과를 파일로 저장할 수 있습니다.
-            </small>
-          )}
-          {project?.root && project.writable && (
-            <FileWrite
-              key={project.root}
-              token={token}
-              project={project}
-              path=""
-              version={null}
-              session={undefined}
-              initialFile={{
-                name: `AGS-검토-${review.id}.md`,
-                text: `# 검토 결과\n\n요청 ID: ${review.id}\n검토 대화: ${review.reviewer}\n모델: ${providerNames[review.provider]} ${review.model}${review.finishReason ? `\n${turnStatusLabel(review, states)}` : ""}\n\n## 요청\n\n${review.message}\n\n## 결과\n\n${review.reply}\n`,
+          <div className="review-result-actions">
+            <button
+              type="button"
+              disabled={!excerpt.trim()}
+              onClick={() => {
+                insert(excerpt.trim());
+                setNotice("현재 대화 입력창에 추가했습니다.");
               }}
-              saved={(path) => setNotice(`작업 폴더에 저장했습니다 · ${path}`)}
-            />
+            >
+              입력창에 추가
+            </button>
+            {review.acknowledged || acknowledged ? <small>확인 완료</small> :
+              <button type="button" disabled={saving} onClick={() => void acknowledge()}>확인 완료</button>}
+          </div>
+          {ackError && <p role="alert">{ackError}</p>}
+          <FolderStatus {...folder} />
+          {project?.root && project.writable && (
+            <div hidden={folder.state !== "ready"}>
+              <FileWrite
+                key={project.rootKey ?? project.root}
+                token={token}
+                project={project}
+                path=""
+                version={null}
+                session={undefined}
+                initialFile={{
+                  name: `AGS-검토-${review.id}.md`,
+                  text: `# 검토 결과\n\n요청 ID: ${review.id}\n검토 대화: ${review.reviewer}\n모델: ${providerNames[review.provider]} ${review.model}${review.finishReason ? `\n${turnStatusLabel(review, states)}` : ""}\n\n## 요청\n\n${review.message}\n\n## 결과\n\n${review.reply}\n`,
+                }}
+                saved={(path) => setNotice(`작업 폴더에 저장했습니다 · ${path}`)}
+              />
+            </div>
           )}
         </>
       )}
@@ -122,11 +163,11 @@ function ReviewResult({
 type SavedReviewProps = {
   showMedia: ShowMedia;
   token: string; requester: string; id: string;
-  project: Project | undefined;
+  folder: ReviewFolder;
   insert: (value: string) => void;
 };
 
-function SavedReview({token, requester, id, project, insert, showMedia}: SavedReviewProps) {
+function SavedReview({token, requester, id, folder, insert, showMedia}: SavedReviewProps) {
   const path = `/api/sessions/${requester}/review/${id}`;
   const [result, setResult] = useState<Review>();
   const [error, setError] = useState(false);
@@ -144,7 +185,7 @@ function SavedReview({token, requester, id, project, insert, showMedia}: SavedRe
       });
     return () => controller.abort();
   }, [token, path, error]);
-  if (result) return <ReviewResult token={token} requester={requester} review={result} project={project} insert={insert} showMedia={showMedia} />;
+  if (result) return <ReviewResult token={token} requester={requester} review={result} folder={folder} insert={insert} showMedia={showMedia} />;
   if (error) return <div role="alert">
     검토 결과를 읽지 못했습니다.{" "}
     <button type="button" onClick={() => setError(false)}>다시 읽기</button>
@@ -254,7 +295,6 @@ export function ReviewEditor({
   const [enabling, setEnabling] = useState(false);
   const modelPicker = useRef<HTMLSelectElement>(null);
   const focusAfterEnable = useRef(false);
-  const [project, setProject] = useState<Project>();
   const [message, setMessage] = useState("");
   const [selection, setSelection] = useState(JSON.stringify(["mock", ""]));
   const [review, setReview] = useState<Review | null>(null);
@@ -267,13 +307,14 @@ export function ReviewEditor({
   const missing = selected.length !== selectedIds.length;
   const preview = reviewMessage(message, selected);
   const [busy, setBusy] = useState(false);
+  const folder = useReviewFolder(token, open && !busy, session, reviewId);
   const [error, setError] = useState("");
   const [latest, refresh] = useState({ route });
   const controller = useRef<AbortController | null>(null);
   const attempt = useRef<{ key: string; id: string } | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (!open) {
+    if (!open || reviewId) {
       setEnabled(undefined);
       return;
     }
@@ -304,18 +345,11 @@ export function ReviewEditor({
         ).json();
         if (c.signal.aborted || read !== settingsRead) return;
         setEnabled(setting.enabled);
-        if (session.sectionId) {
-          const catalog: WorkspaceCatalog = await (
-            await api(token, "/api/projects", "GET", undefined, c.signal)
-          ).json();
-          const parent = catalog.sections.find((s) => s.id === session.sectionId)?.projectId;
-          if (!c.signal.aborted && read === settingsRead) setProject(catalog.projects.find((p) => p.id === parent));
-        }
       } catch (e) {
         if (!c.signal.aborted && read === settingsRead) setError(e instanceof Error ? e.message : "설정을 읽지 못했습니다.");
       }
     }
-    if (!busy && !reviewId) void load();
+    if (!busy) void load();
     void settings();
     window.addEventListener("ags-collaboration-setting", settings);
     window.addEventListener("focus", settings);
@@ -325,7 +359,7 @@ export function ReviewEditor({
       window.removeEventListener("ags-collaboration-setting", settings);
       window.removeEventListener("focus", settings);
     };
-  }, [open, token, latest, session.sectionId, busy, reviewId]);
+  }, [open, token, latest, busy, reviewId]);
   const target = choices.find((c) => JSON.stringify([c.provider, c.model]) === selection);
   const available = !!target;
   const supported = target && supportsReviewMedia(target);
@@ -427,7 +461,7 @@ export function ReviewEditor({
   if (open && reviewId) return <div className="review-editor">
     <h3 tabIndex={-1} ref={resultHeading}>도착한 검토 결과 · {session.title}</h3>
     <SavedReview key={reviewId} token={token} requester={session.id} id={reviewId} showMedia={showMedia}
-      project={project?.id === session.projectId ? project : undefined} insert={value => insert(value, false)}/>
+      folder={folder} insert={value => insert(value, false)}/>
   </div>;
   return (
     <div className="review-editor" hidden={!open}>
@@ -591,7 +625,7 @@ export function ReviewEditor({
                   {turnStatusLabel(item, states)} · 대화 열기
                 </button>
                 {item.status === "completed" && item.id !== review?.id && (
-                  <PastReview token={token} requester={session.id} id={item.id} project={project} insert={insertResult} showMedia={showMedia} />
+                  <PastReview token={token} requester={session.id} id={item.id} folder={folder} insert={insertResult} showMedia={showMedia} />
                 )}
               </li>
             ))}
@@ -605,7 +639,7 @@ export function ReviewEditor({
           token={token}
           requester={session.id}
           review={review}
-          project={project}
+          folder={folder}
           insert={insertResult}
         />
       )}
