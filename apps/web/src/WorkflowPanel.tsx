@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
+import type { WorkflowPath, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
 import { WorkflowHistoryPanel, WorkflowResult, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
@@ -7,7 +7,7 @@ import { WorkflowDetails } from "./PluginRegistration.tsx";
 
 const modelName = (m:ModelSelection) => [providerNames[m.provider], m.model].filter(Boolean).join(" · ");
 
-export function WorkflowPanel({token,path,workflow}: {token:string; path:string; workflow:WorkflowPreview["workflow"]}) {
+export function WorkflowPanel({token,path,workflow}: {token:string; path:WorkflowPath; workflow:WorkflowPreview["workflow"]}) {
   const [input,setInput] = useState("");
   const [choice,setChoice] = useState("");
   const [models,setModels] = useState<ModelSelection[]>([]);

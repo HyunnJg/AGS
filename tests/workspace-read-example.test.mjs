@@ -5165,6 +5165,147 @@ test("순차 처리 결과 복사는 설정의 현재 결과와 저장된 시도
   assert.deepEqual(pageErrors,[]);
 });
 
+async function openWorkflowSettings(t) {
+  const context = await approvedTask(t);
+  const {page,list,path,calls} = context;
+  await list.getByRole("button",{name:"작업 목록 닫기"}).click();
+  await page.getByRole("button",{name:"설정",exact:true}).click();
+  await page.getByRole("button",{name:"사용자 · 문구 검토 순서"}).click();
+  await page.getByRole("region",{name:"실행 상태"}).getByText("처리 결과").waitFor();
+  const panel = page.getByRole("region",{name:"실행 이력"});
+  const button = name => panel.getByRole("button",{name,exact:true});
+  const start = calls.length;
+  return {...context, panel, button, records:path+"/history", select:panel.getByLabel("저장된 실행"),
+    savedDetail:panel.getByRole("region",{name:"실행 상세"}), traffic:()=>calls.slice(start).filter(([,suffix])=>suffix)};
+}
+
+test("설정 실행 이력은 실패하거나 잘못된 목록을 다시 읽고 같은 작업의 시도 번호를 구분한다", {timeout:35_000}, async t => {
+  const {page,pageErrors,panel,button,records,select,traffic,id,saved} = await openWorkflowSettings(t);
+  let reads = 0;
+  await page.route(records,async route=>{
+    if (++reads===1) return route.fulfill({status:503});
+    const [row] = await (await route.fetch()).json();
+    await route.fulfill({json:reads===2 ? [row,row] : [{...row,id:"../other"}]});
+  },{times:3});
+  await button("실행 이력 열기").click();
+  for (let i=0;i<3;i++) {
+    await panel.getByRole("alert").filter({hasText:"실행 이력"}).waitFor({timeout:3500});
+    assert.equal(await select.count(),0);
+    assert.equal(await panel.getByText("저장된 실행이 없습니다.").count(),0);
+    await Promise.all([page.waitForResponse(records),button("실행 이력 다시 읽기").press("Enter")]);
+  }
+  await select.and(page.locator(":focus")).waitFor({timeout:3500});
+  for (const runId of [id,saved.run.id]) {
+    const title = await select.locator('option[value="'+runId+'"]').textContent();
+    assert.ok(title.includes("시도 "+runId.slice(0,8)));
+    assert.ok(title.includes("작업 "+saved.run.id.slice(0,8)));
+  }
+  assert.deepEqual(traffic(),Array(4).fill(["GET","/history"]));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("설정 실행 이력은 상세가 선택한 시도와 다르면 복사와 복원을 막고 해당 시도만 다시 읽는다", {timeout:35_000}, async t => {
+  const {page,pageErrors,panel,button,records,select,traffic,id,readRun,saved,savedDetail} = await openWorkflowSettings(t);
+  const {run,trace} = await readRun(id);
+  const invalid = [
+    {run:saved.run}, {run:{...run,index:1}}, {run:{...run,status:"failed"}}, {canRestore:true},
+    {trace:{...trace,taskId:id}}, {trace:undefined}, {trace:{...trace,calls:[]}},
+    {trace:{...trace,calls:[{...trace.calls[0],stepId:"other"}]}},
+  ];
+  const endpoint = records+"/"+id;
+  await page.route(endpoint,route=>route.fulfill({json:{run,trace,canRestore:false,...invalid.shift()}}),{times:invalid.length});
+  const count = invalid.length;
+  const input = page.getByLabel("실행 입력");
+  await input.fill("다음 작업 초안");
+  await button("실행 이력 열기").click();
+  await select.selectOption(id);
+  for (let i=0;i<count;i++) {
+    await panel.getByRole("alert").filter({hasText:"실행 상세"}).waitFor({timeout:3500});
+    assert.equal(await select.inputValue(),id);
+    assert.equal(await savedDetail.count(),0);
+    assert.equal(await button("결과 복사").count(),0);
+    assert.equal(await button("이 단계의 승인 화면 복원").count(),0);
+    await Promise.all([page.waitForResponse(endpoint),button("실행 상세 다시 읽기").press("Enter")]);
+  }
+  await savedDetail.getByRole("heading",{name:/완료/}).and(page.locator(":focus")).waitFor({timeout:3500});
+  assert.equal(await savedDetail.locator("pre").textContent(),run.text);
+  assert.equal(await input.inputValue(),"다음 작업 초안");
+  assert.deepEqual(traffic(),[["GET","/history"],...Array(count+1).fill(["GET","/history/"+id])]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("설정 실행 이력은 목록에서 사라진 시도를 다른 결과로 대체하지 않고 이전 형식의 기록을 읽는다", {timeout:35_000}, async t => {
+  const {page,pageErrors,panel,button,records,select,id,saved,savedDetail,traffic} = await openWorkflowSettings(t);
+  await button("실행 이력 열기").click();
+  await select.waitFor();
+  await page.route(records+"/"+id,route=>route.fulfill({status:404}),{times:1});
+  await select.selectOption(id);
+  await button("실행 상세 다시 읽기").waitFor();
+  await page.route(records,async route=>{
+    const rows = await (await route.fetch()).json();
+    await route.fulfill({json:rows.filter(row=>row.id===saved.run.id).map(row=>({...row,taskId:null}))});
+  },{times:1});
+  await button("목록 새로고침").click();
+  await panel.getByText("선택한 시도가 목록에 없습니다.").waitFor({timeout:3500});
+  assert.equal(await savedDetail.count(),0);
+  assert.equal(await select.inputValue(),"");
+  assert.deepEqual(traffic(),[["GET","/history"],["GET","/history/"+id],["GET","/history"]]);
+  await page.route(records+"/"+saved.run.id,route=>route.fulfill({json:{run:saved.run,canRestore:false}}),{times:1});
+  await select.selectOption(saved.run.id);
+  await savedDetail.getByText("단계 문구",{exact:true}).waitFor();
+  assert.equal(await savedDetail.locator("pre").textContent(),saved.run.text);
+  assert.equal(await panel.getByRole("region",{name:"승인과 모델 호출"}).count(),0);
+  assert.equal(await panel.getByText("선택한 시도가 목록에 없습니다.").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("설정 실행 이력은 느린 조회를 다시 읽거나 시도 전환과 닫기로 취소하고 좁은 창의 선택을 유지한다", {timeout:35_000}, async t => {
+  const {page,pageErrors,panel,button,records,select,id,saved,savedDetail,traffic} = await openWorkflowSettings(t);
+  await page.setViewportSize({width:320,height:568});
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now()+2000));
+  const slow = [Promise.withResolvers(),Promise.withResolvers(),Promise.withResolvers()];
+  await page.route(records,route=>slow[0].resolve(route),{times:1});
+  let reads=1;
+  await page.route(records+"/"+id,route=>slow[reads++].resolve(route),{times:2});
+  async function cancel(index,action) {
+    const held = await slow[index].promise;
+    const cancelled = page.waitForEvent("requestfailed",{predicate:req=>req===held.request(),timeout:4000});
+    await action();
+    await cancelled;
+  }
+  await button("실행 이력 열기").click();
+  await cancel(0,async()=>{
+    await page.clock.fastForward(10_000);
+    await button("실행 이력 다시 읽기").click({timeout:3500});
+  });
+  await select.selectOption(id);
+  await cancel(1,async()=>{
+    await page.clock.fastForward(10_000);
+    const retry = button("실행 상세 다시 읽기");
+    await retry.waitFor({timeout:3500});
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await retry.press("Enter");
+  });
+  await cancel(2,async()=>{
+    await button("실행 상세 다시 읽기").press("Enter");
+    await select.selectOption(saved.run.id);
+  });
+  await savedDetail.getByText("단계 문구",{exact:true}).waitFor();
+  const last = Promise.withResolvers();
+  await page.route(records+"/"+id,route=>last.resolve(route),{times:1});
+  slow.push(last);
+  await select.selectOption(id);
+  assert.equal(await savedDetail.count(),0);
+  await cancel(3,()=>button("실행 이력 닫기").click());
+  await button("실행 이력 열기").click();
+  await savedDetail.getByText("저장된 결과",{exact:true}).waitFor();
+  assert.equal(await select.inputValue(),id);
+  const result = ["GET","/history/"+id], rows = ["GET","/history"];
+  assert.deepEqual(traffic(),[rows,rows,result,result,["GET","/history/"+saved.run.id],result,rows,result]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("최근 완료한 순차 처리는 다시 연 목록에서 선택한 결과만 읽고 좁은 창의 초점과 초안을 유지한다", {timeout:35_000}, async t => {
   const {page,pageErrors,draft,calls,list,results,detail,id,back,close,toggle,invoke,restore,tasksButton} = await reopenResults(t,true);
   const start = calls.length;
