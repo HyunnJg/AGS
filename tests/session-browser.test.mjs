@@ -3885,6 +3885,55 @@ async function conversationHistoryWorkspace(t) {
   return {page, path, id, draft, retry, reads, pageErrors};
 }
 
+test("마지막 대화를 API로 삭제한 뒤 정상적인 빈 목록을 받으면 해당 초안을 정리한다", {timeout:30_000}, async t => {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const start = page.getByRole("button", {name:"첫 대화 시작"});
+  await start.click();
+  await page.getByRole("textbox", {name:"메시지", exact:true}).fill("삭제할 대화의 초안");
+  const id = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+  const key = "ags-draft:" + id;
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k), key), "삭제할 대화의 초안");
+  const path = base + "/api/sessions/" + id;
+  const headers = {authorization:"Bearer " + token};
+  const {confirmation} = await (await page.request.post(path + "/delete-preview", {headers})).json();
+  assert.ok((await page.request.delete(path, {headers, data:{confirmation}})).ok());
+  await page.reload();
+  await start.waitFor();
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k), key), null);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("겹치거나 형식이 잘못된 대화 항목은 본문을 열기 전에 목록만 다시 확인한다", {timeout:30_000}, async t => {
+  const {page, path, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  const url = new URL("/api/sessions", path).href;
+  const invalid = [
+    {id:""}, {id:"not-an-id"}, {title:42}, {archived:"false"}, {preset:"unknown"},
+    {provider:"voyage"}, {model:1}, {sectionRevision:-1}, {sectionName:{}}, {projectId:"bad-id"}
+  ];
+  let attempt = 0;
+  await page.route(url, async route => {
+    const response = await route.fetch();
+    const [row] = await response.json();
+    const current = attempt++;
+    const json = current === 0 ? [row, row] : [{...row, ...invalid[current - 1]}];
+    await route.fulfill({json});
+  }, {times:invalid.length + 1});
+  await page.reload();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  for (let i = 0; i <= invalid.length; i++) {
+    await retry.and(page.locator(":focus")).waitFor({timeout:5000});
+    assert.equal(attempt, i + 1);
+    assert.equal(reads.history, 0);
+    assert.equal(await draft.count(), 0);
+    await retry.press("Enter");
+  }
+  await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor();
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.deepEqual(reads, {history:1, sessions:invalid.length + 2, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
 test("모델 목록이 늦어도 기존 답변과 초안을 열고 좁은 화면에서 편집 위치를 지킨다", {timeout:30_000}, async t => {
   const {page, path, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
   await page.setViewportSize({width:320, height:568});
@@ -3892,6 +3941,10 @@ test("모델 목록이 늦어도 기존 답변과 초안을 열고 좁은 화면
   const held = Promise.withResolvers();
   await page.route(new URL("/api/providers", path).href, route => held.resolve(route), {times:1});
   await page.reload();
+  let previews = 0;
+  page.on("request", request => {
+    if (request.url() === path + "/context-preview") previews++;
+  });
   const route = await held.promise;
   await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor({timeout:5000});
   assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
@@ -3911,11 +3964,16 @@ test("모델 목록이 늦어도 기존 답변과 초안을 열고 좁은 화면
   const send = page.getByRole("button", {name:"전송 ↑"});
   assert.ok(await send.isDisabled());
   assert.ok(await draft.evaluate(el => el === document.activeElement));
+  assert.equal(previews, 0);
+  const estimate = page.waitForRequest(path + "/context-preview");
   await route.continue();
   await retry.waitFor({state:"hidden"});
   assert.ok(await send.isEnabled());
   assert.equal(await draft.inputValue(), "수정 중인 초안");
   assert.deepEqual(await draft.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 1, 4]);
+  await page.clock.fastForward(1000);
+  await estimate;
+  assert.equal(previews, 1);
   assert.deepEqual(reads, {history:1, sessions:1, providers:1, documents:1, writes:0});
   assert.deepEqual(pageErrors, []);
 });

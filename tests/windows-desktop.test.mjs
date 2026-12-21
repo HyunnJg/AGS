@@ -169,6 +169,25 @@ async function desktopFixture(t) {
   return { executablePath, env, temp, open, close, get desktop() { return desktop; } };
 }
 
+test("대화 목록이 손상된 채 종료해도 다시 열면 마지막 대화와 초안이 남는다", {timeout:60_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const page = await fixture.open();
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  await message(page).fill("다음에 이어 쓸 메모");
+  const id = await active(page);
+  const [session] = await api(page, "GET", "/api/sessions");
+  await page.route("**/api/sessions", route => route.fulfill({json:[{...session, id:undefined}]}), {times:1});
+  await page.reload();
+  await page.getByRole("alert").filter({hasText:"대화 목록"}).waitFor();
+  await fixture.close(page);
+
+  const reopened = await fixture.open();
+  await message(reopened).waitFor();
+  assert.equal(await active(reopened), id);
+  assert.equal(await message(reopened).inputValue(), "다음에 이어 쓸 메모");
+  await fixture.close(reopened);
+});
+
 test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더로만 복원한다", {timeout:90_000}, async t => {
   const fixture = await desktopFixture(t);
   const {temp, open, close} = fixture;
