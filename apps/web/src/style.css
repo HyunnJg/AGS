@@ -1342,6 +1342,17 @@ header h2 {
 .chat-dialog.work-list { width: min(760px, calc(100vw - 24px)); max-height: 90dvh; overflow-wrap: anywhere; }
 .work-list pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-list button { min-height: 44px; }
+.return-to-tasks + .task-read-status { margin-top: var(--space-2); }
+.recent-approval {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4);
+  background: var(--accent-tint); border-radius: var(--radius-control); padding: var(--space-3);
+}
+.recent-approval > div { display: grid; flex: 1 1 13rem; min-width: 0; gap: var(--space-1); }
+.recent-approval span { color: var(--accent-text); font-size: 0.875rem; }
+.recent-approval button { max-width: 100%; }
+@media (width < 540px) {
+  .recent-approval button, .return-to-tasks, .work-list .task-read-status button { width: 100%; }
+}
 .workflow-trace { min-width: 0; overflow-wrap: anywhere; }
 .workflow-trace h5 { font-size: 1rem; margin: var(--space-4) 0 var(--space-2); }
 .workflow-trace > div { border-top: 1px solid var(--border); padding-block: var(--space-2); }

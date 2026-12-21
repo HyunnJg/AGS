@@ -11,12 +11,14 @@ import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { prStates, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
 import { PrReview } from "./PrReview.tsx";
-import { sameStep, WorkflowApproval } from "./WorkflowApproval.tsx";
+import { ApprovalRecord, sameStep, WorkflowApproval } from "./WorkflowApproval.tsx";
 import { SavedWorkflowStep, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 
 type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
 type OpenMedia = (item: MediaTask) => void;
-type Selection = {approval:PendingWorkflowApproval; restored?:WorkflowRun} | WorkflowRecoveryTask | PrTask;
+type ApprovedStep = {approval:PendingWorkflowApproval; receipt:WorkflowRun};
+type Selection = {approval:PendingWorkflowApproval; restored?:WorkflowRun} | ApprovedStep | WorkflowRecoveryTask | PrTask;
+type WorkListView = {selected?:Selection; recent?:ApprovedStep};
 
 export function WorkListButton({token, disabled, open, show, buttonRef}: {
   token:string; disabled:boolean; open:boolean; show:()=>void; buttonRef:Ref<HTMLButtonElement>;
@@ -31,7 +33,9 @@ export function WorkListButton({token, disabled, open, show, buttonRef}: {
   </button>;
 }
 
-function TaskItems({token, open, openReview, openMedia}: {token: string; open: (item: Selection) => void; openReview: OpenReview; openMedia:OpenMedia}) {
+function TaskItems({token, open, openReview, openMedia, focusFirst}: {
+  token: string; open: (item: Selection) => void; openReview: OpenReview; openMedia:OpenMedia; focusFirst:boolean;
+}) {
   const {rows,issue,retry} = useTaskItems(token, true, true);
   const [openError, setOpenError] = useState("");
   const navigation = useRef<AbortController | null>(null);
@@ -54,7 +58,7 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
   const history=rows.prReviews?.filter(task=>!task.requestCount) ?? [];
   const onlyHistory = !!(rows.media?.length || history.length) && !pendingPr.length && !rows.approvals.length && !rows.reviews.length && !rows.recoveries.length;
   return <>{!onlyHistory && <>
-    <h3 ref={focusHeading} tabIndex={-1}>승인 대기</h3>
+    <h3 ref={focusFirst ? focusElement : undefined} tabIndex={-1}>승인 대기</h3>
     {!rows.approvals.length && !pendingPr.length ? <p>승인 대기 중인 작업이 없습니다.</p> : <ul className="approval-list">
       {pendingPr.map(task=><li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
         <strong>Codex 권한 요청 {task.requestCount}건 · {task.url.replace("https://github.com/","")}</strong>
@@ -81,7 +85,7 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
     )}</ul> : <p>복구할 단계가 없습니다.</p>}
     </>}
     {!!history.length && <>
-      <h3 ref={onlyHistory ? focusHeading : undefined} tabIndex={-1}>Codex PR 검토</h3>
+      <h3 ref={focusFirst && onlyHistory ? focusElement : undefined} tabIndex={-1}>Codex PR 검토</h3>
       <ul className="approval-list" aria-label="Codex PR 검토">{history.map(task=>
         <li key={task.id}><button type="button" onClick={()=>{navigation.current?.abort();open(task);}}>
           <strong>{prStates[task.status]} · {task.url.replace("https://github.com/","")} · {task.head.slice(0,10)}</strong>
@@ -90,7 +94,7 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
         </button></li>)}</ul>
     </>}
     {!!rows.media?.length && <>
-      <h3 ref={onlyHistory && !history.length ? focusHeading : undefined} tabIndex={-1}>이미지·영상 생성</h3>
+      <h3 ref={focusFirst && onlyHistory && !history.length ? focusElement : undefined} tabIndex={-1}>이미지·영상 생성</h3>
       <small>종류별 최근 5건 · 원래 작업실에서 열기</small>
       <ul className="approval-list media-tasks" aria-label="이미지·영상 생성">{rows.media.map(item=>
         <li key={item.kind+item.id}><button type="button" onClick={()=>{navigation.current?.abort(); openMedia(item);}}>
@@ -134,7 +138,7 @@ function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecove
   }
   return <>
     {detail ? <SavedWorkflowStep token={token} detail={detail} stepCount={item.stepCount} disabled={busy}
-      headingRef={focusDetail ? focusHeading : null} restore={() => void restore()}>
+      headingRef={focusDetail ? focusElement : null} restore={() => void restore()}>
       <p>마지막 기록 {new Date(item.updated).toLocaleString()} · {item.stepId}</p>
       {!detail.canRestore && <p>이 단계는 더 이상 복원할 수 없습니다. 작업 목록에서 현재 단계를 확인하세요.</p>}
     </SavedWorkflowStep> : <div className="task-read-status">
@@ -147,26 +151,47 @@ function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecove
   </>;
 }
 
-function focusHeading(element: HTMLHeadingElement | null) { element?.focus(); }
+function focusElement(element: HTMLElement | null) { element?.focus(); }
+
+function RecentApproval({item,open}:{item:PendingWorkflowApproval; open:()=>void}) {
+  return <section className="recent-approval" aria-label="방금 승인한 단계">
+    <div>
+      <span>방금 승인한 단계</span>
+      <strong id="recent-approval-title">{item.title} · {item.index + 1}단계 · {item.stepId}</strong>
+    </div>
+    <button type="button" aria-describedby="recent-approval-title" ref={focusElement} onClick={open}>
+      이 실행 기록 확인
+    </button>
+  </section>;
+}
 
 export function WorkList({token, close, openReview, openMedia, returnToChat}: {token: string; close: () => void; openReview: OpenReview; openMedia:OpenMedia; returnToChat:(task:PrTask)=>boolean}) {
-  const [selected, setSelected] = useState<Selection>();
+  const [{selected,recent},setView] = useState<WorkListView>({});
+  function changeView(next:WorkListView) {
+    // A late restore or approval must not navigate away from another selection.
+    setView(view => view.selected === selected ? next : view);
+  }
+  function open(selection?:Selection) { changeView({selected:selection,recent}); }
   if(selected && "link" in selected) return <ChatDialog title="Codex PR 검토" close={close} className="web-workspace comparing">
     <PrReview token={token} url={selected.url} label={selected.label} runId={selected.id} returnToChat={returnToChat}
       path={`/api/projects/${selected.project}/sections/${selected.section}/web-links/${selected.link}/codex`}
-      back={()=>setSelected(undefined)}/>
+      back={()=>open()}/>
   </ChatDialog>;
   const item = selected && ("status" in selected ? selected : selected.approval);
   return <ChatDialog title="작업 목록" close={close} className="work-list">
     {selected && item ? <>
-      <h3 key={item.runId} ref={focusHeading} tabIndex={-1}>{item.title}</h3>
-      <button type="button" onClick={() => setSelected(undefined)}>작업 목록으로</button>
+      <h3 key={"title/" + item.runId} ref={focusElement} tabIndex={-1}>{item.title}</h3>
+      <button className="return-to-tasks" type="button" onClick={() => open()}>작업 목록으로</button>
       {"status" in selected ? <RecoveryStep key={selected.runId} token={token} item={selected}
-        onRestored={restored => setSelected(current => current === selected ? {restored, approval:{
+        onRestored={restored => open({restored, approval:{
           title:item.title,workflowPath:item.workflowPath,stepId:item.stepId,index:item.index,stepCount:item.stepCount,runId:restored.id
-        }} : current)}/> :
+        }})}/> :
+        "receipt" in selected ? <ApprovalRecord token={token} item={selected.approval} expected={selected.receipt}/> :
         <WorkflowApproval key={item.runId + "/" + item.stepId} token={token} item={selected.approval}
-          restored={selected.restored} onApproved={() => setSelected(current => current === selected ? undefined : current)}/>}
-    </> : <TaskItems token={token} open={setSelected} openReview={openReview} openMedia={openMedia}/>}
+          restored={selected.restored} onApproved={receipt => changeView({recent:{approval:selected.approval,receipt}})}/>}
+    </> : <>
+      {recent && <RecentApproval item={recent.approval} open={() => open(recent)}/>}
+      <TaskItems token={token} open={open} openReview={openReview} openMedia={openMedia} focusFirst={!recent}/>
+    </>}
   </ChatDialog>;
 }

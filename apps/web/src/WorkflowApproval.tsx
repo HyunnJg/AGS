@@ -38,9 +38,10 @@ function focusHeading(heading: HTMLHeadingElement | null) { heading?.focus(); }
 
 type ApprovalError = {kind:"unknown"} | {kind:"rejected"; message:string};
 
-function ApprovalRecord({token,item,expected,open,show}:{
-  token:string; item:PendingWorkflowApproval; expected:WorkflowRun; open:boolean; show:()=>void;
+export function ApprovalRecord({token,item,expected,show}:{
+  token:string; item:PendingWorkflowApproval; expected:WorkflowRun; show?:()=>void;
 }) {
+  const open = !show;
   const [detail,setDetail] = useState<WorkflowHistoryDetail>();
   const button = useRef<HTMLButtonElement>(null);
   const [focus,setFocus] = useState(false);
@@ -51,6 +52,8 @@ function ApprovalRecord({token,item,expected,open,show}:{
       if (!validTaskRecord(item,data) || !data.trace || typeof run.status !== "string" || !Object.hasOwn(workflowStatusLabels,run.status) ||
         run.target?.provider !== expected.target?.provider || run.target?.model !== expected.target?.model ||
         run.destination !== expected.destination || (run.index === item.index && run.text !== expected.text)) throw new Error();
+      // A running receipt is only issued after the server saves the approval.
+      if (expected.status === "running" && !data.trace.calls.some(call => call.index === item.index)) throw new Error();
       setFocus(button.current?.matches(":focus") ?? false);
       setDetail(data);
     });
@@ -59,7 +62,7 @@ function ApprovalRecord({token,item,expected,open,show}:{
       {open && (state === "failed" ? <span role="alert">실행 기록을 확인하지 못했습니다.</span> :
         state !== "ready" && <output>{state === "slow" ? "실행 기록 조회가 늦어지고 있습니다." : "실행 기록을 읽는 중…"}</output>)}
       <button type="button" ref={button} aria-disabled={open && state === "loading"}
-        onClick={() => { if (!open) show(); else if (state !== "loading") refresh(); }}>
+        onClick={() => { if (show) show(); else if (state !== "loading") refresh(); }}>
         {open ? "실행 기록 다시 읽기" : "이 실행 기록 확인"}
       </button>
     </div>
@@ -74,7 +77,7 @@ function ApprovalRecord({token,item,expected,open,show}:{
 }
 
 export function WorkflowApproval({token,item,restored,onApproved}:{
-  token:string; item:PendingWorkflowApproval; restored?:WorkflowRun; onApproved:()=>void;
+  token:string; item:PendingWorkflowApproval; restored?:WorkflowRun; onApproved:(receipt:WorkflowRun)=>void;
 }) {
   const [run,setRun] = useState<WorkflowRun | null>();
   const [issue,setIssue] = useState<"failed" | "slow" | "retrying">();
@@ -133,7 +136,7 @@ export function WorkflowApproval({token,item,restored,onApproved}:{
       const response = await api(token,item.workflowPath + "/invoke","POST",{approved:true,run:item.runId,step:item.stepId});
       const receipt:WorkflowRun = await response.json();
       if (receipt?.id === run.id && receipt.status === "running" && sameStep(run,receipt)) {
-        onApproved();
+        onApproved(receipt);
         return;
       }
       setError({kind:"unknown"});
@@ -162,6 +165,6 @@ export function WorkflowApproval({token,item,restored,onApproved}:{
     {error?.kind === "rejected" && <p role="alert">{error.message}</p>}
     {!showRecord && error?.kind === "unknown" && <p role="alert">호출 결과를 확인하지 못했습니다. 다시 보내기 전에 이 실행 기록을 확인하세요.</p>}
     {recordSource && <ApprovalRecord token={token} item={item} expected={recordSource}
-      open={showRecord} show={() => setShowRecord(true)}/>}
+      show={showRecord ? undefined : () => setShowRecord(true)}/>}
   </>;
 }
