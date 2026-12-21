@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
-import { isPreset, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
+import { isPreset, isWorkspaceId, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 
@@ -10,19 +10,15 @@ export type StartupList = {
   retry(): void;
 };
 
-function validId(value: unknown) {
-  return typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
-}
-
 // Draft restoration removes entries for deleted sessions. Never give it a partial list.
 function validSessions(rows: Session[]) {
   const ids = new Set<string>();
   for (const row of rows) {
-    if (!validId(row?.id) || ids.has(row.id) || typeof row.title !== "string" ||
+    if (!isWorkspaceId(row?.id) || ids.has(row.id) || typeof row.title !== "string" ||
       !isModelSelection(row) || !isPreset(row.preset) ||
       (row.archived !== undefined && typeof row.archived !== "boolean") ||
       (row.sectionRevision !== undefined && (!Number.isSafeInteger(row.sectionRevision) || row.sectionRevision < 0)) ||
-      (row.projectId != null && !validId(row.projectId)) || (row.sectionId != null && !validId(row.sectionId)) ||
+      (row.projectId != null && !isWorkspaceId(row.projectId)) || (row.sectionId != null && !isWorkspaceId(row.sectionId)) ||
       [row.projectName, row.sectionName, row.sectionLabel].some(name => name != null && typeof name !== "string")) {
       return false;
     }
@@ -31,10 +27,10 @@ function validSessions(rows: Session[]) {
   return true;
 }
 
-export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[]) => void): StartupList {
-  return useRetryableRead(token, path, rows => {
+export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[], signal: AbortSignal) => void | Promise<void>): StartupList {
+  return useRetryableRead(token, path, (rows, signal) => {
     if (!Array.isArray(rows) || (path === "/api/sessions" && !validSessions(rows))) throw new Error();
-    apply(rows);
+    return apply(rows, signal);
   });
 }
 

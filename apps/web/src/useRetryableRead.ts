@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 type ReadPath = "/api/sessions" | "/api/providers" | "/api/projects" | `/api/sessions/${string}` | `${WorkflowPath}/history` | `${WorkflowPath}/history/${string}`;
 export type ReadState = "loading" | "slow" | "failed" | "ready";
 
-export function useRetryableRead<T>(token: string, path: ReadPath | null, apply: (data: T) => void, scope?: string) {
+export function useRetryableRead<T>(token: string, path: ReadPath | null, apply: (data: T, signal: AbortSignal) => void | Promise<void>, scope?: string) {
   const [state, setState] = useState<ReadState>("loading");
   const [attempt, setAttempt] = useState(0);
   const active = useRef<AbortController>(null);
@@ -22,8 +22,9 @@ export function useRetryableRead<T>(token: string, path: ReadPath | null, apply:
       try {
         const data = await (await api(token, url, "GET", undefined, signal)).json();
         if (signal.aborted) return;
-        accept(data);
-        setState("ready");
+        const pending = accept(data, signal);
+        if (pending) await pending;
+        if (!signal.aborted) setState("ready");
       } catch {
         if (!signal.aborted) setState("failed");
       } finally {

@@ -32,7 +32,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { encodeEvent, isChatRequest, type ChatEvent } from "../../../packages/contracts/src/chat.ts";
-import { type Session, maxTurnSearchQuery, validSessionTitle, isPreset, isCustomPresetId, isPresetDraft } from "../../../packages/contracts/src/sessions.ts";
+import { type Session, maxTurnSearchQuery, validSessionTitle, isPreset, isCustomPresetId, isPresetDraft, isSessionPresenceRequest } from "../../../packages/contracts/src/sessions.ts";
 import { type ModelSelection, isFolderProvider, folderShareFlags, searchShareFor, candidateShareFor, contextShareFor, lineShareFor, isConnectionId, isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { configureProviders, ProviderError } from "../../../packages/providers/src/compatible.ts";
 import { streamMock } from "../../../packages/providers/src/mock.ts";
@@ -640,6 +640,12 @@ export function createChatServer(
       return json({ ...store.catalog(), folderPicker: true });
     if ((path === "/api/projects" || path.startsWith("/api/projects/")) && store)
       return workspaceApi(path, req, store, stateDirectory, readBody, json, allow);
+    if (path === "/api/sessions/presence" && store) {
+      if (req.method !== "POST") return allow("POST");
+      const body = await readBody(req);
+      if (!isSessionPresenceRequest(body)) throw new RequestError(400, "invalid_session_ids");
+      return json({sessions:store.sessionPresence(body.ids)});
+    }
     if (path === "/api/sessions/search" && store) {
       if (req.method !== "POST") return allow("POST");
       const body = await readBody(req);

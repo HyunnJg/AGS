@@ -6,6 +6,7 @@ import { availableShortcuts, useRail, type Shortcut } from "./rail.ts";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { workspaceShortcuts, type ShortcutMenu } from "./WorkspaceShortcuts.tsx";
 import { desktop, restored, useDesktopResume } from "./desktop.ts";
+import { restoreDrafts, type ChatDraft } from "./draft-restore.ts";
 import { GroundingSources } from "./GroundingSources.tsx";
 import { AnswerSpeech } from "./Speech.tsx";
 import { ChatDialog } from "./ChatDialog.tsx";
@@ -844,32 +845,6 @@ function Conversation({
   );
 }
 
-type ChatDraft = { text: string; unsaved: boolean };
-
-function restoreDrafts(sessions: Session[]) {
-  const drafts: Record<string, ChatDraft> = {};
-  const ids = new Set(sessions.flatMap(s => draftKeys(s.id)));
-  // Both media tabs can have drafts before the first chat exists.
-  ids.add(mediaDraftKey("image", ""));
-  ids.add(mediaDraftKey("video", ""));
-  if (desktop) {
-    for (const [id, text] of restored?.drafts ?? []) {
-      if (ids.has(id) && text) drafts[id] = { text, unsaved: false };
-    }
-    return drafts;
-  }
-  try {
-    for (const key of Object.keys(sessionStorage)) {
-      if (!key.startsWith("ags-draft:")) continue;
-      const id = key.slice("ags-draft:".length);
-      if (!ids.has(id)) { sessionStorage.removeItem(key); continue; }
-      const text = sessionStorage.getItem(key);
-      if (text) drafts[id] = { text, unsaved: false };
-    }
-  } catch { /* Keep the workspace usable if the browser refuses a draft read. */ }
-  return drafts;
-}
-
 function sectionFields(current: Session, patch: Partial<Session>) {
   const latest = patch.sectionRevision !== undefined && patch.sectionRevision >= (current.sectionRevision ?? 0) ? patch : current;
   return {
@@ -986,14 +961,15 @@ function Workspace({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [options, setOptions] = useState<ProviderOption[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
-  const sessionList = useStartupList<Session>(token, "/api/sessions", rows => {
-    setDrafts(restoreDrafts(rows));
+  const sessionList = useStartupList<Session>(token, "/api/sessions", async (rows, signal) => {
+    const saved = await restoreDrafts(token, rows, signal);
+    if (signal.aborted) return;
+    setDrafts(saved.drafts);
     setSessions(rows);
     if (restored) {
-      const last = restored.session;
-      select(rows.find(s => s.id === last && !s.archived)?.id ?? "");
+      select(rows.find(s => s.id === saved.last && !s.archived)?.id ?? "");
     } else {
-      select(rows.find(s => s.id === sessionStorage.getItem("ags-session"))?.id ?? rows.find(s => !s.archived)?.id ?? "");
+      select(rows.find(s => s.id === saved.last)?.id ?? rows.find(s => !s.archived)?.id ?? "");
     }
   });
   const applyOptions = useCallback((rows: ProviderOption[]) => {

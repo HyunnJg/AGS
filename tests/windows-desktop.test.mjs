@@ -188,6 +188,23 @@ test("대화 목록이 손상된 채 종료해도 다시 열면 마지막 대화
   await fixture.close(reopened);
 });
 
+test("마지막 대화가 통째로 빠진 목록에서 종료해도 초안 없는 선택까지 유지한다", {timeout:60_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const page = await fixture.open();
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  await message(page).waitFor();
+  const id = await active(page);
+  await page.route("**/api/sessions", route => route.fulfill({json:[]}), {times:1});
+  await page.reload();
+  const error = page.getByRole("alert").filter({hasText:"대화 목록"});
+  await error.waitFor();
+  await fixture.close(page);
+  const reopened = await fixture.open();
+  await message(reopened).waitFor();
+  assert.equal(await active(reopened), id);
+  await fixture.close(reopened);
+});
+
 test("데스크톱 설정에서 백업을 확인한 뒤 종료하고 새 폴더로만 복원한다", {timeout:90_000}, async t => {
   const fixture = await desktopFixture(t);
   const {temp, open, close} = fixture;

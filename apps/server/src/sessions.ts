@@ -982,6 +982,10 @@ export class SessionStore {
   list() {
     return this.db.prepare(`${sessionQuery} ORDER BY sessions.rowid DESC`).all().map(sessionFromRow);
   }
+  sessionPresence(ids: string[]) {
+    const exists = this.db.prepare("SELECT 1 FROM sessions WHERE id=?");
+    return ids.map(id => ({id, exists:!!exists.get(id)}));
+  }
   projectChatPresets(project: string) {
     return this.db.prepare("SELECT id,name,provider,model,preset FROM project_chat_presets WHERE project=? ORDER BY name")
       .all(project) as unknown as ProjectChatPreset[];
