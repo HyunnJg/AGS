@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 
 export const panelCloseName = /^(패널 닫기|대화로 돌아가기)$/;
+const browserTimeout = 20_000;
 
 export async function openSidebar(page) {
   await page.locator(".sidebar-drawer:modal").waitFor({state:"hidden"});
@@ -170,27 +171,74 @@ export async function prepareBrowserWorkspace(t, providerPort, extensionPython =
   browser = await chromium.launch({ executablePath: process.env.AGS_TEST_CHROMIUM || undefined });
   const base = await start(0);
   const context = await browser.newContext();
-  context.setDefaultTimeout(20_000);
+  context.setDefaultTimeout(browserTimeout);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   const isRunning = () => child?.exitCode === null && child.signalCode === null;
   const openLogin = diagnostic => openWorkspaceLogin(context, base, diagnostic, isRunning);
-  return { dir, token, start, stop, base, context, openLogin };
+  const openWorkspace = async diagnostic => {
+    const {page, login, pageErrors} = await openLogin(diagnostic);
+    await enterEmptyWorkspace(page, login, base, token);
+    return {page, pageErrors};
+  };
+  return { dir, token, start, stop, base, context, openLogin, openWorkspace };
 }
 
 export async function openBrowserWorkspace(t, ...options) {
-  const { dir, token, start, stop, base, context, openLogin } = await prepareBrowserWorkspace(t, ...options);
-  const { page, login, pageErrors } = await openLogin(line => t.diagnostic(line));
-  await login.fill(token);
-  // The empty state appears before the workspace is ready. Some tests stop the
-  // server immediately to seed the database, so finish the first task list read.
-  const [tasks] = await Promise.all([
-    page.waitForResponse(base + "/api/tasks"),
-    page.getByRole("button", { name: "작업실 열기" }).click(),
-  ]);
-  assert.equal(tasks.status(), 200, "Initial task list");
-  await tasks.json();
-  await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
+  const { dir, token, start, stop, base, context, openWorkspace } = await prepareBrowserWorkspace(t, ...options);
+  const { page, pageErrors } = await openWorkspace(line => t.diagnostic(line));
   return { dir, token, start, stop, base, context, page, pageErrors };
+}
+
+async function enterEmptyWorkspace(page, login, base, token) {
+  await login.fill(token);
+  // The login probe and the workspace each read sessions. Bind checks to the
+  // original requests so a later badge poll cannot hide a failed first read.
+  const reads = [
+    { name: "인증", api: "sessions" },
+    { name: "대화 목록", api: "sessions", valid: Array.isArray },
+    { name: "모델 목록", api: "providers", valid: rows => Array.isArray(rows) && rows.length > 0 },
+    { name: "작업 목록", api: "tasks", valid: rows => Array.isArray(rows?.approvals) &&
+      Array.isArray(rows.reviews) && Array.isArray(rows.recoveries) },
+  ];
+  const ready = Promise.withResolvers();
+  // Never forward Playwright errors or JSON snippets containing URLs, tokens or user data.
+  const problem = reason => new Error([reason, ...reads.map(item =>
+    item.name + " " + (item.state ?? "요청 전"))].join(" · "));
+  const observe = async request => {
+    if (request.method() !== "GET") return;
+    const read = reads.find(item => !item.state && request.url() === base + "/api/" + item.api);
+    if (!read) return;
+    read.state = "응답 대기";
+    try {
+      const response = await request.response();
+      if (!response) read.state = "연결 실패";
+      else if (response.status() !== 200) read.state = "HTTP " + response.status();
+      else {
+        read.state = "본문 대기";
+        read.state = !read.valid || read.valid(await response.json()) ? "완료" : "응답 확인 실패";
+      }
+    } catch {
+      read.state = "응답 확인 실패";
+    }
+    if (read.state !== "완료") ready.reject(problem("작업실 진입 실패"));
+    else if (reads.every(item => item.state === "완료")) ready.resolve();
+  };
+  page.on("request", observe);
+  const timer = setTimeout(() => ready.reject(problem("작업실 진입 시간 초과")), browserTimeout);
+  try {
+    // Some tests stop the server as soon as we return. The empty screen alone
+    // does not guarantee that the first task response body has been read.
+    await Promise.all([
+      ready.promise,
+      page.getByRole("button", { name: "작업실 열기" }).click().catch(() => {
+        throw problem("작업실 열기 버튼 조작 실패");
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    page.off("request", observe);
+  }
+  await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
 }
 
 async function initialConnectionFailed(request, page, base) {
