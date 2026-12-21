@@ -4,6 +4,7 @@ import type { ArrivedReview } from "../../../packages/contracts/src/reviews.ts";
 import { mediaTypes, type MediaTask } from "../../../packages/contracts/src/media.ts";
 import { createdAt, statusText } from "./MediaHistory.tsx";
 import { api } from "./api.ts";
+import { useTaskItems } from "./useTaskItems.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { prStates, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
@@ -15,53 +16,21 @@ type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
 type OpenMedia = (item: MediaTask) => void;
 type Selection = PendingWorkflowApproval | WorkflowRecoveryTask | PrTask;
 
-function useTaskItems(token: string, active: boolean, expanded: boolean) {
-  const [rows, setRows] = useState<{approvals:PendingWorkflowApproval[]; reviews:ArrivedReview[]; recoveries:WorkflowRecoveryTask[]; media?:MediaTask[]; prReviews?:PrTask[];prApprovalCount?:number}>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let pending = false;
-    async function refresh() {
-      clearTimeout(timer);
-      if (document.hidden || pending) return;
-      pending = true;
-      try {
-        const response = await api(token, expanded ? "/api/tasks?include=media" : "/api/tasks", "GET", undefined, controller.signal);
-        const next = await response.json();
-        if (!controller.signal.aborted) { setRows(next); setError(""); }
-      } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "작업 목록을 읽지 못했습니다.");
-      } finally {
-        pending = false;
-        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(refresh, expanded ? 2000 : 5000);
-      }
-    }
-    void refresh();
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      controller.abort(); clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [token, active, expanded]);
-  return {rows,error};
-}
-
 export function WorkListButton({token, disabled, open, show, buttonRef}: {
   token:string; disabled:boolean; open:boolean; show:()=>void; buttonRef:Ref<HTMLButtonElement>;
 }) {
-  const {rows,error} = useTaskItems(token, !disabled && !open, false);
-  const count = rows && !error ? rows.approvals.length + rows.reviews.length + rows.recoveries.length + (rows.prApprovalCount ?? 0) : 0;
+  const {rows,issue} = useTaskItems(token, !disabled && !open, false);
+  const count = rows && !issue ? rows.approvals.length + rows.reviews.length + rows.recoveries.length + (rows.prApprovalCount ?? 0) : 0;
+  const warning = issue ? "작업 수를 확인하지 못했습니다. 작업 목록을 열어 확인하세요." : undefined;
   return <button ref={buttonRef} type="button" aria-haspopup="dialog" disabled={disabled} onClick={show}
-    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : undefined}>
+    aria-label="작업 목록" aria-description={count ? `처리할 작업 ${count}건` : warning} title={warning}>
     <WorkspaceIcon name="tasks" size={18}/>작업 목록
-    {count > 0 && <span className="task-count" aria-hidden="true">{count}</span>}
+    {(count > 0 || issue) && <span className="task-count" aria-hidden="true">{issue ? "!" : count}</span>}
   </button>;
 }
 
 function TaskItems({token, open, openReview, openMedia}: {token: string; open: (item: Selection) => void; openReview: OpenReview; openMedia:OpenMedia}) {
-  const {rows,error} = useTaskItems(token, true, true);
+  const {rows,issue,retry} = useTaskItems(token, true, true);
   const [openError, setOpenError] = useState("");
   const navigation = useRef<AbortController | null>(null);
   useEffect(() => () => navigation.current?.abort(), []);
@@ -73,7 +42,11 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
     try { await openReview(item, controller.signal); }
     catch (e) { if (!controller.signal.aborted) setOpenError(e instanceof Error ? e.message : "요청 대화를 열지 못했습니다."); }
   }
-  if (error) return <p role="alert">{error}</p>;
+  if (issue) return <div className="task-read-status">
+    {issue === "failed" ? <span role="alert">작업 목록을 읽지 못했습니다.</span> :
+      <output>{issue === "slow" ? "작업 목록 갱신이 늦어지고 있습니다." : "작업 목록을 다시 읽는 중…"}</output>}
+    <button type="button" aria-disabled={issue === "retrying"} onClick={retry}>작업 목록 다시 읽기</button>
+  </div>;
   if (!rows) return <output>작업 목록을 불러오는 중…</output>;
   const pendingPr=rows.prReviews?.filter(task=>task.requestCount) ?? [];
   const history=rows.prReviews?.filter(task=>!task.requestCount) ?? [];

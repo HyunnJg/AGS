@@ -396,7 +396,7 @@ header h2 {
 .send-controls button:hover { background: var(--surface-hover); border-color: var(--border-control); }
 .sent-history { align-items: center; flex-wrap: nowrap; word-break: keep-all; font-size: .875rem; }
 .sent-history button { flex: none; }
-.sent-history button[aria-disabled="true"] { cursor: progress; opacity: .65; }
+.sent-history button[aria-disabled="true"], .task-read-status button[aria-disabled="true"] { cursor: progress; opacity: .65; }
 @media (max-height: 400px) {
   .composer:has(.sent-history), .composer:has(.sent-history) form { padding-block: var(--space-1); }
   .composer:has(.sent-history) textarea { height: 2.2em; min-height: 2.2em; }
@@ -1191,7 +1191,7 @@ header h2 {
 .review-editor summary { cursor: pointer; }
 .review-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-editor section { border-top: 1px solid var(--border); padding-top: var(--space-3); }
-.review-result-actions, .review-read-status {
+.review-result-actions, .review-read-status, .task-read-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
