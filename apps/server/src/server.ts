@@ -224,6 +224,7 @@ export function createChatServer(
         .sort((a,b)=>Number(b.status === "running") - Number(a.status === "running") || b.created - a.created);
       return json({approvals:workflows.pendingApprovals(),reviews:store.arrivedReviews(),
         recoveries:extensions.recoveryTasks(),media,prReviews:media ? store.prReviews.tasks() : undefined,
+        workflowResults:media ? extensions.workflowResults() : undefined,
         prApprovalCount:store.prReviews.requestCount() || undefined});
     }
     const skillPosition = /^\/api\/settings\/skills\/([a-f0-9-]{36})\/position$/.exec(path);

@@ -5,6 +5,7 @@ import { WorkspaceError } from "./workspace-files.ts";
 export interface WorkflowScope {plugin:string; digest:string; title:string}
 
 type RecoveryRow = Pick<WorkflowRecoveryTask, "runId" | "index" | "status" | "updated"> & {plugin:string; digest:string};
+type ResultRow = Omit<RecoveryRow,"status" | "index"> & {stepCount:number};
 const restorable = `h.blocked=0 AND h.status IN ('failed','interrupted','paused') AND
   h.id NOT IN (SELECT parent FROM workflow_history WHERE parent IS NOT NULL)`;
 
@@ -28,6 +29,19 @@ export class WorkflowHistory {
   recoverable() {
     return this.db.prepare(`SELECT plugin,digest,id AS runId,stepIndex AS "index",status,updated
       FROM workflow_history h WHERE ${restorable} ORDER BY updated DESC,rowid DESC`).all() as unknown as RecoveryRow[];
+  }
+
+  completed() {
+    // Keep polling cheap. Check the journal only for eligible candidates until the list is full.
+    return this.db.prepare(`SELECT plugin,digest,id AS runId,stepIndex AS stepCount,updated
+      FROM workflow_history WHERE status='completed' ORDER BY updated DESC,rowid DESC`).all() as unknown as ResultRow[];
+  }
+
+  completedCall(runId:string, index:number, stepId:string) {
+    return !!this.db.prepare(`SELECT 1 FROM workflow_history WHERE id=?
+      AND json_extract(snapshot,'$.trace.calls[#-1].index')=?
+      AND json_extract(snapshot,'$.trace.calls[#-1].stepId')=?
+      AND json_extract(snapshot,'$.trace.calls[#-1].status')='completed'`).get(runId,index,stepId);
   }
 
   read(scope:WorkflowScope, id:unknown) {

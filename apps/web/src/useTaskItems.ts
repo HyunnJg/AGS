@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PendingWorkflowApproval, WorkflowRecoveryTask } from "../../../packages/contracts/src/extensions.ts";
+import type { PendingWorkflowApproval, WorkflowRecoveryTask, WorkflowResultTask } from "../../../packages/contracts/src/extensions.ts";
 import { mediaTypes, type MediaTask } from "../../../packages/contracts/src/media.ts";
 import { prStates, pullRequest, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
 import type { ArrivedReview } from "../../../packages/contracts/src/reviews.ts";
@@ -10,6 +10,7 @@ type TaskRows = {
   approvals: PendingWorkflowApproval[];
   reviews: ArrivedReview[];
   recoveries: WorkflowRecoveryTask[];
+  workflowResults?: WorkflowResultTask[];
   media?: MediaTask[];
   prReviews?: PrTask[];
   prApprovalCount?: number;
@@ -46,6 +47,13 @@ function validPr(row: PrTask) {
     typeof row.status === "string" && Object.hasOwn(prStates, row.status) && Number.isFinite(row.created);
 }
 
+function validResults(results: WorkflowResultTask[] | undefined) {
+  return results === undefined || (Array.isArray(results) && results.length <= 5 &&
+    results.every(row => validStep(row) && row.status === "completed" &&
+      Number.isSafeInteger(row.updated) && Number.isFinite(new Date(row.updated).getTime())) &&
+    new Set(results.map(row => row.runId)).size === results.length);
+}
+
 function validTasks(rows: TaskRows, expanded: boolean) {
   if (!Array.isArray(rows?.approvals) || !rows.approvals.every(row => validStep(row) && !("status" in row)) ||
     !Array.isArray(rows.reviews) || !rows.reviews.every(row => validId(row?.id) && validId(row.requester) &&
@@ -54,7 +62,7 @@ function validTasks(rows: TaskRows, expanded: boolean) {
       ["failed", "paused", "interrupted"].includes(row.status) && Number.isFinite(row.updated)) ||
     !validCount(rows.prApprovalCount)) return false;
   return !expanded || (Array.isArray(rows.media) && rows.media.every(validMedia) &&
-    Array.isArray(rows.prReviews) && rows.prReviews.every(validPr));
+    Array.isArray(rows.prReviews) && rows.prReviews.every(validPr) && validResults(rows.workflowResults));
 }
 
 export function useTaskItems(token: string, active: boolean, expanded: boolean) {

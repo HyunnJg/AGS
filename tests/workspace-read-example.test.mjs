@@ -4308,7 +4308,7 @@ test("작업 목록의 잘못된 항목과 조회 실패는 승인 동작 없이
   const retry = list.getByRole("button", {name:"작업 목록 다시 읽기"});
   const empty = {approvals:[], reviews:[], recoveries:[], media:[], prReviews:[]};
   const bad = [null, {approvals:[null]}, {recoveries:[{}]}, {reviews:[{id:"missing"}]},
-    {media:[{kind:"unknown"}]}, {prReviews:[{}]}, {prApprovalCount:-1}];
+    {media:[{kind:"unknown"}]}, {prReviews:[{}]}, {prApprovalCount:-1}, {workflowResults:[null]}];
   const changes = [];
   let reads = 0;
   await page.clock.install();
@@ -4689,6 +4689,8 @@ async function pausedTask(t, narrow = false) {
     if (req.url().startsWith(base + item.workflowPath)) calls.push([req.method(), req.url().slice(base.length + item.workflowPath.length)]);
   });
   return {page, pageErrors, draft, list, task, saved, calls, history:base + history, path:base + item.workflowPath,
+    tasks:expanded => api("GET", expanded ? "/api/tasks?include=media" : "/api/tasks"),
+    restart:async () => { await stop(); await start(Number(new URL(base).port)); await page.reload(); },
     readRun:id => api("GET", item.workflowPath + "/history/" + id),
     startRun:input => api("POST", item.workflowPath + "/start", {approved:true, input, target:{provider:"mock", model:""}}),
     detail:list.getByRole("region", {name:"실행 상세"}),
@@ -5056,6 +5058,126 @@ test("방금 승인한 단계는 승인 누락 기록을 거부하고 재조회 
   await detail.getByRole("heading", {name:"저장된 결과"}).waitFor();
   assert.deepEqual(calls.slice(start), Array(3).fill(["GET", "/history/" + id]));
   assert.deepEqual(pageErrors, []);
+});
+
+async function reopenResults(t, narrow=false) {
+  const context = await approvedTask(t,narrow);
+  const {page,list,open,recent} = context;
+  const toggle = list.getByRole("button", {name:/최근 완료한 순차 처리/});
+  const results = list.getByRole("list", {name:"최근 완료한 순차 처리"});
+  const tasks = page.getByRole("button", {name:"작업 목록", exact:true});
+  const close = list.getByRole("button", {name:"작업 목록 닫기"});
+  await open.click();
+  await context.detail.getByRole("heading",{name:"저장된 결과"}).waitFor();
+  await context.back.click();
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  assert.equal(await toggle.count(),0, "방금 승인한 단계와 중복되면 안 됨");
+  await close.click();
+  await tasks.click();
+  await toggle.waitFor({timeout:4000});
+  assert.equal(await recent.count(),0);
+  assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+  assert.equal(await results.count(),0);
+  return {...context,toggle,results,close,tasksButton:tasks};
+}
+
+test("최근 완료한 순차 처리는 다시 연 목록에서 선택한 결과만 읽고 좁은 창의 초점과 초안을 유지한다", {timeout:35_000}, async t => {
+  const {page,pageErrors,draft,calls,list,results,detail,id,back,close,toggle,invoke,restore,tasksButton} = await reopenResults(t,true);
+  const start = calls.length;
+  await toggle.press("Enter");
+  const row = results.getByRole("button",{name:/문구 검토 순서/});
+  await row.waitFor();
+  assert.ok((await row.innerText()).includes(id.slice(0,8)));
+  assert.doesNotMatch(await list.innerText(),/검토할 초안/);
+  assert.equal(calls.length,start);
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await row.evaluate(el => el.getBoundingClientRect().height >= 44));
+  const attempt = "시도 " + id.slice(0,8);
+  const oneLine = await row.getByText(attempt,{exact:true}).evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getClientRects().length === 1;
+  });
+  assert.ok(oneLine,"시도 번호는 좁은 창에서도 한 줄로 표시");
+  await row.press("Enter");
+  await detail.getByRole("heading",{name:"저장된 결과"}).waitFor();
+  assert.ok((await list.innerText()).includes(attempt));
+  assert.match(await detail.locator("pre").innerText(), /검토할 초안/);
+  await detail.getByText("2단계 · review · 완료",{exact:true}).waitFor();
+  assert.equal(await invoke.count(),0);
+  assert.equal(await restore.count(),0);
+  await back.click();
+  await row.and(page.locator(":focus")).waitFor();
+  assert.deepEqual(calls.slice(start),[["GET","/history/" + id]]);
+  await close.click();
+  await tasksButton.locator(".task-count").waitFor({state:"detached"});
+  await closeSidebar(page);
+  assert.equal(await draft.inputValue(),"작업 목록을 닫고 이어 쓸 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("최근 완료한 순차 처리는 서버 재시작 뒤 새 경로로 같은 이름의 서로 다른 시도를 구분한다", {timeout:35_000}, async t => {
+  const {page,pageErrors,detail,back,results,toggle,id,startRun,readRun,restart,tasks,tasksButton,path,close} = await reopenResults(t);
+  await close.click();
+  const next = await startRun("두 번째 입력");
+  const invoke = page.getByRole("button",{name:"이 문구로 한 번 호출"});
+  await tasksButton.click();
+  await page.getByRole("button",{name:/문구 검토 순서.*review/}).click();
+  await invoke.click();
+  await t.waitFor(async () => assert.equal((await readRun(next.id)).run.status,"completed"));
+  await close.click();
+  await restart();
+  assert.equal("workflowResults" in await tasks(false),false);
+  const {workflowResults} = await tasks(true);
+  assert.deepEqual(workflowResults.map(row => row.runId),[next.id,id]);
+  assert.doesNotMatch(JSON.stringify(workflowResults),/검토할 초안|두 번째 입력|destination|target|trace|logId/);
+  const newPath = workflowResults[0].workflowPath;
+  assert.notEqual(newPath,new URL(path).pathname);
+  const reads = [];
+  page.on("request",req => {
+    if (req.url().includes("/workflow/")) reads.push([req.method(),new URL(req.url()).pathname]);
+  });
+  await tasksButton.click();
+  await toggle.click();
+  const rows = results.getByRole("button");
+  await rows.nth(1).waitFor();
+  assert.deepEqual(reads,[]);
+  for (const [i, text] of ["두 번째 입력","검토할 초안"].entries()) {
+    await rows.nth(i).click();
+    assert.ok((await detail.locator("pre").innerText()).includes(text));
+    await back.click();
+  }
+  assert.deepEqual(reads,[next.id,id].map(runId => ["GET",newPath+"/history/"+runId]));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("최근 완료한 순차 처리에서 다른 시도나 미완료 기록은 숨기고 원래 시도만 다시 읽는다", {timeout:35_000}, async t => {
+  const {page,pageErrors,detail,list,calls,results,toggle,invoke,restore,path,id,saved} = await reopenResults(t);
+  const record = path + "/history/" + id;
+  const start = calls.length;
+  let reads = 0;
+  await page.route(record,async route => {
+    const data = await (await route.fetch()).json();
+    if (reads++ === 0) data.run.id = saved.run.id;
+    else if (reads === 2) {
+      data.run = {...saved.run,id,status:"failed"};
+      data.trace.calls[0].status = "failed";
+      data.canRestore = true;
+    } else data.trace.calls = [];
+    await route.fulfill({json:data});
+  },{times:3});
+  await toggle.click();
+  await results.getByRole("button").click();
+  for (let i=0;i<3;i++) {
+    await list.getByRole("alert").filter({hasText:"실행 기록을 확인하지 못했습니다"}).waitFor({timeout:4000});
+    assert.equal(await detail.count(),0);
+    assert.equal(await invoke.count(),0);
+    assert.equal(await restore.count(),0);
+    await Promise.all([page.waitForResponse(record),list.getByRole("button",{name:"실행 기록 다시 읽기"}).click()]);
+  }
+  await detail.getByRole("heading",{name:"저장된 결과"}).waitFor();
+  assert.deepEqual(calls.slice(start),Array(4).fill(["GET","/history/"+id]));
+  assert.deepEqual(pageErrors,[]);
 });
 
 async function uncertainApproval(t, {narrow=false, accept=true} = {}) {

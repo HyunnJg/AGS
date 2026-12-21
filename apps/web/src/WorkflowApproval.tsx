@@ -39,7 +39,7 @@ function focusHeading(heading: HTMLHeadingElement | null) { heading?.focus(); }
 type ApprovalError = {kind:"unknown"} | {kind:"rejected"; message:string};
 
 export function ApprovalRecord({token,item,expected,show}:{
-  token:string; item:PendingWorkflowApproval; expected:WorkflowRun; show?:()=>void;
+  token:string; item:PendingWorkflowApproval; expected:WorkflowRun | "completed"; show?:()=>void;
 }) {
   const open = !show;
   const [detail,setDetail] = useState<WorkflowHistoryDetail>();
@@ -48,12 +48,16 @@ export function ApprovalRecord({token,item,expected,show}:{
   const {state,refresh} = useRetryableRead<WorkflowHistoryDetail>(
     token, open ? `${item.workflowPath}/history/${item.runId}` : null, data => {
       const run = data.run;
-      // A later step has different text, but must still belong to this attempt and target.
-      if (!validTaskRecord(item,data) || !data.trace || typeof run.status !== "string" || !Object.hasOwn(workflowStatusLabels,run.status) ||
-        run.target?.provider !== expected.target?.provider || run.target?.model !== expected.target?.model ||
-        run.destination !== expected.destination || (run.index === item.index && run.text !== expected.text)) throw new Error();
-      // A running receipt is only issued after the server saves the approval.
-      if (expected.status === "running" && !data.trace.calls.some(call => call.index === item.index)) throw new Error();
+      if (!validTaskRecord(item,data) || !data.trace || typeof run.status !== "string" || !Object.hasOwn(workflowStatusLabels,run.status)) throw new Error();
+      if (expected === "completed") {
+        if (run.status !== "completed" || data.canRestore || data.trace.calls.at(-1)?.index !== item.index) throw new Error();
+      } else {
+        // A later step has different text, but must still belong to this attempt and target.
+        if (run.target?.provider !== expected.target?.provider || run.target?.model !== expected.target?.model ||
+          run.destination !== expected.destination || (run.index === item.index && run.text !== expected.text)) throw new Error();
+        // A running receipt is only issued after the server saves the approval.
+        if (expected.status === "running" && !data.trace.calls.some(call => call.index === item.index)) throw new Error();
+      }
       setFocus(button.current?.matches(":focus") ?? false);
       setDetail(data);
     });
