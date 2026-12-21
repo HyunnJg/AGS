@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
-import { WorkflowHistoryPanel, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
+import { WorkflowHistoryPanel, WorkflowResult, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 import { WorkflowDetails } from "./PluginRegistration.tsx";
 
 const modelName = (m:ModelSelection) => [providerNames[m.provider], m.model].filter(Boolean).join(" · ");
@@ -76,7 +76,7 @@ export function WorkflowPanel({token,path,workflow}: {token:string; path:string;
           {failed ? "이 문구로 실패 단계 다시 호출" : "이 문구로 한 번 호출"}
         </button></>}
       {(pending || failed) && <button type="button" disabled={busy} onClick={() => void action("stop",{run:run.id})}>{failed ? "재개 취소" : "실행 중단"}</button>}
-      {run.status === "completed" && <><h4>처리 결과</h4><pre>{run.text}</pre></>}
+      {run.status === "completed" && <WorkflowResult run={run}/>}
       {run.error && <p role="alert">{run.error}</p>}
     </section>}
     <WorkflowHistoryPanel token={token} path={path} workflow={workflow} current={run} busy={busy}

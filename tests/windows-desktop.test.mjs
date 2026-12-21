@@ -102,6 +102,21 @@ async function checkClipboard(desktop, page) {
   }
   await copy("코드 복사", "const value = 42;");
   await copy("답변 복사", `[mock] 수신한 메시지: ${markdown}`);
+  const source = await readFile(resolve("examples/extensions/review-workflow.ags.json"),"utf8");
+  const {id} = JSON.parse(source);
+  const {digest} = await api(page,"POST","/api/settings/plugins/preview",{source});
+  await api(page,"POST","/api/settings/plugins",{source,digest,reviewed:true});
+  const catalog = await api(page,"PUT","/api/settings/extensions/"+id,{enabled:true,approved:true,digest});
+  const path = catalog.find(row=>row.id===id).workflowPath;
+  const run = await api(page,"POST",path+"/start",{approved:true,input:markdown,target:{provider:"mock",model:""}});
+  await api(page,"POST",path+"/invoke",{approved:true,run:run.id,step:"review"});
+  await button("작업 목록").click();
+  await page.getByRole("button",{name:/최근 완료한 순차 처리/}).click();
+  await page.getByRole("list",{name:"최근 완료한 순차 처리"}).getByRole("button").click();
+  const result = await api(page,"GET",path+"/history/"+run.id);
+  assert.equal(result.run.status,"completed");
+  await copy("결과 복사",result.run.text);
+  await button("작업 목록 닫기").click();
   // Exercise the real key-copy control without granting any external access.
   await page.route("**/api/sessions/*/references", route => route.fulfill({ json: [{
     id: "example", project: "시험", path: "예시.md", start: 1, end: 1, version: "01234567", text: "합성 자료",
