@@ -3149,6 +3149,140 @@ test("대화 옆에서 파일 줄을 첨부하고 독립 검토 결과를 승인
   assert.deepEqual(pageErrors, []);
 });
 
+async function openReviewTask(t) {
+  const {page,base,token,pageErrors}=await openBrowserWorkspace(t);
+  const folder=await mkdtemp(join(tmpdir(),"ags-review-folder-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  async function api(method,path,data) {
+    const response=await page.request.fetch(base+"/api/"+path,{method,headers:{authorization:"Bearer "+token},data});
+    assert.ok(response.ok(),path+" "+response.status());
+    return response.json();
+  }
+  const {id}=await api("POST","projects",{name:"일정 검토"});
+  const {sections}=await api("GET","projects");
+  const sectionId=sections.find(s=>s.projectId===id).id;
+  const connect=(previous,writable)=>api("PUT","projects/"+id+"/root",{previous,path:folder,writable});
+  const {root}=await connect(null,true);
+  await api("PUT","settings/collaboration",{enabled:true});
+  const owner=await api("POST","sessions",{sectionId});
+  const route="sessions/"+owner.id+"/review";
+  const review=await api("POST",route,{id:crypto.randomUUID(),approved:true,
+    target:{provider:"mock",model:""},message:"개막일 검토를 부탁합니다."});
+  const projects=base+"/api/projects";
+  await Promise.all([page.waitForResponse(projects),page.reload()]);
+  await reachSidebar(page);
+  await page.getByRole("button",{name:"작업 목록",exact:true}).click();
+  const task=page.getByRole("list",{name:"도착한 독립 검토"}).getByRole("button",{name:/개막일 검토/});
+  await task.waitFor();
+  const panel=page.locator(".workspace-panel[open]");
+  const button=name=>panel.getByRole("button",{name,exact:true});
+  return {page,pageErrors,projects,task,panel,button,review,readOnly:()=>connect(root,false)};
+}
+
+test("도착한 검토의 폴더 조회가 실패하면 편집한 의견을 유지하고 저장 권한만 다시 확인한다", async t=>{
+  const {page,pageErrors,projects,task,panel,button,review}=await openReviewTask(t);
+  await page.route(projects,r=>r.fulfill({status:503,json:{error:"fixture"}}),{times:1});
+  await task.click();
+  const excerpt=panel.getByLabel("반영할 검토 내용");
+  assert.equal(await excerpt.inputValue(),review.reply);
+  const retry=button("저장 권한 다시 확인");
+  const hint=panel.getByText(/프로젝트 섹션에서 작업 폴더를 승인형 저장으로 연결/);
+  await retry.or(hint).waitFor();
+  assert.equal(await hint.count(),0,"조회 실패를 미연결로 표시하면 안 됩니다.");
+  const warning=panel.getByRole("alert").filter({hasText:/저장 권한/});
+  await warning.waitFor();
+  assert.equal(await button("검토 결과 파일로 저장").count(),0);
+  await excerpt.fill("반영할 문장만 남겼습니다.");
+  await page.setViewportSize({width:568,height:320});
+  await retry.scrollIntoViewIfNeeded();
+  const message=await warning.boundingBox();
+  const editor=await panel.locator(".review-editor").boundingBox();
+  assert.ok(message.y>=editor.y && message.y+message.height<=editor.y+editor.height);
+  const reads=[];
+  page.on("request",req=>{
+    const path=new URL(req.url()).pathname;
+    if (req.method()!=="GET" || path==="/api/projects" || path.includes("/review") || path==="/api/settings/collaboration")
+      reads.push([req.method(),path]);
+  });
+  await page.route(projects,async r=>{
+    const catalog=await (await r.fetch()).json();
+    catalog.sections=[];
+    await r.fulfill({json:catalog});
+  },{times:1});
+  await Promise.all([page.waitForResponse(projects),retry.click()]);
+  await warning.waitFor();
+  assert.equal(await button("검토 결과 파일로 저장").count(),0);
+  await retry.click();
+  await button("검토 결과 파일로 저장").waitFor();
+  assert.equal(await excerpt.inputValue(),"반영할 문장만 남겼습니다.");
+  assert.equal(await retry.count(),0);
+  assert.deepEqual(reads,[["GET","/api/projects"],["GET","/api/projects"]]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("도착한 검토의 권한 재확인 중에는 이전 저장 권한을 쓰지 않고 읽기 전용 전환을 반영한다", {timeout:45_000}, async t=>{
+  const {page,pageErrors,projects,task,panel,button,readOnly}=await openReviewTask(t);
+  await task.click();
+  const save=button("검토 결과 파일로 저장");
+  await save.click();
+  const name=panel.getByLabel("새 파일 이름");
+  await name.fill("교정안.md");
+  const edit=panel.getByLabel("수정안",{exact:true});
+  await edit.fill("정리 중인 파일 내용");
+  const focus=()=>page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await page.route(projects,r=>r.fulfill({status:503,json:{error:"fixture"}}),{times:1});
+  await focus();
+  const retry=button("저장 권한 다시 확인");
+  await retry.waitFor();
+  assert.equal(await button("변경 비교").count(),0);
+  await retry.click();
+  await edit.waitFor();
+  assert.equal(await name.inputValue(),"교정안.md");
+  assert.equal(await edit.inputValue(),"정리 중인 파일 내용");
+  const held=Promise.withResolvers();
+  await page.route(projects,r=>held.resolve(r),{times:1});
+  await focus();
+  const pending=await held.promise;
+  await button("변경 비교").waitFor({state:"hidden"});
+  await readOnly();
+  await pending.continue();
+  await panel.getByText(/읽기 전용/).waitFor();
+  assert.equal(await save.count(),0);
+  assert.equal(await button("변경 비교").count(),0);
+  assert.equal(await retry.count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("도착한 검토의 느린 저장 권한 조회만 취소하고 좁은 화면에서 의견 편집을 이어 간다", {timeout:30_000}, async t=>{
+  const {page,pageErrors,projects,task,panel,button}=await openReviewTask(t);
+  await page.clock.install();
+  const first=Promise.withResolvers(), next=Promise.withResolvers();
+  let count=0;
+  await page.route(projects,r=>(++count===1 ? first : next).resolve(r),{times:2});
+  await task.click();
+  const pending=await first.promise;
+  const excerpt=panel.getByLabel("반영할 검토 내용");
+  await excerpt.fill("편집하던 의견");
+  await page.setViewportSize({width:320,height:568});
+  await page.clock.fastForward(10_000);
+  const retry=button("저장 권한 다시 확인");
+  await retry.waitFor();
+  assert.equal(await button("검토 결과 파일로 저장").count(),0);
+  const cancelled=page.waitForEvent("requestfailed",r=>r===pending.request());
+  await retry.press("Enter");
+  await cancelled;
+  const current=await next.promise;
+  await excerpt.focus();
+  await excerpt.evaluate(input=>input.setSelectionRange(0,4));
+  await current.continue();
+  await button("검토 결과 파일로 저장").waitFor();
+  assert.ok(await excerpt.and(page.locator(":focus")).isVisible());
+  await page.keyboard.type("OK");
+  assert.equal(await excerpt.inputValue(),"OK 의견");
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("프로젝트 파일과 지식 문서를 다시 열면 검증된 버전의 페이지와 스크롤을 복원한다", {timeout:60_000}, async t => {
   const {page,base,token,pageErrors} = await openBrowserWorkspace(t);
   const folder = await mkdtemp(join(tmpdir(),"ags-document-"));
