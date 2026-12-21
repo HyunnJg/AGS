@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { turnStatusLabels, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
-type StartupPath = "/api/sessions" | "/api/providers" | "/api/projects";
+type StartupPath = "/api/sessions" | "/api/providers" | "/api/projects" | `/api/sessions/${string}`;
 type StartupList = {
   state: "loading" | "slow" | "failed" | "ready";
   retry(): void;
@@ -52,6 +53,35 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
     if (!Array.isArray(rows)) throw new Error();
     apply(rows);
   });
+}
+
+export function StartupHistory({token, sessionId, onReady}: {
+  token: string;
+  sessionId: string;
+  onReady(turns: Turn[], resumeDraft: boolean): void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const {state, retry, attempt} = useStartupRead<{session: {id: string}; turns: Turn[]}>(
+    token, `/api/sessions/${sessionId}`, data => {
+      if (data?.session?.id !== sessionId || !Array.isArray(data.turns) ||
+        data.turns.some(t => typeof t?.id !== "string" || typeof t.message !== "string" ||
+          typeof t.reply !== "string" || typeof t.provider !== "string" || typeof t.model !== "string" ||
+          !Object.hasOwn(turnStatusLabels, t.status))) throw new Error();
+      onReady(data.turns, button.current?.matches(":focus") ?? false);
+    });
+  useEffect(() => {
+    if ((state === "failed" || state === "slow") && document.activeElement === document.body) {
+      button.current?.focus({preventScroll:true});
+    }
+  }, [state]);
+  return <div className="column startup-history">
+    {state === "failed"
+      ? <p className="startup-notice" role="alert">대화 내용을 불러오지 못했습니다.</p>
+      : <output className="startup-notice">{state === "slow" ? "대화 내용을 기다리고 있습니다." : "대화 내용을 불러오고 있습니다."}</output>}
+    {(state !== "loading" || attempt > 0) && <button type="button" ref={button} aria-disabled={state === "loading"} onClick={retry}>
+      대화 내용 다시 불러오기
+    </button>}
+  </div>;
 }
 
 export function StartupProjects({token, onCatalog}: {token: string; onCatalog(catalog: WorkspaceCatalog): void}) {

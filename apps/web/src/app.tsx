@@ -72,7 +72,7 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
-import { StartupLists, StartupProjects, useStartupList } from "./StartupLists.tsx";
+import { StartupHistory, StartupLists, StartupProjects, useStartupList } from "./StartupLists.tsx";
 import "./style.css";
 
 function Mark() {
@@ -281,6 +281,14 @@ function Conversation({
   const end = useRef<HTMLDivElement>(null);
   const visitedHit = useRef<TurnSearchHit | undefined>(undefined);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const resumeAfterRetry = useRef(false);
+  useLayoutEffect(() => {
+    const input = composerInput.current;
+    if (!ready || !resumeAfterRetry.current || !input) return;
+    resumeAfterRetry.current = false;
+    input.focus({preventScroll:true});
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [ready]);
   const reviewInsertion = useRef<{ draft: string; end: number } | null>(null);
   useLayoutEffect(() => {
     const insertion = reviewInsertion.current;
@@ -309,18 +317,22 @@ function Conversation({
     onRemoteActivity(session.id, true);
     return () => onRemoteActivity(session.id, false);
   }, [remoteStreaming, session.id, onRemoteActivity]);
+  const loadedHit = useRef<TurnSearchHit | undefined>(undefined);
+  const showHistory = useCallback((rows: Turn[]) => {
+    loadedHit.current = searchHit;
+    setTurns(rows);
+    if (searchHit && !rows.some(t => t.id === searchHit.turnId)) {
+      setError("검색한 턴을 찾을 수 없습니다. 본문을 다시 검색하세요.");
+    }
+  }, [searchHit]);
   useEffect(() => {
+    // StartupHistory owns the first read. Refresh only for a new search hit or a live reply.
+    if (!ready || (!remoteStreaming && (!searchHit || loadedHit.current === searchHit))) return;
     let alive = true;
     async function read() {
       try {
         const data = await (await api(token, path)).json();
-        if (alive && !sending.current) {
-          setTurns(data.turns);
-          setReady(true);
-          if (searchHit && !data.turns.some((t: Turn) => t.id === searchHit.turnId)) {
-            setError("검색한 턴을 찾을 수 없습니다. 본문을 다시 검색하세요.");
-          }
-        }
+        if (alive && !sending.current) showHistory(data.turns);
       } catch (e) {
         if (alive) setError(problem(e));
       }
@@ -331,7 +343,7 @@ function Conversation({
       alive = false;
       clearInterval(timer);
     };
-  }, [path, token, remoteStreaming, searchHit]);
+  }, [path, token, remoteStreaming, searchHit, ready, showHistory]);
   useEffect(() => {
     if (!visible || !turns.length) return;
     if (searchHit) {
@@ -633,8 +645,12 @@ function Conversation({
           }} />
       </ChatDialog>}
       <div className="messages">
-        <div className="column">
-          {ready && !turns.length && (visible && session.sectionId
+        {!ready ? <StartupHistory token={token} sessionId={session.id} onReady={(rows, resumeDraft) => {
+          resumeAfterRetry.current = resumeDraft && !searchHit;
+          showHistory(rows);
+          setReady(true);
+        }} /> : <div className="column">
+          {!turns.length && (visible && session.sectionId
             ? <ResumeWelcome key={`${session.id}:${session.sectionRevision}`} token={token} session={session.id}>
                 {welcome}
               </ResumeWelcome>
@@ -670,7 +686,7 @@ function Conversation({
             </article>
           ))}
           <div ref={end} />
-        </div>
+        </div>}
       </div>
       {visible && folder && <FolderStart token={token} session={session} picker={!!catalog?.folderPicker} drop={folder.drop}
         close={() => {
