@@ -11,12 +11,12 @@ import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { prStates, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
 import { PrReview } from "./PrReview.tsx";
-import { WorkflowPanel } from "./WorkflowPanel.tsx";
+import { sameStep, WorkflowApproval } from "./WorkflowApproval.tsx";
 import { SavedWorkflowStep, workflowStatusLabels } from "./WorkflowHistoryPanel.tsx";
 
 type OpenReview = (item: ArrivedReview, signal: AbortSignal) => Promise<void>;
 type OpenMedia = (item: MediaTask) => void;
-type Selection = PendingWorkflowApproval | WorkflowRecoveryTask | PrTask;
+type Selection = {approval:PendingWorkflowApproval; restored?:WorkflowRun} | WorkflowRecoveryTask | PrTask;
 
 export function WorkListButton({token, disabled, open, show, buttonRef}: {
   token:string; disabled:boolean; open:boolean; show:()=>void; buttonRef:Ref<HTMLButtonElement>;
@@ -61,7 +61,7 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
         <span>{task.label} · {task.head.slice(0,10)} · {task.attemptNumber}차</span>
       </button></li>)}
       {rows.approvals.map(row =>
-    <li key={row.runId + "/" + row.stepId}><button type="button" onClick={() => open(row)}>
+    <li key={row.runId + "/" + row.stepId}><button type="button" onClick={() => open({approval:row})}>
       <strong>{row.title}</strong><span>{row.index + 1} / {row.stepCount}단계 · {row.stepId}</span>
     </button></li>
   )}</ul>}
@@ -125,14 +125,7 @@ function validRecovery(item: WorkflowRecoveryTask, detail: WorkflowHistoryDetail
 
 const unknownRestore = "복원 결과를 확인하지 못했습니다. 작업 목록에서 승인 대기를 확인하세요.";
 
-function matchesRestoredStep(saved: WorkflowRun, next: WorkflowRun) {
-  return typeof next?.id === "string" && /^[a-f0-9-]{36}$/.test(next.id) && next.id !== saved.id &&
-    next.status === "awaiting" && next.index === saved.index && next.text === saved.text &&
-    next.destination === saved.destination && isModelSelection(next.target) &&
-    next.target.provider === saved.target?.provider && next.target.model === saved.target.model;
-}
-
-function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecoveryTask; onRestored:(id:string)=>void}) {
+function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecoveryTask; onRestored:(run:WorkflowRun)=>void}) {
   const [detail,setDetail] = useState<WorkflowHistoryDetail>();
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -150,8 +143,9 @@ function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecove
     try {
       const response = await api(token,item.workflowPath + "/restore","POST",{approved:true,run:item.runId});
       const run:WorkflowRun = await response.json();
-      if (!matchesRestoredStep(detail.run, run)) throw new Error(unknownRestore);
-      onRestored(run.id);
+      if (typeof run?.id !== "string" || !/^[a-f0-9-]{36}$/.test(run.id) || run.id === detail.run.id ||
+        run.status !== "awaiting" || !sameStep(detail.run, run)) throw new Error(unknownRestore);
+      onRestored(run);
     } catch (e) {
       setError(e instanceof Error && !(e instanceof SyntaxError || e instanceof TypeError) ? e.message : unknownRestore);
       setDetail(undefined);
@@ -183,16 +177,17 @@ export function WorkList({token, close, openReview, openMedia, returnToChat}: {t
       path={`/api/projects/${selected.project}/sections/${selected.section}/web-links/${selected.link}/codex`}
       back={()=>setSelected(undefined)}/>
   </ChatDialog>;
+  const item = selected && ("status" in selected ? selected : selected.approval);
   return <ChatDialog title="작업 목록" close={close} className="work-list">
-    {selected ? <>
-      <h3 key={selected.runId} ref={focusHeading} tabIndex={-1}>{selected.title}</h3>
+    {selected && item ? <>
+      <h3 key={item.runId} ref={focusHeading} tabIndex={-1}>{item.title}</h3>
       <button type="button" onClick={() => setSelected(undefined)}>작업 목록으로</button>
       {"status" in selected ? <RecoveryStep key={selected.runId} token={token} item={selected}
-        onRestored={runId => setSelected(current => current === selected ? {
-          title:selected.title,workflowPath:selected.workflowPath,stepId:selected.stepId,index:selected.index,stepCount:selected.stepCount,runId
-        } : current)}/> :
-        <WorkflowPanel key={selected.runId + "/" + selected.stepId} token={token} path={selected.workflowPath}
-          approval={selected} onApproved={() => setSelected(current => current === selected ? undefined : current)}/>}
+        onRestored={restored => setSelected(current => current === selected ? {restored, approval:{
+          title:item.title,workflowPath:item.workflowPath,stepId:item.stepId,index:item.index,stepCount:item.stepCount,runId:restored.id
+        }} : current)}/> :
+        <WorkflowApproval key={item.runId + "/" + item.stepId} token={token} item={selected.approval}
+          restored={selected.restored} onApproved={() => setSelected(current => current === selected ? undefined : current)}/>}
     </> : <TaskItems token={token} open={setSelected} openReview={openReview} openMedia={openMedia}/>}
   </ChatDialog>;
 }

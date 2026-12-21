@@ -4800,6 +4800,138 @@ test("복구할 단계의 승인 화면 복원이 거절되면 거절 사유를 
   assert.deepEqual(pageErrors, []);
 });
 
+test("승인 단계의 문구·모델·목적지가 복원한 내용과 다르면 다시 확인하기 전에는 호출할 수 없다", {timeout:30_000}, async t => {
+  const {page, pageErrors, task, path, list, saved, calls, restore} = await pausedTask(t);
+  const invoke = list.getByRole("button", {name:"이 문구로 한 번 호출"});
+  const retry = list.getByRole("button", {name:"승인 단계 다시 확인"});
+  const invalid = [
+    {text:"다른 문구"}, {target:{provider:"openai", model:"other"}}, {destination:"다른 목적지"},
+    {target:null}, {text:{}}, null,
+  ];
+  let reads = 0;
+  await page.route(path, async route => {
+    const data = await (await route.fetch()).json();
+    const change = invalid[reads++];
+    if (change) Object.assign(data.run, change);
+    else data.models = [];
+    await route.fulfill({json:data});
+  }, {times:invalid.length});
+  await task.click();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now()+2000));
+  await restore.click();
+  for (const [i] of invalid.entries()) {
+    await invoke.or(list.getByRole("alert")).waitFor({timeout:4000});
+    assert.equal(await invoke.count(), 0, "확인되지 않은 승인 단계 " + i);
+    assert.equal(await list.locator("pre").count(), 0);
+    await Promise.all([page.waitForResponse(path), retry.press("Enter")]);
+  }
+  await invoke.waitFor();
+  assert.equal(await list.locator("pre").textContent(), saved.run.text);
+  assert.equal(await page.locator(":focus").textContent(), "이번에 보낼 문구");
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"]]);
+  await invoke.click();
+  await list.getByRole("heading", {name:"승인 대기", exact:true}).waitFor();
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"], ["POST", "/invoke"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("승인 단계 갱신이 늦으면 이전 문구를 숨기고 다시 확인하거나 목록으로 돌아갈 때 조회를 취소한다", {timeout:30_000}, async t => {
+  const {page, pageErrors, draft, task, path, list, saved, calls, restore} = await pausedTask(t, true);
+  const invoke = list.getByRole("button", {name:"이 문구로 한 번 호출"});
+  const retry = list.getByRole("button", {name:"승인 단계 다시 확인"});
+  await task.click();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now()+2000));
+  await restore.click();
+  await invoke.waitFor();
+  const held = Array.from({length:3}, () => Promise.withResolvers());
+  let reads = 0;
+  await page.route(path, route => held[reads++].resolve(route));
+  await page.clock.fastForward(600);
+  const first = await held[0].promise;
+  await page.clock.fastForward(10_000);
+  assert.equal(await invoke.count(), 0);
+  assert.equal(await list.locator("pre").count(), 0);
+  await list.getByRole("status").filter({hasText:"늦어"}).waitFor();
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const cancelled = page.waitForEvent("requestfailed", r => r === first.request());
+  await retry.press("Enter");
+  await cancelled;
+  const second = await held[1].promise;
+  await retry.press("Enter");
+  const back = list.getByRole("button", {name:"작업 목록으로"});
+  await back.focus();
+  await second.continue();
+  await invoke.waitFor();
+  assert.equal(await list.locator("pre").textContent(), saved.run.text);
+  assert.ok(await back.and(page.locator(":focus")).isVisible());
+  await page.clock.fastForward(600);
+  const third = await held[2].promise;
+  const returning = page.waitForEvent("requestfailed", r => r === third.request());
+  await back.click();
+  await returning;
+  await list.getByRole("button", {name:"작업 목록 닫기"}).click();
+  await closeSidebar(page);
+  assert.equal(await draft.inputValue(), "작업 목록을 닫고 이어 쓸 초안");
+  assert.equal(reads, 3);
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("승인 단계로 바로 들어가면 저장된 문구와 대조하고 호출 거절 후에는 조회만 다시 한다", {timeout:30_000}, async t => {
+  const {page, pageErrors, task, path, list, saved, calls, restore} = await pausedTask(t);
+  const invoke = list.getByRole("button", {name:"이 문구로 한 번 호출"});
+  const retry = list.getByRole("button", {name:"승인 단계 다시 확인"});
+  await task.click();
+  await restore.click();
+  await invoke.waitFor();
+  await list.getByRole("button", {name:"작업 목록으로"}).click();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now()+2000));
+  await page.route(path + "/history/*", async route => {
+    const data = await (await route.fetch()).json();
+    await route.fulfill({json:{...data, run:{...data.run, text:"다른 저장 기록"}}});
+  }, {times:1});
+  await list.getByRole("button", {name:/문구 검토 순서.*review/}).click();
+  await invoke.or(retry).waitFor({timeout:4000});
+  assert.equal(await invoke.count(), 0);
+  assert.equal(await list.locator("pre").count(), 0);
+  await retry.click();
+  await invoke.waitFor();
+  await page.route(path + "/invoke", route => route.fulfill({status:409, json:{error:"workspace_model_changed"}}));
+  await page.route(path, route => route.fulfill({status:503}), {times:1});
+  await invoke.click();
+  const reason = list.getByRole("alert").filter({hasText:"모델 등록 또는 연결이 변경"});
+  await reason.waitFor();
+  await retry.waitFor();
+  assert.equal(await invoke.count(), 0);
+  await retry.click();
+  await invoke.waitFor();
+  assert.ok(await reason.isVisible());
+  assert.equal(await list.locator("pre").textContent(), saved.run.text);
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"], ["POST", "/invoke"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("승인 단계 호출 결과가 다른 실행이면 처리 여부만 다시 확인하고 중복 전송하지 않는다", {timeout:30_000}, async t => {
+  const {page, pageErrors, task, path, list, calls, restore} = await pausedTask(t);
+  const invoke = list.getByRole("button", {name:"이 문구로 한 번 호출"});
+  await page.route(path + "/invoke", async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.fulfill({json:{...await response.json(), id:crypto.randomUUID()}});
+  });
+  await task.click();
+  await restore.click();
+  await invoke.click();
+  await list.getByRole("alert").filter({hasText:"호출 결과를 확인하지 못했습니다"}).waitFor({timeout:4000});
+  await list.getByText("이 단계는 더 이상 승인 대기 중이 아닙니다.").waitFor();
+  assert.equal(await invoke.count(), 0);
+  assert.deepEqual(calls.filter(([method]) => method === "POST"), [["POST", "/restore"], ["POST", "/invoke"]]);
+  assert.deepEqual(pageErrors, []);
+});
+
 test("서버 재시작 후 승인 대기·전송 중 실행을 구분하고 이력에서 다시 승인한다", {timeout:60_000}, async t => {
   const inputs = [];
   const held = Promise.withResolvers();
