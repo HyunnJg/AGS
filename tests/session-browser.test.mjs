@@ -1870,6 +1870,7 @@ test(
     assert.equal(await composer.inputValue(), "첫 작업");
 
     const releaseSend = Promise.withResolvers();
+    const createChat = page.getByRole("button", {name:"＋ 새 대화", exact:true});
     await page.route("**/api/sessions/*/chat", async route => {
       await releaseSend.promise;
       await route.continue();
@@ -1880,13 +1881,17 @@ test(
         page.getByRole("button", { name: "전송 ↑", exact: true }).click(),
       ]);
       await composer.fill(followupDraft);
+      // The current conversation is still named "새 대화 · 응답 중".
+      await createChat.waitFor();
     } finally {
       releaseSend.resolve();
     }
     await page.getByText("[mock · coding] 수신한 메시지: 첫 작업", { exact: true }).waitFor();
+    await page.getByRole("heading", {name:"첫 작업", exact:true}).waitFor();
     assert.equal(await composer.inputValue(), followupDraft);
-    await page.getByRole("button", { name: "새 대화" }).click();
+    await createChat.click();
     await page.getByRole("heading", { name: "새 대화", exact: true }).waitFor();
+    assert.equal(await composer.inputValue(), "");
     const long = "다음 작업 ".repeat(150);
     await page.getByLabel("메시지").fill(long);
     await page.getByRole("button", { name: "전송 ↑", exact: true }).click();
@@ -4367,7 +4372,7 @@ test("대화 목록에서 프로젝트·섹션을 접고 검색과 보관함에�
   assert.equal(await draft.inputValue(), "이어서 쓸 메모");
   await openSidebar(page);
   assert.ok(await nav.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= window.innerWidth));
-  await page.getByRole("button", { name: "새 대화" }).click();
+  await page.getByRole("button", {name:"＋ 새 대화", exact:true}).click();
   await openSidebar(page);
   await nav.getByRole("button", { name: "새 대화", exact: true }).waitFor();
   assert.equal(await search.inputValue(), "");
