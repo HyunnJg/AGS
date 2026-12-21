@@ -1,15 +1,15 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 
-type StartupList = {
+export type StartupList = {
   state: ReadState;
+  attempt: number;
   retry(): void;
 };
 
-// Only sessions and providers gate the workspace.
 export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[]) => void): StartupList {
   return useRetryableRead(token, path, rows => {
     if (!Array.isArray(rows)) throw new Error();
@@ -105,6 +105,28 @@ export function StartupProjects({token, onCatalog}: {token: string; onCatalog(ca
     <button type="button" aria-disabled={state === "loading"} ref={button} onClick={retry}>
       프로젝트 목록 다시 불러오기
     </button>
+  </div>;
+}
+
+export function StartupModels({providers, input}: {providers: StartupList; input: RefObject<HTMLTextAreaElement | null>}) {
+  const {state, attempt, retry} = providers;
+  const button = useRef<HTMLButtonElement>(null);
+  const resume = useRef(false);
+  useLayoutEffect(() => {
+    if (document.activeElement !== document.body) return;
+    if (state === "failed" || state === "slow") button.current?.focus({preventScroll:true});
+    if (state === "ready" && resume.current) input.current?.focus({preventScroll:true});
+  }, [state, input]);
+  if (state === "ready") return null;
+  return <div className="send-controls sent-history">
+    {state === "failed"
+      ? <span role="alert">모델 목록을 불러오지 못해 전송할 수 없습니다.</span>
+      : <output>{state === "slow" ? "모델 목록을 기다리고 있습니다." : "모델 목록을 불러오고 있습니다."}</output>}
+    {(state !== "loading" || attempt > 0) && <button ref={button} type="button" aria-disabled={state === "loading"}
+      onFocus={() => { resume.current = true; }} onBlur={() => { resume.current = false; }}
+      onClick={retry} aria-description="모델 목록만 다시 읽습니다. 작성 중인 메시지는 전송하지 않습니다.">
+      다시 불러오기
+    </button>}
   </div>;
 }
 
