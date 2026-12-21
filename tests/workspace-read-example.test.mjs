@@ -3253,7 +3253,8 @@ async function openReviewTask(t) {
   await task.waitFor();
   const panel=page.locator(".workspace-panel[open]");
   const button=name=>panel.getByRole("button",{name,exact:true});
-  return {page,pageErrors,projects,task,panel,button,review,resultPath,requestReview,readOnly:()=>connect(root,false)};
+  const previewPath=base+"/api/sessions/"+owner.id+"/context-preview";
+  return {page,pageErrors,projects,task,panel,button,review,resultPath,requestReview,previewPath,readOnly:()=>connect(root,false)};
 }
 
 test("도착한 검토 결과가 다른 요청이거나 불완전하면 채택하지 않고 선택한 결과만 다시 읽는다", {timeout:30_000}, async t=>{
@@ -3388,7 +3389,7 @@ test("이전 검토를 접으면 대기 중인 조회를 취소하고 다시 편
 });
 
 test("도착한 검토의 폴더 조회가 실패하면 편집한 의견을 유지하고 저장 권한만 다시 확인한다", async t=>{
-  const {page,pageErrors,projects,task,panel,button,review}=await openReviewTask(t);
+  const {page,pageErrors,projects,task,panel,button,review,previewPath}=await openReviewTask(t);
   await page.route(projects,r=>r.fulfill({status:503,json:{error:"fixture"}}),{times:1});
   await task.click();
   const excerpt=panel.getByLabel("반영할 검토 내용");
@@ -3407,7 +3408,13 @@ test("도착한 검토의 폴더 조회가 실패하면 편집한 의견을 유�
   const editor=await panel.locator(".review-editor").boundingBox();
   assert.ok(message.y>=editor.y && message.y+message.height<=editor.y+editor.height);
   const reads=[];
+  const previews=[];
   page.on("request",req=>{
+    // The owner's debounced composer estimate can finish before or during the permission checks.
+    if (req.method()==="POST" && req.url()===previewPath) {
+      previews.push(req.postDataJSON());
+      return;
+    }
     const path=new URL(req.url()).pathname;
     if (req.method()!=="GET" || path==="/api/projects" || path.includes("/review") || path==="/api/settings/collaboration")
       reads.push([req.method(),path]);
@@ -3424,6 +3431,7 @@ test("도착한 검토의 폴더 조회가 실패하면 편집한 의견을 유�
   await button("검토 결과 파일로 저장").waitFor();
   assert.equal(await excerpt.inputValue(),"반영할 문장만 남겼습니다.");
   assert.equal(await retry.count(),0);
+  if (previews.length) assert.deepEqual(previews,[{message:"",summaryOnly:true}]);
   assert.deepEqual(reads,[["GET","/api/projects"],["GET","/api/projects"]]);
   assert.deepEqual(pageErrors,[]);
 });
