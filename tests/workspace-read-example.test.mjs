@@ -4265,6 +4265,144 @@ test("순차 처리 파일을 열면 실행 순서와 비용 범위를 확인하
   assert.deepEqual(pageErrors, []);
 });
 
+test("작업 목록 배지 조회가 불완전하거나 멈춰도 대화는 유지하고 다음 조회로 복구한다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("배지 갱신 중에도 쓰던 초안");
+  const tasks = page.getByRole("button", {name:"작업 목록", exact:true});
+  const badge = tasks.locator(".task-count");
+  const held = Promise.withResolvers();
+  let reads = 0;
+  const empty = {approvals:[], reviews:[], recoveries:[]};
+  await page.clock.install();
+  await page.route(base + "/api/tasks", route => {
+    reads++;
+    if (reads === 1) return route.fulfill({json:{reviews:[]}});
+    if (reads === 2) return held.resolve(route);
+    return route.fulfill({json:reads === 3 ? {...empty, prApprovalCount:2} : empty});
+  });
+  await page.reload();
+  await badge.filter({hasText:"!"}).waitFor({timeout:3500});
+  assert.match(await tasks.getAttribute("aria-description"), /작업 수/);
+  assert.equal(await draft.inputValue(), "배지 갱신 중에도 쓰던 초안");
+  await page.clock.fastForward(5000);
+  const request = (await held.promise).request();
+  const cancelled = page.waitForEvent("requestfailed", r => r === request);
+  await page.clock.fastForward(10_000);
+  await cancelled;
+  assert.equal(reads, 2);
+  await page.clock.fastForward(5000);
+  await badge.filter({hasText:/^2$/}).waitFor();
+  assert.equal(await tasks.getAttribute("aria-description"), "처리할 작업 2건");
+  await page.clock.fastForward(5000);
+  await badge.waitFor({state:"detached"});
+  assert.ok(await tasks.isEnabled());
+  assert.equal(await draft.inputValue(), "배지 갱신 중에도 쓰던 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업 목록의 잘못된 항목과 조회 실패는 승인 동작 없이 목록만 다시 읽는다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  const list = page.getByRole("dialog", {name:"작업 목록"});
+  const retry = list.getByRole("button", {name:"작업 목록 다시 읽기"});
+  const empty = {approvals:[], reviews:[], recoveries:[], media:[], prReviews:[]};
+  const bad = [null, {approvals:[null]}, {recoveries:[{}]}, {reviews:[{id:"missing"}]},
+    {media:[{kind:"unknown"}]}, {prReviews:[{}]}, {prApprovalCount:-1}];
+  const changes = [];
+  let reads = 0;
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  page.on("request", req => { if (req.method() !== "GET") changes.push(req.method()); });
+  await page.route(base + "/api/tasks?include=media", route => {
+    const error = bad[reads++];
+    if (error === null) return route.fulfill({status:503});
+    if (error) return route.fulfill({json:{...empty, ...error}});
+    return route.continue();
+  });
+  await page.getByRole("button", {name:"작업 목록", exact:true}).click();
+  for (const [i] of bad.entries()) {
+    await list.getByRole("alert").filter({hasText:"작업 목록"}).waitFor({timeout:3500});
+    assert.equal(await list.getByRole("list").count(), 0);
+    assert.equal(reads, i + 1);
+    await Promise.all([page.waitForResponse(base + "/api/tasks?include=media"), retry.press("Enter")]);
+  }
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  assert.ok(await list.getByRole("heading", {name:"승인 대기"}).and(page.locator(":focus")).isVisible());
+  assert.equal(reads, bad.length + 1);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업 목록 갱신 실패 시 이전 승인 항목을 내리고 다음 자동 조회에서 최신 목록을 표시한다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  const list = page.getByRole("dialog", {name:"작업 목록"});
+  const approval = {runId:crypto.randomUUID(), stepId:"check", index:0, stepCount:1, title:"이전 승인",
+    workflowPath:"/api/settings/plugins/user-example/workflow/" + crypto.randomUUID()};
+  const empty = {approvals:[], reviews:[], recoveries:[], media:[], prReviews:[]};
+  const changes = [];
+  let reads = 0;
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  page.on("request", req => { if (req.method() !== "GET") changes.push(req.method()); });
+  await page.route(base + "/api/tasks?include=media", route => {
+    reads++;
+    if (reads === 1) return route.fulfill({json:{...empty, approvals:[approval]}});
+    if (reads === 2) return route.fulfill({json:{...empty, approvals:[{...approval, index:1}]}});
+    return route.continue();
+  });
+  await page.getByRole("button", {name:"작업 목록", exact:true}).click();
+  const old = list.getByRole("button", {name:/이전 승인/});
+  await old.waitFor();
+  await page.clock.fastForward(2000);
+  await list.getByRole("alert").waitFor();
+  assert.equal(await old.count(), 0);
+  await page.clock.fastForward(2000);
+  await list.getByText("승인 대기 중인 작업이 없습니다.").waitFor();
+  assert.equal(await old.count(), 0);
+  assert.equal(reads, 3);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("작업 목록이 지연되면 좁은 창에서 다시 읽거나 기다리고 닫을 때 조회를 취소한다", {timeout:30_000}, async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("목록을 닫고 이어 쓸 초안");
+  await page.setViewportSize({width:320, height:568});
+  await openSidebar(page);
+  await page.clock.install();
+  const requests = Array.from({length:3}, () => Promise.withResolvers());
+  let reads = 0;
+  await page.route(base + "/api/tasks?include=media", route => requests[reads++].resolve(route));
+  await page.getByRole("button", {name:"작업 목록", exact:true}).click();
+  const list = page.getByRole("dialog", {name:"작업 목록"});
+  const retry = list.getByRole("button", {name:"작업 목록 다시 읽기"});
+  const first = await requests[0].promise;
+  await page.clock.fastForward(10_000);
+  await retry.waitFor({timeout:3500});
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const cancelled = page.waitForEvent("requestfailed", r => r === first.request());
+  await retry.press("Enter");
+  await cancelled;
+  const second = await requests[1].promise;
+  await retry.press("Enter");
+  await page.clock.fastForward(10_000);
+  await list.getByRole("status").filter({hasText:"늦어"}).waitFor();
+  assert.equal(reads, 2);
+  await second.continue();
+  await list.getByText("복구할 단계가 없습니다.").waitFor();
+  await page.clock.fastForward(2000);
+  const third = await requests[2].promise;
+  const closed = page.waitForEvent("requestfailed", r => r === third.request());
+  await list.getByRole("button", {name:"작업 목록 닫기"}).click();
+  await closed;
+  await closeSidebar(page);
+  assert.equal(await draft.inputValue(), "목록을 닫고 이어 쓸 초안");
+  assert.deepEqual(pageErrors, []);
+});
+
 test("작업 목록에서 승인 대기 단계를 열고 다른 대화의 초안을 보존한다", {timeout:60_000}, async t => {
   const {page, token, base, pageErrors} = await openBrowserWorkspace(t);
   const headers = {authorization: `Bearer ${token}`};
