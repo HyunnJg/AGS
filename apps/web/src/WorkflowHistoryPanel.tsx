@@ -10,7 +10,7 @@ export const workflowStatusLabels:Record<WorkflowRun["status"],string> = {
 };
 
 export function SavedWorkflowStep({token,detail,stepCount,children,disabled,restore,headingRef}:{
-  token:string; detail:WorkflowHistoryDetail; stepCount:number; children?:ReactNode; disabled:boolean; restore:()=>void;
+  token:string; detail:WorkflowHistoryDetail; stepCount:number; children?:ReactNode; disabled?:boolean; restore?:()=>void;
   headingRef?:Ref<HTMLHeadingElement>;
 }) {
   const {run,trace} = detail;
@@ -21,7 +21,7 @@ export function SavedWorkflowStep({token,detail,stepCount,children,disabled,rest
     {run.error && <p>{run.error}</p>}
     {run.status === "interrupted" && <p>서버가 응답을 기록하기 전에 종료됐습니다. 공급자에서 이전 요청을 처리했을 수 있습니다.</p>}
     <h5>{run.status === "completed" ? "저장된 결과" : "단계 문구"}</h5><pre>{run.text}</pre>
-    {detail.canRestore && <button type="button" disabled={disabled} onClick={restore}>이 단계의 승인 화면 복원</button>}
+    {detail.canRestore && restore && <button type="button" disabled={disabled} onClick={restore}>이 단계의 승인 화면 복원</button>}
     {trace && <section className="workflow-trace" aria-label="승인과 모델 호출">
       <h5>승인과 모델 호출 · {trace.calls.length}건</h5>
       {trace.calls.map(call => <div key={call.stepId}>
