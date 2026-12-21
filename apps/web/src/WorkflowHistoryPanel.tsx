@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode, type Ref } from "react";
-import type { WorkflowHistoryDetail, WorkflowHistoryItem, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
+import { useRef, useState, type ReactNode, type Ref } from "react";
+import type { WorkflowHistoryDetail, WorkflowHistoryItem, WorkflowPath, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
-import { api } from "./api.ts";
+import { useRetryableRead } from "./useRetryableRead.ts";
+import { validHistoryDetail, validHistoryRow } from "./workflowRecord.ts";
 import { CopyText } from "./CopyText.tsx";
 import { WorkspaceLog } from "./WorkspaceModelAction.tsx";
 
@@ -49,61 +50,91 @@ export function SavedWorkflowStep({token,detail,stepCount,children,disabled,rest
   </section>;
 }
 
+type HistoryProps = {
+  token:string; path:WorkflowPath; workflow:WorkflowPreview["workflow"];
+  disabled:boolean; restore:(id:string)=>Promise<void>; select:(id:string)=>void;
+};
+
+function ReadStatus({label,read,button,refresh}:{
+  label:string; read:ReturnType<typeof useRetryableRead>; button:Ref<HTMLButtonElement>; refresh?:()=>void;
+}) {
+  const loading = read.state === "loading";
+  return <div className="task-read-status">
+    {read.state === "failed" ? <span role="alert">{label} 조회에 실패했습니다.</span> :
+      <output>{label} {loading ? "불러오는 중…" : "조회가 늦어지고 있습니다."}</output>}
+    {(!loading || read.attempt > 0) && <button type="button" ref={button} aria-disabled={loading}
+      onClick={read.retry}>{label} 다시 읽기</button>}
+    {read.state === "failed" && refresh && <button type="button" onClick={refresh}>목록 새로고침</button>}
+  </div>;
+}
+
+function focusElement(element:HTMLElement | null) { element?.focus(); }
+
+function HistoryDetail({token,path,workflow,disabled,restore,select,row,rows,refresh}: HistoryProps & {
+  row:WorkflowHistoryItem; rows:WorkflowHistoryItem[]; refresh:()=>void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [focus,setFocus] = useState(false);
+  const [detail,setDetail] = useState<WorkflowHistoryDetail>();
+  const previous = rows.find(item => item.id === row.parent);
+  const next = rows.find(item => item.parent === row.id);
+  const read = useRetryableRead<WorkflowHistoryDetail>(token,`${path}/history/${row.id}`,data => {
+    if (!validHistoryDetail(row,workflow,data) || (data.canRestore && next)) throw new Error();
+    setFocus(button.current?.matches(":focus") ?? false);
+    setDetail(data);
+  });
+  if (!detail) return <ReadStatus label="실행 상세" read={read} button={button} refresh={refresh}/>;
+  return <SavedWorkflowStep token={token} detail={detail} stepCount={workflow.steps.length}
+    disabled={disabled} restore={() => void restore(row.id)} headingRef={focus ? focusElement : null}>
+    <p className="workflow-result-stamp">
+      <span>시도 {row.id.slice(0,8)}</span>
+      <time dateTime={new Date(row.started).toISOString()}>시작 {new Date(row.started).toLocaleString()}</time>
+      <time dateTime={new Date(row.updated).toISOString()}>마지막 기록 {new Date(row.updated).toLocaleString()}</time>
+    </p>
+    {previous && <button type="button" onClick={() => select(previous.id)}>이전 시도 보기</button>}
+    {next && <button type="button" onClick={() => select(next.id)}>다음 시도 보기</button>}
+  </SavedWorkflowStep>;
+}
+
+function HistoryList({selected,...props}:HistoryProps & {selected:string}) {
+  const {token,path,workflow,select} = props;
+  const button = useRef<HTMLButtonElement>(null);
+  const [focus,setFocus] = useState(false);
+  const [rows,setRows] = useState<WorkflowHistoryItem[]>([]);
+  const read = useRetryableRead<WorkflowHistoryItem[]>(token,`${path}/history`,list => {
+    if (!Array.isArray(list) || list.length > 100 ||
+      !list.every(item => validHistoryRow(item,workflow) && typeof item.status === "string" && Object.hasOwn(workflowStatusLabels,item.status)) ||
+      new Set(list.map(item => item.id)).size !== list.length) throw new Error();
+    setFocus(button.current?.matches(":focus") ?? false);
+    setRows(list);
+  });
+  if (read.state !== "ready") return <ReadStatus label="실행 이력" read={read} button={button}/>;
+  const row = rows.find(item => item.id === selected);
+  return <>
+    {selected && !row && <output>선택한 시도가 목록에 없습니다.</output>}
+    {!rows.length ? <p>저장된 실행이 없습니다.</p> :
+    <label>저장된 실행<select value={row?.id ?? ""} onChange={e => select(e.target.value)} ref={focus ? focusElement : undefined}>
+      <option value="">실행 선택</option>
+      {rows.map(item => <option key={item.id} value={item.id}>
+        시도 {item.id.slice(0,8)} · {workflowStatusLabels[item.status]} · {Math.min(item.index+1,workflow.steps.length)}단계 · {new Date(item.started).toLocaleString()}
+        {item.taskId && " · 작업 " + item.taskId.slice(0,8)}{item.parent && " · 재시도"}
+      </option>)}
+    </select></label>}
+    {row && <HistoryDetail key={row.id} {...props} rows={rows} row={row} refresh={read.refresh}/>}
+  </>;
+}
+
 export function WorkflowHistoryPanel({token,path,workflow,current,busy,restore}:{
-  token:string; path:string; workflow:WorkflowPreview["workflow"]; current:WorkflowRun | null; busy:boolean;
+  token:string; path:WorkflowPath; workflow:WorkflowPreview["workflow"]; current:WorkflowRun | null; busy:boolean;
   restore:(id:string)=>Promise<void>;
 }) {
   const [open,setOpen] = useState(false);
-  const [rows,setRows] = useState<WorkflowHistoryItem[]>([]);
   const [selected,setSelected] = useState("");
-  const [detail,setDetail] = useState<WorkflowHistoryDetail>();
-  const [error,setError] = useState("");
-  const [loadedView,setLoadedView] = useState("");
-  const view = [selected,current?.id,current?.status,current?.index].join("/");
-  const loading = loadedView !== view;
+  const view = [current?.id,current?.status,current?.index].join("/");
   const active = current?.status === "awaiting" || current?.status === "running";
-  const historyPath = path + "/history";
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    const {signal} = controller;
-    async function load() {
-      setError(""); setDetail(undefined);
-      try {
-        const list:WorkflowHistoryItem[] = await (await api(token,historyPath,"GET",undefined,signal)).json();
-        if (signal.aborted) return;
-        setRows(list);
-        if (selected && list.some(row => row.id === selected)) {
-          const data = await (await api(token,historyPath + "/" + selected,"GET",undefined,signal)).json();
-          if (!signal.aborted) setDetail(data);
-        } else if (selected) setSelected("");
-      } catch (e) {
-        if (!signal.aborted) setError(e instanceof Error ? e.message : "실행 이력을 읽지 못했습니다.");
-      } finally { if (!signal.aborted) setLoadedView(view); }
-    }
-    void load();
-    return () => controller.abort();
-  },[open,historyPath,token,selected,view]);
-  const row = rows.find(item => item.id === selected);
-  const previous = row?.parent && rows.find(item => item.id === row.parent);
-  const next = rows.find(item => item.parent === selected);
-  return <section aria-label="실행 이력">
+  return <section aria-label="실행 이력" className="workflow-history">
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "실행 이력 닫기" : "실행 이력 열기"}</button>
-    {open && <>
-      {rows.length > 0 ? <label>저장된 실행<select value={selected} onChange={e => setSelected(e.target.value)}>
-        <option value="">실행 선택</option>
-        {rows.map(row => <option key={row.id} value={row.id}>
-          {new Date(row.started).toLocaleString()} · {workflowStatusLabels[row.status]} · {Math.min(row.index + 1,workflow.steps.length)}단계
-          {row.taskId && " · 작업 " + row.taskId.slice(0,8)}{row.parent && " · 재시도"}
-        </option>)}
-      </select></label> : !loading && !error && <p>저장된 실행이 없습니다.</p>}
-      {detail && detail.run.id === selected && <SavedWorkflowStep key={selected} token={token} detail={detail} stepCount={workflow.steps.length}
-        disabled={active || busy || loading} restore={() => void restore(detail.run.id)}>
-        {row && <p>시작 {new Date(row.started).toLocaleString()} · 마지막 기록 {new Date(row.updated).toLocaleString()}</p>}
-        {previous && <button type="button" onClick={() => setSelected(previous.id)}>이전 시도 보기</button>}
-        {next && <button type="button" onClick={() => setSelected(next.id)}>다음 시도 보기</button>}
-      </SavedWorkflowStep>}
-      {error && <p role="alert">{error}</p>}
-    </>}
+    {open && <HistoryList key={view} token={token} path={path} workflow={workflow}
+      selected={selected} select={setSelected} disabled={active || busy} restore={restore}/>}
   </section>;
 }

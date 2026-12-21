@@ -1374,7 +1374,14 @@ header h2 {
 .workflow-result-heading output:empty { display: none; }
 .workflow-result-heading .raw-reply + output:not(:empty) { grid-column: 1 / -1; margin: 0; font-size: .875rem; }
 .workflow-result-text { margin-block: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-history { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.workflow-history > button { justify-self: start; }
+.workflow-history > :is(label,section) { min-width: 0; }
+.workflow-history select { text-overflow: ellipsis; }
+.workflow-history pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-history button { min-height: 44px; }
 @media (width < 540px) {
+  .workflow-history > button, .workflow-history .task-read-status button { width: 100%; }
   .recent-approval button, .return-to-tasks, .work-list .task-read-status button { width: 100%; }
 }
 .workflow-trace { min-width: 0; overflow-wrap: anywhere; }
