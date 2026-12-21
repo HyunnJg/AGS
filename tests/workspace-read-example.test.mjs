@@ -5089,6 +5089,82 @@ async function reopenResults(t, narrow=false) {
   return {...context,toggle,results,close,tasksButton:tasks};
 }
 
+async function workflowClipboard(page,denyFirst=false) {
+  await page.evaluate(deny => {
+    const writes = [];
+    Object.defineProperty(navigator.clipboard,"writeText",{value:async text => {
+      writes.push(text);
+      if (deny && writes.length===1) throw new DOMException("Denied","NotAllowedError");
+    }});
+    window.workflowWrites = writes;
+  },denyFirst);
+  return () => page.evaluate(() => window.workflowWrites);
+}
+
+test("순차 처리 결과 복사는 좁은 작업 목록에서 거절 후 재시도해도 본문만 전달하고 초안을 유지한다", {timeout:35_000}, async t => {
+  const {page,pageErrors,list,detail,draft,results,toggle,close,calls,id,readRun} = await reopenResults(t,true);
+  const writes = await workflowClipboard(page,true);
+  const expected = (await readRun(id)).run.text;
+  const start = calls.length;
+  await toggle.click();
+  await results.getByRole("button").click();
+  await detail.getByRole("heading",{name:"저장된 결과"}).waitFor();
+  const copy = detail.getByRole("button",{name:"결과 복사",exact:true});
+  await copy.waitFor({timeout:3000});
+  assert.equal(await detail.locator("pre").textContent(),expected);
+  assert.deepEqual(await writes(),[]);
+  assert.ok(await copy.evaluate(el=>el.getBoundingClientRect().height>=44));
+  await copy.press("Enter");
+  await detail.getByText(/텍스트를 선택해 직접 복사/).waitFor();
+  assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.deepEqual(await writes(),[expected]);
+  await copy.click();
+  await detail.getByText("복사했습니다.",{exact:true}).waitFor();
+  assert.deepEqual(await writes(),[expected,expected]);
+  assert.deepEqual(calls.slice(start),[["GET","/history/"+id]]);
+  await close.click();
+  await closeSidebar(page);
+  assert.equal(await draft.inputValue(),"작업 목록을 닫고 이어 쓸 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("순차 처리 결과 복사는 설정의 현재 결과와 저장된 시도를 구분하고 승인 전 문구는 제외한다", {timeout:35_000}, async t => {
+  const {page,pageErrors,list,calls,id,readRun,startRun,saved} = await approvedTask(t);
+  const button = name => page.getByRole("button",{name,exact:true});
+  await list.getByRole("button",{name:"작업 목록 닫기"}).click();
+  const next = await startRun("**교정**\n\n두 번째 결과 · <참조>");
+  const writes = await workflowClipboard(page);
+  await button("설정").click();
+  await button("사용자 · 문구 검토 순서").click();
+  const current = page.getByRole("region",{name:"실행 상태"});
+  const history = page.getByRole("region",{name:"실행 상세"});
+  const copy = region => region.getByRole("button",{name:"결과 복사",exact:true});
+  await current.getByText("이번에 보낼 문구").waitFor();
+  assert.equal(await copy(current).count(),0);
+  await button("이 문구로 한 번 호출").click();
+  await current.getByText("처리 결과",{exact:true}).waitFor();
+  await button("실행 이력 열기").click();
+  const select = page.getByLabel("저장된 실행");
+  await select.selectOption(id);
+  await history.getByText("저장된 결과",{exact:true}).waitFor();
+  const previous = (await readRun(id)).run.text;
+  const latest = (await readRun(next.id)).run.text;
+  assert.notEqual(previous,latest);
+  assert.deepEqual(await writes(),[]);
+  const start = calls.length;
+  for (const region of [current,history]) {
+    await copy(region).click({timeout:3000});
+    await region.getByText("복사했습니다.",{exact:true}).waitFor();
+  }
+  assert.deepEqual(await writes(),[latest,previous]);
+  assert.deepEqual(calls.slice(start),[]);
+  await select.selectOption(saved.run.id);
+  await history.getByText("단계 문구",{exact:true}).waitFor();
+  assert.equal(await copy(history).count(),0);
+  assert.equal(await history.getByText("복사했습니다.",{exact:true}).count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("최근 완료한 순차 처리는 다시 연 목록에서 선택한 결과만 읽고 좁은 창의 초점과 초안을 유지한다", {timeout:35_000}, async t => {
   const {page,pageErrors,draft,calls,list,results,detail,id,back,close,toggle,invoke,restore,tasksButton} = await reopenResults(t,true);
   const start = calls.length;

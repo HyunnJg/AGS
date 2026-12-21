@@ -2,12 +2,24 @@ import { useEffect, useState, type ReactNode, type Ref } from "react";
 import type { WorkflowHistoryDetail, WorkflowHistoryItem, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
+import { CopyText } from "./CopyText.tsx";
 import { WorkspaceLog } from "./WorkspaceModelAction.tsx";
 
 export const workflowStatusLabels:Record<WorkflowRun["status"],string> = {
   awaiting:"전송 승인 대기", running:"모델 응답 대기", completed:"완료", cancelled:"중단됨",
   timeout:"시간 초과", failed:"실패", paused:"승인 전 서버 종료", interrupted:"전송 결과 미확인",
 };
+
+export function WorkflowResult({run,saved=false}:{run:WorkflowRun; saved?:boolean}) {
+  const Heading = saved ? "h5" : "h4";
+  return <>
+    <div className="workflow-result-heading">
+      <Heading>{saved ? "저장된 결과" : "처리 결과"}</Heading>
+      <CopyText key={run.id} label="결과 복사" text={run.text}/>
+    </div>
+    <pre className="workflow-result-text">{run.text}</pre>
+  </>;
+}
 
 export function SavedWorkflowStep({token,detail,stepCount,children,disabled,restore,headingRef}:{
   token:string; detail:WorkflowHistoryDetail; stepCount:number; children?:ReactNode; disabled?:boolean; restore?:()=>void;
@@ -20,7 +32,7 @@ export function SavedWorkflowStep({token,detail,stepCount,children,disabled,rest
     {run.target && <p>전송 대상 · {providerNames[run.target.provider]} {run.target.model} {run.destination}</p>}
     {run.error && <p>{run.error}</p>}
     {run.status === "interrupted" && <p>서버가 응답을 기록하기 전에 종료됐습니다. 공급자에서 이전 요청을 처리했을 수 있습니다.</p>}
-    <h5>{run.status === "completed" ? "저장된 결과" : "단계 문구"}</h5><pre>{run.text}</pre>
+    {run.status === "completed" ? <WorkflowResult run={run} saved/> : <><h5>단계 문구</h5><pre>{run.text}</pre></>}
     {detail.canRestore && restore && <button type="button" disabled={disabled} onClick={restore}>이 단계의 승인 화면 복원</button>}
     {trace && <section className="workflow-trace" aria-label="승인과 모델 호출">
       <h5>승인과 모델 호출 · {trace.calls.length}건</h5>

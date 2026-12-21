@@ -1365,6 +1365,15 @@ header h2 {
 }
 .workflow-result-stamp > span { background: var(--surface-subtle); padding-inline: var(--space-1); border-radius: var(--radius-control); }
 .workflow-result-stamp + .return-to-tasks { margin-top: var(--space-3); }
+.workflow-result-heading {
+  display: grid; grid-template-columns: 1fr auto; align-items: center;
+  gap: var(--space-1) var(--space-2); margin-top: var(--space-3);
+}
+.workflow-result-heading :is(h4,h5) { font-size: 1rem; margin: 0; }
+.workflow-result-heading .raw-reply { margin: 0; font-size: .875rem; min-height: 44px; padding-inline: var(--space-3); }
+.workflow-result-heading output:empty { display: none; }
+.workflow-result-heading .raw-reply + output:not(:empty) { grid-column: 1 / -1; margin: 0; font-size: .875rem; }
+.workflow-result-text { margin-block: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (width < 540px) {
   .recent-approval button, .return-to-tasks, .work-list .task-read-status button { width: 100%; }
 }
