@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { turnStatusLabels, type Turn } from "../../../packages/contracts/src/sessions.ts";
+import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isPreset, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 
@@ -55,20 +56,27 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
   });
 }
 
+type HistoryResponse = {session: Session; turns: Turn[]};
+
+function useHistoryRead(token: string, sessionId: string, apply: (data: HistoryResponse) => void) {
+  return useStartupRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => {
+    if (data?.session?.id !== sessionId || typeof data.session.title !== "string" || !Array.isArray(data.turns) ||
+      data.turns.some(t => typeof t?.id !== "string" || typeof t.message !== "string" ||
+        typeof t.reply !== "string" || typeof t.provider !== "string" || typeof t.model !== "string" ||
+        !Object.hasOwn(turnStatusLabels, t.status))) throw new Error();
+    apply(data);
+  });
+}
+
 export function StartupHistory({token, sessionId, onReady}: {
   token: string;
   sessionId: string;
-  onReady(turns: Turn[], resumeDraft: boolean): void;
+  onReady(data: HistoryResponse, resumeDraft: boolean): void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const {state, retry, attempt} = useStartupRead<{session: {id: string}; turns: Turn[]}>(
-    token, `/api/sessions/${sessionId}`, data => {
-      if (data?.session?.id !== sessionId || !Array.isArray(data.turns) ||
-        data.turns.some(t => typeof t?.id !== "string" || typeof t.message !== "string" ||
-          typeof t.reply !== "string" || typeof t.provider !== "string" || typeof t.model !== "string" ||
-          !Object.hasOwn(turnStatusLabels, t.status))) throw new Error();
-      onReady(data.turns, button.current?.matches(":focus") ?? false);
-    });
+  const {state, retry, attempt} = useHistoryRead(token, sessionId, data => {
+    onReady(data, button.current?.matches(":focus") ?? false);
+  });
   useEffect(() => {
     if ((state === "failed" || state === "slow") && document.activeElement === document.body) {
       button.current?.focus({preventScroll:true});
@@ -81,6 +89,36 @@ export function StartupHistory({token, sessionId, onReady}: {
     {(state !== "loading" || attempt > 0) && <button type="button" ref={button} aria-disabled={state === "loading"} onClick={retry}>
       대화 내용 다시 불러오기
     </button>}
+  </div>;
+}
+
+export function SentHistory({token, sessionId, turnId, onStalled, onReady}: {
+  token: string;
+  sessionId: string;
+  turnId: string;
+  onStalled(): void;
+  onReady(data: HistoryResponse, resumeDraft: boolean): void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const {state, retry, attempt} = useHistoryRead(token, sessionId, data => {
+    // An older snapshot must not erase the answer the user just received.
+    if (!isModelSelection(data.session) || !isPreset(data.session.preset) ||
+      (turnId && !data.turns.some(turn => turn.id === turnId))) throw new Error();
+    onReady(data, button.current?.matches(":focus") ?? false);
+  });
+  const stalled = useEffectEvent(onStalled);
+  useEffect(() => {
+    if (state === "failed" || state === "slow") stalled();
+  }, [state]);
+  if (state === "loading" && !attempt) return null;
+  return <div className="send-controls sent-history">
+    {state === "failed"
+      ? <span role="alert">저장 기록을 확인하지 못했습니다.</span>
+      : <output>{state === "slow" ? "저장 기록 확인이 늦어지고 있습니다." : "저장 기록을 확인하고 있습니다."}</output>}
+    <button ref={button} type="button" aria-disabled={state === "loading"} onClick={retry}
+      aria-description="메시지를 다시 보내지 않고 저장 기록만 불러옵니다.">
+      기록 다시 확인
+    </button>
   </div>;
 }
 

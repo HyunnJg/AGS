@@ -72,7 +72,7 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
-import { StartupHistory, StartupLists, StartupProjects, useStartupList } from "./StartupLists.tsx";
+import { SentHistory, StartupHistory, StartupLists, StartupProjects, useStartupList } from "./StartupLists.tsx";
 import "./style.css";
 
 function Mark() {
@@ -255,6 +255,7 @@ function Conversation({
     if (visible) onReferenceCount({session: session.id, count: referenceCount});
   }, [visible, session.id, referenceCount, onReferenceCount]);
   const path = `/api/sessions/${session.id}`;
+  const initialTitle = useRef(session.title);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [readGrant, setReadGrant] = useState<ReadGrant>();
   const project = catalog?.projects.find(p => p.id === session.projectId);
@@ -277,6 +278,7 @@ function Conversation({
   const [savingPreset, setSavingPreset] = useState(false);
   const [lastMemory, setLastMemory] = useState("");
   const [pendingId, setPendingId] = useState("");
+  const [historyCheck, setHistoryCheck] = useState<{turnId:string; previousTitle:string}>();
   const [error, setError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const visitedHit = useRef<TurnSearchHit | undefined>(undefined);
@@ -327,7 +329,7 @@ function Conversation({
   }, [searchHit]);
   useEffect(() => {
     // StartupHistory owns the first read. Refresh only for a new search hit or a live reply.
-    if (!ready || (!remoteStreaming && (!searchHit || loadedHit.current === searchHit))) return;
+    if (!ready || busy || (!remoteStreaming && (!searchHit || loadedHit.current === searchHit))) return;
     let alive = true;
     async function read() {
       try {
@@ -343,7 +345,7 @@ function Conversation({
       alive = false;
       clearInterval(timer);
     };
-  }, [path, token, remoteStreaming, searchHit, ready, showHistory]);
+  }, [path, token, remoteStreaming, searchHit, ready, busy, showHistory]);
   useEffect(() => {
     if (!visible || !turns.length) return;
     if (searchHit) {
@@ -383,7 +385,7 @@ function Conversation({
     setBusy(true);
     activity(session.id, true);
     setError("");
-    let accepted = false;
+    let turnId = "";
     try {
       const workspaceScope = session.sectionId && toolMode ? readGrant?.scope : undefined;
       setReadGrant(undefined);
@@ -391,20 +393,19 @@ function Conversation({
         ...(workspaceScope && isFolderProvider(session.provider) && {
           workspaceShare: readGrant && readGrant.mode !== "default" ? readGrant.mode : folderShareFlags[session.provider],
         }) });
-      accepted = true;
+      turnId = r.headers.get("x-request-id") ?? "";
       const usage = r.headers.get("x-ags-memory-use");
       const label = usage ? memoryUseLabel(JSON.parse(usage)) : "";
       setLastMemory(
         label ? `${session.provider === "mock" ? "직전 입력 구성 (mock)" : "직전 전송"} · ${label}` : "",
       );
       if (r.headers.get("x-ags-section-state") === "stale") setError(staleStateMessage);
-      const id = r.headers.get("x-request-id") ?? "";
-      setPendingId(id);
+      setPendingId(turnId);
       if (draftVersion.current === submittedVersion) setText("");
       setTurns((prev) => [
         ...prev,
         {
-          id,
+          id: turnId,
           message,
           reply: "",
           ...(workspaceScope && { workspaceReads: [] }),
@@ -432,7 +433,7 @@ function Conversation({
         }
         setTurns((prev) =>
           prev.map((t) => {
-            if (t.id !== id) return t;
+            if (t.id !== turnId) return t;
             if (event.type === "delta") return { ...t, reply: t.reply + event.text };
             return {
               ...t,
@@ -444,22 +445,11 @@ function Conversation({
       }
     } catch (e) {
       setError(problem(e));
+      if (turnId) setTurns(prev => prev.map(t =>
+        t.id === turnId && t.status === "streaming" ? {...t, status:"interrupted"} : t));
     } finally {
-      try {
-        const data = await (await api(token, path)).json();
-        update(data.session, session.title);
-        setTurns(data.turns);
-      } catch (e) {
-        if (accepted)
-          setTurns((prev) =>
-            prev.map((t) => (t.status === "streaming" ? { ...t, status: "interrupted" } : t)),
-          );
-        setError(problem(e));
-      }
-      sending.current = false;
-      setBusy(false);
-      activity(session.id, false);
       setPendingId("");
+      setHistoryCheck({turnId, previousTitle:session.title});
     }
   }
   async function cancel() {
@@ -645,9 +635,13 @@ function Conversation({
           }} />
       </ChatDialog>}
       <div className="messages">
-        {!ready ? <StartupHistory token={token} sessionId={session.id} onReady={(rows, resumeDraft) => {
+        {!ready ? <StartupHistory token={token} sessionId={session.id} onReady={(data, resumeDraft) => {
+          // The previous visit may have ended before the first message's title was read back.
+          if (data.session.title !== initialTitle.current) {
+            update({id:session.id, title:data.session.title}, initialTitle.current);
+          }
           resumeAfterRetry.current = resumeDraft && !searchHit;
-          showHistory(rows);
+          showHistory(data.turns);
           setReady(true);
         }} /> : <div className="column">
           {!turns.length && (visible && session.sectionId
@@ -721,6 +715,17 @@ function Conversation({
         {references.error && <p role="alert">{references.error}</p>}
       </ChatDialog>}
       <div className="composer">
+        {historyCheck && <SentHistory token={token} sessionId={session.id} turnId={historyCheck.turnId}
+          onStalled={() => activity(session.id, false)}
+          onReady={(data, resumeDraft) => {
+            update(data.session, historyCheck.previousTitle);
+            setTurns(data.turns);
+            setHistoryCheck(undefined);
+            sending.current = false;
+            setBusy(false);
+            activity(session.id, false);
+            if (visible && resumeDraft) composerInput.current?.focus({preventScroll:true});
+          }} />}
         {visible && ready && !busy && !remoteStreaming && <SendComposition
           key={JSON.stringify([session.sectionRevision,session.provider,session.model,project?.rootKey])}
           token={token} session={session} turns={turns} draft={text} folder={project?.root} connected={providerEnabled}
@@ -777,7 +782,7 @@ function Conversation({
                 disabled={!ready || busy || remoteStreaming || savingPreset}
                 change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
             </div>
-            {busy ? (
+            {busy && !historyCheck ? (
               <button type="button" disabled={!pendingId} onClick={() => void cancel()}>
                 ■ 중단
               </button>
@@ -785,7 +790,7 @@ function Conversation({
               <button
                 type="submit"
                 className="primary"
-                disabled={!ready || !text.trim() || remoteStreaming || savingPreset || !providerEnabled}
+                disabled={!ready || busy || !text.trim() || remoteStreaming || savingPreset || !providerEnabled}
               >
                 전송 ↑
               </button>
