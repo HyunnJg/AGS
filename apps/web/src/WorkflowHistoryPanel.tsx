@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 import type { WorkflowHistoryDetail, WorkflowHistoryItem, WorkflowPreview, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import { providerNames } from "../../../packages/contracts/src/providers.ts";
 import { api } from "./api.ts";
@@ -9,12 +9,13 @@ export const workflowStatusLabels:Record<WorkflowRun["status"],string> = {
   timeout:"시간 초과", failed:"실패", paused:"승인 전 서버 종료", interrupted:"전송 결과 미확인",
 };
 
-export function SavedWorkflowStep({token,detail,stepCount,children,disabled,restore}:{
+export function SavedWorkflowStep({token,detail,stepCount,children,disabled,restore,headingRef}:{
   token:string; detail:WorkflowHistoryDetail; stepCount:number; children?:ReactNode; disabled:boolean; restore:()=>void;
+  headingRef?:Ref<HTMLHeadingElement>;
 }) {
   const {run,trace} = detail;
   return <section aria-label="실행 상세">
-    <h4>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,stepCount)} / {stepCount}단계</h4>
+    <h4 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{workflowStatusLabels[run.status]} · {Math.min(run.index+1,stepCount)} / {stepCount}단계</h4>
     {children}
     {run.target && <p>전송 대상 · {providerNames[run.target.provider]} {run.target.model} {run.destination}</p>}
     {run.error && <p>{run.error}</p>}
