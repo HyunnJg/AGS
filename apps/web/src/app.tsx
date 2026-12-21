@@ -56,6 +56,7 @@ import { api, changeSessionSection, chatEvents, createSectionChat, outputBudgetM
 import {
   isModelSelection,
   providerNames,
+  supportsRole,
   workspaceToolModes,
   folderShareFlags,
   isFolderProvider,
@@ -72,7 +73,7 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
-import { SentHistory, StartupHistory, StartupLists, StartupProjects, useStartupList } from "./StartupLists.tsx";
+import { SentHistory, StartupHistory, type StartupList, StartupLists, StartupModels, StartupProjects, useStartupList } from "./StartupLists.tsx";
 import "./style.css";
 
 function Mark() {
@@ -170,6 +171,7 @@ function Conversation({
   customPresets,
   displayRules,
   options,
+  providerList,
   onRemoteActivity,
   onReviewer,
   onPresetSaved,
@@ -228,6 +230,7 @@ function Conversation({
   customPresets: CustomPresetSummary[];
   displayRules: DisplayRule[];
   options: ProviderOption[];
+  providerList: StartupList;
   onPresetSaved: (preset: CustomPresetSummary) => void;
   onReviewer: (id: string, open?: boolean) => void;
   onRemoteActivity: (id: string, active: boolean) => void;
@@ -247,7 +250,8 @@ function Conversation({
     for (const model of models) choices.push({ provider: option.id, model });
   }
   const toolMode = workspaceToolModes[session.provider];
-  const providerEnabled = options.some(option => option.id === session.provider && option.enabled);
+  const modelsReady = providerList.state === "ready";
+  const providerEnabled = modelsReady && options.some(option => option.id === session.provider && option.enabled);
   const reviewChoices = choices.filter(choice => options.some(o => o.id === choice.provider && o.enabled));
   const references = useFileReferences(token, session.id);
   const referenceCount = references.loaded && !references.error ? references.refs.length : undefined;
@@ -482,9 +486,10 @@ function Conversation({
       openProjectPanel(opener, { projectId: session.projectId, sectionId: session.sectionId, action: "folder", drop });
     else setFolder({opener, drop});
   }
+  const toolsEnabled = ready && modelsReady && !busy && !remoteStreaming && !savingPreset;
   const files = useComposerFiles({
     token, input:composerInput, project,
-    enabled: visible && ready && !busy && !remoteStreaming && !savingPreset,
+    enabled: visible && toolsEnabled,
     openFolder: drop => { if (composerInput.current) chooseFolder(composerInput.current, drop); },
     openFile: (file, mention) => {
       if (composerInput.current) setExcerpt({opener:composerInput.current, file, mention});
@@ -535,7 +540,7 @@ function Conversation({
   useImperativeHandle(launcher, () => ({
     web:openWeb,
     file(file,opener) {
-      if (visible && ready && !busy && !remoteStreaming && !savingPreset && session.sectionId &&
+      if (visible && toolsEnabled && session.sectionId &&
           project?.id === file.projectId && project.rootKey === file.rootKey) setExcerpt({file,opener});
     }
   }));
@@ -556,7 +561,7 @@ function Conversation({
     });
   }
   function turnActions(t: Turn): ReplyTools | undefined {
-    if (!visible || t.status !== "completed" || !t.reply.trim()) return;
+    if (!modelsReady || !visible || t.status !== "completed" || !t.reply.trim()) return;
     return {
       review(excerpt,opener) {
         try {
@@ -580,7 +585,7 @@ function Conversation({
         </div>
         <div className="chat-controls">
           {headerActions}
-          <button ref={optionsOpener} type="button" aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화 설정</button>
+          <button ref={optionsOpener} type="button" disabled={!modelsReady} aria-haspopup="dialog" onClick={() => setTool("options")}>이 대화 설정</button>
         </div>
       </header>
       {visible && tool === "web" && session.projectId && session.sectionId && (
@@ -621,13 +626,13 @@ function Conversation({
           requestAnimationFrame(() => optionsOpener.current?.focus({ preventScroll: true }));
         }} />}
       {visible && tool === "preset" && <ChatPresetEditor token={token} preset={session.preset} close={closePresetEditor}
-        disabled={!ready || busy || remoteStreaming || savingPreset} apply={async saved => {
+        disabled={!toolsEnabled} apply={async saved => {
           onPresetSaved(saved);
           return changeSettings({preset: saved.id});
         }} />}
       {visible && tool === "model" && <ChatDialog title="대화 모델 선택" close={() => setTool(null)}>
         <ChatModelPicker options={options} saved={choices} current={session}
-          disabled={!ready || busy || remoteStreaming || savingPreset} manage={() => { setTool(null); openModelSettings(); }}
+          disabled={!toolsEnabled} manage={() => { setTool(null); openModelSettings(); }}
           choose={async value => {
             const changed = await changeSettings(value);
             if (changed) setTool(current => current === "model" ? null : current);
@@ -715,6 +720,7 @@ function Conversation({
         {references.error && <p role="alert">{references.error}</p>}
       </ChatDialog>}
       <div className="composer">
+        {visible && <StartupModels providers={providerList} input={composerInput} />}
         {historyCheck && <SentHistory token={token} sessionId={session.id} turnId={historyCheck.turnId}
           onStalled={() => activity(session.id, false)}
           onReady={(data, resumeDraft) => {
@@ -726,7 +732,7 @@ function Conversation({
             activity(session.id, false);
             if (visible && resumeDraft) composerInput.current?.focus({preventScroll:true});
           }} />}
-        {visible && ready && !busy && !remoteStreaming && <SendComposition
+        {visible && ready && modelsReady && !busy && !remoteStreaming && <SendComposition
           key={JSON.stringify([session.sectionRevision,session.provider,session.model,project?.rootKey])}
           token={token} session={session} turns={turns} draft={text} folder={project?.root} connected={providerEnabled}
           grant={readGrant} apply={value => {
@@ -741,14 +747,14 @@ function Conversation({
         {references.error && !referencesOpen && <p role="alert">{references.error}</p>}
         <form onSubmit={send} {...files.form}>
           {files.menu}
-          <AttachmentSummary refs={references.refs} expanded={referencesOpen} panelId={panelId}
-            toggle={opener => referencesOpen ? dismissPanel() : openTool("references", opener)} />
+          {modelsReady && <AttachmentSummary refs={references.refs} expanded={referencesOpen} panelId={panelId}
+            toggle={opener => referencesOpen ? dismissPanel() : openTool("references", opener)} />}
           <textarea
             ref={composerInput}
             {...files.inputProps}
             disabled={!ready}
             aria-label="메시지"
-            placeholder="메시지 입력 · @ 파일 검색 또는 파일·폴더 놓기"
+            placeholder={modelsReady ? "메시지 입력 · @ 파일 검색 또는 파일·폴더 놓기" : "초안 작성 · 모델 목록 확인 후 전송 가능"}
             value={text}
             onChange={(e) => { editDraft(e.target.value); files.changed(e.target); }}
             onSelect={e => files.moved(e.currentTarget)}
@@ -761,9 +767,9 @@ function Conversation({
             }}
           />
           {draftUnsaved && <small role="alert">초안을 탭에 저장하지 못했습니다. 새로고침 전에 복사해 두세요.</small>}
-          {!providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
+          {modelsReady && !providerEnabled && <small>{providerNames[session.provider]} 연결을 확인하거나 다른 모델을 선택하세요.</small>}
           <div className="actions">
-            <ComposerSources token={token} session={session} catalog={catalog} plugins={pluginShortcuts} disabled={!ready || busy || remoteStreaming || savingPreset}
+            <ComposerSources token={token} session={session} catalog={catalog} plugins={pluginShortcuts} disabled={!toolsEnabled}
               openLocation={(file,opener) => setExcerpt({file,opener})}
               choose={(source, opener) => {
                 if (source === "web") openWeb(opener);
@@ -773,13 +779,13 @@ function Conversation({
               }} />
             <div className="composer-tools">
               <button type="button" className="composer-chip quick-model" aria-label="등록 모델 선택" aria-description={session.model || providerNames[session.provider]} aria-haspopup="dialog"
-                disabled={!ready || busy || remoteStreaming || savingPreset} onClick={() => setTool("model")}>
+                disabled={!toolsEnabled} onClick={() => setTool("model")}>
                 <span className="chip-label">모델</span>
                 <span className="chip-value">{session.model || providerNames[session.provider]}</span>
                 <span aria-hidden="true">▾</span>
               </button>
               <ComposerPreset value={session.preset} customPresets={customPresets} picker={presetPicker}
-                disabled={!ready || busy || remoteStreaming || savingPreset}
+                disabled={!toolsEnabled}
                 change={preset => void changeSettings({ preset })} edit={() => setTool("preset")} />
             </div>
             {busy && !historyCheck ? (
@@ -790,7 +796,7 @@ function Conversation({
               <button
                 type="submit"
                 className="primary"
-                disabled={!ready || busy || !text.trim() || remoteStreaming || savingPreset || !providerEnabled}
+                disabled={!toolsEnabled || !text.trim() || !providerEnabled}
               >
                 전송 ↑
               </button>
@@ -991,7 +997,9 @@ function Workspace({ token }: { token: string }) {
     }
   });
   const applyOptions = useCallback((rows: ProviderOption[]) => {
-    if (!Array.isArray(rows) || !rows.length) throw new Error("모델 목록을 불러오지 못했습니다.");
+    if (!Array.isArray(rows) || !rows.length || rows.some(row =>
+      !supportsRole(row?.id, "chat") || typeof row.enabled !== "boolean" || typeof row.defaultModel !== "string"
+    )) throw new Error("모델 목록을 불러오지 못했습니다.");
     setOptions(rows);
   }, []);
   const providerList = useStartupList(token, "/api/providers", applyOptions);
@@ -1284,7 +1292,7 @@ function Workspace({ token }: { token: string }) {
   const [running, setRunning] = useState<string[]>([]);
   const activity = (key: string, active: boolean) =>
     setRunning((prev) => (active ? [...prev, key] : prev.filter((item) => item !== key)));
-  const mounted = ready ? sessions.filter((s) => s.id === id || running.includes(s.id)) : [];
+  const mounted = sessionsReady ? sessions.filter((s) => s.id === id || running.includes(s.id)) : [];
   const select = useCallback((id: string, keepSearch = false, hit?: TurnSearchHit) => {
     if (sidebar.current?.matches(":modal")) {
       sidebar.current.close();
@@ -1720,6 +1728,7 @@ function Workspace({ token }: { token: string }) {
             favorites={favorites}
             customPresets={customPresets}
             options={options}
+            providerList={providerList}
             update={(patch, previousTitle) => setSessions(prev => prev.map(item => {
               if (item.id !== patch.id) return item;
               // A chat refresh can arrive after an explicit rename has already succeeded.

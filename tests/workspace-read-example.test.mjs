@@ -2648,6 +2648,7 @@ for (const [list, label, width] of [["sessions", "대화 목록", 320], ["provid
     await Promise.all([page.waitForEvent("requestfailed", r => r.url() === base + "/api/" + list), retry.press("Enter")]);
     await retry.and(page.locator(":focus")).waitFor();
     await retry.click();
+    await retry.waitFor({state:"hidden"});
     await draft.waitFor();
     assert.equal(await draft.inputValue(), "미전송 초안");
     assert.equal(await alert.count(), 0);
@@ -2655,6 +2656,74 @@ for (const [list, label, width] of [["sessions", "대화 목록", 320], ["provid
     assert.deepEqual(pageErrors, []);
   });
 }
+
+test("재시작 후 모델 목록만 실패해도 같은 섹션의 대화를 옮겨 다니며 각 초안을 이어 쓴다", {timeout:30_000}, async t => {
+  const {page,base,token,stop,start,pageErrors}=await openBrowserWorkspace(t);
+  const headers={authorization:"Bearer "+token};
+  async function api(path,data) {
+    const response=await page.request.fetch(base+"/api/"+path,{method:data?"POST":"GET",headers,data});
+    assert.ok(response.ok());
+    return response.json();
+  }
+  const project=await api("projects",{name:"전시 준비"});
+  const sectionId=(await api("projects")).sections.find(s=>s.projectId===project.id).id;
+  async function chat(message) {
+    const {id}=await api("sessions",{provider:"mock",model:"",sectionId});
+    const sent=await page.request.post(base+"/api/sessions/"+id+"/chat",{headers,data:{message}});
+    assert.ok(sent.ok());
+    return id;
+  }
+  const first=await chat("첫 시안");
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await page.reload();
+  await button("첫 시안").click();
+  await draft.fill("첫 대화 메모");
+  await stop();
+  await start(Number(new URL(base).port));
+  const second=await chat("이어서 홍보");
+  const calls=trackStartupReads(page,base);
+  const histories=[];
+  const sends=[];
+  page.on("request",r=>{
+    for (const id of [first,second]) if (r.url()===base+"/api/sessions/"+id) histories.push(id);
+    if (r.url().endsWith("/chat")) sends.push(r.url());
+  });
+  await page.route(base+"/api/providers",r=>r.fulfill({status:503}),{times:1});
+  await page.reload();
+  await page.getByRole("alert").filter({hasText:"모델 목록"}).waitFor();
+  const open=async title=>{
+    await button(title).click();
+    await page.locator(".conversation .user-message").filter({hasText:title}).waitFor({timeout:5000});
+  };
+  await open("첫 시안");
+  assert.equal(await draft.inputValue(),"첫 대화 메모");
+  await open("이어서 홍보");
+  assert.equal(await draft.inputValue(),"");
+  await draft.fill("두 번째 초안");
+  await draft.press("Enter");
+  assert.ok(await button("전송 ↑").isDisabled());
+  assert.ok(await button("등록 모델 선택").isDisabled());
+  assert.equal(await page.getByText(/연결을 확인하거나 다른 모델/).count(),0);
+  await open("첫 시안");
+  assert.equal(await draft.inputValue(),"첫 대화 메모");
+  await open("이어서 홍보");
+  assert.equal(await draft.inputValue(),"두 번째 초안");
+  assert.deepEqual(calls,{sessions:1,providers:1,documents:1,writes:0});
+  await button("다시 불러오기").press("Enter");
+  await button("다시 불러오기").waitFor({state:"hidden"});
+  assert.ok(await button("전송 ↑").isEnabled());
+  assert.ok(await draft.evaluate(el=>document.activeElement===el));
+  assert.equal(await draft.inputValue(),"두 번째 초안");
+  assert.deepEqual(histories,[first,second,first,second]);
+  assert.equal(calls.sessions,1);
+  assert.equal(calls.providers,2);
+  assert.deepEqual(sends,[]);
+  await draft.press("Enter");
+  await page.locator(".reply").filter({hasText:"두 번째 초안"}).waitFor();
+  assert.deepEqual(sends,[base+"/api/sessions/"+second+"/chat"]);
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("작업실 시작 중 모델 목록이 늦어도 기다리면 처음 응답으로 열리고 초점을 빼앗지 않는다", {timeout:30_000}, async t => {
   const {page, base, pageErrors} = await openBrowserWorkspace(t);

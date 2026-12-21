@@ -3885,6 +3885,87 @@ async function conversationHistoryWorkspace(t) {
   return {page, path, id, draft, retry, reads, pageErrors};
 }
 
+test("모델 목록이 늦어도 기존 답변과 초안을 열고 좁은 화면에서 편집 위치를 지킨다", {timeout:30_000}, async t => {
+  const {page, path, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  await page.clock.install();
+  const held = Promise.withResolvers();
+  await page.route(new URL("/api/providers", path).href, route => held.resolve(route), {times:1});
+  await page.reload();
+  const route = await held.promise;
+  await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor({timeout:5000});
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  await draft.fill("수정 중인 초안");
+  await draft.evaluate(el => {
+    el.form.requestSubmit();
+    el.setSelectionRange(1, 4);
+  });
+  await page.clock.fastForward(10_000);
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await retry.waitFor();
+  assert.ok(await page.getByText(/모델 목록을 기다리고/).isVisible());
+  assert.ok(await retry.evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth;
+  }));
+  const send = page.getByRole("button", {name:"전송 ↑"});
+  assert.ok(await send.isDisabled());
+  assert.ok(await draft.evaluate(el => el === document.activeElement));
+  await route.continue();
+  await retry.waitFor({state:"hidden"});
+  assert.ok(await send.isEnabled());
+  assert.equal(await draft.inputValue(), "수정 중인 초안");
+  assert.deepEqual(await draft.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 1, 4]);
+  assert.deepEqual(reads, {history:1, sessions:1, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("대화 내용과 모델 목록이 함께 실패하면 각각 다시 읽고 두 응답 모두 확인한 뒤 전송을 연다", {timeout:30_000}, async t => {
+  const {page, path, draft, retry, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  await page.route(path, route => route.fulfill({status:503}), {times:1});
+  await page.route(new URL("/api/providers", path).href, route => route.fulfill({json:[]}), {times:1});
+  await page.reload();
+  const models = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await models.waitFor();
+  await retry.waitFor({timeout:5000});
+  assert.ok(await draft.isDisabled());
+  await retry.click();
+  await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor();
+  assert.ok(await draft.isEnabled());
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  const send = page.getByRole("button", {name:"전송 ↑"});
+  assert.ok(await send.isDisabled());
+  assert.equal(reads.providers, 1);
+  await models.click();
+  await models.waitFor({state:"hidden"});
+  assert.ok(await send.isEnabled());
+  assert.deepEqual(reads, {history:2, sessions:1, providers:2, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("잘못된 모델 목록을 다시 읽어 연결 끊김을 확인해도 초안을 보내지 않는다", {timeout:30_000}, async t => {
+  const {page, path, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  const provider = {id:"mock", defaultModel:""};
+  let attempts = 0;
+  await page.route(new URL("/api/providers", path).href, route =>
+    route.fulfill({json:[{...provider, enabled:++attempts === 1 ? "false" : false}]}));
+  await page.reload();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  await retry.waitFor({timeout:5000});
+  await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor();
+  const warning = page.getByText(/연결을 확인하거나 다른 모델/);
+  assert.equal(await warning.count(), 0);
+  await draft.press("Enter");
+  await retry.click();
+  await warning.waitFor();
+  assert.ok(await page.getByRole("button", {name:"등록 모델 선택"}).isEnabled());
+  assert.ok(await page.getByRole("button", {name:"전송 ↑"}).isDisabled());
+  await draft.press("Enter");
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.deepEqual(reads, {history:1, sessions:1, providers:2, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
 test("대화 내용 조회 실패와 불완전한 응답을 같은 창에서 복구하고 초안으로 돌아온다", {timeout:30_000}, async t => {
   const {page, path, id, draft, retry, reads, pageErrors} = await conversationHistoryWorkspace(t);
   const held = Promise.withResolvers();
