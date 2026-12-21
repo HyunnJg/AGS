@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import type { PendingWorkflowApproval, WorkflowHistoryDetail, WorkflowRecoveryTask, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
+import type { PendingWorkflowApproval, WorkflowCall, WorkflowHistoryDetail, WorkflowRecoveryTask, WorkflowRun } from "../../../packages/contracts/src/extensions.ts";
 import type { ArrivedReview } from "../../../packages/contracts/src/reviews.ts";
 import { mediaTypes, type MediaTask } from "../../../packages/contracts/src/media.ts";
+import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { createdAt, statusText } from "./MediaHistory.tsx";
 import { api } from "./api.ts";
 import { useTaskItems } from "./useTaskItems.ts";
+import { useRetryableRead } from "./useRetryableRead.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { WorkspaceIcon } from "./WorkspaceIcon.tsx";
 import { prStates, type PrTask } from "../../../packages/contracts/src/pr-review.ts";
@@ -100,41 +102,74 @@ function TaskItems({token, open, openReview, openMedia}: {token: string; open: (
   </>;
 }
 
+function validCall(item: WorkflowRecoveryTask, call: WorkflowCall) {
+  if (!Number.isSafeInteger(call?.index) || call.index < 0 || call.index > item.index ||
+    typeof call.stepId !== "string" || !call.stepId || !Number.isSafeInteger(call.approvedAt) ||
+    (call.logId !== undefined && (typeof call.logId !== "string" || !/^[a-f0-9-]{36}$/.test(call.logId)))) return false;
+  if (call.index < item.index) return call.status === "completed";
+  // A paused step was never approved. A provider timeout is recorded as a failed run.
+  if (call.stepId !== item.stepId || item.status === "paused") return false;
+  return call.status === item.status || (item.status === "failed" && call.status === "timeout");
+}
+
+function validRecovery(item: WorkflowRecoveryTask, detail: WorkflowHistoryDetail) {
+  const {run, trace, canRestore} = detail;
+  if (run?.id !== item.runId || run.index !== item.index || run.status !== item.status ||
+    typeof canRestore !== "boolean" || typeof run.text !== "string" || !run.text.trim() ||
+    !isModelSelection(run.target) || typeof run.destination !== "string" ||
+    (run.error !== undefined && typeof run.error !== "string")) return false;
+  // Older attempts may predate the approval journal.
+  return trace === undefined || (typeof trace?.taskId === "string" && /^[a-f0-9-]{36}$/.test(trace.taskId) &&
+    Array.isArray(trace.calls) && trace.calls.every(call => validCall(item, call)));
+}
+
+const unknownRestore = "복원 결과를 확인하지 못했습니다. 작업 목록에서 승인 대기를 확인하세요.";
+
+function matchesRestoredStep(saved: WorkflowRun, next: WorkflowRun) {
+  return typeof next?.id === "string" && /^[a-f0-9-]{36}$/.test(next.id) && next.id !== saved.id &&
+    next.status === "awaiting" && next.index === saved.index && next.text === saved.text &&
+    next.destination === saved.destination && isModelSelection(next.target) &&
+    next.target.provider === saved.target?.provider && next.target.model === saved.target.model;
+}
+
 function RecoveryStep({token,item,onRestored}:{token:string; item:WorkflowRecoveryTask; onRestored:(id:string)=>void}) {
   const [detail,setDetail] = useState<WorkflowHistoryDetail>();
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
-  useEffect(() => {
-    if (busy) return;
-    const controller = new AbortController();
-    async function load() {
-      try {
-        const response = await api(token,item.workflowPath + "/history/" + item.runId,"GET",undefined,controller.signal);
-        const data:WorkflowHistoryDetail = await response.json();
-        if (!controller.signal.aborted) setDetail(data);
-      } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "저장된 단계를 열지 못했습니다.");
-      }
-    }
-    void load();
-    return () => controller.abort();
-  },[token,item,busy]);
+  const button = useRef<HTMLButtonElement>(null);
+  const [focusDetail, setFocusDetail] = useState(false);
+  const {state, retry, attempt, refresh} = useRetryableRead<WorkflowHistoryDetail>(
+    token, `${item.workflowPath}/history/${item.runId}`, data => {
+      if (!validRecovery(item, data)) throw new Error();
+      setFocusDetail(button.current?.matches(":focus") ?? false);
+      setDetail(data);
+    });
   async function restore() {
+    if (busy || !detail?.canRestore) return;
     setBusy(true); setError("");
     try {
       const response = await api(token,item.workflowPath + "/restore","POST",{approved:true,run:item.runId});
       const run:WorkflowRun = await response.json();
+      if (!matchesRestoredStep(detail.run, run)) throw new Error(unknownRestore);
       onRestored(run.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "승인 화면을 복원하지 못했습니다.");
+      setError(e instanceof Error && !(e instanceof SyntaxError || e instanceof TypeError) ? e.message : unknownRestore);
       setDetail(undefined);
+      // The server may have created a new attempt. Only re-read the original record.
+      refresh();
     } finally { setBusy(false); }
   }
   return <>
-    {detail ? <SavedWorkflowStep token={token} detail={detail} stepCount={item.stepCount} disabled={busy} restore={() => void restore()}>
+    {detail ? <SavedWorkflowStep token={token} detail={detail} stepCount={item.stepCount} disabled={busy}
+      headingRef={focusDetail ? focusHeading : null} restore={() => void restore()}>
       <p>마지막 기록 {new Date(item.updated).toLocaleString()} · {item.stepId}</p>
       {!detail.canRestore && <p>이 단계는 더 이상 복원할 수 없습니다. 작업 목록에서 현재 단계를 확인하세요.</p>}
-    </SavedWorkflowStep> : !error && <output>저장된 단계를 불러오는 중…</output>}
+    </SavedWorkflowStep> : <div className="task-read-status">
+      {state === "failed" ? <span role="alert">저장된 단계를 읽지 못했습니다. 계속되면 작업 목록에서 다시 선택하세요.</span> :
+        <output>{state === "slow" ? "저장된 단계 조회가 늦어지고 있습니다." : "저장된 단계를 불러오는 중…"}</output>}
+      {(state !== "loading" || attempt > 0) && <button type="button" ref={button} aria-disabled={state === "loading"}
+        onClick={retry}>저장된 단계 다시 읽기</button>}
+    </div>}
     {error && <p role="alert">{error}</p>}
   </>;
 }

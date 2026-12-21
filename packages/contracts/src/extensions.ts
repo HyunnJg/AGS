@@ -90,9 +90,10 @@ export interface WorkflowCall {
 export interface WorkflowTrace { taskId:string; calls:WorkflowCall[] }
 export interface WorkflowHistoryDetail { run:WorkflowRun; canRestore:boolean; trace?:WorkflowTrace }
 
+export type WorkflowPath = `/api/settings/plugins/${string}/workflow/${string}`;
 export interface PendingWorkflowApproval {
   title: string;
-  workflowPath: string;
+  workflowPath: WorkflowPath;
   runId: string;
   stepId: string;
   index: number;
@@ -111,7 +112,7 @@ export interface LocalExtension extends ExtensionManifest {
   displayScript?: string;
   panelFrame?: string;
   panelScript?: string;
-  workflowPath?: string;
+  workflowPath?: WorkflowPath;
   workspaceRecords?: string;
   workspaceModels?: string;
   title: string;
