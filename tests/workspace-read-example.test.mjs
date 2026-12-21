@@ -3166,8 +3166,10 @@ async function openReviewTask(t) {
   await api("PUT","settings/collaboration",{enabled:true});
   const owner=await api("POST","sessions",{sectionId});
   const route="sessions/"+owner.id+"/review";
-  const review=await api("POST",route,{id:crypto.randomUUID(),approved:true,
-    target:{provider:"mock",model:""},message:"개막일 검토를 부탁합니다."});
+  const requestReview=message=>api("POST",route,{id:crypto.randomUUID(),approved:true,
+    target:{provider:"mock",model:""},message});
+  const review=await requestReview("개막일 검토를 부탁합니다.");
+  const resultPath=base+"/api/"+route+"/"+review.id;
   const projects=base+"/api/projects";
   await Promise.all([page.waitForResponse(projects),page.reload()]);
   await reachSidebar(page);
@@ -3176,8 +3178,139 @@ async function openReviewTask(t) {
   await task.waitFor();
   const panel=page.locator(".workspace-panel[open]");
   const button=name=>panel.getByRole("button",{name,exact:true});
-  return {page,pageErrors,projects,task,panel,button,review,readOnly:()=>connect(root,false)};
+  return {page,pageErrors,projects,task,panel,button,review,resultPath,requestReview,readOnly:()=>connect(root,false)};
 }
+
+test("도착한 검토 결과가 다른 요청이거나 불완전하면 채택하지 않고 선택한 결과만 다시 읽는다", {timeout:30_000}, async t=>{
+  const {page,pageErrors,projects,task,panel,button,review,resultPath,requestReview}=await openReviewTask(t);
+  const other=await requestReview("다른 검토의 의견입니다.");
+  const wrong=[other,{...review,reply:null},{...review,status:"streaming"},{...review,media:{kind:"image"}},
+    {...review,provider:"missing"},{...review,acknowledged:"false"},{...review,finishReason:"unknown"}];
+  const calls=[];
+  page.on("request",req=>{
+    const url=req.url();
+    if (url===projects || url.includes("/review") || url.endsWith("/chat") || url.endsWith("/approve"))
+      calls.push([req.method(),url]);
+  });
+  let i=0;
+  await page.route(resultPath,r=>r.fulfill({json:wrong[i++]}),{times:wrong.length});
+  await task.click();
+  const excerpt=panel.getByLabel("반영할 검토 내용");
+  const retry=button("다시 읽기");
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("이어 쓸 대화 초안");
+  for (const bad of wrong) {
+    await retry.or(excerpt).waitFor();
+    assert.equal(await excerpt.count(),0,"잘못된 검토 결과를 편집할 수 없어야 합니다. "+bad.id);
+    assert.equal(await button("확인 완료").count(),0);
+    assert.equal(await button("검토 결과 파일로 저장").count(),0);
+    await panel.getByRole("alert").filter({hasText:"검토 결과"}).waitFor();
+    await Promise.all([page.waitForResponse(resultPath),retry.press("Enter")]);
+  }
+  await excerpt.waitFor();
+  assert.equal(await excerpt.inputValue(),review.reply);
+  assert.ok(await excerpt.and(page.locator(":focus")).isVisible());
+  assert.equal(await draft.inputValue(),"이어 쓸 대화 초안");
+  await button("검토 결과 파일로 저장").waitFor();
+  assert.equal(calls.filter(([,url])=>url===projects).length,1);
+  assert.deepEqual(calls.filter(([,url])=>url!==projects),Array(wrong.length+1).fill(["GET",resultPath]));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("도착한 검토 결과가 늦으면 중복 조회를 막고 편집 중인 대화 초점은 유지한다", {timeout:30_000}, async t=>{
+  const {page,pageErrors,task,panel,button,review,resultPath}=await openReviewTask(t);
+  await page.clock.install();
+  const first=Promise.withResolvers(), second=Promise.withResolvers();
+  let count=0;
+  await page.route(resultPath,r=>(++count===1 ? first : second).resolve(r));
+  await task.click();
+  const initial=await first.promise;
+  await page.clock.fastForward(10_000);
+  const retry=button("다시 읽기");
+  await retry.waitFor({timeout:4000});
+  const cancelled=page.waitForEvent("requestfailed",req=>req===initial.request());
+  await retry.press("Enter");
+  await cancelled;
+  const pending=await second.promise;
+  await retry.press("Enter");
+  const draft=page.getByRole("textbox",{name:"메시지",exact:true});
+  await draft.fill("기존 초안");
+  await draft.evaluate(el=>el.setSelectionRange(0,2));
+  await page.clock.fastForward(10_000);
+  await panel.getByRole("status").filter({hasText:/검토 결과가 늦어/}).waitFor();
+  await pending.continue();
+  await panel.getByLabel("반영할 검토 내용").waitFor();
+  assert.equal(await panel.getByLabel("반영할 검토 내용").inputValue(),review.reply);
+  await page.keyboard.type("OK");
+  assert.equal(await draft.inputValue(),"OK 초안");
+  assert.equal(count,2);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("좁은 화면에서 도착한 검토를 기다리면 처음 선택한 결과를 한 번만 읽는다", {timeout:30_000}, async t=>{
+  const {page,pageErrors,task,panel,button,review,resultPath}=await openReviewTask(t);
+  const held=Promise.withResolvers();
+  let reads=0;
+  await page.clock.install();
+  await page.route(resultPath,r=>{reads++;held.resolve(r);});
+  await task.click();
+  const pending=await held.promise;
+  await page.setViewportSize({width:320,height:568});
+  await page.clock.fastForward(10_000);
+  const retry=button("다시 읽기");
+  await retry.waitFor();
+  await retry.scrollIntoViewIfNeeded();
+  await retry.focus();
+  const box=await retry.boundingBox();
+  assert.ok(box.x>=0 && box.x+box.width<=320 && box.y>=0 && box.y+box.height<=568);
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await pending.continue();
+  const excerpt=panel.getByLabel("반영할 검토 내용");
+  assert.equal(await excerpt.inputValue(),review.reply);
+  await excerpt.and(page.locator(":focus")).waitFor();
+  const field=await excerpt.boundingBox();
+  const editor=await panel.locator(".review-editor").boundingBox();
+  assert.ok(field.y>=editor.y && field.y+field.height<=editor.y+editor.height);
+  assert.equal(await retry.count(),0);
+  assert.equal(reads,1);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("이전 검토를 접으면 대기 중인 조회를 취소하고 다시 편집한 의견은 유지한다", {timeout:30_000}, async t=>{
+  const {page,pageErrors,task,panel,button,review,resultPath,requestReview}=await openReviewTask(t);
+  await task.click();
+  await panel.getByLabel("반영할 검토 내용").waitFor();
+  await button(panelCloseName).click();
+  const recent=await requestReview("최근 의견");
+  await openPanelPage(page,"독립 검토");
+  const history=panel.getByText("검토 이력 2건",{exact:true});
+  await history.click();
+  const older=panel.getByRole("listitem").filter({hasText:"개막일 검토"});
+  const expand=older.getByText("이전 검토 결과 사용",{exact:true});
+  const first=Promise.withResolvers();
+  let reads=0;
+  await page.route(resultPath,r=>{
+    reads++;
+    if (reads===1) return first.resolve(r);
+    if (reads===2) return r.fulfill({json:{...recent,id:review.id}});
+    return r.continue();
+  });
+  await expand.click();
+  const held=await first.promise;
+  const cancelled=page.waitForEvent("requestfailed",{predicate:req=>req===held.request(),timeout:4000});
+  await expand.click();
+  await cancelled;
+  await expand.click();
+  const excerpt=older.getByLabel("반영할 검토 내용");
+  await older.getByRole("button",{name:"다시 읽기",exact:true}).click();
+  assert.equal(await excerpt.inputValue(),review.reply);
+  await excerpt.fill("수정한 의견");
+  await history.click();
+  await history.click();
+  assert.equal(await excerpt.inputValue(),"수정한 의견");
+  assert.equal(reads,3);
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("도착한 검토의 폴더 조회가 실패하면 편집한 의견을 유지하고 저장 권한만 다시 확인한다", async t=>{
   const {page,pageErrors,projects,task,panel,button,review}=await openReviewTask(t);

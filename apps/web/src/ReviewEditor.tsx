@@ -1,8 +1,9 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { referenceVersionLabel } from "./reference-location.ts";
 import { confirmReferenceChange } from "./FileReferences.tsx";
-import { providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
+import { isModelSelection, providerNames, type ModelSelection } from "../../../packages/contracts/src/providers.ts";
 import {
+  isReviewMedia,
   reviewInputLimit,
   reviewMessage,
   type ReviewMedia,
@@ -63,7 +64,7 @@ type ReviewFolder = ReturnType<typeof useReviewFolder>;
 
 function FolderStatus({project, state, retry}: ReviewFolder) {
   if (state === "loading") return <output>저장 권한을 확인하고 있습니다.</output>;
-  if (state === "failed" || state === "slow") return <div className="review-folder-check">
+  if (state === "failed" || state === "slow") return <div className="review-read-status">
     {state === "failed" ? <span role="alert">작업 폴더의 저장 권한을 확인하지 못했습니다.</span>
       : <output>저장 권한 확인이 늦어지고 있습니다.</output>}
     <button type="button" onClick={retry}>저장 권한 다시 확인</button>
@@ -74,6 +75,7 @@ function FolderStatus({project, state, retry}: ReviewFolder) {
 }
 
 function ReviewResult({
+  excerptRef,
   showMedia,
   token,
   review,
@@ -81,6 +83,7 @@ function ReviewResult({
   folder,
   insert,
 }: {
+  excerptRef?: Ref<HTMLTextAreaElement>;
   token: string;
   review: Review;
   showMedia: ShowMedia;
@@ -118,7 +121,7 @@ function ReviewResult({
         <>
           <label>
             반영할 검토 내용
-            <textarea rows={4} value={excerpt} onChange={(e) => setExcerpt(e.target.value)} />
+            <textarea ref={excerptRef} rows={4} value={excerpt} onChange={(e) => setExcerpt(e.target.value)} />
           </label>
           <div className="review-result-actions">
             <button
@@ -163,41 +166,52 @@ function ReviewResult({
 type SavedReviewProps = {
   showMedia: ShowMedia;
   token: string; requester: string; id: string;
+  active: boolean;
+  reviewer?: string;
   folder: ReviewFolder;
   insert: (value: string) => void;
 };
 
-function SavedReview({token, requester, id, folder, insert, showMedia}: SavedReviewProps) {
-  const path = `/api/sessions/${requester}/review/${id}`;
+function SavedReview({token, requester, id, reviewer, active, folder, insert, showMedia}: SavedReviewProps) {
   const [result, setResult] = useState<Review>();
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (error) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    api(token, path, "GET", undefined, signal)
-      .then(response => response.json())
-      .then((review: Review) => {
-        if (!signal.aborted) setResult(review);
-      })
-      .catch(() => {
-        if (!signal.aborted) setError(true);
-      });
-    return () => controller.abort();
-  }, [token, path, error]);
-  if (result) return <ReviewResult token={token} requester={requester} review={result} folder={folder} insert={insert} showMedia={showMedia} />;
-  if (error) return <div role="alert">
-    검토 결과를 읽지 못했습니다.{" "}
-    <button type="button" onClick={() => setError(false)}>다시 읽기</button>
+  const button = useRef<HTMLButtonElement>(null);
+  const excerpt = useRef<HTMLTextAreaElement>(null);
+  const resume = useRef(false);
+  // Only completed reviews appear in the inbox and the history's reuse action.
+  const {state, retry, attempt} = useRetryableRead<Review>(
+    token, active && !result ? `/api/sessions/${requester}/review/${id}` : null, data => {
+      if (data?.id !== id || data.status !== "completed" || !isModelSelection(data) ||
+        typeof data.reviewer !== "string" || !data.reviewer || data.reviewer === requester ||
+        (reviewer !== undefined && data.reviewer !== reviewer) ||
+        typeof data.message !== "string" || typeof data.reply !== "string" || !data.reply.trim() ||
+        typeof data.acknowledged !== "boolean" || (data.media !== undefined && !isReviewMedia(data.media)) ||
+        (data.finishReason != null && data.finishReason !== "output_limit")) throw new Error();
+      resume.current = button.current?.matches(":focus") ?? false;
+      setResult(data);
+    });
+  useLayoutEffect(() => {
+    if (result && resume.current && excerpt.current) {
+      excerpt.current.focus({preventScroll:true});
+      excerpt.current.scrollIntoView({block:"nearest"});
+    }
+  }, [result]);
+  if (result) return <ReviewResult token={token} requester={requester} review={result} folder={folder}
+    insert={insert} showMedia={showMedia} excerptRef={excerpt} />;
+  if (!active) return null;
+  return <div className="review-read-status">
+    {state === "failed" ? <span role="alert">검토 결과를 읽지 못했습니다.</span>
+      : <output>{state === "slow" ? "검토 결과가 늦어집니다." : "검토 결과를 읽는 중…"}</output>}
+    {(state !== "loading" || attempt > 0) && <button ref={button} type="button" aria-disabled={state === "loading"}
+      aria-description="검토를 새로 요청하지 않고 선택한 결과만 다시 읽습니다." onClick={retry}>다시 읽기</button>}
   </div>;
-  return <small>검토 결과를 읽는 중…</small>;
 }
 
 function PastReview(props: SavedReviewProps) {
-  const [requested, setRequested] = useState(false);
-  return <details onToggle={event => { if (event.currentTarget.open) setRequested(true); }}>
+  // Mount on first use. Later collapses cancel a read but keep the edited excerpt.
+  const [expanded, setExpanded] = useState<boolean>();
+  return <details onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>이전 검토 결과 사용</summary>
-    {requested && <SavedReview {...props}/>}
+    {expanded !== undefined && <SavedReview {...props} active={expanded && props.active}/>}
   </details>;
 }
 
@@ -299,6 +313,7 @@ export function ReviewEditor({
   const [selection, setSelection] = useState(JSON.stringify(["mock", ""]));
   const [review, setReview] = useState<Review | null>(null);
   const [history, setHistory] = useState<ReviewHistoryItem[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [media,setMedia] = useState<ReviewMedia>();
   const [verified,setVerified] = useState<AssetFingerprint>();
@@ -460,7 +475,7 @@ export function ReviewEditor({
   const insertResult = (value: string) => insert(value, !!sourceTurn);
   if (open && reviewId) return <div className="review-editor">
     <h3 tabIndex={-1} ref={resultHeading}>도착한 검토 결과 · {session.title}</h3>
-    <SavedReview key={reviewId} token={token} requester={session.id} id={reviewId} showMedia={showMedia}
+    <SavedReview key={reviewId} active token={token} requester={session.id} id={reviewId} showMedia={showMedia}
       folder={folder} insert={value => insert(value, false)}/>
   </div>;
   return (
@@ -615,7 +630,7 @@ export function ReviewEditor({
         </p>
       )}
       {history.length > 0 && (
-        <details>
+        <details onToggle={event => setHistoryOpen(event.currentTarget.open)}>
           <summary>검토 이력 {history.length}건</summary>
           <ul>
             {history.map((item) => (
@@ -625,7 +640,8 @@ export function ReviewEditor({
                   {turnStatusLabel(item, states)} · 대화 열기
                 </button>
                 {item.status === "completed" && item.id !== review?.id && (
-                  <PastReview token={token} requester={session.id} id={item.id} folder={folder} insert={insertResult} showMedia={showMedia} />
+                  <PastReview token={token} requester={session.id} id={item.id} reviewer={item.reviewer}
+                    active={open && historyOpen} folder={folder} insert={insertResult} showMedia={showMedia} />
                 )}
               </li>
             ))}
