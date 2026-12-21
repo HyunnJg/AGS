@@ -1,19 +1,9 @@
-import { isWorkspaceId, maxSessionPresenceIds, type Session } from "../../../packages/contracts/src/sessions.ts";
-import { api } from "./api.ts";
+import { isWorkspaceId, type Session } from "../../../packages/contracts/src/sessions.ts";
+import { confirmSessionsAbsent } from "./api.ts";
 import { desktop, restored } from "./desktop.ts";
 import { draftKeys, mediaDraftKey } from "./media-draft.ts";
 
 export type ChatDraft = { text: string; unsaved: boolean };
-
-async function confirmAbsent(token: string, missing: string[], signal: AbortSignal) {
-  for (let i = 0; i < missing.length; i += maxSessionPresenceIds) {
-    const ids = missing.slice(i, i + maxSessionPresenceIds);
-    const response = await api(token, "/api/sessions/presence", "POST", {ids}, signal);
-    const {sessions} = await response.json();
-    if (!Array.isArray(sessions) || sessions.length !== ids.length ||
-      sessions.some((row, index) => row?.id !== ids[index] || row.exists !== false)) throw new Error();
-  }
-}
 
 export async function restoreDrafts(token: string, sessions: Session[], signal: AbortSignal) {
   const last = restored?.session ?? sessionStorage.getItem("ags-session");
@@ -46,7 +36,7 @@ export async function restoreDrafts(token: string, sessions: Session[], signal: 
   }
 
   // Do not discard even one draft until every missing session is confirmed absent.
-  if (missing.size) await confirmAbsent(token, [...missing], signal);
+  if (missing.size) await confirmSessionsAbsent(token, [...missing], signal);
   signal.throwIfAborted();
   if (!desktop) {
     try {

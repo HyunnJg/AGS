@@ -2711,8 +2711,9 @@ test("재시작 후 대화 ID가 누락된 목록은 채팅·이미지·영상 �
   assert.deepEqual(pageErrors, []);
 });
 
-test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확인하고 복구한다", {timeout:30_000}, async t => {
-  const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
+async function chatAndMediaDraftWorkspace(t, firstDraft) {
+  const workspace = await openBrowserWorkspace(t);
+  const {page} = workspace;
   const button = name => page.getByRole("button", {name, exact:true});
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   const selected = () => page.evaluate(() => sessionStorage.getItem("ags-session"));
@@ -2720,7 +2721,7 @@ test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확
     Object.entries(sessionStorage).filter(([key]) => key.startsWith("ags-draft:"))
   ));
   await button("첫 대화 시작").click();
-  await draft.fill("보관한 대화의 메모");
+  await draft.fill(firstDraft);
   const first = await selected();
   await button("＋ 새 대화").click();
   await page.locator(".session-row").nth(1).waitFor();
@@ -2730,6 +2731,38 @@ test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확
   await page.getByRole("tab", {name:"영상", exact:true}).click();
   await page.getByLabel("영상 프롬프트").fill("도입부");
   await button("미디어 작업실 닫기").click();
+  return {...workspace, button, draft, selected, saved, first, second};
+}
+
+test("열린 대화를 API로 삭제한 경우에만 해당 대화의 채팅·미디어 초안을 정리한다", {timeout:30_000}, async t => {
+  const {page, base, token, pageErrors, draft, selected, saved, first, second:id} =
+    await chatAndMediaDraftWorkspace(t, "다른 대화의 메모");
+  const path = base + "/api/sessions/" + id;
+  const preview = path + "/context-preview";
+  const presence = base + "/api/sessions/presence";
+  await Promise.all([page.waitForResponse(preview), draft.fill("열린 대화의 메모")]);
+  const before = await saved();
+  assert.equal(Object.keys(before).length, 4);
+  await page.route(preview, route => route.fulfill({status:404, json:{error:"unknown_session"}}), {times:1});
+  await draft.fill("계속 작성한 메모");
+  await page.getByRole("button", {name:/이번 전송 구성.*다시 확인/}).waitFor();
+  assert.equal(await selected(), id);
+  assert.deepEqual(await saved(), {...before, ["ags-draft:" + id]:"계속 작성한 메모"});
+
+  const headers = {authorization:"Bearer " + token};
+  const {confirmation} = await (await page.request.post(path + "/delete-preview", {headers})).json();
+  assert.ok((await page.request.delete(path, {headers, data:{confirmation}})).ok());
+  const [check] = await Promise.all([page.waitForResponse(presence), draft.fill("삭제 후 입력")]);
+  assert.deepEqual(await check.json(), {sessions:[{id, exists:false}]});
+  await page.waitForFunction(key => sessionStorage.getItem("ags-session") === key, first);
+  assert.equal(await draft.inputValue(), "다른 대화의 메모");
+  assert.deepEqual(await saved(), {["ags-draft:" + first]:"다른 대화의 메모"});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확인하고 복구한다", {timeout:30_000}, async t => {
+  const {page, base, token, stop, start, pageErrors, button, draft, selected, saved, first, second} =
+    await chatAndMediaDraftWorkspace(t, "보관한 대화의 메모");
   const headers = {authorization:"Bearer " + token};
   const url = base + "/api/sessions";
   assert.ok((await page.request.put(url + "/" + first + "/archive", {headers, data:{archived:true}})).ok());
