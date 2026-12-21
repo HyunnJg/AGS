@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isWorkspaceShortcut } from "../../../packages/contracts/src/extensions.ts";
-import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkflowRecoveryTask, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
+import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkflowRecoveryTask, WorkflowResultTask, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 import { quoteMcp } from "./mcp-quote.ts";
@@ -242,11 +242,14 @@ export class LocalExtensions {
     this.tools.revoke(key);
     return this.list();
   }
+  private workflowPlugins(rows: {plugin:string}[]) {
+    const plugins = this.list(new Set(rows.map(row => row.plugin)));
+    return new Map(plugins.map(item => [item.id,item]));
+  }
   recoveryTasks(): WorkflowRecoveryTask[] {
     const rows = this.history?.recoverable() ?? [];
     if (!rows.length) return [];
-    const plugins = this.list(new Set(rows.map(row => row.plugin)));
-    const byId = new Map(plugins.map(item => [item.id,item]));
+    const byId = this.workflowPlugins(rows);
     const tasks: WorkflowRecoveryTask[] = [];
     for (const row of rows) {
       const item = byId.get(row.plugin);
@@ -257,6 +260,24 @@ export class LocalExtensions {
       }
     }
     return tasks;
+  }
+  workflowResults(): WorkflowResultTask[] {
+    const rows = this.history?.completed() ?? [];
+    if (!rows.length) return [];
+    const byId = this.workflowPlugins(rows);
+    const results: WorkflowResultTask[] = [];
+    for (const row of rows) {
+      const item = byId.get(row.plugin);
+      if (item?.digest !== row.digest || !item.workflowPath || item.workflow?.steps.length !== row.stepCount) continue;
+      // Local steps can follow the final model call.
+      const index = item.workflow.steps.findLastIndex(step => step.kind === "model-call");
+      const step = item.workflow.steps[index];
+      if (!step || !this.history?.completedCall(row.runId,index,step.id)) continue;
+      results.push({title:item.title,workflowPath:item.workflowPath,runId:row.runId,stepId:step.id,
+        index,stepCount:row.stepCount,status:"completed",updated:row.updated});
+      if (results.length === 5) break;
+    }
+    return results;
   }
   list(only?: ReadonlySet<string>): LocalExtension[] {
     const ids = [...trusted.keys(), ...pluginIds(this.directory)];

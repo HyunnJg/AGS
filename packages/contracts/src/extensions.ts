@@ -105,6 +105,11 @@ export interface WorkflowRecoveryTask extends PendingWorkflowApproval {
   updated: number;
 }
 
+export interface WorkflowResultTask extends PendingWorkflowApproval {
+  status: "completed";
+  updated: number;
+}
+
 export interface LocalExtension extends ExtensionManifest {
   connection?: string;
   activation?: string;
