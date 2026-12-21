@@ -14,7 +14,7 @@ export class SettingsConflict extends Error {
   }
 }
 import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import { maxSessionPresenceIds, type Session } from "../../../packages/contracts/src/sessions.ts";
 import type { EmbeddingStage } from "../../../packages/contracts/src/embeddings.ts";
 
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
@@ -187,7 +187,17 @@ export async function api(
     const sessionId = /^\/api\/sessions\/([a-f0-9-]{36})(?:\/|$)/.exec(path)?.[1];
     if (res.status === 404 && sessionId) {
       const body = await res.clone().json().catch(() => ({}));
-      if (body.error === "unknown_session") {
+      if (body?.error === "unknown_session") {
+        // A single failed request must not discard the chat and both media drafts.
+        const timeout = AbortSignal.timeout(10_000);
+        const check = signal ? AbortSignal.any([signal, timeout]) : timeout;
+        try {
+          await confirmSessionsAbsent(token, [sessionId], check);
+          check.throwIfAborted();
+        } catch {
+          signal?.throwIfAborted();
+          throw new Error("대화 상태를 확인하지 못했습니다. 최근 대화 내용을 확인해 주세요.");
+        }
         window.dispatchEvent(new CustomEvent("ags-session-missing", { detail: sessionId }));
         throw new Error("이미 삭제된 대화입니다.");
       }
@@ -343,6 +353,16 @@ export async function api(
     window.dispatchEvent(new CustomEvent("ags-context-changed", {detail:path}));
   }
   return res;
+}
+
+export async function confirmSessionsAbsent(token: string, missing: string[], signal: AbortSignal): Promise<void> {
+  for (let i = 0; i < missing.length; i += maxSessionPresenceIds) {
+    const ids = missing.slice(i, i + maxSessionPresenceIds);
+    const response = await api(token, "/api/sessions/presence", "POST", {ids}, signal);
+    const {sessions} = await response.json();
+    if (!Array.isArray(sessions) || sessions.length !== ids.length ||
+      sessions.some((row, index) => row?.id !== ids[index] || row.exists !== false)) throw new Error();
+  }
 }
 
 export async function changeSessionSection(token: string, session: Session, sectionId: string | null): Promise<Session> {

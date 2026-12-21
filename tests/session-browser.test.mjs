@@ -3886,6 +3886,64 @@ async function conversationHistoryWorkspace(t) {
   return {page, path, id, draft, retry, reads, pageErrors};
 }
 
+test("열린 대화의 조회가 404여도 삭제가 확인되지 않으면 초안을 지키고 재시도 때 이전 확인을 취소한다", {timeout:30_000}, async t => {
+  const {page, path, id, draft, retry, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  const url = new URL("/api/sessions/presence", path).href;
+  const held = Promise.withResolvers();
+  const checks = [];
+  await page.clock.install();
+  await page.route(path, route => route.fulfill({status:404, json:{error:"unknown_session"}}), {times:4});
+  await page.route(url, route => {
+    checks.push(route.request().postDataJSON());
+    if (checks.length === 1) return route.continue();
+    if (checks.length === 2) return route.fulfill({status:503});
+    if (checks.length === 3) return route.fulfill({json:{sessions:[{id:"other", exists:false}]}});
+    return held.resolve(route);
+  });
+  await page.reload();
+  const alert = page.getByRole("alert").filter({hasText:"대화 내용을 불러오지 못했습니다"});
+  await alert.or(page.getByRole("button", {name:"첫 대화 시작"})).waitFor();
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), "ags-draft:" + id), "아직 보내지 않은 초안");
+  for (let i = 0; i < 3; i++) {
+    await alert.waitFor({timeout:5000});
+    assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), id);
+    assert.ok(await page.getByRole("button", {name:"전송 ↑"}).isDisabled());
+    await Promise.all([page.waitForResponse(path), retry.press("Enter")]);
+  }
+  const previous = await held.promise;
+  await page.clock.fastForward(10_000);
+  await page.getByText("대화 내용을 기다리고 있습니다.", {exact:true}).waitFor();
+  const cancelled = page.waitForEvent("requestfailed", request => request === previous.request());
+  await retry.press("Enter");
+  await cancelled;
+  await page.locator(".reply").filter({hasText:"기록에 남긴 질문"}).waitFor();
+  await previous.fulfill({json:{sessions:[{id, exists:false}]}});
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), "ags-draft:" + id), "아직 보내지 않은 초안");
+  assert.deepEqual(checks, Array(4).fill({ids:[id]}));
+  assert.deepEqual(reads, {history:5, sessions:1, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
+test("열린 대화의 전송이 404여도 서버에 남아 있으면 초안을 보존하고 자동으로 재전송하지 않는다", {timeout:30_000}, async t => {
+  const {page, path, id, draft, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  const url = new URL("/api/sessions/presence", path).href;
+  const checks = [];
+  page.on("request", request => {
+    if (request.url() === url) checks.push(request.postDataJSON());
+  });
+  await page.route(path + "/chat", route => route.fulfill({status:404, json:{error:"unknown_session"}}));
+  await draft.press("Enter");
+  await page.getByRole("alert").filter({hasText:"대화 상태를 확인하지 못했습니다"}).waitFor({timeout:5000});
+  await page.getByRole("button", {name:"전송 ↑", disabled:false}).waitFor();
+  assert.deepEqual(checks, [{ids:[id]}]);
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ags-session")), id);
+  assert.deepEqual(reads, {history:1, sessions:0, providers:0, documents:0, writes:1});
+  assert.deepEqual(pageErrors, []);
+});
+
 test("대화 존재 확인은 요청한 ID의 상태만 반환하고 인증·형식·개수를 확인한다", async t => {
   const {page, base, token} = await openBrowserWorkspace(t);
   const path = base + "/api/sessions";

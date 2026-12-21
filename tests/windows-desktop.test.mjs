@@ -188,6 +188,24 @@ test("대화 목록이 손상된 채 종료해도 다시 열면 마지막 대화
   await fixture.close(reopened);
 });
 
+test("열린 대화가 일시적으로 404인 채 종료해도 재시작하면 같은 대화와 초안으로 돌아온다", {timeout:60_000}, async t => {
+  const fixture = await desktopFixture(t);
+  const page = await fixture.open();
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  await message(page).fill("재시작 후 이어 쓸 메모");
+  const id = await active(page);
+  await page.route("**/api/sessions/" + id, route =>
+    route.fulfill({status:404, json:{error:"unknown_session"}}), {times:1});
+  await page.reload();
+  await page.getByRole("button", {name:"대화 내용 다시 불러오기"}).waitFor();
+  await fixture.close(page);
+  const reopened = await fixture.open();
+  await message(reopened).waitFor();
+  assert.equal(await active(reopened), id);
+  assert.equal(await message(reopened).inputValue(), "재시작 후 이어 쓸 메모");
+  await fixture.close(reopened);
+});
+
 test("마지막 대화가 통째로 빠진 목록에서 종료해도 초안 없는 선택까지 유지한다", {timeout:60_000}, async t => {
   const fixture = await desktopFixture(t);
   const page = await fixture.open();
