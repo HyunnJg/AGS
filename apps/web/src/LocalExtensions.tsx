@@ -171,6 +171,31 @@ export function RankerActions(props: RunProps) {
   </section>;
 }
 
+function validToolId(value:unknown) {
+  return typeof value === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+}
+
+function matchesSelection(data:ExtensionRunResponse, ids:string[], refs:FileReference[], ranked:boolean) {
+  if (data?.protocol !== 1 || !Array.isArray(data.rows) || !data.sources ||
+    typeof data.sources !== "object" || Array.isArray(data.sources) ||
+    (ranked ? data.rows.length !== ids.length : data.rows.length > ids.length)) return false;
+  const seen = new Set<string>();
+  for (const row of data.rows) {
+    if (!ids.includes(row?.id) || seen.has(row.id) || !Number.isFinite(row.value) || row.value < 0) return false;
+    seen.add(row.id);
+    if (ranked) {
+      if (row.value > 1) return false;
+    } else {
+      const ref = refs.find(r => r.id === row.id);
+      if (!ref || !Number.isInteger(row.value) || row.value > ref.end - ref.start ||
+        row.value >= ref.text.split("\n").length) return false;
+    }
+  }
+  // A matching excerpt can outlive its linked folder. Only supplied links need a source.
+  return Object.entries(data.sources).every(([id,source]) => seen.has(id) && refs.some(ref => ref.id === id) &&
+    validToolId(source?.project) && typeof source.rootKey === "string" && /^[a-f0-9]{64}$/.test(source.rootKey));
+}
+
 export function ExtensionRun({token, session, item, input, refs = [], memory}: RunProps & {item: LocalExtension}) {
   const ids = (memory?.candidates ?? refs).map(row => row.id);
   const [result, setResult] = useState<ExtensionRunResponse>();
@@ -179,28 +204,40 @@ export function ExtensionRun({token, session, item, input, refs = [], memory}: R
   const openedSource = result?.sources[opened];
   const openedHit = result?.rows.find(row => row.id === opened);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"승인 준비" | "실행" | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   async function run() {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true); setError(""); setResult(undefined); setOpened("");
+    setPhase("승인 준비"); setError(""); setResult(undefined); setOpened("");
+    let stage = "승인 준비";
     try {
       const endpoint=`/api/sessions/${session}/extensions/${item.id}${memory ? "/memory-rank" : ""}`;
       const plan={digest:item.digest,activation:item.activation,input,ids,...(memory && {scope:memory.scope})};
-      const {ticket}=await (await api(token,endpoint+"/prepare","POST",plan,controller.signal)).json();
+      const prepared = await api(token,endpoint+"/prepare","POST",plan,controller.signal);
+      const ticket = (await prepared.json().catch(() => null))?.ticket;
+      if (controller.signal.aborted) return;
+      if (!validToolId(ticket)) throw new Error("일회용 승인을 확인할 수 없어 실행하지 않았습니다.");
+      stage = "실행 요청";
+      setPhase("실행");
       const response = await api(token,endpoint,"POST",{...plan,ticket,approved:true},controller.signal);
-      const data = await response.json();
-      if (!controller.signal.aborted) setResult(data);
-    } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "실행하지 못했습니다."); }
-    finally { if (!controller.signal.aborted) setBusy(false); request.current = null; }
+      stage = "결과 확인";
+      const data = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (!matchesSelection(data,ids,refs,item.slots.includes("ranker")))
+        throw new Error("응답 형식이나 선택한 자료와 맞지 않아 결과를 표시하지 않았습니다.");
+      setResult(data);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(stage + " 실패 · " +
+        (e instanceof Error && !(e instanceof TypeError) ? e.message : "작업실 연결을 확인하세요."));
+    } finally { if (!controller.signal.aborted) setPhase(null); request.current = null; }
   }
   return <section>
     {item.runtime==="MCP" && <small>실행하면 위 문구와 선택한 발췌 본문 {ids.length}건을 이 PC의 MCP 도구가 한 번 읽습니다.</small>}
-    <button type="button" disabled={busy || !input.trim() || input.length > 2000 || !ids.length || !item.activation} onClick={() => void run()}>
-      {busy ? "실행 중…" : item.runtime==="MCP" ? "선택한 발췌로 한 번 실행" : `선택한 ${memory ? "요약으로" : "발췌로"} ${item.title} 실행`}
+    <button type="button" disabled={!!phase || !input.trim() || input.length > 2000 || !ids.length || !item.activation} onClick={() => void run()}>
+      {phase ? phase + " 중…" : item.runtime==="MCP" ? "선택한 발췌로 한 번 실행" : `선택한 ${memory ? "요약으로" : "발췌로"} ${item.title} 실행`}
     </button>
     {error && <p role="alert">{error}</p>}
     {result && <div aria-live="polite">

@@ -6439,10 +6439,141 @@ test("로컬 MCP 도구는 연결 후 직접 켜고 발췌로 한 번 실행하�
   assert.deepEqual(pageErrors,[]);
 });
 
-test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
-  const python = execFileSync(process.platform === "win32" ? "python" : "python3",
+function citationPython() {
+  return execFileSync(process.platform === "win32" ? "python" : "python3",
     ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();
-  const {page,base,pageErrors,stop,start,folder,path,button}=await excerptWorkspace(t,python);
+}
+
+async function openCitationCheck(t) {
+  const {page,base,session,button,pageErrors}=await excerptWorkspace(t,citationPython());
+  await button("설정").click();
+  await button("기능·확장").click();
+  await button("인용 검증기 권한 확인하고 켜기").click();
+  await button("인용 검증기").click();
+  const input=page.getByLabel("확인할 인용문");
+  const excerpt=page.getByRole("checkbox",{name:/일정.md/});
+  await input.fill("개장일은 금요일이다.");
+  await excerpt.check();
+  const endpoint=base+"/api/sessions/"+session.id+"/extensions/citation";
+  const steps=[];
+  page.on("request",request=>{
+    if (request.url()===endpoint+"/prepare") steps.push("prepare");
+    if (request.url()===endpoint) steps.push("run");
+  });
+  return {page,button,input,excerpt,endpoint,steps,pageErrors,
+    run:button("선택한 발췌로 인용 검증기 실행"),error:page.getByRole("alert")};
+}
+
+test("인용 검증기는 승인 준비 실패 시 실행하지 않고 다시 누르면 새 승인을 준비한다",async t=>{
+  const {page,input,excerpt,endpoint,steps,run,error,pageErrors}=await openCitationCheck(t);
+  for (const response of [{json:{ticket:"invalid"}},{status:409,json:{error:"extension_approval"}}]) {
+    await page.route(endpoint+"/prepare",r=>r.fulfill(response),{times:1});
+    await run.click();
+    await error.waitFor();
+    assert.deepEqual(steps.splice(0),["prepare"]);
+    assert.match(await error.innerText(),/^승인 준비 실패/);
+  }
+  const tickets=[];
+  await page.route(endpoint,r=>{
+    const {ticket,ids}=r.request().postDataJSON();
+    tickets.push(ticket);
+    return tickets.length===1 ? r.fulfill({status:503,json:{error:"extension_stopped"}}) :
+      r.fulfill({json:{protocol:1,rows:[{id:ids[0],value:1}],sources:{}}});
+  });
+  await run.click();
+  await error.filter({hasText:"실행 요청 실패"}).waitFor();
+  assert.match(await error.innerText(),/실행 환경/);
+  assert.deepEqual(steps,["prepare","run"]);
+  assert.equal(await input.inputValue(),"개장일은 금요일이다.");
+  assert.ok(await excerpt.isChecked());
+  await run.click();
+  await page.getByText("검증 예제 / 일정.md · 3줄",{exact:true}).waitFor();
+  assert.equal(await error.count(),0);
+  assert.deepEqual(steps,["prepare","run","prepare","run"]);
+  assert.ok(tickets.length===2 && tickets[0] && tickets[1] && tickets[0]!==tickets[1]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("인용 검증기는 선택 밖의 결과와 손상된 응답을 표시하지 않고 발췌를 유지한다",async t=>{
+  const {page,endpoint,steps,run,error,excerpt,pageErrors}=await openCitationCheck(t);
+  await page.setViewportSize({width:320,height:760});
+  for (const reply of [
+    id=>({json:{protocol:1,rows:[{id,value:4}],sources:{}}}),
+    ()=>({json:{protocol:1,rows:[{id:"other",value:1}],sources:{}}}),
+    id=>({json:{protocol:1,rows:[{id,value:1},{id,value:2}],sources:{}}}),
+    id=>({json:{protocol:1,rows:[{id,value:1}],sources:{[id]:{rootKey:"wrong"}}}}),
+    ()=>({body:"PRIVATE_RESPONSE_TEXT"}),
+  ]) {
+    await page.route(endpoint,r=>r.fulfill(reply(r.request().postDataJSON().ids[0])),{times:1});
+    await run.click();
+    await error.or(page.getByText("원문과 일치",{exact:true})).first().waitFor();
+    assert.deepEqual(steps.splice(0),["prepare","run"]);
+    assert.ok(await error.isVisible());
+    assert.match(await error.innerText(),/^결과 확인 실패/);
+    assert.doesNotMatch(await error.innerText(),/PRIVATE_RESPONSE_TEXT/);
+    assert.equal(await page.getByText("원문과 일치",{exact:true}).count(),0);
+    assert.ok(await excerpt.isChecked());
+    assert.ok(await error.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth));
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("인용 검증기는 승인 준비 중 문구를 바꾸거나 실행 중 발췌를 해제하면 이전 요청을 버린다",async t=>{
+  const {page,input,excerpt,button,endpoint,steps,run,error,pageErrors}=await openCitationCheck(t);
+  for (const preparing of [true,false]) {
+    const held=Promise.withResolvers();
+    const path=preparing ? endpoint+"/prepare" : endpoint;
+    await page.route(path,async r=>{
+      await held.promise;
+      await r.fulfill({json:preparing ? {ticket:"550e8400-e29b-41d4-a716-446655440000"} : {protocol:1,rows:[],sources:{}}});
+    },{times:1});
+    const [pending]=await Promise.all([page.waitForRequest(path),run.click()]);
+    try {
+      assert.ok(await button(preparing ? "승인 준비 중…" : "실행 중…").isDisabled());
+      const cancelled=page.waitForEvent("requestfailed",request=>request===pending);
+      if (preparing) await input.fill("garden");
+      else await excerpt.uncheck();
+      await cancelled;
+    } finally { held.resolve(); }
+    assert.deepEqual(steps.splice(0),preparing ? ["prepare"] : ["prepare","run"]);
+  }
+  assert.equal(await error.count(),0);
+  assert.equal(await page.getByText("선택한 발췌에 일치하는 문구가 없습니다.").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
+  const {page,base,pageErrors,stop,start,folder,path,button,session}=await excerptWorkspace(t,citationPython());
+  // Record only the stage and status. Never log request bodies, tickets, URLs or extension output.
+  async function checkResult(control,expected,tool="citation") {
+    const endpoint=base+"/api/sessions/"+session.id+"/extensions/"+tool;
+    const stages=new Map();
+    const sent=req=>{
+      if (req.method()!=="POST") return;
+      if (req.url()===endpoint+"/prepare") stages.set(req,"승인 준비");
+      if (req.url()===endpoint) stages.set(req,"실행 요청");
+    };
+    const received=res=>{
+      const req=res.request();
+      if (stages.has(req)) stages.set(req,stages.get(req)+" "+res.status());
+    };
+    page.on("request",sent);
+    page.on("response",received);
+    try {
+      await control.click();
+      const panel=control.locator("..");
+      const result=panel.getByText(expected,{exact:true});
+      await result.or(panel.getByRole("alert")).waitFor();
+      assert.deepEqual([...stages.values()],["승인 준비 200","실행 요청 200"]);
+      assert.ok(await result.isVisible(),"확장 결과 표시 실패");
+    } catch (error) {
+      t.diagnostic(tool+" · "+([...stages.values()].join(" → ") || "요청 없음"));
+      throw error;
+    } finally {
+      page.off("request",sent);
+      page.off("response",received);
+    }
+  }
   await button("설정").click();
   await button("기능·확장").click();
   assert.equal(await button("인용 검증기").count(),0);
@@ -6472,14 +6603,12 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   const quote = page.getByLabel("확인할 인용문");
   await quote.fill("개장일은 금요일이다.");
   await page.getByRole("checkbox",{name:/일정.md/}).check();
-  await button("선택한 발췌로 인용 검증기 실행").click();
-  await page.getByText("검증 예제 / 일정.md · 3줄", {exact:true}).waitFor();
+  const check=button("선택한 발췌로 인용 검증기 실행");
+  await checkResult(check,"검증 예제 / 일정.md · 3줄");
   await quote.fill("garden");
-  await button("선택한 발췌로 인용 검증기 실행").click();
-  await page.getByText("검증 예제 / 일정.md · 5줄", {exact:true}).waitFor();
+  await checkResult(check,"검증 예제 / 일정.md · 5줄");
   await quote.fill("개장일은 월요일이다.");
-  await button("선택한 발췌로 인용 검증기 실행").click();
-  await page.getByText("선택한 발췌에 일치하는 문구가 없습니다.").waitFor();
+  await checkResult(check,"선택한 발췌에 일치하는 문구가 없습니다.");
   await button("설정 닫기").click();
   const composer = page.getByRole("textbox",{name:"메시지",exact:true});
   await composer.fill("garden");
@@ -6502,8 +6631,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   assert.equal(await run.isDisabled(),true);
   await action.getByRole("checkbox",{name:/일정.md/}).check();
   assert.equal(runRequests.length,0);
-  await run.click();
-  await action.getByText("검증 예제 / 일정.md · 5줄",{exact:true}).waitFor();
+  await checkResult(run,"검증 예제 / 일정.md · 5줄");
   assert.equal(runRequests.length,1);
   assert.equal(runRequests[0].input,"garden");
   await action.getByRole("button",{name:"일치한 원문 열기"}).click();
@@ -6532,8 +6660,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
   await button("문구·의미 검색 비교").click();
   await page.getByLabel("비교 질문").fill("일정표 x 기타");
   await page.getByRole("checkbox",{name:/일정.md/}).check();
-  await button("선택한 발췌로 낱말 순위 실행").click();
-  await page.getByText("검증 예제 / 일정.md · 순위 점수 100%").waitFor();
+  await checkResult(button("선택한 발췌로 낱말 순위 실행"),"검증 예제 / 일정.md · 순위 점수 100%","word-rank");
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -7278,8 +7405,18 @@ test("같은 구간 요약의 의미 순위와 저장 시각을 더한 순위를
   const approve = dialog.getByRole("button",{name:"승인하고 기억 비교"});
   await dialog.getByLabel("비교 질문").fill("일요일");
   const local = dialog.getByRole("button",{name:"선택한 요약으로 낱말 순위 실행"});
-  await local.click();
   const ranked = dialog.locator("li").filter({hasText:"순위 점수"});
+  for (const scores of [[1],[1,1.1]]) {
+    await page.route(base+rankPath,r=>{
+      const {ids}=r.request().postDataJSON();
+      const rows=scores.map((value,i)=>({id:ids[i],value}));
+      return r.fulfill({json:{protocol:1,rows,sources:{}}});
+    },{times:1});
+    await local.click();
+    await dialog.getByRole("alert").filter({hasText:"결과 확인 실패"}).waitFor();
+    assert.equal(await ranked.count(),0);
+  }
+  await local.click();
   assert.match(await ranked.first().innerText(),/새 기록.*100%/);
   assert.equal(await ranked.count(),2);
   assert.equal(calls.length,0);
