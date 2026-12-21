@@ -1187,10 +1187,11 @@ header h2 {
 .review-editor label { display: grid; gap: var(--space-1-5); }
 .review-editor label:has(input[type="checkbox"]) { display: block; }
 .review-editor select, .review-editor textarea { width: 100%; min-width: 0; }
+.review-editor textarea, .review-read-status button { scroll-margin-block: var(--space-2); }
 .review-editor summary { cursor: pointer; }
 .review-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-editor section { border-top: 1px solid var(--border); padding-top: var(--space-3); }
-.review-result-actions, .review-folder-check {
+.review-result-actions, .review-read-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
