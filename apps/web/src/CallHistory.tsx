@@ -2,19 +2,12 @@ import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { MonthlyUsage, type MonthlyPosition } from "./MonthlyUsage.tsx";
 import { downloadBlob } from "./download.ts";
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { callKinds, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
+import { callKinds, callStatusLabels as statuses, isCallSummaryList, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
 import { isSessionList, type Session } from "../../../packages/contracts/src/sessions.ts";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
 import { api, embeddingFailureMessage } from "./api.ts";
 import { useRetryableRead } from "./useRetryableRead.ts";
-
-const statuses = {
-  completed: "완료",
-  failed: "실패",
-  cancelled: "중단",
-  timeout: "시간 초과",
-};
 
 function LogFilter({ label, options, value, change, selectRef }: {
   label: string;
@@ -194,12 +187,11 @@ function restoredFilters(filters: typeof emptyFilters, rows: CallSummary[], curr
   return { ...filters, session: session ? filters.session : "", model: model ? filters.model : "" };
 }
 
-function useRecordingSetting(token: string) {
+function useRecordingSetting(token: string, refreshButton: RefObject<HTMLButtonElement | null>) {
   const [enabled, setEnabled] = useState<boolean>();
   const [saving, setSaving] = useState(false);
   const retryButton = useRef<HTMLButtonElement>(null);
   const checkbox = useRef<HTMLInputElement>(null);
-  const refreshButton = useRef<HTMLButtonElement>(null);
   const resume = useRef(false);
   const pendingWrite = useRef<AbortController>(null);
   useEffect(() => () => pendingWrite.current?.abort(), []);
@@ -215,7 +207,7 @@ function useRecordingSetting(token: string) {
     resume.current = false;
     if (state === "unconfirmed") retryButton.current?.focus();
     else (checkbox.current ?? refreshButton.current)?.focus();
-  }, [state]);
+  }, [state, refreshButton]);
   async function toggle() {
     if (pendingWrite.current || confirmed === undefined) return;
     const next = !confirmed;
@@ -241,7 +233,7 @@ function useRecordingSetting(token: string) {
     if (!pendingWrite.current) read.refresh();
   }
   const retry = state === "unconfirmed" ? refresh : read.retry;
-  return {confirmed, saving, toggle, refresh, state, retry, attempt: read.attempt, retryButton, checkbox, refreshButton};
+  return {confirmed, saving, toggle, refresh, state, retry, attempt: read.attempt, retryButton, checkbox};
 }
 
 export function CallHistory({ token, currentSession, view, providerScope, position }: {
@@ -261,7 +253,8 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     setSessions(data);
     if (nameRetry.current?.matches(":focus")) sessionFilter.current?.focus();
   }, currentSession?.id);
-  const recording = useRecordingSetting(token);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const recording = useRecordingSetting(token, refreshButton);
   const [busy, setBusy] = useState(false);
   const [id, setId] = useState("");
   const [filters, setFilters] = useState(() => providerScope ? emptyFilters : position.current.filters ?? emptyFilters);
@@ -320,32 +313,31 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     });
   }
   const [error, setError] = useState("");
-  const [query, refresh] = useState(() => ({ path: usageListPath, restoring: true }));
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    const c = new AbortController();
-    api(token, query.path, "GET", undefined, c.signal)
-      .then(response => response.json())
-      .then((items: CallSummary[]) => {
-        if (c.signal.aborted) return;
-        if (query.restoring) setFilters(current => restoredFilters(current, items, currentSession?.id));
-        setRows(items);
-        setError("");
-      })
-      .catch(() => {
-        if (!c.signal.aborted) setError("호출 목록을 읽지 못했습니다.");
-      })
-      .finally(() => {
-        if (!c.signal.aborted) setLoading(false);
-      });
-    return () => c.abort();
-  }, [token, query, currentSession?.id]);
+  const [monthlyRefresh, refreshMonthly] = useState({});
+  const resumeList = useRef(false);
+  const [retryingList, setRetryingList] = useState(false);
+  const list = useRetryableRead(token, usageListPath, items => {
+    if (!isCallSummaryList(items)) throw new Error();
+    // Validate restored filters against the first usable response, even after a failed read.
+    if (!allRows) setFilters(current => restoredFilters(current, items, currentSession?.id));
+    resumeList.current = retryingList && !!refreshButton.current?.matches(":focus");
+    setRetryingList(false);
+    setRows(items);
+  }, currentSession?.id);
+  const loading = list.state === "loading" || list.state === "slow";
+  useLayoutEffect(() => {
+    if (list.state !== "ready" || !resumeList.current) return;
+    resumeList.current = false;
+    (sessionFilter.current ?? refreshButton.current)?.focus();
+  }, [list.state]);
   function reload(keepId = selectedId ?? "") {
     setId(keepId);
-    setLoading(true);
+    setError("");
+    setRetryingList(false);
+    list.refresh();
     names.refresh();
     recording.refresh();
-    refresh({ path: usageListPath, restoring: false });
+    refreshMonthly({});
   }
   async function action(command: "download" | "filtered" | "clear") {
     if (
@@ -382,6 +374,19 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       setBusy(false);
     }
   }
+  const listNotice = list.state === "failed" || list.state === "slow" || retryingList ? (
+    <div className="call-read-status">
+      {list.state === "failed" ? <span role="alert">호출 목록을 읽지 못했습니다.</span>
+        : <output>{list.state === "slow" ? "호출 목록 확인이 늦어지고 있습니다." : "호출 목록을 다시 읽고 있습니다."}</output>}
+      {!!rows?.length && <span>이전 목록을 표시합니다.</span>}
+      <button type="button" ref={refreshButton} aria-disabled={list.state === "loading"} onClick={() => {
+        if (list.state === "loading") return;
+        setRetryingList(true);
+        list.retry();
+      }}>호출 목록만 다시 불러오기</button>
+    </div>
+  ) : null;
+  const initialRead = !listNotice && !rows && <output>목록을 읽는 중…</output>;
   const needsNames = [...sessionIds].some(key => key !== noSession && !sessionById.has(key));
   const showNameRetry = names.state === "failed" || names.state === "slow" ||
     (names.state === "loading" && names.attempt > 0 && !loading);
@@ -407,7 +412,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       {rows && Object.values(filters).some(Boolean) && (
         <div>
           <output>{rows.length}건 중 {visibleRows.length}건</output>{" "}
-          {view === "logs" && <button type="button" disabled={busy || loading || visibleRows.length === 0}
+          {view === "logs" && <button type="button" disabled={busy || list.state !== "ready" || visibleRows.length === 0}
             onClick={() => void action("filtered")}>필터 결과 JSON 다운로드</button>}{" "}
           <button type="button" onClick={() => {
             setId(selectedId ?? "");
@@ -419,13 +424,13 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   );
   if (view === "usage") return (
     <div className="call-logs usage-totals usage-page">
-      <MonthlyUsage token={token} refreshKey={query} reload={() => reload()} position={position} />
+      <MonthlyUsage token={token} refreshKey={monthlyRefresh} reload={() => reload()} position={position} />
       <details className="usage-breakdown" open={expandRecent}>
         <summary>최근 100건의 필터별 토큰 사용량</summary>
         <p>조회 월과 관계없이 최근에 보관된 호출 기록 최대 100건에만 필터가 적용됩니다.</p>
         {error && <p role="alert">{error}</p>}
-        {!rows && !error && <output>목록을 읽는 중…</output>}
-        {rows && <>{filterBar}<UsageTotals rows={visibleRows} /></>}
+        {listNotice ?? initialRead}
+        {rows && (rows.length > 0 || list.state === "ready") && <>{filterBar}<UsageTotals rows={visibleRows} /></>}
       </details>
     </div>
   );
@@ -454,27 +459,27 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       )}
       <small>{providerScope ? `최근 기록 100건 중 ${providerNames[providerScope]} 호출을 표시합니다.` : "최근 종료된 호출 100건을 이 PC에 보관합니다."}</small>
       {providerScope && recording.confirmed === false && <p>새 호출 기록이 꺼져 있습니다. 기록 → 호출 로그에서 켤 수 있습니다.</p>}
-      <div>
-        <button type="button" ref={recording.refreshButton} disabled={busy || loading} onClick={() => reload()}>
+      <div className="call-read-status">
+        {listNotice ?? <button type="button" ref={refreshButton} disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
-        </button>{" "}
+        </button>}
         {!providerScope && <><button
           type="button"
-          disabled={busy || loading || !rows?.length}
+          disabled={busy || list.state !== "ready" || !rows?.length}
           onClick={() => void action("download")}
         >
           전체 JSON 다운로드
         </button>{" "}
         <button
           type="button"
-          disabled={busy || loading}
+          disabled={busy || list.state !== "ready"}
           onClick={() => void action("clear")}
         >
           로그 전체 비우기
         </button></>}
       </div>
       {error && <p role="alert">{error}</p>}
-      {!rows && !error && <output>목록을 읽는 중…</output>}
+      {initialRead}
       {rows && rows.length > 0 && (
         <>
           {filterBar}
@@ -492,7 +497,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
           ) : <p>조건에 맞는 호출이 없습니다.</p>}
         </>
       )}
-      {rows?.length === 0 && <p>{providerScope ? "이 공급자의 최근 호출 기록이 없습니다." : "아직 기록된 호출이 없습니다."}</p>}
+      {rows?.length === 0 && list.state === "ready" && <p>{providerScope ? "이 공급자의 최근 호출 기록이 없습니다." : "아직 기록된 호출이 없습니다."}</p>}
       {selectedId && <CallDetail key={selectedId} id={selectedId} token={token} sessionTitle={selected?.session ? sessionById.get(selected.session)?.title : undefined} />}
     </div>
   );

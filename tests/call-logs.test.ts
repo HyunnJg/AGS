@@ -4,6 +4,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
+import { isCallSummaryList } from "../packages/contracts/src/calls.ts";
+
+test("최근 호출 요약은 저장된 모델 목록과 임베딩을 허용하고 중복 ID와 잘못된 사용량을 거절한다", t => {
+  const db = new SessionStore(":memory:");
+  t.after(() => db.close());
+  const session = db.create();
+  db.startCall("catalog", {provider:"gemini", model:""}, null)?.finish("completed");
+  const embedding = db.startCall("embedding", {provider:"voyage", model:"voyage-3"}, session.id);
+  assert.ok(embedding);
+  embedding.recordTokens("inputTokens", 0);
+  embedding.finish("completed");
+  const rows = db.callList(true);
+  assert.equal(rows.length, 2);
+  assert.ok(isCallSummaryList(rows));
+  assert.ok(isCallSummaryList([]));
+  const [first] = rows;
+  assert.ok(first);
+  const hundred = Array.from({length:100}, () => ({...first, id:crypto.randomUUID()}));
+  assert.ok(isCallSummaryList(hundred));
+  assert.ok(!isCallSummaryList([...hundred, first]));
+  assert.ok(!isCallSummaryList([first, first]));
+  assert.ok(!isCallSummaryList({items:rows}));
+  for (const change of [
+    {id:"invalid"}, {session:""}, {provider:"unknown"}, {model:{}}, {kind:"constructor"},
+    {started:1e20}, {durationMs:null}, {status:"unknown"}, {httpStatus:"200"},
+    {usage:[]}, {usage:null}, {usage:{inputTokens:"0"}}, {usage:{outputTokens:-1}},
+    {usage:{inputTokens:1.5}}, {usage:{totalTokens:Number.MAX_SAFE_INTEGER + 1}},
+  ]) assert.ok(!isCallSummaryList([first, {...first, id:crypto.randomUUID(), ...change}]));
+});
 
 test("실패 턴은 보관 중인 연결 로그만 가리킨다", t => {
   const db = new SessionStore(":memory:");
