@@ -3,6 +3,15 @@ export interface WorkspaceCallPreview { approval:string; target:ModelSelection; 
 export type WorkspaceCallResult = ({ok:true; answer:string; limited:boolean} | {ok:false; error:string}) & {logId?:string};
 
 export type ExtensionId = string;
+const stopReasons = ["start_failed", "exit_failed", "timeout", "output_limit"] as const;
+export type ExtensionStopReason = typeof stopReasons[number];
+
+// Only these fixed labels may be used in UI messages or test diagnostics.
+export function extensionStopReason(data: unknown): ExtensionStopReason | undefined {
+  if (!data || typeof data !== "object" || !("error" in data) || data.error !== "extension_stopped" || !("reason" in data)) return;
+  return stopReasons.find(reason => reason === data.reason);
+}
+
 export type ExtensionValues = Record<string, string | number | boolean>;
 export type ExtensionArg = { key: string; label: string; description: string } & (
   | { type: "string"; default: string; maxLength: number }

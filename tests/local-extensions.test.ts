@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { ExtensionProcessError, runProcess } from "../apps/server/src/extension-process.ts";
 import { LocalExtensions, verifiedSource } from "../apps/server/src/local-extensions.ts";
 import { verifyQuoteTools } from "../apps/server/src/mcp-quote.ts";
+import { extensionStopReason } from "../packages/contracts/src/extensions.ts";
 import type { FileReference } from "../packages/contracts/src/workspace.ts";
 
 test("배포 스크립트의 변경과 누락을 차단하고 줄바꿈 형식만 허용한다", t => {
@@ -52,6 +54,51 @@ test("JS 확장은 승인한 배포본과 가동 중인 발췌만 처리하며 �
   await assert.rejects(stale, /extension_selection/);
   await assert.rejects(run(), /extension_selection/);
   assert.throws(() => host.configure("unlisted", {...input,enabled:true}), /unknown_extension/);
+});
+
+test("확장 프로세스의 종료 오류와 8 KiB 초과를 구분하고 출력과 실행 인자를 숨긴다", async () => {
+  const run = (code: string) => runProcess(process.execPath, ["-e", code], "PRIVATE_INPUT", new AbortController().signal);
+  const output = (bytes: number) => `process.stdout.write("x".repeat(${bytes}))`;
+  assert.equal((await run(output(8192))).length, 8192);
+  for (const [code, reason] of [
+    [output(8193), "output_limit"],
+    ['process.stderr.write("PRIVATE_ERROR"); process.stdout.write("PRIVATE_OUTPUT"); process.exitCode=1', "exit_failed"],
+  ] as const) {
+    await assert.rejects(run(code), e => e instanceof ExtensionProcessError && e.status === 503 &&
+      e.message === "extension_stopped" && e.reason === reason && !JSON.stringify(e).includes("PRIVATE"));
+  }
+  for (const data of [null, {error:"extension_stopped"}, {error:"extension_storage", reason:"timeout"},
+    {error:"extension_stopped", reason:["timeout"]}, {error:"extension_stopped", reason:"PRIVATE_ERROR"}]) {
+    assert.equal(extensionStopReason(data), undefined);
+  }
+});
+
+test("동봉 도구의 5초 제한과 먼저 요청한 중단을 구분한다", async t => {
+  const root = mkdtempSync(join(tmpdir(), "ags-extension-stop-"));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const host = new LocalExtensions(root, "");
+  const ranker = host.list().find(item => item.id === "word-rank");
+  assert.ok(ranker);
+  host.configure(ranker.id, {enabled:true, approved:true, digest:ranker.digest});
+  const refs: FileReference[] = [{id:"1", project:"예시", path:"a.md", start:1, end:1,
+    kind:"file", version:"v1", paused:false, text:"정원"}];
+  let limit: AbortController;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, 5000);
+    return limit.signal;
+  });
+  for (const cancelFirst of [false, true]) {
+    limit = new AbortController();
+    const caller = new AbortController();
+    const plan = {digest:ranker.digest, activation:host.list().find(item => item.id === ranker.id)?.activation,
+      ids:["1"], input:"정원"};
+    const ticket = host.prepare(ranker.id, "chat", plan, false);
+    const pending = host.run(ranker.id, {...plan, ...ticket, approved:true}, () => refs, caller.signal, "chat");
+    if (cancelFirst) caller.abort();
+    limit.abort();
+    await assert.rejects(pending, e => e instanceof Error && e.message === "extension_stopped" &&
+      (cancelFirst ? !("reason" in e) : e instanceof ExtensionProcessError && e.reason === "timeout"));
+  }
 });
 
 test("매니페스트 설정은 승인과 별도로 보관하고 오래된 수정과 선언 밖 값을 거절한다", t => {
