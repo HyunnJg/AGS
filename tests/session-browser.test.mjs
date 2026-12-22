@@ -542,9 +542,25 @@ test("실패한 턴에서 해당 호출의 본문을 열고 작성하던 대화�
   assert.equal(await draft.inputValue(), "이어 쓸 질문");
   assert.equal(calls, 2);
 
+  await page.route(base+"/api/call-logs/*",async route=>{
+    const row = await (await route.fetch()).json();
+    await route.fulfill({json:{...row,failedTurnId:crypto.randomUUID(),body:"PRIVATE_OTHER_TURN"}});
+  },{times:1});
+  await first.click();
+  const retry = log.getByRole("button",{name:"호출 상세 다시 불러오기"});
+  await retry.waitFor();
+  assert.doesNotMatch(await log.textContent(),/PRIVATE_OTHER_TURN/);
+  await retry.click();
+  await log.locator("pre").filter({hasText:"fixture failure 1"}).waitFor();
+  await page.keyboard.press("Escape");
+  await first.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "이어 쓸 질문");
+  assert.equal(calls, 2);
+
   assert.ok((await page.request.delete(`${base}/api/call-logs`, {headers})).ok());
   await first.click();
   await log.getByText("이 호출 로그는 더 이상 보관되어 있지 않습니다.").waitFor();
+  assert.equal(await retry.count(),0);
   await log.getByRole("button", {name:"실패한 호출 닫기"}).click();
   await page.reload();
   await page.getByRole("article").filter({hasText:"첫 질문"}).waitFor();
@@ -641,7 +657,7 @@ async function callHistoryFixture(t) {
   await page.route(base+"/api/call-logs?usage=1",route=>route.fulfill({json:rows}));
   await page.route(base+"/api/call-logs/*",route=>{
     const row = rows.find(item=>route.request().url().endsWith(item.id));
-    return route.fulfill({json:{...row,httpStatus:200,headers:{},answer:"교정 완료"}});
+    return route.fulfill({json:{...row,headers:{},body:"",bodyLimited:false,answer:"교정 완료",answerLimited:false}});
   });
   const requests = [];
   page.on("request",request=>{
@@ -652,6 +668,81 @@ async function callHistoryFixture(t) {
   const filter = page.getByRole("group",{name:"호출 필터"}).getByLabel("대화",{exact:true});
   return {page,pageErrors,list,session,rows,requests,button,filter};
 }
+
+test("호출 상세는 선택한 기록과 다른 응답을 숨기고 같은 상세만 다시 읽는다", async t => {
+  const {page,pageErrors,button,filter,session,rows,requests} = await callHistoryFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  await reachSidebar(page);
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  const picker = page.getByLabel("호출 선택");
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(new RegExp(rows[1].id)).waitFor();
+  const row = rows[2];
+  const path = "/api/call-logs/"+row.id;
+  const other = {...row,headers:{},body:"PRIVATE_BODY",answer:"PRIVATE_ANSWER",bodyLimited:false,answerLimited:false};
+  const responses = [
+    {json:{...other,id:rows[1].id}},
+    {json:{...other,session:crypto.randomUUID()}},
+    {json:{...other,model:"other-model"}},
+    {json:{...other,request:{}}},
+    {json:{...other,workspaceReads:[{tool:"search_workspace",path:"",query:"전시",hits:[{}]}]}},
+    {body:"{PRIVATE_JSON"},
+    {status:503,body:"PRIVATE_ERROR"},
+  ];
+  const attempts = responses.length;
+  await page.route("**"+path,route=>route.fulfill(responses.shift()),{times:attempts});
+  requests.length = 0;
+  await picker.selectOption(row.id);
+  const retry = page.getByRole("button",{name:"호출 상세 다시 불러오기",disabled:false});
+  for (let i=0;i<attempts;i++) {
+    await retry.waitFor();
+    assert.equal(await detail.count(),0);
+    assert.equal(await button("이 호출 JSON 다운로드").count(),0);
+    assert.doesNotMatch(await page.locator(".call-logs").textContent(),/PRIVATE_/);
+    assert.equal(await picker.inputValue(),row.id);
+    assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await retry.press("Enter");
+  }
+  await detail.getByText(new RegExp(row.id)).waitFor();
+  assert.ok(await detail.evaluate(el=>el.matches(":focus")));
+  assert.equal(await filter.inputValue(),session.id);
+  assert.deepEqual(requests,Array(attempts+1).fill("GET "+path));
+  const downloaded = page.waitForEvent("download");
+  await button("이 호출 JSON 다운로드").click();
+  const saved = JSON.parse(await readFile(await (await downloaded).path(),"utf8"));
+  assert.equal(saved.id,row.id);
+  assert.equal(saved.answer,"교정 완료");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("지연된 호출 상세는 재시도와 선택 변경 시 취소하고 다른 호출에 섞지 않는다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,rows,requests} = await callHistoryFixture(t);
+  await page.clock.install();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const path = "/api/call-logs/"+rows[0].id;
+  await page.route("**"+path,route=>second.resolve(route),{times:1});
+  await page.route("**"+path,route=>first.resolve(route),{times:1});
+  await button("기록").click();
+  const previous = await first.promise;
+  await page.clock.fastForward(10_000);
+  const retry = button("호출 상세 다시 불러오기");
+  await retry.waitFor();
+  assert.equal(requests.filter(r=>r==="GET "+path).length,1);
+  const aborted = page.waitForEvent("requestfailed",request=>request===previous.request());
+  await retry.click();
+  await aborted;
+  const pending = await second.promise;
+  const cancelled = page.waitForEvent("requestfailed",request=>request===pending.request());
+  await page.getByLabel("호출 선택").selectOption(rows[1].id);
+  await cancelled;
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(new RegExp(rows[1].id)).waitFor();
+  assert.equal(requests.filter(r=>r==="GET "+path).length,2);
+  assert.equal(await retry.count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("호출 로그는 대화 이름 조회가 실패하거나 중복돼도 선택한 호출과 상세를 유지한다", async t => {
   const {page,pageErrors,list,session,rows,requests,button,filter} = await callHistoryFixture(t);

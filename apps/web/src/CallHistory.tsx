@@ -2,8 +2,9 @@ import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { MonthlyUsage, type MonthlyPosition } from "./MonthlyUsage.tsx";
 import { downloadBlob } from "./download.ts";
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { callKinds, callStatusLabels as statuses, isCallSummaryList, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
-import { isSessionList, type Session } from "../../../packages/contracts/src/sessions.ts";
+import { callKinds, callStatusLabels as statuses, isCallLog, isCallSummaryList, matchesCallSource, usageLabels,
+  type CallLog, type CallSource, type CallSummary } from "../../../packages/contracts/src/calls.ts";
+import { isSessionList, isWorkspaceId, type Session } from "../../../packages/contracts/src/sessions.ts";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
 import { api, embeddingFailureMessage } from "./api.ts";
@@ -32,24 +33,39 @@ function download(value: unknown, filename: string) {
   downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }), filename);
 }
 
-export function CallDetail({ token, id, sessionTitle, showFailureBody = false }: {
-  token: string; id: string; sessionTitle?: string; showFailureBody?: boolean;
+export function CallDetail({ token, source, sessionTitle, showFailureBody = false }: {
+  token: string; source: CallSource; sessionTitle?: string; showFailureBody?: boolean;
 }) {
+  const {id} = source;
   const [log, setLog] = useState<CallLog>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const c = new AbortController();
-    api(token, `/api/call-logs/${id}`, "GET", undefined, c.signal)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!c.signal.aborted) setLog(data);
-      })
-      .catch((e: Error) => {
-        if (!c.signal.aborted) setError(e.message);
-      });
-    return () => c.abort();
-  }, [token, id]);
-  if (!log) return <output>{error || "기록을 여는 중…"}</output>;
+  const retry = useRef<HTMLButtonElement>(null);
+  const detail = useRef<HTMLElement>(null);
+  const resume = useRef(false);
+  const path = isWorkspaceId(id) ? `/api/call-logs/${id}` as const : null;
+  const read = useRetryableRead(token, path, data => {
+    if (!isCallLog(data) || !matchesCallSource(data, source)) throw new Error();
+    resume.current = retry.current?.matches(":focus") ?? false;
+    setLog(data);
+  });
+  useLayoutEffect(() => {
+    if (read.state !== "ready" || !resume.current) return;
+    resume.current = false;
+    detail.current?.focus();
+  }, [read.state]);
+  if (!path) return <span role="alert">호출 ID를 확인할 수 없습니다.</span>;
+  if (read.failure === "missing") return <output>이 호출 로그는 더 이상 보관되어 있지 않습니다.</output>;
+  if (read.state === "loading" && !read.attempt) return <output>기록을 여는 중…</output>;
+  if (read.state !== "ready" || !log || !matchesCallSource(log, source)) {
+    const waiting = read.state === "loading";
+    return <div className="call-read-status">
+      {waiting || read.state === "slow"
+        ? <output>{waiting ? "호출 상세를 다시 읽고 있습니다." : "호출 상세 확인이 늦어지고 있습니다."}</output>
+        : <span role="alert">선택한 호출의 상세를 확인하지 못했습니다.</span>}
+      <button type="button" ref={retry} aria-disabled={waiting} onClick={() => { if (!waiting) read.refresh(); }}>
+        호출 상세 다시 불러오기
+      </button>
+    </div>;
+  }
   const noHttp = log.provider === "mock" ? "로컬 mock 호출" : "HTTP 응답 없음";
   let diagnosis: string | undefined;
   if (log.kind === "embedding" && log.status === "failed" && log.body) {
@@ -65,7 +81,7 @@ export function CallDetail({ token, id, sessionTitle, showFailureBody = false }:
     {log.bodyLimited && <small>본문 일부만 기록했습니다.</small>}
   </details>;
   return (
-    <section className="call-detail" aria-label="호출 상세">
+    <section className="call-detail" aria-label="호출 상세" ref={detail} tabIndex={-1}>
       <p>
         <strong>{statuses[log.status]} · {log.httpStatus ? `HTTP ${log.httpStatus}` : noHttp}</strong>
         {" · "}{callKinds[log.kind]} · {providerNames[log.provider]} {log.model} · {log.durationMs}ms
@@ -498,7 +514,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
         </>
       )}
       {rows?.length === 0 && list.state === "ready" && <p>{providerScope ? "이 공급자의 최근 호출 기록이 없습니다." : "아직 기록된 호출이 없습니다."}</p>}
-      {selectedId && <CallDetail key={selectedId} id={selectedId} token={token} sessionTitle={selected?.session ? sessionById.get(selected.session)?.title : undefined} />}
+      {selected && <CallDetail key={selected.id} source={selected} token={token} sessionTitle={selected.session ? sessionById.get(selected.session)?.title : undefined} />}
     </div>
   );
 }

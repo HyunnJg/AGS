@@ -40,7 +40,7 @@ export function SavedWorkflowStep({token,detail,stepCount,children,disabled,rest
       {trace.calls.map(call => <div key={call.stepId}>
         <strong data-status={call.status}>{call.index + 1}단계 · {call.stepId} · {workflowStatusLabels[call.status]}</strong>
         <small>{new Date(call.approvedAt).toLocaleString()} 승인</small>
-        {call.logId ? <WorkspaceLog token={token} id={call.logId} label={call.stepId + " 호출 로그"}/> :
+        {call.logId ? <WorkspaceLog token={token} kind="workflow" id={call.logId} label={call.stepId + " 호출 로그"}/> :
           call.status !== "running" && <small>연결된 호출 로그 없음</small>}
       </div>)}
       <details><summary>작업·시도 ID</summary>
