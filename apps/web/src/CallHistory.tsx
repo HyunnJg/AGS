@@ -183,6 +183,7 @@ function UsageTotals({ rows }: { rows: CallSummary[] }) {
 }
 
 const usageListPath = "/api/call-logs?usage=1";
+const recordingPath = "/api/settings/call-logs";
 const noSession = "unassigned";
 const emptyFilters = { session: "", provider: "", model: "", kind: "", status: "" };
 export type UsagePosition = MonthlyPosition & { active?: boolean; filters?: typeof emptyFilters };
@@ -191,6 +192,56 @@ function restoredFilters(filters: typeof emptyFilters, rows: CallSummary[], curr
   const session = filters.session === currentId || rows.some(row => (row.session ?? noSession) === filters.session);
   const model = rows.some(row => row.model === filters.model && (!filters.provider || row.provider === filters.provider));
   return { ...filters, session: session ? filters.session : "", model: model ? filters.model : "" };
+}
+
+function useRecordingSetting(token: string) {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [saving, setSaving] = useState(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const checkbox = useRef<HTMLInputElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const resume = useRef(false);
+  const pendingWrite = useRef<AbortController>(null);
+  useEffect(() => () => pendingWrite.current?.abort(), []);
+  const read = useRetryableRead<{ enabled: unknown }>(token, recordingPath, data => {
+    if (typeof data?.enabled !== "boolean") throw new Error();
+    resume.current = retryButton.current?.matches(":focus") ?? false;
+    setEnabled(data.enabled);
+  });
+  const state = read.state === "ready" && enabled === undefined ? "unconfirmed" : read.state;
+  const confirmed = state === "ready" ? enabled : undefined;
+  useLayoutEffect(() => {
+    if (!resume.current) return;
+    resume.current = false;
+    if (state === "unconfirmed") retryButton.current?.focus();
+    else (checkbox.current ?? refreshButton.current)?.focus();
+  }, [state]);
+  async function toggle() {
+    if (pendingWrite.current || confirmed === undefined) return;
+    const next = !confirmed;
+    setSaving(true);
+    const controller = new AbortController();
+    pendingWrite.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await api(token, recordingPath, "PUT", {enabled: next}, controller.signal);
+      if ((await response.json())?.enabled !== next) throw new Error();
+      setEnabled(next);
+    } catch {
+      // The server may have committed the change even if its reply was lost.
+      resume.current = checkbox.current?.matches(":focus") ?? false;
+      setEnabled(undefined);
+    } finally {
+      clearTimeout(timer);
+      pendingWrite.current = null;
+      setSaving(false);
+    }
+  }
+  function refresh() {
+    if (!pendingWrite.current) read.refresh();
+  }
+  const retry = state === "unconfirmed" ? refresh : read.retry;
+  return {confirmed, saving, toggle, refresh, state, retry, attempt: read.attempt, retryButton, checkbox, refreshButton};
 }
 
 export function CallHistory({ token, currentSession, view, providerScope, position }: {
@@ -210,7 +261,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     setSessions(data);
     if (nameRetry.current?.matches(":focus")) sessionFilter.current?.focus();
   }, currentSession?.id);
-  const [enabled, setEnabled] = useState<boolean>();
+  const recording = useRecordingSetting(token);
   const [busy, setBusy] = useState(false);
   const [id, setId] = useState("");
   const [filters, setFilters] = useState(() => providerScope ? emptyFilters : position.current.filters ?? emptyFilters);
@@ -273,15 +324,12 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const c = new AbortController();
-    Promise.all([
-      api(token, query.path, "GET", undefined, c.signal).then((r) => r.json()),
-      api(token, "/api/settings/call-logs", "GET", undefined, c.signal).then((r) => r.json()),
-    ])
-      .then(([items, setting]: [CallSummary[], { enabled: boolean }]) => {
+    api(token, query.path, "GET", undefined, c.signal)
+      .then(response => response.json())
+      .then((items: CallSummary[]) => {
         if (c.signal.aborted) return;
         if (query.restoring) setFilters(current => restoredFilters(current, items, currentSession?.id));
         setRows(items);
-        setEnabled(setting.enabled);
         setError("");
       })
       .catch(() => {
@@ -296,9 +344,10 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     setId(keepId);
     setLoading(true);
     names.refresh();
+    recording.refresh();
     refresh({ path: usageListPath, restoring: false });
   }
-  async function action(command: "download" | "filtered" | "toggle" | "clear") {
+  async function action(command: "download" | "filtered" | "clear") {
     if (
       command === "clear" &&
       !window.confirm("호출 상세 로그와 모든 월간 사용량 집계를 비울까요? 대화 기록은 유지됩니다.")
@@ -314,22 +363,18 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
           : await api(token, path);
         const prefix = command === "filtered" ? "AGS-calls-filtered" : "AGS-calls";
         download(await response.json(), `${prefix}-${new Date().toISOString().slice(0, 10)}.json`);
-      } else if (command === "clear") {
+      } else {
         await api(token, "/api/call-logs", "DELETE");
         position.current.monthly = undefined;
         setFilters(emptyFilters);
         setRows([]);
         reload("");
-      } else {
-        const response = await api(token, "/api/settings/call-logs", "PUT", { enabled: !enabled });
-        setEnabled((await response.json()).enabled);
       }
     } catch (e) {
       setError(
         {
           download: "로그를 내려받지 못했습니다.",
           filtered: e instanceof Error ? e.message : "필터 결과를 내려받지 못했습니다.",
-          toggle: "기록 설정을 변경하지 못했습니다.",
           clear: "로그를 비우지 못했습니다.",
         }[command],
       );
@@ -343,7 +388,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   const filterBar = (
     <>
       {needsNames && showNameRetry && (
-        <div className="call-name-retry">
+        <div className="call-read-status">
           {names.state === "failed"
             ? <span role="alert">이름을 확인하지 못한 대화는 ID로 표시합니다.</span>
             : <output>{names.state === "slow" ? "대화 이름을 기다리고 있습니다." : "대화 이름을 다시 읽고 있습니다."}</output>}
@@ -386,19 +431,31 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   );
   return (
     <div className="call-logs">
-      {!providerScope && <label className="match-case">
-        <input
-          type="checkbox"
-          checked={enabled === true}
-          disabled={enabled === undefined || busy || loading}
-          onChange={() => void action("toggle")}
-        />
-        새 호출 기록
-      </label>}
+      {recording.confirmed === undefined ? (
+        <div className="call-read-status">
+          {recording.state === "unconfirmed" ? <span role="alert">기록 설정 변경을 확인하지 못했습니다.</span>
+            : recording.state === "failed" ? <span role="alert">새 호출 기록 설정을 읽지 못했습니다.</span>
+            : <output>{recording.state === "slow" ? "새 호출 기록 설정 확인이 늦어지고 있습니다." : "새 호출 기록 설정을 확인하는 중…"}</output>}
+          {(recording.state !== "loading" || recording.attempt > 0) && (
+            <button type="button" ref={recording.retryButton} aria-disabled={recording.state === "loading"} onClick={recording.retry}>
+              기록 설정 다시 확인
+            </button>
+          )}
+        </div>
+      ) : !providerScope && (
+        <div className="call-read-status">
+          <label className="match-case">
+            <input type="checkbox" ref={recording.checkbox} checked={recording.confirmed} aria-disabled={recording.saving}
+              onChange={() => void recording.toggle()} />
+            새 호출 기록
+          </label>
+          {recording.saving && <output>변경 중…</output>}
+        </div>
+      )}
       <small>{providerScope ? `최근 기록 100건 중 ${providerNames[providerScope]} 호출을 표시합니다.` : "최근 종료된 호출 100건을 이 PC에 보관합니다."}</small>
-      {providerScope && enabled === false && <p>새 호출 기록이 꺼져 있습니다. 기록 → 호출 로그에서 켤 수 있습니다.</p>}
+      {providerScope && recording.confirmed === false && <p>새 호출 기록이 꺼져 있습니다. 기록 → 호출 로그에서 켤 수 있습니다.</p>}
       <div>
-        <button type="button" disabled={busy || loading} onClick={() => reload()}>
+        <button type="button" ref={recording.refreshButton} disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
         </button>{" "}
         {!providerScope && <><button

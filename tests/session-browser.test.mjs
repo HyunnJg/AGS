@@ -750,6 +750,137 @@ test("공급자 최근 호출을 새로고침할 때 이전 이름을 걷어내�
   assert.deepEqual(pageErrors,[]);
 });
 
+test("새 호출 기록 설정을 읽지 못해도 상세와 최근 사용량을 유지하고 설정만 다시 읽는다", async t => {
+  const {page,pageErrors,button,filter,session,requests} = await callHistoryFixture(t);
+  const setting = "**/api/settings/call-logs";
+  const responses = [
+    {status:503,body:"PRIVATE_SETTINGS"},
+    {json:{enabled:"false"}},
+    {json:{enabled:false}},
+  ];
+  await page.route(setting,route=>route.fulfill(responses.shift()));
+  await page.setViewportSize({width:320,height:568});
+  await reachSidebar(page);
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  await button("API 사용량").click();
+  await page.getByText("최근 100건의 필터별 토큰 사용량",{exact:true}).click();
+  await page.getByRole("table",{name:"필터 결과 토큰 사용량"}).getByText("23",{exact:true}).waitFor();
+  await button("호출 로그").click();
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText("최종 답변").click();
+  const retry = page.getByRole("button",{name:"기록 설정 다시 확인",disabled:false});
+  const checkbox = page.getByRole("checkbox",{name:"새 호출 기록"});
+  requests.length = 0;
+  for (let i=0;i<2;i++) {
+    await retry.waitFor();
+    assert.equal(await checkbox.count(),0);
+    assert.doesNotMatch(await page.locator(".call-logs").textContent(),/PRIVATE_|호출 목록을 읽지 못했습니다/);
+    assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await retry.press("Enter");
+  }
+  await checkbox.waitFor();
+  assert.ok(!await checkbox.isChecked());
+  assert.ok(await checkbox.evaluate(el=>el.matches(":focus")));
+  assert.equal(await filter.inputValue(),session.id);
+  assert.ok(await detail.getByText("교정 완료").isVisible());
+  assert.deepEqual(requests,Array(2).fill("GET /api/settings/call-logs"));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("새 호출 기록 변경 응답이 불확실하면 다시 쓰지 않고 실제 저장 상태부터 확인한다", async t => {
+  const {page,pageErrors,button,requests} = await callHistoryFixture(t);
+  const setting = "**/api/settings/call-logs";
+  await button("기록").click();
+  const checkbox = page.getByRole("checkbox",{name:"새 호출 기록"});
+  await page.getByRole("checkbox",{name:"새 호출 기록",disabled:false,checked:true}).waitFor();
+  await page.getByRole("region",{name:"호출 상세"}).waitFor();
+  requests.length = 0;
+  await page.route(setting,async route=>{
+    const result = await route.fetch();
+    assert.deepEqual(await result.json(),{enabled:false});
+    await route.fulfill({json:{enabled:true}});
+  },{times:1});
+  await checkbox.click();
+  const retry = button("기록 설정 다시 확인");
+  await retry.waitFor();
+  assert.ok(await retry.evaluate(el=>el.matches(":focus")));
+  assert.equal(await checkbox.count(),0);
+  assert.deepEqual(requests,["PUT /api/settings/call-logs"]);
+  await retry.click();
+  await page.getByRole("checkbox",{name:"새 호출 기록",checked:false}).waitFor();
+  assert.deepEqual(requests,["PUT /api/settings/call-logs","GET /api/settings/call-logs"]);
+  await checkbox.click();
+  await page.getByRole("checkbox",{name:"새 호출 기록",checked:true}).waitFor();
+  assert.deepEqual(requests,["PUT /api/settings/call-logs","GET /api/settings/call-logs","PUT /api/settings/call-logs"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("새 호출 기록 변경이 지연되면 중복 저장 없이 상태를 다시 확인하고 읽던 답변을 지킨다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,requests} = await callHistoryFixture(t);
+  await page.clock.install();
+  await button("기록").click();
+  const checkbox = page.getByRole("checkbox",{name:"새 호출 기록",checked:true});
+  await checkbox.waitFor();
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  const answer = detail.getByText("최종 답변");
+  await answer.waitFor();
+  const held = Promise.withResolvers();
+  await page.route("**/api/settings/call-logs",route=>held.resolve(route),{times:1});
+  requests.length = 0;
+  await checkbox.click();
+  const pending = await held.promise;
+  const aborted = page.waitForEvent("requestfailed",request=>request===pending.request());
+  assert.ok(await checkbox.isDisabled());
+  await page.keyboard.press("Space");
+  await answer.click();
+  await page.clock.fastForward(10_000);
+  await aborted;
+  const retry = button("기록 설정 다시 확인");
+  await retry.waitFor();
+  assert.ok(await answer.evaluate(el=>el.matches(":focus")));
+  assert.deepEqual(requests,["PUT /api/settings/call-logs"]);
+  await retry.click();
+  await checkbox.waitFor();
+  assert.ok(await detail.getByText("교정 완료").isVisible());
+  assert.deepEqual(requests,["PUT /api/settings/call-logs","GET /api/settings/call-logs"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("공급자 최근 호출은 기록 설정이 지연돼도 먼저 열리고 재시도 뒤에는 확인한 상태만 표시한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,requests} = await callHistoryFixture(t);
+  await page.clock.install();
+  const setting = "**/api/settings/call-logs";
+  const held = Promise.withResolvers();
+  await page.route(setting,route=>route.fulfill({json:{enabled:true}}));
+  await page.route(setting,route=>held.resolve(route),{times:1});
+  await page.route(setting,route=>route.fulfill({json:{enabled:false}}),{times:1});
+  await button("설정").click();
+  await page.getByLabel("대화 공급자").selectOption("openai");
+  await button("OpenAI 최근 호출 보기").click();
+  const off = page.getByText(/새 호출 기록이 꺼져 있습니다/);
+  await off.waitFor();
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText("최종 답변").click();
+  await button("목록 새로고침").click();
+  const pending = await held.promise;
+  await page.clock.fastForward(10_000);
+  const retry = button("기록 설정 다시 확인");
+  await retry.waitFor();
+  assert.equal(await off.count(),0);
+  await page.getByRole("button",{name:"목록 새로고침",disabled:false}).waitFor();
+  assert.ok(await detail.getByText("교정 완료").isVisible());
+  assert.equal(requests.filter(r=>r==="GET /api/settings/call-logs").length,2);
+  const aborted = page.waitForEvent("requestfailed",request=>request===pending.request());
+  await retry.click();
+  await aborted;
+  await retry.waitFor({state:"hidden"});
+  assert.equal(await off.count(),0);
+  assert.equal(await page.getByRole("checkbox",{name:"새 호출 기록"}).count(),0);
+  assert.equal(requests.filter(r=>r==="GET /api/settings/call-logs").length,3);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("사용량 복원은 월·비교 기준·최근 필터를 구분하고 공급자 바로가기와 사라진 항목을 처리한다", async t => {
   const {page,pageErrors} = await openBrowserWorkspace(t);
   const rows = [{id:"fixture-1",session:null,model:"fixture-a",provider:"openai",kind:"chat",status:"completed",usage:{inputTokens:10}}];
