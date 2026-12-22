@@ -1,14 +1,13 @@
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, rmSync, statSync } from "node:fs";
 import { atomicWrite } from "./private-settings.ts";
-import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isWorkspaceShortcut } from "../../../packages/contracts/src/extensions.ts";
 import type { ExtensionArg, ExtensionId, ExtensionManifest, ExtensionResult, ExtensionValues, LocalExtension, WorkflowRecoveryTask, WorkflowResultTask, WorkspaceField, WorkspaceModelCall, WorkspaceComparison, WorkspaceOutcome, WorkspaceRecord } from "../../../packages/contracts/src/extensions.ts";
 import type { FileReference } from "../../../packages/contracts/src/workspace.ts";
 import { WorkspaceError } from "./workspace-files.ts";
+import { ExtensionProcessError, runProcess } from "./extension-process.ts";
 import { quoteMcp } from "./mcp-quote.ts";
 import { ToolApprovals } from "./tool-approvals.ts";
 import type { WorkflowHistory } from "./workflow-history.ts";
@@ -71,28 +70,6 @@ function result(raw: string, ranked: boolean, excerpts: Excerpt[], wire: Excerpt
     rows.push({id: ref.id, value: row.value});
   }
   return {protocol: 1, rows};
-}
-
-function runProcess(binary: string, args: string[], payload: string, signal: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, {cwd: tmpdir(), shell: false, windowsHide: true,
-      env: process.platform === "win32" ? {SystemRoot: process.env.SystemRoot} : {},
-      stdio: ["pipe", "pipe", "ignore"], signal, killSignal: "SIGKILL"});
-    const chunks: Buffer[] = [];
-    let size = 0;
-    child.stdout.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size <= 8192) chunks.push(chunk);
-      else child.kill("SIGKILL");
-    });
-    child.stdin.on("error", () => { /* close also reports early exit */ });
-    child.on("error", () => reject(new WorkspaceError(503, "extension_stopped")));
-    child.once("close", code => {
-      if (code !== 0 || signal.aborted || size > 8192) reject(new WorkspaceError(503, "extension_stopped"));
-      else resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    child.stdin.end(payload);
-  });
 }
 
 function validatedValues(args: ExtensionArg[], input: unknown): ExtensionValues {
@@ -471,7 +448,8 @@ export class LocalExtensions {
     if (this.active.has(id)) throw new WorkspaceError(409, "extension_busy");
     const controller = new AbortController();
     this.active.set(id, controller);
-    const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5000)]);
+    const limit = AbortSignal.timeout(5000);
+    const deadline = AbortSignal.any([signal, controller.signal, limit]);
     const checkActive = () => {
       if (deadline.aborted || !this.approved(id,target.digest) || !this.tools.current(id,activation))
         throw new WorkspaceError(403, "extension_disabled");
@@ -508,6 +486,11 @@ export class LocalExtensions {
       verifySelection(memory ? await source.summaries(ids) : selected(ids,source()));
       checkActive();
       return result(raw, manifest.slots.includes("ranker"), excerpts, wire);
+    } catch (error) {
+      // A user cancellation or disabled tool can also abort the child.
+      if (runtime !== "MCP" && limit.aborted && deadline.reason === limit.reason)
+        throw new ExtensionProcessError("timeout");
+      throw error;
     } finally { this.active.delete(id); }
   }
 }

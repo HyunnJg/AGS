@@ -9,6 +9,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import test from "node:test";
+import { extensionStopReason } from "../dist/packages/contracts/src/extensions.js";
 import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, prepareBrowserWorkspace, checkFirstReads, expectDraftRestoreWarning, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function reviewWorkspace(t) {
@@ -6766,8 +6767,8 @@ function citationPython() {
     ["-I", "-c", "import sys; print(sys.executable)"], {encoding:"utf8"}).trim();
 }
 
-async function openCitationCheck(t) {
-  const {page,base,session,button,pageErrors}=await excerptWorkspace(t,citationPython());
+async function openCitationCheck(t, python=citationPython()) {
+  const {page,base,session,button,pageErrors}=await excerptWorkspace(t,python);
   await button("설정").click();
   await button("기능·확장").click();
   await button("인용 검증기 권한 확인하고 켜기").click();
@@ -6814,6 +6815,52 @@ test("인용 검증기는 승인 준비 실패 시 실행하지 않고 다시 �
   assert.deepEqual(steps,["prepare","run","prepare","run"]);
   assert.ok(tickets.length===2 && tickets[0] && tickets[1] && tickets[0]!==tickets[1]);
   assert.deepEqual(pageErrors,[]);
+});
+
+test("인용 검증기는 실행 파일이 사라져도 경로와 문구를 노출하지 않고 시작 실패를 알린다", async t => {
+  const root = await mkdtemp(join(tmpdir(), "ags-missing-runtime-"));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const binary = join(root, "private-runtime.exe");
+  await writeFile(binary, "");
+  const {page, input, excerpt, endpoint, steps, run, error, pageErrors} = await openCitationCheck(t, binary);
+  await rm(binary);
+  const [response] = await Promise.all([page.waitForResponse(endpoint), run.click()]);
+  assert.equal(response.status(), 503);
+  const data = await response.json();
+  assert.equal(extensionStopReason(data), "start_failed");
+  assert.deepEqual(Object.keys(data).sort(), ["error","reason"]);
+  await error.waitFor();
+  assert.match(await error.innerText(), /^실행 요청 실패 · 확장 프로그램을 시작하지 못했습니다/);
+  assert.ok(!(await error.innerText()).includes("private-runtime"));
+  assert.equal(await input.inputValue(), "개장일은 금요일이다.");
+  assert.ok(await excerpt.isChecked());
+  assert.deepEqual(steps, ["prepare","run"]);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("인용 검증기는 알려진 중단 원인만 안내하고 재실행마다 새 승인을 받는다", async t => {
+  const {page, endpoint, run, steps, input, excerpt, error, pageErrors} = await openCitationCheck(t);
+  const tickets = new Set();
+  for (const [reason, expected] of [
+    ["timeout", "5초"],
+    ["output_limit", "8 KiB"],
+    ["exit_failed", "비정상 종료"],
+    ["PRIVATE_FIXTURE", "실행이 중지되었습니다"],
+  ]) {
+    await page.route(endpoint, route => {
+      tickets.add(route.request().postDataJSON().ticket);
+      return route.fulfill({status:503, json:{error:"extension_stopped",reason,detail:"PRIVATE_FIXTURE"}});
+    }, {times:1});
+    await Promise.all([page.waitForResponse(endpoint), run.click()]);
+    await error.waitFor();
+    const message = await error.innerText();
+    assert.ok(message.includes(expected) && !message.includes("PRIVATE_FIXTURE"), "실행 실패 안내 확인");
+    assert.deepEqual(steps.splice(0), ["prepare","run"]);
+    assert.equal(await input.inputValue(), "개장일은 금요일이다.");
+    assert.ok(await excerpt.isChecked());
+  }
+  assert.equal(tickets.size, 4);
+  assert.deepEqual(pageErrors, []);
 });
 
 test("인용 검증기는 선택 밖의 결과와 손상된 응답을 표시하지 않고 발췌를 유지한다",async t=>{
@@ -6866,10 +6913,11 @@ test("인용 검증기는 승인 준비 중 문구를 바꾸거나 실행 중 �
 
 test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실행한 뒤 끈다", {timeout:60_000}, async t => {
   const {page,base,pageErrors,stop,start,folder,path,button,session}=await excerptWorkspace(t,citationPython());
-  // Record only the stage and status. Never log request bodies, tickets, URLs or extension output.
+  // Only stage, status and allowlisted stop reasons may appear in diagnostics.
   async function checkResult(control,expected,tool="citation") {
     const endpoint=base+"/api/sessions/"+session.id+"/extensions/"+tool;
     const stages=new Map();
+    let stopped;
     const sent=req=>{
       if (req.method()!=="POST") return;
       if (req.url()===endpoint+"/prepare") stages.set(req,"승인 준비");
@@ -6878,6 +6926,7 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
     const received=res=>{
       const req=res.request();
       if (stages.has(req)) stages.set(req,stages.get(req)+" "+res.status());
+      if (stages.has(req) && res.status() === 503) stopped = res;
     };
     page.on("request",sent);
     page.on("response",received);
@@ -6889,7 +6938,8 @@ test("동봉한 Python 인용 검증기와 JS 검색 확장을 승인하고 실�
       assert.deepEqual([...stages.values()],["승인 준비 200","실행 요청 200"]);
       assert.ok(await result.isVisible(),"확장 결과 표시 실패");
     } catch (error) {
-      t.diagnostic(tool+" · "+([...stages.values()].join(" → ") || "요청 없음"));
+      const reason = stopped && extensionStopReason(await stopped.json().catch(() => null));
+      t.diagnostic(tool+" · "+([...stages.values()].join(" → ") || "요청 없음")+(reason ? " · "+reason : ""));
       throw error;
     } finally {
       page.off("request",sent);

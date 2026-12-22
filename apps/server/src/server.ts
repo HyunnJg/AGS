@@ -19,6 +19,7 @@ import { workspaceApi } from "./workspace-api.ts";
 import { checkReferenceSource } from "./reference-source.ts";
 import { sourceRootKey, WorkspaceError } from "./workspace-files.ts";
 import { LocalExtensions } from "./local-extensions.ts";
+import { ExtensionProcessError } from "./extension-process.ts";
 import { servePanelFrame } from "./panel-frame.ts";
 import { serveDisplayFrame } from "./display-frame.ts";
 import { WorkflowRuns } from "./workflow-runs.ts";
@@ -402,6 +403,9 @@ export function createChatServer(
             sources[refId] = {project: ref.project, rootKey: sourceRootKey({path: project.root, identity: project.identity})};
         }
         return json({...result, sources});
+      } catch (error) {
+        if (error instanceof ExtensionProcessError) return json({error:error.message, reason:error.reason}, error.status);
+        throw error;
       } finally { res.off("close", disconnected); }
     }
     if (store && path === "/api/settings/developer-keys") {

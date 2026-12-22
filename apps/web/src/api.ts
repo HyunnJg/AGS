@@ -16,8 +16,16 @@ export class SettingsConflict extends Error {
 import type { ChatEvent } from "../../../packages/contracts/src/chat.ts";
 import { maxSessionPresenceIds, type Session } from "../../../packages/contracts/src/sessions.ts";
 import type { EmbeddingStage } from "../../../packages/contracts/src/embeddings.ts";
+import { extensionStopReason, type ExtensionStopReason } from "../../../packages/contracts/src/extensions.ts";
 
 export const outputBudgetMessage = "표시할 답변을 받기 전에 출력 예산을 모두 사용했습니다. 사고 토큰도 한도에 포함됩니다.";
+
+const extensionStopMessages: Record<ExtensionStopReason, string> = {
+  start_failed: "확장 프로그램을 시작하지 못했습니다. 실행 파일의 경로와 권한을 확인하세요.",
+  exit_failed: "확장 프로그램이 비정상 종료됐습니다. 실행 환경을 확인하세요.",
+  timeout: "확장 실행이 5초를 넘어 중단됐습니다. 선택한 자료를 줄여 다시 시도하세요.",
+  output_limit: "확장 결과가 8 KiB를 넘어 중단됐습니다. 선택한 자료를 줄여 다시 시도하세요.",
+};
 
 const workspaceMessages: Record<string, string> = {
   invalid_web_link: "링크 이름과 HTTPS 주소를 확인하세요. 인증 정보가 포함된 주소는 등록할 수 없습니다.",
@@ -203,7 +211,10 @@ export async function api(
       }
     }
     if (path.includes("/extensions") || path.startsWith("/api/settings/plugins") || path.startsWith("/api/settings/skills")) {
-      const { error } = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => null);
+      const reason = res.status === 503 && extensionStopReason(body);
+      if (reason) throw new Error(extensionStopMessages[reason]);
+      const error = body?.error;
       const messages: Record<string, string> = {
         workflow_changed: "실행 상태가 바뀌었습니다. 최신 단계를 확인하세요.",
         skill_format: "SKILL.md의 이름·설명과 단계별 입력·결과·권한 형식을 확인하세요.",
