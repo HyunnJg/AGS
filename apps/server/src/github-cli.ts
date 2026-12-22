@@ -2,7 +2,7 @@ import childProcess from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { GitHubAccount } from "../../../packages/contracts/src/web-links.ts";
+import { validAccount, type GitHubAccount } from "../../../packages/contracts/src/web-links.ts";
 import { WorkspaceError } from "./workspace-files.ts";
 
 // Never resolve gh from a project, accept a command from the caller or export the CLI's token.
@@ -12,12 +12,6 @@ const candidates: [string, ...string[]] = process.platform === "win32" ? [
 ] : ["/usr/bin/gh","/usr/local/bin/gh","/opt/homebrew/bin/gh","/snap/bin/gh"];
 const unavailable = () => new WorkspaceError(503,"github_unavailable");
 const signIn = () => new WorkspaceError(403,"github_cli_login");
-
-export function validAccount(value: unknown): value is GitHubAccount {
-  return !!value && typeof value === "object" && "id" in value && typeof value.id === "number" &&
-    Number.isSafeInteger(value.id) && value.id > 0 && "login" in value && typeof value.login === "string" &&
-    /^[a-zA-Z0-9-]{1,39}$/.test(value.login);
-}
 
 export function cliRead(endpoint: "user" | `repos/${string}`, signal: AbortSignal): Promise<Response> {
   const binary = candidates.find(path => existsSync(path)) ?? candidates[0];

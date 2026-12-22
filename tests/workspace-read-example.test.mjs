@@ -925,6 +925,13 @@ test("GitHub 대조에서 선택한 문장에 해당 버전과 원문 줄만 붙
   assert.match(value,/최신본 · b{10} · 3–4줄/);
   assert.ok(value.endsWith(`${url(head)}#L3-L4`));
   assert.equal(await draft.inputValue(),"기존 초안");
+  // A matching revision alone cannot confirm the registered source or its connection.
+  await page.route(base+path, route=>route.fulfill({json:[{...link,github:"disconnected"}]}), {times:1});
+  await button("초안에 추가").click();
+  await page.waitForFunction(()=>document.querySelector(".web-workspace:modal [role=alert]") || !document.querySelector(".web-workspace:modal"));
+  assert.equal(await draft.inputValue(),"기존 초안","연결 상태가 바뀐 출처를 추가했습니다.");
+  assert.match(await preview.getByRole("alert").innerText(),/출처 링크/);
+  assert.equal(await preview.locator("pre").innerText(),value);
   await button("초안에 추가").click();
   await dialog.waitFor({state:"hidden"});
   const first=`기존 초안\n\n${value}`;
@@ -1010,10 +1017,16 @@ test("GitHub CLI 계정으로 토큰 입력 없이 연결하고 재시작 후 �
   const preview=page.getByRole("dialog",{name:"발췌 미리보기",exact:true});
   await preview.getByText(/인증된 원문/).waitFor();
   const [saved]=await (await page.request.get(base+path,{headers:{authorization:`Bearer ${token}`}})).json();
+  await page.route(base+path,route=>route.fulfill({json:[{...saved,
+    githubAccount:{...saved.githubAccount,id:saved.githubAccount.id+1},
+  }]}),{times:1});
+  await btn("초안에 추가").click();
+  await preview.getByRole("alert").filter({hasText:/연결 상태/}).waitFor();
+  await preview.getByText(/인증된 원문/).waitFor();
   assert.ok((await page.request.delete(`${base}${path}/${saved.id}/github`,{
     headers:{authorization:`Bearer ${token}`},data:{revision:saved.revision,approved:true},
   })).ok());
-  await btn("초안에 추가").click();
+  await Promise.all([page.waitForResponse(base+path),btn("초안에 추가").click()]);
   await preview.getByRole("alert").filter({hasText:/연결 상태/}).waitFor();
   await btn("취소").click();
   await btn("목록으로").click();
@@ -1099,6 +1112,133 @@ test("비공개 문서의 재시작·인증 거부·재연결·연결 해제 후
   assert.equal(await draft.inputValue(),"비공개 대조 중인 초안");
   assert.deepEqual(calls,[]);
   assert.deepEqual(pageErrors,[]);
+});
+
+async function webExcerptWorkspace(t) {
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+  const headers = {authorization:"Bearer " + token};
+  const post = async (url,data) => (await page.request.post(url,{headers,data})).json();
+  const project = await post(base + "/api/projects",{name:"전시"});
+  const sections = `${base}/api/projects/${project.id}/sections`;
+  const section = await post(sections,{name:"교정"});
+  const sessions = base + "/api/sessions";
+  const session = await post(sessions,{sectionId:section.id});
+  const links = sections + "/" + section.id + "/web-links";
+  const link = await post(links,{name:"전시 안내",url:"https://example.org/guide"});
+  await page.reload();
+  await page.setViewportSize({width:320,height:568});
+  const draft = page.getByRole("textbox",{name:"메시지",exact:true});
+  const dialog = page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+  const button = name => dialog.getByRole("button",{name,exact:true});
+  const add = button("초안에 추가");
+  const notice = dialog.getByRole("alert");
+  const quote = "전시는 금요일에 시작합니다.\n".repeat(12).trim();
+  const calls = {sessions:0, links:0, unexpected:0};
+  // Draft changes also trigger a debounced local POST. Verify its destination
+  // and text separately so its timing cannot turn it into an apparent write.
+  let expectedDraft = "기존 교정 초안";
+  const composition = sessions + "/" + session.id + "/context-preview";
+  const isPreview = req => req.url() === composition && req.method() === "POST" &&
+    req.postDataJSON()?.summaryOnly === true && req.postDataJSON().message === expectedDraft;
+  const waitForPreview = () => page.waitForResponse(response => response.ok() && isPreview(response.request()));
+  await Promise.all([waitForPreview(), draft.fill(expectedDraft)]);
+  page.on("request",req=>{
+    if (req.method()!=="GET") {
+      if (!isPreview(req)) calls.unexpected++;
+    } else if (req.url()===sessions) calls.sessions++;
+    else if (req.url()===links) calls.links++;
+    else if (!req.url().startsWith(base+"/")) calls.unexpected++;
+  });
+  async function preview() {
+    await openProjectMaterials(page);
+    await button("발췌 가져오기").click();
+    await dialog.getByLabel("선택한 발췌").fill(quote);
+    await button("미리보기").click();
+    await add.waitFor();
+    assert.deepEqual(calls,{sessions:0, links:1, unexpected:0});
+  }
+  async function retry() {
+    expectedDraft = `기존 교정 초안\n\n${quote}\n출처 · 전시 안내\nhttps://example.org/guide`;
+    await Promise.all([waitForPreview(), add.click()]);
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(await draft.inputValue(),expectedDraft);
+    assert.equal(calls.unexpected,0);
+    assert.ok(await draft.evaluate(el=>el===document.activeElement));
+    assert.deepEqual(pageErrors,[]);
+  }
+  return {page, sessions, session, links, link, draft, dialog, button, add, notice, calls, preview, retry, pageErrors};
+}
+
+test("웹 링크 목록이 중복되거나 읽히지 않으면 원문을 숨기고 같은 화면에서 다시 읽는다", async t=>{
+  const {page, links, link, draft, dialog, button, notice, calls, pageErrors} = await webExcerptWorkspace(t);
+  const retry = button("링크 다시 불러오기");
+  const source = dialog.getByRole("link",{name:/전시 안내/});
+  await page.route(links,r=>r.fulfill({json:[link,{...link,url:"https://example.org/PRIVATE_FIXTURE"}]}),{times:1});
+  await openProjectMaterials(page);
+  await notice.or(source).first().waitFor();
+  assert.equal(await source.count(),0);
+  for (const response of [{body:"PRIVATE_FIXTURE"}, {json:[{...link,revision:0}]},
+    {json:[{...link,github:"cli",githubAccount:{login:"PRIVATE_FIXTURE"}}]}]) {
+    await page.route(links,r=>r.fulfill(response),{times:1});
+    await Promise.all([page.waitForResponse(links), retry.click()]);
+    await notice.waitFor();
+    assert.ok(!(await dialog.innerText()).includes("PRIVATE_FIXTURE"));
+    assert.equal(await source.count(),0);
+  }
+  await retry.click();
+  await source.waitFor();
+  assert.equal(await notice.count(),0);
+  assert.equal(await draft.inputValue(),"기존 교정 초안");
+  assert.deepEqual(calls,{sessions:0, links:5, unexpected:0});
+  assert.deepEqual(pageErrors,[]);
+});
+
+for (const target of ["대화","출처"]) {
+  test(`웹 발췌 추가 전 ${target} 목록이 충돌하면 미리보기와 초안을 보존하고 한 번만 추가한다`,async t=>{
+    const {page,sessions,session,links,link,draft,dialog,add,notice,calls,preview,retry} = await webExcerptWorkspace(t);
+    await preview();
+    const original = await dialog.locator("pre").innerText();
+    const destination = target==="대화";
+    const url = destination ? sessions : links;
+    const row = destination ? session : link;
+    const changed = destination ? {...session,projectId:crypto.randomUUID()} : {...link,url:"https://example.org/other"};
+    for (const response of [{json:[row,changed]}, {body:"PRIVATE_FIXTURE"}, {json:[changed]}]) {
+      await page.route(url,route=>route.fulfill(response),{times:1});
+      await Promise.all([page.waitForResponse(url),add.click()]);
+      await page.waitForFunction(()=>document.querySelector("dialog[open] [role=alert]") || !document.querySelector("dialog[open]"));
+      assert.equal(await draft.inputValue(),"기존 교정 초안");
+      assert.equal(await dialog.locator("pre").innerText(),original);
+      assert.ok(!(await notice.innerText()).includes("PRIVATE_FIXTURE"));
+      assert.ok(await add.isEnabled());
+      for (const control of [notice,add]) assert.ok(await control.evaluate(el=>{
+        const rect = el.getBoundingClientRect();
+        return rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
+          el.contains(document.elementFromPoint(rect.left+2,rect.top+rect.height/2));
+      }), "좁은 화면에서 안내와 다시 시도할 버튼이 함께 보여야 합니다.");
+    }
+    assert.match(await notice.innerText(),destination ? /대화 소속/ : /출처 링크/);
+    await retry();
+    assert.deepEqual(calls,{sessions:4, links:5, unexpected:0});
+  });
+}
+
+test("웹 발췌 재확인이 지연되면 요청을 취소하고 같은 미리보기에서 다시 시도한다",async t=>{
+  const {page,links,draft,add,notice,preview,retry} = await webExcerptWorkspace(t);
+  await page.clock.install();
+  await preview();
+  const held = Promise.withResolvers();
+  await page.route(links, r=>held.resolve(r), {times:1});
+  await add.click();
+  const route = await held.promise;
+  assert.ok(await add.isDisabled());
+  await Promise.all([
+    page.waitForEvent("requestfailed",{predicate:req=>req===route.request(),timeout:5000}),
+    notice.waitFor({timeout:5000}),
+    page.clock.fastForward(10_000),
+  ]);
+  assert.ok(await add.isEnabled());
+  assert.equal(await draft.inputValue(),"기존 교정 초안");
+  await retry();
 });
 
 test("자료 모음에서 같은 섹션의 링크만 다시 열고 확인한 발췌와 출처를 초안에 더한다", async t => {

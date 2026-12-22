@@ -5,11 +5,11 @@ import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, validSessionTitle } from "../../../packages/contracts/src/sessions.ts";
 import { workspaceWrite } from "./workspace-writes.ts";
 import { canBookmark, maxReferenceChars, recentLocations, type FileCandidates, type MaterialOverview } from "../../../packages/contracts/src/workspace.ts";
-import { newWebLinkInput } from "../../../packages/contracts/src/web-links.ts";
+import { newWebLinkInput, validAccount } from "../../../packages/contracts/src/web-links.ts";
 import { compareGitHubDocument, githubHead } from "./github-document.ts";
 import { githubDocument } from "../../../packages/contracts/src/github-document.ts";
 import { changedLink, validGitHubKey } from "./github-access.ts";
-import { cliAccount, validAccount } from "./github-cli.ts";
+import { cliAccount } from "./github-cli.ts";
 import type { IncomingMessage } from "node:http";
 import type { SessionStore } from "./sessions.ts";
 import {
