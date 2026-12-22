@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 import { isChatProviderList } from "../../dist/packages/contracts/src/providers.js";
+import { isSessionList } from "../../dist/packages/contracts/src/sessions.js";
 
 export const panelCloseName = /^(패널 닫기|대화로 돌아가기)$/;
 const browserTimeout = 20_000;
@@ -197,7 +198,7 @@ async function enterEmptyWorkspace(page, login, base, token) {
   await checkFirstReads(page, base, "작업실 진입", [
     // Login checks only the status and never consumes this response body.
     { name: "인증", path: "/api/sessions", statusOnly: true },
-    { name: "대화 목록", path: "/api/sessions", valid: Array.isArray },
+    { name: "대화 목록", path: "/api/sessions", valid: isSessionList },
     { name: "모델 목록", path: "/api/providers", valid: isChatProviderList },
     { name: "작업 목록", path: "/api/tasks", valid: rows => Array.isArray(rows?.approvals) &&
       Array.isArray(rows.reviews) && Array.isArray(rows.recoveries) },
@@ -275,7 +276,7 @@ export async function expectDraftRestoreWarning(page, base, listedId, missing) {
     { name: "문서", path: "/" },
     { name: "화면 스크립트", path: "/app.js" },
     { name: "대화 목록", path: "/api/sessions", valid: rows =>
-      Array.isArray(rows) && rows.length === 1 && rows[0]?.id === listedId },
+      isSessionList(rows) && rows.length === 1 && rows[0].id === listedId },
     { name: "대화 존재 확인", method: "POST", path: "/api/sessions/presence", valid: confirmed },
   ], async problem => {
     await page.reload().catch(() => { throw problem("초안 복원 문서 열기 실패"); });

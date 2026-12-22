@@ -1,5 +1,5 @@
 import type { WorkspaceRead } from "./workspace.ts";
-import type { ModelSelection } from "./providers.ts";
+import { isModelSelection, type ModelSelection } from "./providers.ts";
 
 export const presets = { general: "일반", coding: "코딩", research: "조사", writing: "글쓰기" } as const;
 export type BuiltinPreset = keyof typeof presets;
@@ -78,6 +78,24 @@ export const maxSessionPresenceIds = 128;
 
 export function isWorkspaceId(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+}
+
+export function isSessionList(rows: unknown): rows is Session[] {
+  if (!Array.isArray(rows)) return false;
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const id = row?.id;
+    if (!isWorkspaceId(id) || ids.has(id) || typeof row.title !== "string" || !isPreset(row.preset) ||
+      (row.archived !== undefined && typeof row.archived !== "boolean") ||
+      (row.sectionRevision !== undefined && (!Number.isSafeInteger(row.sectionRevision) || row.sectionRevision < 0)) ||
+      (row.projectId != null && !isWorkspaceId(row.projectId)) || (row.sectionId != null && !isWorkspaceId(row.sectionId)) ||
+      [row.projectName, row.sectionName, row.sectionLabel].some(name => name != null && typeof name !== "string") ||
+      !isModelSelection(row)) {
+      return false;
+    }
+    ids.add(id);
+  }
+  return true;
 }
 
 export function isSessionPresenceRequest(value: unknown): value is {ids: string[]} {
