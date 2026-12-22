@@ -636,7 +636,7 @@ async function callHistoryFixture(t) {
   const session = {...chat,title:"전시 교정"};
   const rows = [null,session.id,session.id].map((id,index)=>({
     id:crypto.randomUUID(),session:id,model:"fixture-a",provider:"openai",kind:"chat",
-    status:"completed",started:Date.now(),durationMs:1,usage:{inputTokens:10+index},
+    status:"completed",started:Date.now(),durationMs:1,httpStatus:200,usage:{inputTokens:10+index},
   }));
   await page.route(base+"/api/call-logs?usage=1",route=>route.fulfill({json:rows}));
   await page.route(base+"/api/call-logs/*",route=>{
@@ -881,9 +881,122 @@ test("공급자 최근 호출은 기록 설정이 지연돼도 먼저 열리고 
   assert.deepEqual(pageErrors,[]);
 });
 
+test("호출 목록이 잘못돼도 선택한 호출과 펼친 답변을 유지하고 목록만 다시 읽는다", async t => {
+  const {page,pageErrors,button,filter,session,rows,requests} = await callHistoryFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  await reachSidebar(page);
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  const selected = page.getByLabel("호출 선택");
+  await selected.selectOption(rows[2].id);
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(new RegExp(rows[2].id)).waitFor();
+  await detail.getByText("최종 답변").click();
+  const responses = [
+    {json:[rows[0],{...rows[0],model:"PRIVATE_DUPLICATE"}]},
+    {json:{items:rows}},
+    {body:"{PRIVATE_BROKEN"},
+    {json:[rows[0],rows[2]]},
+  ];
+  await page.route("**/api/call-logs?usage=1",route=>route.fulfill(responses.shift()));
+  await button("목록 새로고침").click();
+  const retry = page.getByRole("button",{name:"호출 목록만 다시 불러오기",disabled:false});
+  await retry.waitFor();
+  assert.equal(await button("목록 새로고침").count(),0);
+  await page.getByRole("checkbox",{name:"새 호출 기록"}).waitFor();
+  requests.length = 0;
+  for (let i=0;i<3;i++) {
+    await retry.waitFor();
+    await page.getByText(/이전 목록을 표시합니다/).waitFor();
+    assert.doesNotMatch(await page.locator(".call-logs").textContent(),/PRIVATE_/);
+    assert.equal(await selected.inputValue(),rows[2].id);
+    assert.ok(await detail.getByText("교정 완료").isVisible());
+    assert.ok(await button("필터 결과 JSON 다운로드").isDisabled());
+    assert.ok(await button("로그 전체 비우기").isDisabled());
+    assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await retry.press("Enter");
+  }
+  await page.getByText("2건 중 1건",{exact:true}).waitFor();
+  assert.equal(await selected.inputValue(),rows[2].id);
+  assert.ok(await detail.getByText("교정 완료").isVisible());
+  assert.equal(await filter.inputValue(),session.id);
+  assert.ok(await filter.evaluate(el=>el.matches(":focus")));
+  assert.ok(await button("필터 결과 JSON 다운로드").isEnabled());
+  assert.deepEqual(requests,Array(3).fill("GET /api/call-logs"));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("최근 호출 목록만 재시도하면 조회 월과 필터를 복원하고 잘못된 토큰 합계를 표시하지 않는다", async t => {
+  const {page,pageErrors,button,filter,session,rows,requests} = await callHistoryFixture(t);
+  await button("기록").click();
+  await button("API 사용량").click();
+  const month = page.getByLabel("조회 월 (UTC)");
+  await month.fill("2024-04");
+  await page.getByText("최근 100건의 필터별 토큰 사용량",{exact:true}).click();
+  await filter.selectOption(session.id);
+  await button("기록 닫기").click();
+  const responses = [
+    {status:503,body:"PRIVATE_ERROR"},
+    {json:[rows[1],{...rows[2],usage:{inputTokens:1.5}}]},
+    {json:rows},
+  ];
+  await page.route("**/api/call-logs?usage=1",route=>route.fulfill(responses.shift()));
+  const monthly = page.waitForResponse("**/api/usage/monthly?month=2024-04");
+  await button("기록").click();
+  assert.ok((await monthly).ok());
+  const retry = page.getByRole("button",{name:"호출 목록만 다시 불러오기",disabled:false});
+  await retry.waitFor();
+  const table = page.getByRole("table",{name:"필터 결과 토큰 사용량"});
+  requests.length = 0;
+  for (let i=0;i<2;i++) {
+    await retry.waitFor();
+    assert.equal(await month.inputValue(),"2024-04");
+    assert.equal(await table.count(),0);
+    assert.equal(await page.getByText(/PRIVATE_ERROR|이전 목록을 표시합니다/).count(),0);
+    await retry.click();
+  }
+  await table.getByText("23",{exact:true}).waitFor();
+  assert.equal(await filter.inputValue(),session.id);
+  assert.equal(await month.inputValue(),"2024-04");
+  assert.deepEqual(requests,Array(2).fill("GET /api/call-logs"));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("공급자 호출 목록이 지연되면 재시도와 설정 복귀에서 대기 요청을 각각 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,requests} = await callHistoryFixture(t);
+  await page.clock.install();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const path = "**/api/call-logs?usage=1";
+  await page.route(path,route=>second.resolve(route),{times:1});
+  await page.route(path,route=>first.resolve(route),{times:1});
+  await button("설정").click();
+  await page.getByLabel("대화 공급자").selectOption("openai");
+  const shortcut = button("OpenAI 최근 호출 보기");
+  await shortcut.click();
+  const previous = await first.promise;
+  await page.clock.fastForward(10_000);
+  const retry = button("호출 목록만 다시 불러오기");
+  await retry.waitFor();
+  assert.equal(requests.filter(r=>r==="GET /api/call-logs").length,1);
+  const aborted = page.waitForEvent("requestfailed",request=>request===previous.request());
+  await retry.click();
+  await aborted;
+  const pending = await second.promise;
+  const closed = page.waitForEvent("requestfailed",request=>request===pending.request());
+  await button("OpenAI 설정으로 돌아가기").click();
+  await closed;
+  assert.equal(requests.filter(r=>r==="GET /api/call-logs").length,2);
+  await shortcut.click();
+  await page.getByRole("region",{name:"호출 상세"}).waitFor();
+  assert.equal(await retry.count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("사용량 복원은 월·비교 기준·최근 필터를 구분하고 공급자 바로가기와 사라진 항목을 처리한다", async t => {
   const {page,pageErrors} = await openBrowserWorkspace(t);
-  const rows = [{id:"fixture-1",session:null,model:"fixture-a",provider:"openai",kind:"chat",status:"completed",usage:{inputTokens:10}}];
+  const rows = [{id:crypto.randomUUID(),session:null,model:"fixture-a",provider:"openai",kind:"chat",
+    status:"completed",started:Date.now(),durationMs:1,httpStatus:200,usage:{inputTokens:10}}];
   await page.route("**/api/call-logs?usage=1",route=>route.fulfill({json:rows}));
   await page.route("**/api/usage/monthly?*",route=>route.fulfill({json:[
     {projectId:"a",projectName:"전시",provider:"openai",model:"fixture-a",kind:"chat",calls:1,tokens:{inputTokens:{total:"10",reports:1}}},

@@ -1,6 +1,7 @@
 import type { WorkspaceRead } from "./workspace.ts";
 import type { ContextBudget } from "./context.ts";
-import type { ModelSelection } from "./providers.ts";
+import { providerNames, type ModelSelection } from "./providers.ts";
+import { isWorkspaceId } from "./sessions.ts";
 
 export const callKinds = {
   chat: "채팅",
@@ -12,7 +13,13 @@ export const callKinds = {
   embedding: "임베딩 검색 비교",
 } as const;
 export type CallKind = keyof typeof callKinds;
-export type CallStatus = "completed" | "failed" | "cancelled" | "timeout";
+export const callStatusLabels = {
+  completed: "완료",
+  failed: "실패",
+  cancelled: "중단",
+  timeout: "시간 초과",
+} as const;
+export type CallStatus = keyof typeof callStatusLabels;
 export interface CallSummary extends ModelSelection {
   failedTurnId?: string;
   id: string;
@@ -36,6 +43,30 @@ export const usageLabels = {
   totalTokens: "합계",
 } as const;
 export type ReportedUsage = Partial<Record<keyof typeof usageLabels, number>>;
+
+export function isCallSummaryList(rows: unknown): rows is CallSummary[] {
+  if (!Array.isArray(rows) || rows.length > 100) return false;
+  const ids = new Set<string>();
+  for (const row of rows) {
+    // A historical call may be a catalog request with no model, or use an embedding-only provider.
+    if (!isWorkspaceId(row?.id) || ids.has(row.id) ||
+      (row.session !== null && !isWorkspaceId(row.session)) ||
+      (row.failedTurnId !== undefined && typeof row.failedTurnId !== "string") ||
+      typeof row.provider !== "string" || !Object.hasOwn(providerNames, row.provider) ||
+      typeof row.model !== "string" || typeof row.kind !== "string" || !Object.hasOwn(callKinds, row.kind) ||
+      typeof row.status !== "string" || !Object.hasOwn(callStatusLabels, row.status) ||
+      !Number.isSafeInteger(row.started) || !Number.isFinite(new Date(row.started).getTime()) ||
+      !Number.isSafeInteger(row.durationMs) || (row.httpStatus !== null && !Number.isSafeInteger(row.httpStatus))) {
+      return false;
+    }
+    const usage = row.usage;
+    if (usage !== undefined && (!usage || typeof usage !== "object" || Array.isArray(usage) ||
+      Object.entries(usage).some(([key, count]) => !Object.hasOwn(usageLabels, key) ||
+        typeof count !== "number" || !Number.isSafeInteger(count) || count < 0))) return false;
+    ids.add(row.id);
+  }
+  return true;
+}
 
 export type MonthlyTokenTotals = Partial<Record<keyof ReportedUsage, { total: string; reports: number }>>;
 export interface MonthlyUsage extends ModelSelection {
