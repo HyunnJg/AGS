@@ -283,7 +283,7 @@ function Conversation({
   const [savingPreset, setSavingPreset] = useState(false);
   const [lastMemory, setLastMemory] = useState("");
   const [pendingId, setPendingId] = useState("");
-  const [historyCheck, setHistoryCheck] = useState<{turnId:string; previousTitle:string}>();
+  const [historyCheck, setHistoryCheck] = useState<{turnId:string; previousTitle:string; previousTurns:readonly Turn[]}>();
   const [error, setError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const visitedHit = useRef<TurnSearchHit | undefined>(undefined);
@@ -333,10 +333,7 @@ function Conversation({
       ? "검색한 턴을 찾을 수 없습니다. 본문을 다시 검색하세요." : "");
   }
   const acceptRefresh = useEffectEvent((data: HistoryResponse) => {
-    const rows = checkedHistory(data, session.id).turns;
-    // The server returns the full history in insertion order, including any live turn.
-    if (turns.some((turn, index) => rows[index]?.id !== turn.id)) throw new Error();
-    showHistory(rows);
+    showHistory(checkedHistory(data, session.id, turns).turns);
   });
   useEffect(() => {
     // StartupHistory owns the first read. Refresh only for a new search hit or a live reply.
@@ -467,7 +464,7 @@ function Conversation({
         t.id === turnId && t.status === "streaming" ? {...t, status:"interrupted"} : t));
     } finally {
       setPendingId("");
-      setHistoryCheck({turnId, previousTitle:session.title});
+      setHistoryCheck({turnId, previousTitle:session.title, previousTurns:turns});
     }
   }
   async function cancel() {
@@ -737,6 +734,7 @@ function Conversation({
         {refreshNotice && (remoteStreaming || searchHit) && <output className="send-controls sent-history">{refreshNotice}</output>}
         {visible && <StartupModels providers={providerList} input={composerInput} />}
         {historyCheck && <SentHistory token={token} sessionId={session.id} turnId={historyCheck.turnId}
+          previous={historyCheck.previousTurns}
           onStalled={() => activity(session.id, false)}
           onReady={(data, resumeDraft) => {
             update(data.session, historyCheck.previousTitle);
