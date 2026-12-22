@@ -1223,6 +1223,8 @@ header h2 {
 .export-range { min-width: 0; margin: 0 0 var(--space-2); display: grid; gap: var(--space-2); }
 .export-range label { min-width: 0; }
 .call-logs, .call-detail { display: grid; gap: var(--space-2); min-width: 0; }
+.call-name-retry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.usage-breakdown .call-name-retry { margin-bottom: var(--space-2); }
 .call-log-filters { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: var(--space-2); }
 .call-log-filters > div { min-width: 0; }
 .call-detail > details { border-top: 1px solid var(--border); padding-block: var(--space-2); }

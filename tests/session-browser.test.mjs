@@ -627,6 +627,129 @@ test("설정 복원으로 연결된 대화 모델 목록을 자동 조회하지 
   assert.deepEqual(pageErrors,[]);
 });
 
+async function callHistoryFixture(t) {
+  const {page,token,base,pageErrors} = await openBrowserWorkspace(t);
+  const list = base+"/api/sessions";
+  const headers = {authorization:"Bearer "+token};
+  const chat = await (await page.request.post(list,{headers,data:{provider:"mock",model:""}})).json();
+  assert.ok(chat.id);
+  const session = {...chat,title:"전시 교정"};
+  const rows = [null,session.id,session.id].map((id,index)=>({
+    id:crypto.randomUUID(),session:id,model:"fixture-a",provider:"openai",kind:"chat",
+    status:"completed",started:Date.now(),durationMs:1,usage:{inputTokens:10+index},
+  }));
+  await page.route(base+"/api/call-logs?usage=1",route=>route.fulfill({json:rows}));
+  await page.route(base+"/api/call-logs/*",route=>{
+    const row = rows.find(item=>route.request().url().endsWith(item.id));
+    return route.fulfill({json:{...row,httpStatus:200,headers:{},answer:"교정 완료"}});
+  });
+  const requests = [];
+  page.on("request",request=>{
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/(sessions$|call-logs|settings\/call-logs|usage\/monthly)/.test(path)) requests.push(request.method()+" "+path);
+  });
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const filter = page.getByRole("group",{name:"호출 필터"}).getByLabel("대화",{exact:true});
+  return {page,pageErrors,list,session,rows,requests,button,filter};
+}
+
+test("호출 로그는 대화 이름 조회가 실패하거나 중복돼도 선택한 호출과 상세를 유지한다", async t => {
+  const {page,pageErrors,list,session,rows,requests,button,filter} = await callHistoryFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  const responses = [
+    {status:503,body:"PRIVATE_ERROR"},
+    {json:[session,{...session,title:"PRIVATE_DUPLICATE"}]},
+    {json:{items:[session]}},
+    {json:[session]},
+  ];
+  await page.route(list,route=>route.fulfill(responses.shift()));
+  await reachSidebar(page);
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+  const selected = page.getByLabel("호출 선택");
+  await selected.selectOption(rows[2].id);
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(new RegExp(rows[2].id)).waitFor();
+  await detail.getByText("최종 답변").click();
+  const retry = page.getByRole("button",{name:"대화 이름 다시 불러오기",disabled:false});
+  requests.length = 0;
+  for (let i=0;i<3;i++) {
+    await retry.waitFor();
+    assert.equal(await filter.locator("option:checked").textContent(),session.id);
+    assert.ok(await detail.getByText("교정 완료").isVisible());
+    assert.doesNotMatch(await page.locator(".call-logs").textContent(),/PRIVATE_|전시 교정/);
+    await retry.press("Enter");
+  }
+  await detail.getByText(new RegExp(session.title)).waitFor();
+  assert.equal(await filter.inputValue(),session.id);
+  assert.ok(await filter.evaluate(el=>el.matches(":focus")));
+  assert.equal(await selected.inputValue(),rows[2].id);
+  assert.ok(await detail.getByText("교정 완료").isVisible());
+  assert.deepEqual(requests,Array(3).fill("GET /api/sessions"));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("최근 사용량은 대화 이름보다 먼저 열리고 이름만 다시 읽어도 조회 월과 필터가 남는다", {timeout:30_000}, async t => {
+  const {page,pageErrors,list,session,requests,button,filter} = await callHistoryFixture(t);
+  await page.clock.install();
+  const held = Promise.withResolvers();
+  await page.route(list,route=>route.fulfill({json:[session]}));
+  await page.route(list,route=>held.resolve(route),{times:1});
+  await button("기록").click();
+  const pending = await held.promise;
+  await button("API 사용량").click();
+  const month = page.getByLabel("조회 월 (UTC)");
+  const changed = page.waitForResponse("**/api/usage/monthly?month=2024-04");
+  await month.fill("2024-04");
+  assert.ok((await changed).ok());
+  await page.getByText("최근 100건의 필터별 토큰 사용량",{exact:true}).click();
+  await filter.selectOption(session.id);
+  const table = page.getByRole("table",{name:"필터 결과 토큰 사용량"});
+  await table.getByText("23",{exact:true}).waitFor();
+  await page.clock.fastForward(10_000);
+  const retry = button("대화 이름 다시 불러오기");
+  await retry.waitFor();
+  assert.equal(requests.filter(r=>r==="GET /api/sessions").length,1);
+  requests.length = 0;
+  const aborted = page.waitForEvent("requestfailed",request=>request===pending.request());
+  await retry.click();
+  await aborted;
+  await filter.getByRole("option",{name:session.title}).waitFor({state:"attached"});
+  assert.equal(await filter.inputValue(),session.id);
+  assert.equal(await month.inputValue(),"2024-04");
+  assert.ok(await table.getByText("23",{exact:true}).isVisible());
+  assert.deepEqual(requests,["GET /api/sessions"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("공급자 최근 호출을 새로고침할 때 이전 이름을 걷어내고 설정에 복귀하면 대기 중인 조회를 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,list,session,button,filter} = await callHistoryFixture(t);
+  const held = Promise.withResolvers();
+  await page.route(list,route=>held.resolve(route));
+  await page.route(list,route=>route.fulfill({body:"{broken"}),{times:1});
+  await page.route(list,route=>route.fulfill({json:[session]}),{times:1});
+  await button("설정").click();
+  await page.getByLabel("대화 공급자").selectOption("openai");
+  const shortcut = button("OpenAI 최근 호출 보기");
+  await shortcut.click();
+  await filter.selectOption({label:session.title});
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(new RegExp(session.title)).waitFor();
+  await button("목록 새로고침").click();
+  const retry = page.getByRole("button",{name:"대화 이름 다시 불러오기",disabled:false});
+  await retry.waitFor();
+  assert.equal(await filter.locator("option:checked").textContent(),session.id);
+  assert.doesNotMatch(await detail.innerText(),/전시 교정/);
+  await retry.click();
+  const pending = await held.promise;
+  const aborted = page.waitForEvent("requestfailed",request=>request===pending.request());
+  await button("OpenAI 설정으로 돌아가기").click();
+  await aborted;
+  await shortcut.waitFor();
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("사용량 복원은 월·비교 기준·최근 필터를 구분하고 공급자 바로가기와 사라진 항목을 처리한다", async t => {
   const {page,pageErrors} = await openBrowserWorkspace(t);
   const rows = [{id:"fixture-1",session:null,model:"fixture-a",provider:"openai",kind:"chat",status:"completed",usage:{inputTokens:10}}];

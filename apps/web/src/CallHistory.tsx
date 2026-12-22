@@ -1,12 +1,13 @@
 import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { MonthlyUsage, type MonthlyPosition } from "./MonthlyUsage.tsx";
 import { downloadBlob } from "./download.ts";
-import { type RefObject, useEffect, useId, useLayoutEffect, useState } from "react";
+import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { callKinds, usageLabels, type CallLog, type CallSummary } from "../../../packages/contracts/src/calls.ts";
-import type { Session } from "../../../packages/contracts/src/sessions.ts";
+import { isSessionList, type Session } from "../../../packages/contracts/src/sessions.ts";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
 import { api, embeddingFailureMessage } from "./api.ts";
+import { useRetryableRead } from "./useRetryableRead.ts";
 
 const statuses = {
   completed: "완료",
@@ -15,17 +16,18 @@ const statuses = {
   timeout: "시간 초과",
 };
 
-function LogFilter({ label, options, value, change }: {
+function LogFilter({ label, options, value, change, selectRef }: {
   label: string;
   options: Record<string, string>;
   value: string;
   change: (value: string) => void;
+  selectRef?: RefObject<HTMLSelectElement | null>;
 }) {
   const id = useId();
   return (
     <div>
       <label htmlFor={id}>{label}</label>
-      <select id={id} value={value} onChange={(event) => change(event.target.value)}>
+      <select ref={selectRef} id={id} value={value} onChange={(event) => change(event.target.value)}>
         <option value="">전체</option>
         {Object.entries(options).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select>
@@ -201,6 +203,13 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   const [allRows, setRows] = useState<CallSummary[]>();
   const rows = providerScope ? allRows?.filter(row => row.provider === providerScope) : allRows;
   const [sessions, setSessions] = useState<Session[]>([]);
+  const nameRetry = useRef<HTMLButtonElement>(null);
+  const sessionFilter = useRef<HTMLSelectElement>(null);
+  const names = useRetryableRead(token, "/api/sessions", data => {
+    if (!isSessionList(data)) throw new Error();
+    setSessions(data);
+    if (nameRetry.current?.matches(":focus")) sessionFilter.current?.focus();
+  }, currentSession?.id);
   const [enabled, setEnabled] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [id, setId] = useState("");
@@ -210,7 +219,11 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   useLayoutEffect(() => {
     if (!providerScope && (view === "usage" || position.current.filters)) position.current.filters = filters;
   }, [position, providerScope, view, filters]);
-  const sessionById = new Map(sessions.map(s => [s.id, s]));
+  const sessionById = new Map<string, Session>();
+  if (currentSession) sessionById.set(currentSession.id, currentSession);
+  if (names.state === "ready") {
+    for (const session of sessions) sessionById.set(session.id, session);
+  }
   const sessionIds = new Set<string>();
   if (currentSession) sessionIds.add(currentSession.id);
   for (const row of rows ?? []) sessionIds.add(row.session ?? noSession);
@@ -219,7 +232,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   const sessionOptions: Record<string, string> = {};
   const labelCounts = new Map<string, number>();
   for (const id of sessionIds) {
-    const session = sessionById.get(id) ?? (id === currentSession?.id ? currentSession : undefined);
+    const session = sessionById.get(id);
     const name = id === noSession ? "대화 미지정" :
       session ? [session.title, session.sectionLabel].filter(Boolean).join(" · ") : id;
     sessionOptions[id] = name;
@@ -262,13 +275,11 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     const c = new AbortController();
     Promise.all([
       api(token, query.path, "GET", undefined, c.signal).then((r) => r.json()),
-      api(token, "/api/sessions", "GET", undefined, c.signal).then((r) => r.json()),
       api(token, "/api/settings/call-logs", "GET", undefined, c.signal).then((r) => r.json()),
     ])
-      .then(([items, sessionList, setting]: [CallSummary[], Session[], { enabled: boolean }]) => {
+      .then(([items, setting]: [CallSummary[], { enabled: boolean }]) => {
         if (c.signal.aborted) return;
         if (query.restoring) setFilters(current => restoredFilters(current, items, currentSession?.id));
-        setSessions(sessionList);
         setRows(items);
         setEnabled(setting.enabled);
         setError("");
@@ -284,6 +295,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   function reload(keepId = selectedId ?? "") {
     setId(keepId);
     setLoading(true);
+    names.refresh();
     refresh({ path: usageListPath, restoring: false });
   }
   async function action(command: "download" | "filtered" | "toggle" | "clear") {
@@ -325,10 +337,23 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       setBusy(false);
     }
   }
+  const needsNames = [...sessionIds].some(key => key !== noSession && !sessionById.has(key));
+  const showNameRetry = names.state === "failed" || names.state === "slow" ||
+    (names.state === "loading" && names.attempt > 0 && !loading);
   const filterBar = (
     <>
+      {needsNames && showNameRetry && (
+        <div className="call-name-retry">
+          {names.state === "failed"
+            ? <span role="alert">이름을 확인하지 못한 대화는 ID로 표시합니다.</span>
+            : <output>{names.state === "slow" ? "대화 이름을 기다리고 있습니다." : "대화 이름을 다시 읽고 있습니다."}</output>}
+          <button type="button" ref={nameRetry} aria-disabled={names.state === "loading"} onClick={names.retry}>
+            대화 이름 다시 불러오기
+          </button>
+        </div>
+      )}
       <fieldset className="call-log-filters" aria-label="호출 필터">
-        <LogFilter label="대화" options={sessionOptions} value={filters.session} change={v => changeFilter("session", v)} />
+        <LogFilter selectRef={sessionFilter} label="대화" options={sessionOptions} value={filters.session} change={v => changeFilter("session", v)} />
         {!providerScope && <LogFilter label="공급자" options={providerNames} value={filters.provider} change={(v) => changeFilter("provider", v)} />}
         <LogFilter label="모델 ID" options={modelOptions} value={filters.model} change={v => changeFilter("model", v)} />
         <LogFilter label="호출 종류" options={callKinds} value={filters.kind} change={(v) => changeFilter("kind", v)} />
