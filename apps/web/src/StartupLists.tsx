@@ -65,10 +65,12 @@ function validWorkspaceRead(read: WorkspaceRead) {
   }
 }
 
-export function checkedHistory(data: HistoryResponse, sessionId: string): HistoryResponse {
+export function checkedHistory(data: HistoryResponse, sessionId: string, previous: readonly Turn[] = []): HistoryResponse {
   if (data?.session?.id !== sessionId || typeof data.session.title !== "string" || !Array.isArray(data.turns)) {
     throw new Error();
   }
+  // The server returns the full conversation in insertion order, including any live turn.
+  if (previous.some((turn, index) => data.turns[index]?.id !== turn.id)) throw new Error();
   const ids = new Set<string>();
   for (const turn of data.turns) {
     if (typeof turn?.id !== "string" || !turn.id || ids.has(turn.id) || typeof turn.message !== "string" ||
@@ -86,8 +88,8 @@ export function checkedHistory(data: HistoryResponse, sessionId: string): Histor
   return data;
 }
 
-function useHistoryRead(token: string, sessionId: string, apply: (data: HistoryResponse) => void) {
-  return useRetryableRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => apply(checkedHistory(data, sessionId)));
+function useHistoryRead(token: string, sessionId: string, apply: (data: HistoryResponse) => void, previous?: readonly Turn[]) {
+  return useRetryableRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => apply(checkedHistory(data, sessionId, previous)));
 }
 
 export function StartupHistory({token, sessionId, onReady}: {
@@ -114,20 +116,21 @@ export function StartupHistory({token, sessionId, onReady}: {
   </div>;
 }
 
-export function SentHistory({token, sessionId, turnId, onStalled, onReady}: {
+export function SentHistory({token, sessionId, turnId, previous, onStalled, onReady}: {
   token: string;
   sessionId: string;
   turnId: string;
+  previous: readonly Turn[];
   onStalled(): void;
   onReady(data: HistoryResponse, resumeDraft: boolean): void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const {state, retry, attempt} = useHistoryRead(token, sessionId, data => {
-    // An older snapshot must not erase the answer the user just received.
+    // Another window may have sent a message before this turn reached the server.
     if (!isModelSelection(data.session) || !isPreset(data.session.preset) ||
-      (turnId && !data.turns.some(turn => turn.id === turnId))) throw new Error();
+      (turnId && !data.turns.some((turn, index) => index >= previous.length && turn.id === turnId))) throw new Error();
     onReady(data, button.current?.matches(":focus") ?? false);
-  });
+  }, previous);
   const stalled = useEffectEvent(onStalled);
   useEffect(() => {
     if (state === "failed" || state === "slow") stalled();

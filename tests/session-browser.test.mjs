@@ -3727,7 +3727,7 @@ test("섹션 ＋는 템플릿이 없을 때 한 번에 대화를 만들고 조�
 });
 
 async function postSendWorkspace(t) {
-  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
   await page.getByRole("button", {name:"첫 대화 시작"}).click();
   const draft = page.getByRole("textbox", {name:"메시지", exact:true});
   await draft.fill("교정할 부분을 정리해 주세요");
@@ -3741,7 +3741,7 @@ async function postSendWorkspace(t) {
     if (r.url() === path && r.method() === "GET") calls.history++;
     if (r.url() === path + "/chat") calls.sends++;
   });
-  return {page, draft, path, retry, send, calls, pageErrors};
+  return {page, draft, path, retry, send, calls, pageErrors, token};
 }
 
 test("전송 후 저장 기록만 다시 확인하고 답변과 이어 쓰는 초안을 지킨다", {timeout:30_000}, async t => {
@@ -3787,6 +3787,55 @@ test("전송 후 저장 기록만 다시 확인하고 답변과 이어 쓰는 �
   assert.deepEqual(calls, {history:6, sends:1, documents:0});
   assert.deepEqual(pageErrors, []);
 });
+
+for (const rejected of [false, true]) {
+  test(`전송 ${rejected ? "거절" : "성공"} 후 이전 턴이 빠지거나 뒤바뀌면 답변을 지키고 다른 창의 새 턴도 복구한다`, {timeout:30_000}, async t => {
+    const {page, draft, path, retry, send, calls, pageErrors, token} = await postSendWorkspace(t);
+    const prior = [await draft.inputValue(), "두 번째 교정 의견"];
+    for (const question of prior) {
+      await draft.fill(question);
+      await Promise.all([page.waitForResponse(path), send.click()]);
+    }
+    await page.getByRole("button", {name:"답변 복사", exact:true}).nth(1).waitFor();
+    const previousReplies = await page.locator(".reply").allInnerTexts();
+    // Another client can append a turn between the last known history and this send.
+    const other = "다른 창에서 보낸 질문";
+    const response = await page.request.post(path + "/chat", {
+      headers:{authorization:"Bearer " + token}, data:{message:other},
+    });
+    assert.equal(response.status(), 200);
+    if (rejected) await page.route(path + "/chat", r => r.fulfill({status:503}), {times:1});
+    let attempt = 0;
+    await page.route(path, async route => {
+      const data = await (await route.fetch()).json();
+      if (++attempt === 1) data.turns.shift();
+      else [data.turns[0], data.turns[1]] = [data.turns[1], data.turns[0]];
+      await route.fulfill({json:data});
+    }, {times:2});
+    const question = "이 창에서 보낸 질문";
+    const next = rejected ? question : "다음 질문 초안";
+    const sent = rejected ? [] : [question];
+    await draft.fill(question);
+    await send.click();
+    const failed = page.getByRole("alert").filter({hasText:"저장 기록을 확인하지 못했습니다"});
+    for (let i = 0; i < 2; i++) {
+      await failed.waitFor({timeout:5000});
+      assert.deepEqual(await page.locator(".user-message").allInnerTexts(), [...prior, ...sent]);
+      assert.deepEqual((await page.locator(".reply").allInnerTexts()).slice(0, 2), previousReplies);
+      if (!rejected && i === 0) await draft.fill(next);
+      assert.equal(await draft.inputValue(), next);
+      assert.ok(await send.isDisabled());
+      await Promise.all([page.waitForResponse(path), retry.press("Enter")]);
+    }
+    await draft.and(page.locator(":focus")).waitFor();
+    assert.deepEqual(await page.locator(".user-message").allInnerTexts(), [...prior, other, ...sent]);
+    assert.equal(await draft.inputValue(), next);
+    assert.ok(await send.isEnabled());
+    if (rejected) assert.ok(await page.getByRole("alert").filter({hasText:"HTTP 503"}).isVisible());
+    assert.deepEqual(calls, {history:5, sends:3, documents:0});
+    assert.deepEqual(pageErrors, []);
+  });
+}
 
 test("전송 후 지연된 기록 확인을 취소하고 좁은 화면에서 다음 초안의 편집 위치를 유지한다", {timeout:30_000}, async t => {
   const {page, draft, path, retry, send, calls, pageErrors} = await postSendWorkspace(t);
