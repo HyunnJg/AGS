@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright";
+import { isChatProviderList } from "../../dist/packages/contracts/src/providers.js";
 
 export const panelCloseName = /^(패널 닫기|대화로 돌아가기)$/;
 const browserTimeout = 20_000;
@@ -197,13 +198,24 @@ async function enterEmptyWorkspace(page, login, base, token) {
     // Login checks only the status and never consumes this response body.
     { name: "인증", path: "/api/sessions", statusOnly: true },
     { name: "대화 목록", path: "/api/sessions", valid: Array.isArray },
-    { name: "모델 목록", path: "/api/providers", valid: rows => Array.isArray(rows) && rows.length > 0 },
+    { name: "모델 목록", path: "/api/providers", valid: isChatProviderList },
     { name: "작업 목록", path: "/api/tasks", valid: rows => Array.isArray(rows?.approvals) &&
       Array.isArray(rows.reviews) && Array.isArray(rows.recoveries) },
   ], problem => page.getByRole("button", { name: "작업실 열기" }).click().catch(() => {
     throw problem("작업실 열기 버튼 조작 실패");
   }));
   await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
+}
+
+const networkFailures = [
+  "ERR_CONNECTION_FAILED", "ERR_CONNECTION_RESET", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_CLOSED",
+  "ERR_CONNECTION_ABORTED", "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_ABORTED", "ERR_EMPTY_RESPONSE",
+];
+
+function connectionFailure(request) {
+  const detail = request.failure()?.errorText;
+  const code = networkFailures.find(name => detail === "net::" + name);
+  return code ? `연결 실패 (${code})` : "연결 실패";
 }
 
 export async function checkFirstReads(page, base, stage, reads, open) {
@@ -218,7 +230,7 @@ export async function checkFirstReads(page, base, stage, reads, open) {
     read.state = "응답 대기";
     try {
       const response = await request.response();
-      if (!response) read.state = "연결 실패";
+      if (!response) read.state = connectionFailure(request);
       else if (response.status() !== 200) read.state = "HTTP " + response.status();
       else if (read.statusOnly) read.state = "완료";
       else {

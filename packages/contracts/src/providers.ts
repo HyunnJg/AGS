@@ -85,6 +85,12 @@ export interface ProviderOption {
   enabled: boolean;
   defaultModel: string;
 }
+export function isChatProviderList(rows: unknown): rows is ProviderOption[] {
+  return Array.isArray(rows) && rows.length > 0 && rows.every(row =>
+    supportsRole(row?.id, "chat") && typeof row.enabled === "boolean" && typeof row.defaultModel === "string"
+  );
+}
+
 export function isModelSelection(value: unknown): value is ModelSelection {
   if (!value || typeof value !== "object" || !("provider" in value) || !("model" in value)) return false;
   if (value.provider === "mock") return value.model === "";

@@ -2,10 +2,11 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } fr
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, isWorkspaceId, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
 import type { SearchLocation, WorkspaceCatalog, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
-import { type ReadState, useRetryableRead } from "./useRetryableRead.ts";
+import { type ReadFailure, type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 
 export type StartupList = {
   state: ReadState;
+  failure: ReadFailure | undefined;
   attempt: number;
   retry(): void;
 };
@@ -172,6 +173,12 @@ export function StartupProjects({token, onCatalog}: {token: string; onCatalog(ca
   </div>;
 }
 
+function modelListNotice(failure: ReadFailure | undefined, inChat = false) {
+  if (failure === "connection") return "모델 목록을 받지 못했습니다. 작업실 연결을 확인하세요.";
+  if (failure === "response") return "모델 목록 응답을 확인할 수 없습니다.";
+  return inChat ? "모델 목록을 불러오지 못해 전송할 수 없습니다." : "모델 목록을 불러오지 못했습니다.";
+}
+
 export function StartupModels({providers, input}: {providers: StartupList; input: RefObject<HTMLTextAreaElement | null>}) {
   const {state, attempt, retry} = providers;
   const button = useRef<HTMLButtonElement>(null);
@@ -184,7 +191,7 @@ export function StartupModels({providers, input}: {providers: StartupList; input
   if (state === "ready") return null;
   return <div className="send-controls sent-history">
     {state === "failed"
-      ? <span role="alert">모델 목록을 불러오지 못해 전송할 수 없습니다.</span>
+      ? <span role="alert">{modelListNotice(providers.failure, true)}</span>
       : <output>{state === "slow" ? "모델 목록을 기다리고 있습니다." : "모델 목록을 불러오고 있습니다."}</output>}
     {(state !== "loading" || attempt > 0) && <button ref={button} type="button" aria-disabled={state === "loading"}
       onFocus={() => { resume.current = true; }} onBlur={() => { resume.current = false; }}
@@ -208,7 +215,9 @@ export function StartupLists({ sessions, providers }: { sessions: StartupList; p
 
   if (!failed && !slow) return <output>작업실을 열고 있습니다.</output>;
   return <>
-    {failed && <p className="startup-notice" role="alert">{failed}을 불러오지 못했습니다.</p>}
+    {failed && <p className="startup-notice" role="alert">
+      {sessions.state === "failed" ? `${failed}을 불러오지 못했습니다.` : modelListNotice(providers.failure)}
+    </p>}
     {slow && <output className="startup-notice">
       {slow}을 기다리고 있습니다.
       <span>{failed ? "버튼을 누르면 두 목록을 다시 읽습니다." : "기다리거나 다시 불러올 수 있습니다."}</span>

@@ -57,7 +57,7 @@ import { api, changeSessionSection, chatEvents, createSectionChat, outputBudgetM
 import {
   isModelSelection,
   providerNames,
-  supportsRole,
+  isChatProviderList,
   workspaceToolModes,
   folderShareFlags,
   isFolderProvider,
@@ -985,9 +985,7 @@ function Workspace({ token }: { token: string }) {
     }
   });
   const applyOptions = useCallback((rows: ProviderOption[]) => {
-    if (!Array.isArray(rows) || !rows.length || rows.some(row =>
-      !supportsRole(row?.id, "chat") || typeof row.enabled !== "boolean" || typeof row.defaultModel !== "string"
-    )) throw new Error("모델 목록을 불러오지 못했습니다.");
+    if (!isChatProviderList(rows)) throw new Error("모델 목록을 불러오지 못했습니다.");
     setOptions(rows);
   }, []);
   const providerList = useStartupList(token, "/api/providers", applyOptions);
