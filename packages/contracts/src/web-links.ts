@@ -1,9 +1,16 @@
-import { validSessionTitle } from "./sessions.ts";
+import { isWorkspaceId, validSessionTitle } from "./sessions.ts";
 
 export type WebLinkInput = { name: string; url: string };
 export type GitHubAccount = { id: number; login: string };
-export type GitHubAccessState = "cli" | "connected" | "temporary" | "rejected" | "disconnected";
+const githubAccessStates = ["cli", "connected", "temporary", "rejected", "disconnected"] as const;
+export type GitHubAccessState = typeof githubAccessStates[number];
 export type WebLink = WebLinkInput & { id: string; revision: number; github?: GitHubAccessState; githubAccount?: GitHubAccount };
+
+export function validAccount(value: unknown): value is GitHubAccount {
+  return !!value && typeof value === "object" && "id" in value && typeof value.id === "number" &&
+    Number.isSafeInteger(value.id) && value.id > 0 && "login" in value && typeof value.login === "string" &&
+    /^[a-zA-Z0-9-]{1,39}$/.test(value.login);
+}
 
 // The same check applies to pasted links and links read from a restored workspace.
 export function webLinkInput(value: unknown): WebLinkInput | undefined {
@@ -19,6 +26,20 @@ export function webLinkInput(value: unknown): WebLinkInput | undefined {
     }
     return { name: value.name.trim(), url: url.href };
   } catch { return; }
+}
+
+export function isWebLinkList(rows: unknown): rows is WebLink[] {
+  if (!Array.isArray(rows)) return false;
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const input = webLinkInput(row);
+    if (!input || input.name !== row.name || input.url !== row.url ||
+      !isWorkspaceId(row.id) || ids.has(row.id) || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
+      (row.github !== undefined && !githubAccessStates.includes(row.github)) ||
+      (row.github === "cli" ? !validAccount(row.githubAccount) : row.githubAccount !== undefined)) return false;
+    ids.add(row.id);
+  }
+  return true;
 }
 
 // Reject pasted tokens on new writes without making a legacy list impossible to open or edit.

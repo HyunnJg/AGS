@@ -2,7 +2,8 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { WorkflowPath } from "../../../packages/contracts/src/extensions.ts";
 import { api } from "./api.ts";
 
-type ReadPath = "/api/sessions" | "/api/providers" | "/api/projects" | `/api/sessions/${string}` | `${WorkflowPath}/history` | `${WorkflowPath}/history/${string}`;
+type ReadPath = "/api/sessions" | "/api/providers" | "/api/projects" | `/api/sessions/${string}` |
+  `/api/projects/${string}/sections/${string}/web-links` | `${WorkflowPath}/history` | `${WorkflowPath}/history/${string}`;
 export type ReadState = "loading" | "slow" | "failed" | "ready";
 export type ReadFailure = "connection" | "request" | "response";
 
