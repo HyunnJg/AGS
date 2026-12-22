@@ -52,7 +52,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { CallDetail } from "./CallHistory.tsx";
 import { PartialReplyStatus } from "./PartialReplyStatus.tsx";
-import { turnStatusLabel, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
+import { isSessionList, turnStatusLabel, type CustomPresetSummary, type Preset, type Session, type Turn, type TurnSearchHit } from "../../../packages/contracts/src/sessions.ts";
 import { api, changeSessionSection, chatEvents, createSectionChat, outputBudgetMessage } from "./api.ts";
 import {
   isModelSelection,
@@ -74,7 +74,8 @@ import type { ReviewMedia } from "../../../packages/contracts/src/reviews.ts";
 import { SettingsCenter, type SettingsPosition } from "./SettingsCenter.tsx";
 import { initializeTheme } from "./theme-preferences.ts";
 import { StartupStyles } from "./StartupStyles.tsx";
-import { checkedHistory, type HistoryResponse, SentHistory, StartupHistory, type StartupList, StartupLists, StartupModels, StartupProjects, useStartupList } from "./StartupLists.tsx";
+import { checkedHistory, type HistoryResponse, SentHistory, StartupHistory, type StartupList, StartupLists, StartupModels, StartupProjects } from "./StartupLists.tsx";
+import { useRetryableRead } from "./useRetryableRead.ts";
 import "./style.css";
 
 function Mark() {
@@ -973,7 +974,9 @@ function Workspace({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [options, setOptions] = useState<ProviderOption[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
-  const sessionList = useStartupList<Session>(token, "/api/sessions", async (rows, signal) => {
+  const sessionList = useRetryableRead(token, "/api/sessions", async (rows, signal) => {
+    // Draft restoration removes entries for deleted sessions. Never give it a partial list.
+    if (!isSessionList(rows)) throw new Error();
     const saved = await restoreDrafts(token, rows, signal);
     if (signal.aborted) return;
     setDrafts(saved.drafts);
@@ -988,7 +991,7 @@ function Workspace({ token }: { token: string }) {
     if (!isChatProviderList(rows)) throw new Error("모델 목록을 불러오지 못했습니다.");
     setOptions(rows);
   }, []);
-  const providerList = useStartupList(token, "/api/providers", applyOptions);
+  const providerList = useRetryableRead(token, "/api/providers", applyOptions);
   const sessionsReady = sessionList.state === "ready";
   const ready = sessionsReady && providerList.state === "ready";
   useDesktopResume(sessionsReady, id, drafts);
@@ -1279,6 +1282,22 @@ function Workspace({ token }: { token: string }) {
   const activity = (key: string, active: boolean) =>
     setRunning((prev) => (active ? [...prev, key] : prev.filter((item) => item !== key)));
   const mounted = sessionsReady ? sessions.filter((s) => s.id === id || running.includes(s.id)) : [];
+  // Another window may have created the target since this sidebar loaded.
+  async function loadMissingSession(target: string, signal: AbortSignal, missing: string) {
+    let rows: unknown;
+    try {
+      rows = await (await api(token, "/api/sessions", "GET", undefined, signal)).json();
+    } catch {
+      // Do not expose browser errors or fragments of a malformed response in the dialog.
+      throw new Error("대화 목록을 불러오지 못했습니다. 같은 항목을 다시 선택하세요.");
+    }
+    if (signal.aborted) return;
+    if (!isSessionList(rows)) throw new Error("대화 목록을 확인하지 못했습니다. 같은 항목을 다시 선택하세요.");
+    const found = rows.find(row => row.id === target);
+    if (!found) throw new Error(missing);
+    setSessions(previous => previous.some(row => row.id === target) ? previous : [found, ...previous]);
+    return found;
+  }
   const select = useCallback((id: string, keepSearch = false, hit?: TurnSearchHit) => {
     if (sidebar.current?.matches(":modal")) {
       sidebar.current.close();
@@ -1453,16 +1472,9 @@ function Workspace({ token }: { token: string }) {
         </div>
         {ready && <ConversationSearch token={token} query={sessionQuery} setQuery={setSessionQuery}
           scope={searchScope} setScope={setSearchScope} openHit={async (hit, close, signal) => {
-          // Another tab may have created the conversation since this sidebar loaded.
-          let session = sessions.find(s => s.id === hit.sessionId);
-          if (!session) {
-            const rows: Session[] = await (await api(token, "/api/sessions", "GET", undefined, signal)).json();
-            const found = rows.find(s => s.id === hit.sessionId);
-            if (signal.aborted) return;
-            if (!found) throw new Error("검색한 대화를 찾을 수 없습니다.");
-            session = found;
-            setSessions(prev => prev.some(s => s.id === found.id) ? prev : [found, ...prev]);
-          }
+          const session = sessions.find(s => s.id === hit.sessionId) ??
+            await loadMissingSession(hit.sessionId, signal, "검색한 대화를 찾을 수 없습니다.");
+          if (!session || signal.aborted) return;
           close();
           setShowArchived(Boolean(session.archived));
           select(hit.sessionId, true, hit);
@@ -1558,15 +1570,9 @@ function Workspace({ token }: { token: string }) {
         setWorkListOpen(false);
         openMedia(item.kind,workListButton.current,item.id);
       }} openReview={async (item, signal) => {
-        let owner = sessions.find(s => s.id === item.requester);
-        if (!owner) {
-          const rows: Session[] = await (await api(token, "/api/sessions", "GET", undefined, signal)).json();
-          if (signal.aborted) return;
-          const found = rows.find(s => s.id === item.requester);
-          if (!found) throw new Error("검토를 요청한 대화를 찾을 수 없습니다.");
-          owner = found;
-          setSessions(previous => previous.some(s => s.id === found.id) ? previous : [found, ...previous]);
-        }
+        const owner = sessions.find(s => s.id === item.requester) ??
+          await loadMissingSession(item.requester, signal, "검토를 요청한 대화를 찾을 수 없습니다.");
+        if (!owner || signal.aborted) return;
         select(owner.id);
         setShowArchived(Boolean(owner.archived));
         panelOpener.current = workListButton.current;

@@ -3067,6 +3067,7 @@ for (const [fault, expected] of [
   ["script", "화면 스크립트 연결 실패"],
   ["style", "화면 스타일 실패"],
   ["list", "대화 목록 HTTP 503"],
+  ["invalidSession", "대화 목록 응답 확인 실패"],
   ["presence", "대화 존재 확인 HTTP 503"],
   ["broken", "대화 존재 확인 응답 확인 실패"],
   ["other", "대화 존재 확인 응답 확인 실패"],
@@ -3083,7 +3084,8 @@ for (const [fault, expected] of [
     const body = "SENSITIVE_FIXTURE_" + token;
     if (fault === "script") await page.route(base + "/app.js", route => route.abort("connectionfailed"));
     if (fault === "style") await page.route(base + "/app.css", route => route.fulfill({status:503, body}));
-    await page.route(list, route => route.fulfill(fault === "list" ? {status:503, body} : {json:[extra]}));
+    const listed = fault === "invalidSession" ? {...extra, archived:body} : extra;
+    await page.route(list, route => route.fulfill(fault === "list" ? {status:503, body} : {json:[listed]}));
     await page.route(list + "/presence", route => {
       if (fault === "presence") return route.fulfill({status:503, body});
       if (fault === "broken") return route.fulfill({body});
@@ -3115,6 +3117,7 @@ test("작업실 진입 진단은 알려지지 않은 브라우저 실패 문구�
 for (const [stage,api,occurrence,fault,expected] of [
   ["인증","sessions",1,"http","인증 HTTP 503"],
   ["대화 목록","sessions",2,"disconnect","대화 목록 연결 실패"],
+  ["대화 목록","sessions",2,"duplicate","대화 목록 응답 확인 실패"],
   ["모델 목록","providers",1,"connectionfailed","모델 목록 연결 실패 (ERR_CONNECTION_FAILED)"],
   ["모델 목록","providers",1,"connectionreset","모델 목록 연결 실패 (ERR_CONNECTION_RESET)"],
   ["모델 목록","providers",1,"connectionrefused","모델 목록 연결 실패 (ERR_CONNECTION_REFUSED)"],
@@ -3132,6 +3135,10 @@ for (const [stage,api,occurrence,fault,expected] of [
       if (++attempts!==occurrence) return r.continue();
       if (fault==="disconnect") return r.abort("connectionfailed");
       if (fault.startsWith("connection") || fault==="aborted") return r.abort(fault);
+      if (fault==="duplicate") {
+        const session={id:crypto.randomUUID(), title:"SENSITIVE_FIXTURE_"+token, provider:"mock", model:"", preset:"general"};
+        return r.fulfill({json:[session,session]});
+      }
       if (fault==="invalid") return r.fulfill({json:[{id:"mock", enabled:"SENSITIVE_FIXTURE_"+token, defaultModel:""}]});
       if (fault==="empty") return r.fulfill({json:[]});
       return r.fulfill({status:fault==="http"?503:200,body:"SENSITIVE_FIXTURE_"+token});
@@ -3143,6 +3150,67 @@ for (const [stage,api,occurrence,fault,expected] of [
       return true;
     });
     assert.equal(attempts,occurrence,"실패한 첫 요청을 다음 조회로 대체하지 않는다");
+  });
+}
+
+for (const source of ["본문 검색", "도착한 독립 검토"]) {
+  test(`${source}에서 다른 창의 대화 목록이 잘못되면 현재 초안을 유지하고 같은 항목을 다시 연다`, {timeout:30_000}, async t => {
+    const {page, base, token, pageErrors} = await openBrowserWorkspace(t);
+    const headers = {authorization:"Bearer " + token};
+    const list = base + "/api/sessions";
+    await page.getByRole("button", {name:"첫 대화 시작"}).click();
+    const draft = page.locator('.composer textarea[aria-label="메시지"]');
+    await draft.fill("기존 대화에 남길 초안");
+    const selected = () => page.evaluate(() => sessionStorage.getItem("ags-session"));
+    const original = await selected();
+    // Create the target after this window loaded its sidebar.
+    const other = await (await page.request.post(list, {headers})).json();
+    const path = list + "/" + other.id;
+    const search = source === "본문 검색";
+    const dialog = page.getByRole("dialog", {name:search ? "대화 본문 검색" : "작업 목록", exact:true});
+    const message = "작품 표기 최종 확인";
+    if (search) {
+      assert.ok((await page.request.post(path + "/chat", {headers, data:{message}})).ok());
+      await page.getByRole("combobox", {name:"대화 검색 범위"}).selectOption("body");
+      const input = page.getByRole("searchbox", {name:"본문 검색어"});
+      await input.fill(message);
+      await input.press("Enter");
+    } else {
+      assert.ok((await page.request.put(base + "/api/settings/collaboration", {headers, data:{enabled:true}})).ok());
+      assert.ok((await page.request.post(path + "/review", {headers, data:{
+        id:crypto.randomUUID(), approved:true, target:{provider:"mock", model:""}, message,
+      }})).ok());
+      await page.getByRole("button", {name:"작업 목록", exact:true}).click();
+    }
+    const item = dialog.getByRole("button", {name:search ? /1턴.*질문/ : /작품 표기 최종 확인/});
+    await item.waitFor({timeout:5000});
+    const calls = {lists:0, history:0, writes:0};
+    page.on("request", req => {
+      if (req.url() === list) calls.lists++;
+      if (req.url() === path) calls.history++;
+      if (req.method() !== "GET" && /\/(chat|review|acknowledge|search)$/.test(req.url())) calls.writes++;
+    });
+    const wrong = search ? [{...other, title:{private:"PRIVATE_FIXTURE"}}] : [other, {...other, archived:true}];
+    for (const failure of [{json:wrong}, {body:"PRIVATE_FIXTURE"}, {json:[]}]) {
+      await page.route(list, route => route.fulfill(failure), {times:1});
+      await Promise.all([page.waitForResponse(list), item.click()]);
+      await page.waitForFunction(id => sessionStorage.getItem("ags-session") !== id ||
+        document.querySelector("dialog[open] [role=alert]"), original);
+      assert.ok(await selected() === original, "검증하기 전에 다른 대화로 이동했습니다.");
+      const notice = await dialog.getByRole("alert").innerText();
+      assert.match(notice, failure.json?.length === 0 ? /대화를 찾을 수 없/ : /대화 목록/);
+      assert.ok(!notice.includes("PRIVATE_FIXTURE") && !notice.includes(base));
+      assert.equal(await draft.inputValue(), "기존 대화에 남길 초안");
+      assert.equal(calls.history, 0);
+    }
+    await item.click();
+    await dialog.waitFor({state:"hidden"});
+    if (search) await page.locator("article:focus .user-message").filter({hasText:message}).waitFor();
+    else await page.getByLabel("반영할 검토 내용").waitFor();
+    assert.ok(await selected() === other.id);
+    assert.deepEqual(calls, {lists:4, history:1, writes:0});
+    assert.equal(await page.evaluate(id => sessionStorage.getItem("ags-draft:" + id), original), "기존 대화에 남길 초안");
+    assert.deepEqual(pageErrors, []);
   });
 }
 

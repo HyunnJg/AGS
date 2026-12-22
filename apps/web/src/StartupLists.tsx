@@ -11,30 +11,6 @@ export type StartupList = {
   retry(): void;
 };
 
-// Draft restoration removes entries for deleted sessions. Never give it a partial list.
-function validSessions(rows: Session[]) {
-  const ids = new Set<string>();
-  for (const row of rows) {
-    if (!isWorkspaceId(row?.id) || ids.has(row.id) || typeof row.title !== "string" ||
-      !isModelSelection(row) || !isPreset(row.preset) ||
-      (row.archived !== undefined && typeof row.archived !== "boolean") ||
-      (row.sectionRevision !== undefined && (!Number.isSafeInteger(row.sectionRevision) || row.sectionRevision < 0)) ||
-      (row.projectId != null && !isWorkspaceId(row.projectId)) || (row.sectionId != null && !isWorkspaceId(row.sectionId)) ||
-      [row.projectName, row.sectionName, row.sectionLabel].some(name => name != null && typeof name !== "string")) {
-      return false;
-    }
-    ids.add(row.id);
-  }
-  return true;
-}
-
-export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/providers", apply: (rows: T[], signal: AbortSignal) => void | Promise<void>): StartupList {
-  return useRetryableRead(token, path, (rows, signal) => {
-    if (!Array.isArray(rows) || (path === "/api/sessions" && !validSessions(rows))) throw new Error();
-    return apply(rows, signal);
-  });
-}
-
 export type HistoryResponse = {session: Session; turns: Turn[]};
 
 function validDigest(value: unknown) {
