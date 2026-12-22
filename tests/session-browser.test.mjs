@@ -5294,8 +5294,11 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
   const scopeRequests = [];
   const trackScope = req => { if (req.url().endsWith("/workspace-read")) scopeRequests.push(req); };
   page.on("request", trackScope);
+  const composition = page.getByRole("button", {name:/^이번 전송 구성/});
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:850});
+    // History can still be loading. Measure only after the controls above the composer mount.
+    await composition.waitFor();
     const messages = page.locator(".conversation:visible .messages");
     const before = await messages.boundingBox();
     await openFolderReadOptions(page);
@@ -5307,7 +5310,7 @@ for (const provider of Object.keys(sharingProviders)) test(`${provider}에 승�
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
     assert.equal((await messages.boundingBox()).height,before.height);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", {name:/^이번 전송 구성/}).and(page.locator(":focus")).waitFor();
+    await composition.and(page.locator(":focus")).waitFor();
     await options.waitFor({state:"hidden"});
   }
   assert.equal(scopeRequests.length,0);
