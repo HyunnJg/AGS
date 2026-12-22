@@ -3750,11 +3750,12 @@ test("전송 후 저장 기록만 다시 확인하고 답변과 이어 쓰는 �
   const held = Promise.withResolvers();
   await page.route(path, async route => {
     if (++attempt === 1) return route.fulfill({status:503});
-    if (attempt === 5) return held.resolve(route);
+    if (attempt === 6) return held.resolve(route);
     const data = await (await route.fetch()).json();
     if (attempt === 2) data.turns = [null];
     if (attempt === 3) data.session.id = "another";
     if (attempt === 4) data.turns = [];
+    if (attempt === 5) data.turns[0].workspaceReads = [{tool:"search_workspace", path:"", query:"교정", hits:[null]}];
     await route.fulfill({json:data});
   });
   await draft.press("Enter");
@@ -3765,7 +3766,7 @@ test("전송 후 저장 기록만 다시 확인하고 답변과 이어 쓰는 �
   await draft.fill("다음 질문 초안");
   assert.ok(await send.isDisabled());
   await draft.press("Enter");
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     await Promise.all([page.waitForResponse(path), retry.press("Enter")]);
     await failed.waitFor();
     assert.equal(await page.locator(".reply").innerText(), reply);
@@ -3783,7 +3784,7 @@ test("전송 후 저장 기록만 다시 확인하고 답변과 이어 쓰는 �
   assert.equal(await page.locator("article").count(), 1);
   assert.equal(await page.locator(".reply").innerText(), reply);
   await page.getByRole("heading", {name:/교정할 부분/}).waitFor();
-  assert.deepEqual(calls, {history:5, sends:1, documents:0});
+  assert.deepEqual(calls, {history:6, sends:1, documents:0});
   assert.deepEqual(pageErrors, []);
 });
 
@@ -3885,6 +3886,62 @@ async function conversationHistoryWorkspace(t) {
   });
   return {page, path, id, draft, retry, reads, pageErrors};
 }
+
+test("대화 기록의 폴더 조회 근거가 잘못되면 초안을 유지하고 원본 식별자가 없는 이전 기록도 다시 읽는다", {timeout:30_000}, async t => {
+  const {page, path, id, draft, retry, reads, pageErrors} = await conversationHistoryWorkspace(t);
+  const hit = {path:"교정.md", line:2, version:"a".repeat(64)};
+  const search = {tool:"search_workspace", path:"", query:"교정", matched:true};
+  const file = {tool:"read_file", path:hit.path, version:hit.version, start:4, end:6};
+  const invalid = [
+    {workspaceReads:[null]},
+    {workspaceReads:{}},
+    {workspaceReads:[{...search, hits:[hit, {path:"후보.md", line:1}]}]},
+    {workspaceReads:[{...search, hit:{...hit, line:0}}]},
+    {workspaceReads:[{...search, hits:{}}]},
+    {workspaceReads:[{...search, matched:"false"}]},
+    {workspaceReads:[{...file, end:3}]},
+    {workspaceReads:[{...file, version:"not-a-version"}]},
+    {workspaceReads:[{...file, path:42}]},
+    {workspaceReads:[{tool:"list_entries", path:"", count:-1}]},
+    {workspaceReads:[{tool:"other", path:""}]},
+    {workspaceReads:[file], workspaceSource:{project:id, rootKey:null}},
+    {workspaceReads:[file], workspaceSource:{project:"bad", rootKey:"b".repeat(64)}},
+  ];
+  let attempt = 0;
+  await page.route(path, async route => {
+    const data = await (await route.fetch()).json();
+    const first = data.turns[0];
+    if (attempt < invalid.length) Object.assign(first, invalid[attempt++]);
+    else {
+      first.workspaceReads = [search, file];
+      data.turns.push({...first, id:crypto.randomUUID(), workspaceReads:[{...search, hit}]},
+        {...first, id:crypto.randomUUID(), workspaceReads:[{tool:"list_entries", path:"", failed:true}]});
+    }
+    await route.fulfill({json:data});
+  });
+  await page.reload();
+  const failed = page.getByRole("alert").filter({hasText:"대화 내용을 불러오지 못했습니다"});
+  for (let i = 0; i < invalid.length; i++) {
+    await failed.waitFor({timeout:5000}).catch(error => {
+      assert.deepEqual(pageErrors, []);
+      throw error;
+    });
+    assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+    assert.ok(await page.getByRole("button", {name:"전송 ↑"}).isDisabled());
+    assert.equal(await page.locator(".reply").count(), 0);
+    await Promise.all([page.waitForResponse(path), retry.press("Enter")]);
+  }
+  await draft.and(page.locator(":focus")).waitFor();
+  const sources = page.getByRole("region", {name:"답변 근거"});
+  await sources.first().getByText(/이전 조회 기록/).waitFor();
+  assert.match(await sources.first().innerText(), /교정\.md · 4–6줄/);
+  assert.match(await sources.last().innerText(), /교정\.md · 2줄/);
+  assert.equal(await sources.getByRole("button").count(), 0);
+  assert.equal(await draft.inputValue(), "아직 보내지 않은 초안");
+  assert.ok(await page.getByRole("button", {name:"전송 ↑"}).isEnabled());
+  assert.deepEqual(reads, {history:invalid.length + 1, sessions:1, providers:1, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
 
 test("열린 대화의 조회가 404여도 삭제가 확인되지 않으면 초안을 지키고 재시도 때 이전 확인을 취소한다", {timeout:30_000}, async t => {
   const {page, path, id, draft, retry, reads, pageErrors} = await conversationHistoryWorkspace(t);
@@ -4331,6 +4388,10 @@ test("다른 창의 답변 갱신은 진행 중인 턴이 빠지거나 잘못된
   await page.route(path, route => {
     if (++attempts === 1) return route.fulfill({json:{...snapshot, turns:[null]}});
     if (attempts === 2) return route.fulfill({json:{...snapshot, turns:[...snapshot.turns, ...snapshot.turns]}});
+    if (attempts === 3) return route.fulfill({json:{...snapshot, turns:[{
+      ...snapshot.turns[0], reply:"잘못된 근거가 있는 답변", status:"completed",
+      workspaceReads:[{tool:"search_workspace", path:"", query:"교정", hits:[{path:"후보.md", line:1}]}],
+    }]}});
     return next.resolve(route);
   });
   await refresh.fulfill({json:{...snapshot, turns:[]}});
@@ -4347,7 +4408,7 @@ test("다른 창의 답변 갱신은 진행 중인 턴이 빠지거나 잘못된
   assert.equal(await notice.count(), 0);
   assert.ok(await send.isEnabled());
   assert.equal(await draft.inputValue(), "확인 중에 이어 쓴 초안");
-  assert.deepEqual(reads, {history:5, sessions:1, providers:1, documents:1, writes:0});
+  assert.deepEqual(reads, {history:6, sessions:1, providers:1, documents:1, writes:0});
   assert.deepEqual(pageErrors, []);
 });
 
