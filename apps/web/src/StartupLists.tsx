@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, isWorkspaceId, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
-import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import type { SearchLocation, WorkspaceCatalog, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 
 export type StartupList = {
@@ -36,6 +36,35 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
 
 export type HistoryResponse = {session: Session; turns: Turn[]};
 
+function validDigest(value: unknown) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function validLocation(hit: SearchLocation) {
+  return typeof hit?.path === "string" && hit.path.length > 0 && validDigest(hit.version) &&
+    Number.isSafeInteger(hit.line) && hit.line > 0;
+}
+
+function validWorkspaceRead(read: WorkspaceRead) {
+  if (typeof read?.path !== "string" || (read.failed !== undefined && typeof read.failed !== "boolean")) return false;
+  switch (read.tool) {
+    case "read_file":
+      return read.path.length > 0 && validDigest(read.version) && Number.isSafeInteger(read.start) &&
+        read.start > 0 && Number.isSafeInteger(read.end) && read.end >= read.start;
+    case "list_entries":
+      return (read.limited === undefined || typeof read.limited === "boolean") &&
+        (read.count === undefined ? read.failed === true : Number.isSafeInteger(read.count) && read.count >= 0);
+    case "search_workspace":
+      // Older searches may record only a match flag or a single location.
+      return read.path === "" && typeof read.query === "string" &&
+        [read.matched, read.limited, read.skipped].every(flag => flag === undefined || typeof flag === "boolean") &&
+        (read.hit === undefined || validLocation(read.hit)) &&
+        (read.hits === undefined || (Array.isArray(read.hits) && read.hits.every(validLocation)));
+    default:
+      return false;
+  }
+}
+
 export function checkedHistory(data: HistoryResponse, sessionId: string): HistoryResponse {
   if (data?.session?.id !== sessionId || typeof data.session.title !== "string" || !Array.isArray(data.turns)) {
     throw new Error();
@@ -45,6 +74,13 @@ export function checkedHistory(data: HistoryResponse, sessionId: string): Histor
     if (typeof turn?.id !== "string" || !turn.id || ids.has(turn.id) || typeof turn.message !== "string" ||
       typeof turn.reply !== "string" || typeof turn.provider !== "string" || typeof turn.model !== "string" ||
       typeof turn.status !== "string" || !Object.hasOwn(turnStatusLabels, turn.status)) throw new Error();
+    const { workspaceReads, workspaceSource } = turn;
+    if (workspaceReads !== undefined && (!Array.isArray(workspaceReads) || !workspaceReads.every(validWorkspaceRead))) {
+      throw new Error();
+    }
+    if (workspaceSource !== undefined && (!isWorkspaceId(workspaceSource?.project) || !validDigest(workspaceSource.rootKey))) {
+      throw new Error();
+    }
     ids.add(turn.id);
   }
   return data;
