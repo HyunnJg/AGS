@@ -193,52 +193,91 @@ async function enterEmptyWorkspace(page, login, base, token) {
   await login.fill(token);
   // The login probe and the workspace each read sessions. Bind checks to the
   // original requests so a later badge poll cannot hide a failed first read.
-  const reads = [
-    { name: "인증", api: "sessions" },
-    { name: "대화 목록", api: "sessions", valid: Array.isArray },
-    { name: "모델 목록", api: "providers", valid: rows => Array.isArray(rows) && rows.length > 0 },
-    { name: "작업 목록", api: "tasks", valid: rows => Array.isArray(rows?.approvals) &&
+  await checkFirstReads(page, base, "작업실 진입", [
+    // Login checks only the status and never consumes this response body.
+    { name: "인증", path: "/api/sessions", statusOnly: true },
+    { name: "대화 목록", path: "/api/sessions", valid: Array.isArray },
+    { name: "모델 목록", path: "/api/providers", valid: rows => Array.isArray(rows) && rows.length > 0 },
+    { name: "작업 목록", path: "/api/tasks", valid: rows => Array.isArray(rows?.approvals) &&
       Array.isArray(rows.reviews) && Array.isArray(rows.recoveries) },
-  ];
+  ], problem => page.getByRole("button", { name: "작업실 열기" }).click().catch(() => {
+    throw problem("작업실 열기 버튼 조작 실패");
+  }));
+  await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
+}
+
+export async function checkFirstReads(page, base, stage, reads, open) {
   const ready = Promise.withResolvers();
   // Never forward Playwright errors or JSON snippets containing URLs, tokens or user data.
   const problem = reason => new Error([reason, ...reads.map(item =>
     item.name + " " + (item.state ?? "요청 전"))].join(" · "));
   const observe = async request => {
-    if (request.method() !== "GET") return;
-    const read = reads.find(item => !item.state && request.url() === base + "/api/" + item.api);
+    const read = reads.find(item => !item.state && request.method() === (item.method ?? "GET") &&
+      request.url() === base + item.path);
     if (!read) return;
     read.state = "응답 대기";
     try {
       const response = await request.response();
       if (!response) read.state = "연결 실패";
       else if (response.status() !== 200) read.state = "HTTP " + response.status();
+      else if (read.statusOnly) read.state = "완료";
       else {
         read.state = "본문 대기";
-        read.state = !read.valid || read.valid(await response.json()) ? "완료" : "응답 확인 실패";
+        const valid = read.valid ? read.valid(await response.json(), request) : (await response.body()).length > 0;
+        read.state = valid ? "완료" : "응답 확인 실패";
       }
     } catch {
       read.state = "응답 확인 실패";
     }
-    if (read.state !== "완료") ready.reject(problem("작업실 진입 실패"));
+    if (read.state !== "완료") ready.reject(problem(stage + " 실패"));
     else if (reads.every(item => item.state === "완료")) ready.resolve();
   };
   page.on("request", observe);
-  const timer = setTimeout(() => ready.reject(problem("작업실 진입 시간 초과")), browserTimeout);
+  const deadline = Promise.withResolvers();
+  const timer = setTimeout(() => {
+    const reason = reads.every(item => item.state === "완료") ? " 화면 대기 시간 초과" : " 시간 초과";
+    deadline.reject(problem(stage + reason));
+  }, browserTimeout);
   try {
-    // Some tests stop the server as soon as we return. The empty screen alone
-    // does not guarantee that the first task response body has been read.
-    await Promise.all([
-      ready.promise,
-      page.getByRole("button", { name: "작업실 열기" }).click().catch(() => {
-        throw problem("작업실 열기 버튼 조작 실패");
-      }),
-    ]);
+    // The first response bodies and the resulting UI share one deadline.
+    await Promise.race([Promise.all([ready.promise, open(problem)]), deadline.promise]);
   } finally {
     clearTimeout(timer);
     page.off("request", observe);
   }
-  await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
+}
+
+// A failed presence lookup produces the same alert as a confirmed list omission.
+// Require both the server's actual answer and the recovery UI before retrying.
+export async function expectDraftRestoreWarning(page, base, listedId, missing) {
+  const expected = new Set(missing);
+  function confirmed(data, request) {
+    const body = request.postDataJSON();
+    const ids = body?.ids;
+    return Array.isArray(ids) && Object.keys(body).length === 1 &&
+      ids.length === expected.size && new Set(ids).size === expected.size &&
+      Array.isArray(data?.sessions) && data.sessions.length === ids.length &&
+      ids.every((id, i) => expected.has(id) && data.sessions[i]?.id === id && data.sessions[i].exists === true);
+  }
+  await checkFirstReads(page, base, "초안 복원", [
+    { name: "문서", path: "/" },
+    { name: "화면 스크립트", path: "/app.js" },
+    { name: "대화 목록", path: "/api/sessions", valid: rows =>
+      Array.isArray(rows) && rows.length === 1 && rows[0]?.id === listedId },
+    { name: "대화 존재 확인", method: "POST", path: "/api/sessions/presence", valid: confirmed },
+  ], async problem => {
+    await page.reload().catch(() => { throw problem("초안 복원 문서 열기 실패"); });
+    const warning = page.getByRole("alert").filter({hasText:"대화 목록"});
+    const login = page.getByLabel("로컬 인증 토큰");
+    const styles = page.getByRole("button", {name:"화면 스타일 다시 불러오기"});
+    const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+    await warning.or(login).or(styles).or(draft).first().waitFor().catch(() => {
+      throw problem("초안 복원 안내 대기 실패");
+    });
+    if (await login.isVisible()) throw problem("초안 복원 인증 필요");
+    if (await styles.isVisible()) throw problem("초안 복원 화면 스타일 실패");
+    if (!await warning.isVisible()) throw problem("초안 복원 안내 누락");
+  });
 }
 
 async function initialConnectionFailed(request, page, base) {

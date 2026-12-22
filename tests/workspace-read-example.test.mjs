@@ -3,13 +3,13 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import test from "node:test";
-import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, prepareBrowserWorkspace, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, prepareBrowserWorkspace, checkFirstReads, expectDraftRestoreWarning, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function reviewWorkspace(t) {
   const head="a".repeat(40),baseSha="b".repeat(40);
@@ -2771,20 +2771,16 @@ test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확
   await stop();
   await start(Number(new URL(base).port));
   const extra = await (await page.request.post(url, {headers, data:{provider:"mock", model:""}})).json();
-  const checks = [];
+  let checks = 0;
   page.on("request", request => {
-    if (request.url() === url + "/presence") checks.push(request.postDataJSON());
+    if (request.url() === url + "/presence") checks++;
   });
   await page.route(url, route => route.fulfill({json:[extra]}), {times:1});
-  await page.reload();
-  const problem = page.getByRole("alert").filter({hasText:"대화 목록"});
-  await problem.waitFor();
+  await expectDraftRestoreWarning(page, base, extra.id, [first, second]);
   assert.deepEqual(await saved(), before);
   assert.equal(await selected(), second);
   assert.equal(await draft.count(), 0);
-  assert.equal(checks.length, 1);
-  assert.deepEqual(Object.keys(checks[0]), ["ids"]);
-  assert.deepEqual(checks[0].ids.sort(), [first, second].sort());
+  assert.equal(checks, 1);
   await button("다시 불러오기").click();
   await draft.waitFor();
   assert.equal(await selected(), second);
@@ -2796,7 +2792,7 @@ test("목록에서 빠진 대화의 채팅·미디어 초안은 ID만 묶어 확
   await button("보관함 보기").click();
   await page.locator(".session-link").click();
   assert.equal(await draft.inputValue(), "보관한 대화의 메모");
-  assert.equal(checks.length, 1);
+  assert.equal(checks, 1);
   assert.deepEqual(pageErrors, []);
 });
 
@@ -2996,6 +2992,68 @@ test("작업실 목록 재시도 중 인증이 만료되면 로그인으로 돌�
   assert.equal(sessions, 2);
   assert.deepEqual(pageErrors, []);
 });
+
+for (const [delayed, expected] of [["화면 안내", "문서 완료"], ["문서 본문", "문서 본문 대기"]]) {
+  test(`초안 복원 검사에서 ${delayed} 대기도 같은 20초 안에 끝나야 한다`, async t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const page = new EventEmitter();
+    const body = Promise.withResolvers();
+    const screen = Promise.withResolvers();
+    const pending = checkFirstReads(page, "http://localhost", "초안 복원", [{name:"문서", path:"/"}], () => {
+      page.emit("request", {
+        method: () => "GET", url: () => "http://localhost/",
+        response: async () => ({status: () => 200, body: () => body.promise}),
+      });
+      return screen.promise;
+    });
+    t.mock.timers.tick(11_500);
+    if (delayed === "화면 안내") body.resolve(Buffer.from("ok"));
+    else screen.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(8_500);
+    // Release the late operation so a missing deadline fails instead of hanging.
+    body.resolve(Buffer.from("ok"));
+    screen.resolve();
+    await assert.rejects(pending, error => error.message.includes("시간 초과") && error.message.includes(expected));
+    assert.equal(page.listenerCount("request"), 0);
+  });
+}
+
+for (const [fault, expected] of [
+  ["script", "화면 스크립트 연결 실패"],
+  ["style", "화면 스타일 실패"],
+  ["list", "대화 목록 HTTP 503"],
+  ["presence", "대화 존재 확인 HTTP 503"],
+  ["broken", "대화 존재 확인 응답 확인 실패"],
+  ["other", "대화 존재 확인 응답 확인 실패"],
+  ["absent", "대화 존재 확인 응답 확인 실패"],
+]) {
+  test(`초안 복원 검사에서 ${fault} 오류를 목록 누락 확인으로 오인하지 않는다`, async t => {
+    const {page, base, token} = await openBrowserWorkspace(t);
+    await page.getByRole("button", {name:"첫 대화 시작"}).click();
+    await page.getByRole("textbox", {name:"메시지", exact:true}).fill("비공개 초안");
+    const id = await page.evaluate(() => sessionStorage.getItem("ags-session"));
+    const list = base + "/api/sessions";
+    const headers = {authorization:"Bearer " + token};
+    const extra = await (await page.request.post(list, {headers})).json();
+    const body = "SENSITIVE_FIXTURE_" + token;
+    if (fault === "script") await page.route(base + "/app.js", route => route.abort("connectionfailed"));
+    if (fault === "style") await page.route(base + "/app.css", route => route.fulfill({status:503, body}));
+    await page.route(list, route => route.fulfill(fault === "list" ? {status:503, body} : {json:[extra]}));
+    await page.route(list + "/presence", route => {
+      if (fault === "presence") return route.fulfill({status:503, body});
+      if (fault === "broken") return route.fulfill({body});
+      return route.fulfill({json:{sessions:[{id:fault === "other" ? extra.id : id, exists:fault !== "absent"}]}});
+    });
+    await assert.rejects(expectDraftRestoreWarning(page, base, extra.id, [id]), error => {
+      assert.ok(error.message.includes(expected), "초안 복원 실패 단계 누락");
+      for (const value of [base, token, id, extra.id, "비공개 초안", "SENSITIVE_FIXTURE_"]) {
+        assert.ok(!error.message.includes(value), "초안 복원 진단에 민감한 내용 포함");
+      }
+      return true;
+    });
+  });
+}
 
 // The login probe and the first conversation list use the same URL.
 for (const [stage,api,occurrence,fault,expected] of [
