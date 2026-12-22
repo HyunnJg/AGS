@@ -34,16 +34,24 @@ export function useStartupList<T>(token: string, path: "/api/sessions" | "/api/p
   });
 }
 
-type HistoryResponse = {session: Session; turns: Turn[]};
+export type HistoryResponse = {session: Session; turns: Turn[]};
+
+export function checkedHistory(data: HistoryResponse, sessionId: string): HistoryResponse {
+  if (data?.session?.id !== sessionId || typeof data.session.title !== "string" || !Array.isArray(data.turns)) {
+    throw new Error();
+  }
+  const ids = new Set<string>();
+  for (const turn of data.turns) {
+    if (typeof turn?.id !== "string" || !turn.id || ids.has(turn.id) || typeof turn.message !== "string" ||
+      typeof turn.reply !== "string" || typeof turn.provider !== "string" || typeof turn.model !== "string" ||
+      typeof turn.status !== "string" || !Object.hasOwn(turnStatusLabels, turn.status)) throw new Error();
+    ids.add(turn.id);
+  }
+  return data;
+}
 
 function useHistoryRead(token: string, sessionId: string, apply: (data: HistoryResponse) => void) {
-  return useRetryableRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => {
-    if (data?.session?.id !== sessionId || typeof data.session.title !== "string" || !Array.isArray(data.turns) ||
-      data.turns.some(t => typeof t?.id !== "string" || typeof t.message !== "string" ||
-        typeof t.reply !== "string" || typeof t.provider !== "string" || typeof t.model !== "string" ||
-        !Object.hasOwn(turnStatusLabels, t.status))) throw new Error();
-    apply(data);
-  });
+  return useRetryableRead<HistoryResponse>(token, `/api/sessions/${sessionId}`, data => apply(checkedHistory(data, sessionId)));
 }
 
 export function StartupHistory({token, sessionId, onReady}: {
