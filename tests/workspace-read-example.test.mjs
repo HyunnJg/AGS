@@ -1128,15 +1128,26 @@ async function webExcerptWorkspace(t) {
   await page.reload();
   await page.setViewportSize({width:320,height:568});
   const draft = page.getByRole("textbox",{name:"메시지",exact:true});
-  await draft.fill("기존 교정 초안");
   const dialog = page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
   const button = name => dialog.getByRole("button",{name,exact:true});
   const add = button("초안에 추가");
   const notice = dialog.getByRole("alert");
-  const calls = [];
   const quote = "전시는 금요일에 시작합니다.\n".repeat(12).trim();
+  const calls = {sessions:0, links:0, unexpected:0};
+  // Draft changes also trigger a debounced local POST. Verify its destination
+  // and text separately so its timing cannot turn it into an apparent write.
+  let expectedDraft = "기존 교정 초안";
+  const composition = sessions + "/" + session.id + "/context-preview";
+  const isPreview = req => req.url() === composition && req.method() === "POST" &&
+    req.postDataJSON()?.summaryOnly === true && req.postDataJSON().message === expectedDraft;
+  const waitForPreview = () => page.waitForResponse(response => response.ok() && isPreview(response.request()));
+  await Promise.all([waitForPreview(), draft.fill(expectedDraft)]);
   page.on("request",req=>{
-    if (req.url()===sessions || req.url()===links || req.method()!=="GET") calls.push([req.method(), req.url()]);
+    if (req.method()!=="GET") {
+      if (!isPreview(req)) calls.unexpected++;
+    } else if (req.url()===sessions) calls.sessions++;
+    else if (req.url()===links) calls.links++;
+    else if (!req.url().startsWith(base+"/")) calls.unexpected++;
   });
   async function preview() {
     await openProjectMaterials(page);
@@ -1144,12 +1155,14 @@ async function webExcerptWorkspace(t) {
     await dialog.getByLabel("선택한 발췌").fill(quote);
     await button("미리보기").click();
     await add.waitFor();
-    calls.length = 0;
+    assert.deepEqual(calls,{sessions:0, links:1, unexpected:0});
   }
   async function retry() {
-    await add.click();
+    expectedDraft = `기존 교정 초안\n\n${quote}\n출처 · 전시 안내\nhttps://example.org/guide`;
+    await Promise.all([waitForPreview(), add.click()]);
     await dialog.waitFor({state:"hidden"});
-    assert.equal(await draft.inputValue(),`기존 교정 초안\n\n${quote}\n출처 · 전시 안내\nhttps://example.org/guide`);
+    assert.equal(await draft.inputValue(),expectedDraft);
+    assert.equal(calls.unexpected,0);
     assert.ok(await draft.evaluate(el=>el===document.activeElement));
     assert.deepEqual(pageErrors,[]);
   }
@@ -1176,7 +1189,7 @@ test("웹 링크 목록이 중복되거나 읽히지 않으면 원문을 숨기�
   await source.waitFor();
   assert.equal(await notice.count(),0);
   assert.equal(await draft.inputValue(),"기존 교정 초안");
-  assert.deepEqual(calls,Array(5).fill(["GET",links]));
+  assert.deepEqual(calls,{sessions:0, links:5, unexpected:0});
   assert.deepEqual(pageErrors,[]);
 });
 
@@ -1205,8 +1218,7 @@ for (const target of ["대화","출처"]) {
     }
     assert.match(await notice.innerText(),destination ? /대화 소속/ : /출처 링크/);
     await retry();
-    assert.equal(calls.length,8);
-    for (const path of [sessions,links]) assert.equal(calls.filter(([method,u])=>method==="GET" && u===path).length,4);
+    assert.deepEqual(calls,{sessions:4, links:5, unexpected:0});
   });
 }
 
