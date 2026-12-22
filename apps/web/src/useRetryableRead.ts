@@ -4,9 +4,11 @@ import { api } from "./api.ts";
 
 type ReadPath = "/api/sessions" | "/api/providers" | "/api/projects" | `/api/sessions/${string}` | `${WorkflowPath}/history` | `${WorkflowPath}/history/${string}`;
 export type ReadState = "loading" | "slow" | "failed" | "ready";
+export type ReadFailure = "connection" | "request" | "response";
 
 export function useRetryableRead<T>(token: string, path: ReadPath | null, apply: (data: T, signal: AbortSignal) => void | Promise<void>, scope?: string) {
   const [state, setState] = useState<ReadState>("loading");
+  const [failure, setFailure] = useState<ReadFailure>();
   const [attempt, setAttempt] = useState(0);
   const active = useRef<AbortController>(null);
   const accept = useEffectEvent(apply);
@@ -19,14 +21,20 @@ export function useRetryableRead<T>(token: string, path: ReadPath | null, apply:
     const { signal } = controller;
     const timer = window.setTimeout(() => setState("slow"), 10_000);
     async function load(url: ReadPath) {
+      let received = false;
       try {
-        const data = await (await api(token, url, "GET", undefined, signal)).json();
+        const response = await api(token, url, "GET", undefined, signal);
+        received = true;
+        const data = await response.json();
         if (signal.aborted) return;
         const pending = accept(data, signal);
         if (pending) await pending;
         if (!signal.aborted) setState("ready");
-      } catch {
-        if (!signal.aborted) setState("failed");
+      } catch (error) {
+        if (!signal.aborted) {
+          setFailure(received ? "response" : error instanceof TypeError ? "connection" : "request");
+          setState("failed");
+        }
       } finally {
         clearTimeout(timer);
       }
@@ -45,5 +53,5 @@ export function useRetryableRead<T>(token: string, path: ReadPath | null, apply:
   function retry() {
     if (state === "failed" || state === "slow") refresh();
   }
-  return { state, retry, attempt, refresh };
+  return { state, failure: state === "failed" ? failure : undefined, retry, attempt, refresh };
 }

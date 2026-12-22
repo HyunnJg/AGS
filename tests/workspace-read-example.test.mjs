@@ -2660,6 +2660,45 @@ for (const [list, label, width] of [["sessions", "대화 목록", 320], ["provid
   });
 }
 
+test("좁은 대화에서 모델 목록의 연결 실패와 잘못된 응답을 구분하고 목록만 다시 읽는다", async t => {
+  const {page, base, pageErrors} = await openBrowserWorkspace(t);
+  await page.setViewportSize({width:320, height:568});
+  await page.getByRole("button", {name:"첫 대화 시작"}).click();
+  const draft = page.getByRole("textbox", {name:"메시지", exact:true});
+  await draft.fill("계속 작성할 초안");
+  const calls = trackStartupReads(page, base);
+  let attempts = 0;
+  await page.route(base + "/api/providers", route => {
+    if (++attempts === 1) return route.abort("connectionreset");
+    if (attempts === 2) return route.fulfill({json:[{id:"mock", enabled:"PRIVATE_FIXTURE", defaultModel:""}]});
+    if (attempts === 3) return route.fulfill({status:503, body:"PRIVATE_FIXTURE"});
+    return route.continue();
+  });
+  await page.reload();
+  const retry = page.getByRole("button", {name:"다시 불러오기", exact:true});
+  const send = page.getByRole("button", {name:"전송 ↑", exact:true});
+  const notice = page.getByRole("alert").filter({hasText:"모델 목록"});
+  for (const expected of ["작업실 연결", "응답을 확인", "전송할 수 없습니다"]) {
+    await notice.waitFor({timeout:5000});
+    const text = await notice.innerText();
+    assert.ok(text.includes(expected) && !text.includes("PRIVATE_FIXTURE") && !text.includes(base), "모델 목록 안내 확인");
+    assert.ok(await send.isDisabled());
+    assert.equal(await draft.inputValue(), "계속 작성할 초안");
+    assert.ok(await retry.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+        document.documentElement.scrollWidth <= innerWidth;
+    }));
+    await Promise.all([page.waitForResponse(base + "/api/providers"), retry.press("Enter")]);
+  }
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(), "계속 작성할 초안");
+  assert.ok(await send.isEnabled());
+  assert.equal(await notice.count(), 0);
+  assert.deepEqual(calls, {sessions:1, providers:4, documents:1, writes:0});
+  assert.deepEqual(pageErrors, []);
+});
+
 test("재시작 후 대화 ID가 누락된 목록은 채팅·이미지·영상 초안을 지우지 않고 다시 읽는다", {timeout:30_000}, async t => {
   const {page, base, token, stop, start, pageErrors} = await openBrowserWorkspace(t);
   const button = name => page.getByRole("button", {name, exact:true});
@@ -2962,6 +3001,7 @@ test("목록 동시 실패 후 성공한 대화 목록은 유지하고 빈 모�
   await page.route(base + "/api/providers", route => {
     if (++providers === 1) return route.fulfill({status:503});
     if (providers === 2) return route.fulfill({json:[]});
+    if (providers === 3) return route.abort("connectionrefused");
     return route.continue();
   });
   await page.reload();
@@ -2971,12 +3011,15 @@ test("목록 동시 실패 후 성공한 대화 목록은 유지하고 빈 모�
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await retry.click();
   await alert.filter({hasText:/^모델 목록/}).waitFor();
+  assert.match(await alert.innerText(), /응답을 확인/);
+  await retry.click();
+  await alert.filter({hasText:"작업실 연결"}).waitFor({timeout:5000});
   await retry.click();
   const start = page.getByRole("button", {name:"첫 대화 시작"});
   await start.waitFor();
   assert.ok(await start.isEnabled());
   assert.equal(sessions, 2);
-  assert.equal(providers, 3);
+  assert.equal(providers, 4);
   assert.deepEqual(pageErrors, []);
 });
 
@@ -3056,10 +3099,27 @@ for (const [fault, expected] of [
   });
 }
 
+test("작업실 진입 진단은 알려지지 않은 브라우저 실패 문구를 그대로 남기지 않는다", async () => {
+  const page = new EventEmitter();
+  const pending = checkFirstReads(page, "http://localhost", "작업실 진입", [{name:"모델 목록", path:"/api/providers"}], () => {
+    page.emit("request", {
+      method: () => "GET", url: () => "http://localhost/api/providers",
+      response: async () => null, failure: () => ({errorText:"net::ERR_CONNECTION_RESET PRIVATE_FIXTURE"}),
+    });
+  });
+  await assert.rejects(pending, error => error.message === "작업실 진입 실패 · 모델 목록 연결 실패");
+  assert.equal(page.listenerCount("request"), 0);
+});
+
 // The login probe and the first conversation list use the same URL.
 for (const [stage,api,occurrence,fault,expected] of [
   ["인증","sessions",1,"http","인증 HTTP 503"],
   ["대화 목록","sessions",2,"disconnect","대화 목록 연결 실패"],
+  ["모델 목록","providers",1,"connectionfailed","모델 목록 연결 실패 (ERR_CONNECTION_FAILED)"],
+  ["모델 목록","providers",1,"connectionreset","모델 목록 연결 실패 (ERR_CONNECTION_RESET)"],
+  ["모델 목록","providers",1,"connectionrefused","모델 목록 연결 실패 (ERR_CONNECTION_REFUSED)"],
+  ["모델 목록","providers",1,"aborted","모델 목록 연결 실패 (ERR_ABORTED)"],
+  ["모델 목록","providers",1,"invalid","모델 목록 응답 확인 실패"],
   ["모델 목록","providers",1,"empty","모델 목록 응답 확인 실패"],
   ["작업 목록","tasks",1,"disconnect","작업 목록 연결 실패"],
   ["작업 목록","tasks",1,"broken","작업 목록 응답 확인 실패"],
@@ -3071,6 +3131,8 @@ for (const [stage,api,occurrence,fault,expected] of [
     await context.route(base+"/api/"+api,r=>{
       if (++attempts!==occurrence) return r.continue();
       if (fault==="disconnect") return r.abort("connectionfailed");
+      if (fault.startsWith("connection") || fault==="aborted") return r.abort(fault);
+      if (fault==="invalid") return r.fulfill({json:[{id:"mock", enabled:"SENSITIVE_FIXTURE_"+token, defaultModel:""}]});
       if (fault==="empty") return r.fulfill({json:[]});
       return r.fulfill({status:fault==="http"?503:200,body:"SENSITIVE_FIXTURE_"+token});
     });
