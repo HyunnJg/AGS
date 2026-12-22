@@ -3,13 +3,13 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import test from "node:test";
-import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, prepareBrowserWorkspace, expectDraftRestoreWarning, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, prepareBrowserWorkspace, checkFirstReads, expectDraftRestoreWarning, openSidebar, closeSidebar, openPanelPage, openProjectMaterials, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function reviewWorkspace(t) {
   const head="a".repeat(40),baseSha="b".repeat(40);
@@ -2992,6 +2992,32 @@ test("작업실 목록 재시도 중 인증이 만료되면 로그인으로 돌�
   assert.equal(sessions, 2);
   assert.deepEqual(pageErrors, []);
 });
+
+for (const [delayed, expected] of [["화면 안내", "문서 완료"], ["문서 본문", "문서 본문 대기"]]) {
+  test(`초안 복원 검사에서 ${delayed} 대기도 같은 20초 안에 끝나야 한다`, async t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const page = new EventEmitter();
+    const body = Promise.withResolvers();
+    const screen = Promise.withResolvers();
+    const pending = checkFirstReads(page, "http://localhost", "초안 복원", [{name:"문서", path:"/"}], () => {
+      page.emit("request", {
+        method: () => "GET", url: () => "http://localhost/",
+        response: async () => ({status: () => 200, body: () => body.promise}),
+      });
+      return screen.promise;
+    });
+    t.mock.timers.tick(11_500);
+    if (delayed === "화면 안내") body.resolve(Buffer.from("ok"));
+    else screen.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(8_500);
+    // Release the late operation so a missing deadline fails instead of hanging.
+    body.resolve(Buffer.from("ok"));
+    screen.resolve();
+    await assert.rejects(pending, error => error.message.includes("시간 초과") && error.message.includes(expected));
+    assert.equal(page.listenerCount("request"), 0);
+  });
+}
 
 for (const [fault, expected] of [
   ["script", "화면 스크립트 연결 실패"],

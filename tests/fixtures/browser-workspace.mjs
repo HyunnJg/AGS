@@ -194,7 +194,8 @@ async function enterEmptyWorkspace(page, login, base, token) {
   // The login probe and the workspace each read sessions. Bind checks to the
   // original requests so a later badge poll cannot hide a failed first read.
   await checkFirstReads(page, base, "작업실 진입", [
-    { name: "인증", path: "/api/sessions" },
+    // Login checks only the status and never consumes this response body.
+    { name: "인증", path: "/api/sessions", statusOnly: true },
     { name: "대화 목록", path: "/api/sessions", valid: Array.isArray },
     { name: "모델 목록", path: "/api/providers", valid: rows => Array.isArray(rows) && rows.length > 0 },
     { name: "작업 목록", path: "/api/tasks", valid: rows => Array.isArray(rows?.approvals) &&
@@ -205,7 +206,7 @@ async function enterEmptyWorkspace(page, login, base, token) {
   await page.getByRole("button", { name: "첫 대화 시작" }).waitFor();
 }
 
-async function checkFirstReads(page, base, stage, reads, open) {
+export async function checkFirstReads(page, base, stage, reads, open) {
   const ready = Promise.withResolvers();
   // Never forward Playwright errors or JSON snippets containing URLs, tokens or user data.
   const problem = reason => new Error([reason, ...reads.map(item =>
@@ -219,9 +220,11 @@ async function checkFirstReads(page, base, stage, reads, open) {
       const response = await request.response();
       if (!response) read.state = "연결 실패";
       else if (response.status() !== 200) read.state = "HTTP " + response.status();
+      else if (read.statusOnly) read.state = "완료";
       else {
         read.state = "본문 대기";
-        read.state = !read.valid || read.valid(await response.json(), request) ? "완료" : "응답 확인 실패";
+        const valid = read.valid ? read.valid(await response.json(), request) : (await response.body()).length > 0;
+        read.state = valid ? "완료" : "응답 확인 실패";
       }
     } catch {
       read.state = "응답 확인 실패";
@@ -230,11 +233,14 @@ async function checkFirstReads(page, base, stage, reads, open) {
     else if (reads.every(item => item.state === "완료")) ready.resolve();
   };
   page.on("request", observe);
-  const timer = setTimeout(() => ready.reject(problem(stage + " 시간 초과")), browserTimeout);
+  const deadline = Promise.withResolvers();
+  const timer = setTimeout(() => {
+    const reason = reads.every(item => item.state === "완료") ? " 화면 대기 시간 초과" : " 시간 초과";
+    deadline.reject(problem(stage + reason));
+  }, browserTimeout);
   try {
-    // Some tests stop the server as soon as we return. The empty screen alone
-    // does not guarantee that the first task response body has been read.
-    await Promise.all([ready.promise, open(problem)]);
+    // The first response bodies and the resulting UI share one deadline.
+    await Promise.race([Promise.all([ready.promise, open(problem)]), deadline.promise]);
   } finally {
     clearTimeout(timer);
     page.off("request", observe);
