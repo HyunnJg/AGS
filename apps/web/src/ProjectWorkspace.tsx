@@ -1,5 +1,5 @@
 import { ProjectSelect } from "./ProjectSelect.tsx";
-import { useRetryableRead } from "./useRetryableRead.ts";
+import { type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 import { isWorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { FolderDropNotice, type FolderDrop } from "./FolderStart.tsx";
@@ -17,7 +17,7 @@ import { MaterialSplit, type ChangeFolder } from "./MaterialSplit.tsx";
 import type { DirectoryNavigation } from "./material-location.ts";
 import { MaterialBrowse } from "./MaterialBrowse.tsx";
 import { WorkspaceSearch, fileSearchScope, searchResultKey, type SearchBookmark, type SearchReturn } from "./WorkspaceSearch.tsx";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import type { ProjectAction } from "./ProjectActions.tsx";
 import type {
   DirectoryPage,
@@ -675,41 +675,74 @@ function ProjectCreation({ first, token, refresh }: {
   );
 }
 
+function ProjectListStatus({ state, attempt, missing, reload, ref }: {
+  state: ReadState;
+  attempt: number;
+  missing: string | undefined;
+  reload: () => void;
+  ref: Ref<HTMLButtonElement>;
+}) {
+  const waiting = !missing && state === "loading";
+  return <>
+    {missing ? <p role="alert">{missing}</p>
+      : state === "failed" ? <p role="alert">프로젝트 목록을 불러오지 못했습니다.</p>
+      : <output>{waiting ? "프로젝트 목록을 불러오는 중…" : "프로젝트 목록 조회가 지연되고 있습니다."}</output>}
+    {(!waiting || attempt > 0) && <button type="button" ref={ref} aria-disabled={waiting} onClick={waiting ? undefined : reload}>
+      프로젝트 목록 다시 불러오기
+    </button>}
+  </>;
+}
+
 export function ProjectExcerptPicker({ token, session, close, initialFile }: {
   token: string; session: Session; close: (attached: boolean) => void; initialFile?: FileStart;
 }) {
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [selected, setSelected] = useState(session.projectId ?? "");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    api(token, "/api/projects", "GET", undefined, controller.signal)
-      .then(response => response.json())
-      .then(data => { if (!controller.signal.aborted) setCatalog(data); })
-      .catch(e => { if (!controller.signal.aborted) setError(message(e)); });
-    return () => controller.abort();
-  }, [token]);
+  const retry = useRef<HTMLButtonElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
+  const read = useRetryableRead<WorkspaceCatalog>(token, "/api/projects", data => {
+    if (!isWorkspaceCatalog(data)) throw new Error();
+    restoreFocus.current = retry.current?.matches(":focus") ?? false;
+    setCatalog(data);
+  });
   async function refresh(id: string) {
-    setCatalog(await (await api(token, "/api/projects")).json());
     setSelected(id);
+    read.refresh();
   }
-  const project = catalog?.projects.find(p => p.id === selected);
-  const projectSections = catalog?.sections.filter(s => s.projectId === project?.id);
-  const section = projectSections?.find(s => s.id === session.sectionId) ?? projectSections?.[0];
+  const ready = read.state === "ready";
+  const project = ready ? catalog?.projects.find(p => p.id === selected) : undefined;
+  // Only a manually chosen project outside this conversation can use its first section.
+  const sectionId = selected === session.projectId ? session.sectionId : undefined;
+  const section = project && catalog?.sections.find(s => s.projectId === project.id && (!sectionId || s.id === sectionId));
+  const missing = !ready ? undefined
+    : selected && !project ? "선택한 프로젝트를 찾을 수 없습니다."
+    : sectionId && !section ? "선택한 섹션을 찾을 수 없습니다." : undefined;
+  const changed = initialFile && (project?.id !== initialFile.projectId ||
+    project.root !== initialFile.root || project.rootKey !== initialFile.rootKey);
+  useLayoutEffect(() => {
+    if (!ready || missing || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const dialog = body.current?.closest("dialog");
+    // Direct file links have no project picker. Their search fields can be inside closed details.
+    (body.current?.querySelector<HTMLElement>(":scope > label > select, .first-project input") ??
+      dialog?.querySelector<HTMLButtonElement>(".dialog-top button"))?.focus();
+  }, [ready, missing]);
+
   return <ChatDialog title="프로젝트 파일 발췌 첨부" close={() => close(false)} className="excerpt-picker">
-    <div className="project-body">
-      {error && <p role="alert">{error}</p>}
-      {!catalog && !error && <p>프로젝트를 불러오는 중…</p>}
-      {catalog && !initialFile && <>
-        {catalog.projects.length > 0 && <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={setSelected} />}
-        <ProjectCreation first={!catalog.projects.length} token={token} refresh={refresh} />
-      </>}
-      {catalog && initialFile && (project?.id !== initialFile.projectId || project.root !== initialFile.root || project.rootKey !== initialFile.rootKey)
+    <div ref={body} className="project-body">
+      {ready && catalog && !initialFile && catalog.projects.length > 0 &&
+        <ProjectSelect projects={catalog.projects} projectId={project?.id ?? ""} choose={setSelected} />}
+      {(!ready || missing) && <ProjectListStatus ref={retry} state={read.state} attempt={read.attempt}
+        missing={missing} reload={read.refresh} />}
+      {ready && catalog && !missing && !initialFile &&
+        <ProjectCreation first={!catalog.projects.length} token={token} refresh={refresh} />}
+      {project && section && (changed
         ? <p role="alert">연결 폴더가 바뀌었습니다. 닫고 다시 검색하세요.</p>
-        : catalog && project && (project.root
-        ? section && <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project} current={session}
-            section={section} refresh={refresh} onAttached={() => close(true)} initialFile={initialFile} />
-        : <FolderConnection key={project.id} token={token} project={project} refresh={refresh} pickerEnabled={Boolean(catalog.folderPicker)} />)}
+        : project.root
+          ? <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project} current={session}
+              section={section} refresh={refresh} onAttached={() => close(true)} initialFile={initialFile} />
+          : <FolderConnection key={project.id} token={token} project={project} refresh={refresh} pickerEnabled={Boolean(catalog?.folderPicker)} />)}
     </div>
   </ChatDialog>;
 }
@@ -837,9 +870,7 @@ export function ProjectWorkspace({
       sectionId: createdSection ?? (id === project?.id ? sectionId : ""),
     });
   }
-  const waiting = !ready && read.state === "loading";
   function reload() {
-    if (waiting) return;
     if (missing) setLoaded(undefined);
     read.refresh();
   }
@@ -858,12 +889,7 @@ export function ProjectWorkspace({
         "구간 요약":current?.sectionId ? openCheckpoint : undefined, "인수인계 노트":current ? openHandoff : undefined}}
       close={close} toggleSide={toggleSide}>
       {(!ready || missing) && <div className="project-body">
-        {missing ? <p role="alert">{missing}</p>
-          : read.state === "failed" ? <p role="alert">프로젝트 목록을 불러오지 못했습니다.</p>
-          : <output>{waiting ? "프로젝트 목록을 불러오는 중…" : "프로젝트 목록 조회가 지연되고 있습니다."}</output>}
-        {(!waiting || read.attempt > 0) && <button type="button" ref={retry} aria-disabled={waiting} onClick={reload}>
-          프로젝트 목록 다시 불러오기
-        </button>}
+        <ProjectListStatus ref={retry} state={read.state} attempt={read.attempt} missing={missing} reload={reload} />
       </div>}
       {(visitedFiles || !knowledge) && <div ref={layout} className="project-body project-layout" hidden={knowledge || !ready || !!missing}>
         {project && section && <p className="project-breadcrumb"

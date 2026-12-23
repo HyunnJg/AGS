@@ -708,7 +708,8 @@ function Conversation({
           if (linked.projectId && linked.sectionId)
             openProjectPanel(folder.opener, {projectId:linked.projectId, sectionId:linked.sectionId});
         }} />}
-      {visible && excerpt && <ProjectExcerptPicker token={token} session={session} initialFile={excerpt.file} close={attached => {
+      {visible && excerpt && <ProjectExcerptPicker key={`${session.id}:${session.sectionId}:${session.sectionRevision}`}
+        token={token} session={session} initialFile={excerpt.file} close={attached => {
         const mention = excerpt.mention;
         if (attached && mention && text === mention.draft) {
           const draft = text.slice(0,mention.start) + text.slice(mention.end);
