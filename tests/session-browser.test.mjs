@@ -643,7 +643,7 @@ test("설정 복원으로 연결된 대화 모델 목록을 자동 조회하지 
   assert.deepEqual(pageErrors,[]);
 });
 
-async function activityFixture(t) {
+async function projectPair(t) {
   const {page,pageErrors,base,token} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};
   const path = base+"/api/projects";
@@ -658,6 +658,114 @@ async function activityFixture(t) {
   const draft = page.getByLabel("메시지",{exact:true});
   await draft.fill("읽던 대화의 초안");
   const button = name => page.getByRole("button",{name,exact:true});
+  return {page,pageErrors,button,draft,first,second,catalog,path,sectionId};
+}
+
+test("파일 패널은 대화의 프로젝트·섹션이 없으면 다른 연결 양식을 열지 않고 목록만 다시 읽는다", async t => {
+  const {page,pageErrors,draft,first,second,catalog,path,sectionId} = await projectPair(t);
+  const other = {...catalog.sections.find(s=>s.id===sectionId), id:crypto.randomUUID(), name:"다른 섹션"};
+  const replies = [
+    {...catalog,projects:catalog.projects.filter(p=>p.id===first),sections:catalog.sections.filter(s=>s.projectId===first)},
+    {...catalog,sections:[...catalog.sections.filter(s=>s.id!==sectionId),other]},
+    catalog,
+  ];
+  const reads = [];
+  page.on("request",req=>{ if (req.url().startsWith(path)) reads.push([req.method(),req.url()]); });
+  await page.route(path,route=>route.fulfill({json:replies.shift()}));
+  await openPanelPage(page,"프로젝트 파일");
+  const panel = page.getByRole("dialog",{name:"프로젝트 · 파일"});
+  const retry = panel.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  await page.setViewportSize({width:320,height:568});
+  for (const missing of ["프로젝트를","섹션을"]) {
+    await panel.getByRole("alert").filter({hasText:"선택한 "+missing+" 찾을 수 없습니다"}).waitFor({timeout:4000});
+    assert.equal(await panel.locator(".project-breadcrumb, .project-content").count(),0);
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    const box = await retry.boundingBox();
+    assert.ok(box && box.y + box.height <= 568);
+    await retry.press("Enter");
+  }
+  const crumb = panel.locator(".project-breadcrumb");
+  await crumb.waitFor();
+  assert.equal(await crumb.getAttribute("data-project"),second);
+  assert.equal(await crumb.getAttribute("data-section"),sectionId);
+  await panel.getByLabel("작업 폴더 절대 경로").waitFor();
+  assert.ok(await panel.locator("header h2").evaluate(el=>el.matches(":focus")));
+  assert.deepEqual(reads,Array(3).fill(["GET",path]));
+  await panel.getByRole("button",{name:panelCloseName}).click();
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("파일 패널은 지식 안내도에서 중복·잘못된 목록과 조회 실패를 빈 연결로 표시하지 않는다", async t => {
+  const {page,pageErrors,button,catalog,path} = await projectPair(t);
+  const duplicate = {...catalog.sections[0], name:"PRIVATE"};
+  const replies = [
+    {json:{...catalog,sections:[...catalog.sections,duplicate]}},
+    {json:{...catalog,projects:[...catalog.projects,catalog.projects[0]]}},
+    {body:"PRIVATE_ERROR",status:503}, {json:catalog},
+  ];
+  await page.route(path,route=>route.fulfill(replies.shift()));
+  await openPanelPage(page,"지식 안내도");
+  const guide = page.getByRole("dialog",{name:"지식 안내도",exact:true});
+  const retry = guide.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  for (let i=0;i<3;i++) {
+    await retry.waitFor({timeout:4000});
+    assert.doesNotMatch(await guide.innerText(),/PRIVATE|연결하면|프로젝트를 만들고/);
+    assert.equal(await page.locator("aside").getByText("PRIVATE").count(),0);
+    await retry.press("Enter");
+  }
+  await guide.getByText("교정 / 일반",{exact:true}).waitFor();
+  assert.ok(await button("교정 / 일반 섹션 관리").isVisible());
+  assert.equal(await guide.getByRole("alert").count(),0);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("파일 패널은 지연된 목록을 재조회하거나 패널을 닫으면 이전 요청을 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,path} = await projectPair(t);
+  await page.clock.install();
+  const held = [Promise.withResolvers(),Promise.withResolvers()];
+  let count = 0;
+  await page.route(path,route=>held[count++].resolve(route),{times:2});
+  await openPanelPage(page,"프로젝트 파일");
+  const panel = page.getByRole("dialog",{name:"프로젝트 · 파일"});
+  const retry = panel.getByRole("button",{name:"프로젝트 목록 다시 불러오기"});
+  for (const [i,request] of held.entries()) {
+    const route = await request.promise;
+    const cancelled = page.waitForEvent("requestfailed",req=>req===route.request());
+    if (i===0) {
+      await page.clock.fastForward(10_000);
+      await retry.click({timeout:4000});
+    } else await panel.getByRole("button",{name:panelCloseName}).click();
+    await cancelled;
+  }
+  await openPanelPage(page,"프로젝트 파일");
+  await panel.locator(".project-breadcrumb").filter({hasText:"교정"}).waitFor();
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("파일 패널은 프로젝트 생성 후 목록 응답만 실패하면 생성을 반복하지 않고 새 프로젝트를 복구한다", async t => {
+  const {page,pageErrors,base} = await openBrowserWorkspace(t);
+  const path = base+"/api/projects";
+  const requests = [];
+  await openPanelPage(page,"프로젝트 파일");
+  const panel = page.getByRole("dialog",{name:"프로젝트 · 파일"});
+  await panel.getByLabel("프로젝트 이름").fill("새 교정");
+  await page.route(path,route=>{
+    requests.push(route.request().method());
+    return requests.length===2 ? route.fulfill({status:503}) : route.continue();
+  });
+  await panel.getByRole("button",{name:"프로젝트 만들기"}).click();
+  const retry = panel.getByRole("button",{name:"프로젝트 목록 다시 불러오기"});
+  await retry.waitFor({timeout:4000});
+  assert.equal(await panel.getByRole("button",{name:"프로젝트 만들기"}).count(),0);
+  await retry.click();
+  await panel.locator(".project-breadcrumb").filter({hasText:"새 교정"}).waitFor();
+  assert.deepEqual(requests,["POST","GET","GET"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+async function activityFixture(t) {
+  const {page,pageErrors,button,draft,first,second,catalog,path} = await projectPair(t);
   await button("기록").click();
   const records = page.getByRole("dialog",{name:"기록",exact:true});
   const picker = records.getByRole("combobox",{name:"프로젝트 선택"});

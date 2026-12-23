@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
-import { isFileActivityList, isProjectList } from "../packages/contracts/src/workspace.ts";
+import { isFileActivityList, isProjectList, isWorkspaceCatalog } from "../packages/contracts/src/workspace.ts";
 
 test("중복 활성 턴을 막고 비정상 종료된 턴의 부분 텍스트와 프리셋을 복원한다", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ags-test-"));
@@ -123,6 +123,7 @@ test("프로젝트별 최신 파일 활동 100건을 재시작 뒤에도 유지�
   try {
     const rows = reopened.fileActivity(a);
     assert.ok(isProjectList(reopened.catalog().projects));
+    assert.ok(isWorkspaceCatalog(reopened.catalog()));
     assert.ok(isFileActivityList(rows, a));
     assert.equal(isFileActivityList(rows, b), false);
     assert.ok(isFileActivityList(reopened.fileActivity(b), b));
@@ -133,6 +134,24 @@ test("프로젝트별 최신 파일 활동 100건을 재시작 뒤에도 유지�
   } finally {
     reopened.close();
   }
+});
+
+test("파일 패널은 섹션의 소속과 중복 ID, 폴더 및 현재 상태 정보를 함께 확인한다", () => {
+  const projectId = crypto.randomUUID();
+  const project = { id: projectId, name: "교정", writable: false, root: null };
+  const section = { id: crypto.randomUUID(), projectId, name: "일반", stateKey: null, statePath: null, stateVersion: null };
+  const catalog = { projects: [project], sections: [section] };
+  assert.ok(isWorkspaceCatalog({ projects: [], sections: [] }));
+  assert.ok(isWorkspaceCatalog(catalog));
+  assert.ok(isWorkspaceCatalog({ folderPicker: true, projects: [{ ...project, root: "자료", rootKey: "a".repeat(64) }],
+    sections: [{ ...section, stateKey: crypto.randomUUID(), statePath: "자료/현재.md", stateVersion: "b".repeat(64) }] }));
+  for (const invalid of [null, [], {}, { ...catalog, folderPicker: "false" }, { ...catalog, sections: [null] },
+    { ...catalog, sections: [section, section] }, { ...catalog, projects: [] }, { ...catalog, sections: [] },
+    { ...catalog, projects: [{ ...project, rootKey: "invalid" }] }])
+    assert.equal(isWorkspaceCatalog(invalid), false);
+  for (const change of [{ id: "x" }, { projectId: crypto.randomUUID() }, { name: " " }, { stateKey: crypto.randomUUID() },
+    { statePath: "/private" }, { stateVersion: {} }])
+    assert.equal(isWorkspaceCatalog({ ...catalog, sections: [{ ...section, ...change }] }), false);
 });
 
 test("프로젝트 활동은 중복된 프로젝트와 순서·시각·경로·줄 범위가 잘못된 기록을 거부한다", () => {
