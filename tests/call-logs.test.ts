@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
-import { isCallLog, isCallSummaryList, matchesCallSource } from "../packages/contracts/src/calls.ts";
+import { isCallLog, isCallSummaryList, isMonthlyUsageList, matchesCallSource } from "../packages/contracts/src/calls.ts";
 
 test("호출 상세는 선택한 요약과 실패 턴을 대조하고 요청·예산·폴더 조회 형식도 확인한다", t => {
   const db = new SessionStore(":memory:");
@@ -89,6 +89,24 @@ test("실패 턴은 보관 중인 연결 로그만 가리킨다", t => {
   assert.equal(db.turns(session.id)[0]?.failedCallId, undefined);
 });
 
+test("월간 집계는 같은 그룹의 중복과 잘못된 호출 수·토큰 보고를 거부한다", () => {
+  const row = {projectId:"",projectName:null,provider:"openai",model:"교정",kind:"chat",calls:2,tokens:{}};
+  const other = {...row,kind:"review"};
+  assert.ok(isMonthlyUsageList([]));
+  assert.ok(isMonthlyUsageList([row,other,{...row,provider:"voyage",kind:"embedding"}]));
+  assert.ok(!isMonthlyUsageList([row,row]));
+  assert.ok(!isMonthlyUsageList([{...row,projectId:"a",projectName:"전시"},{...other,projectId:"a",projectName:"출판"}]));
+  assert.ok(!isMonthlyUsageList([row,{...other,calls:Number.MAX_SAFE_INTEGER}]));
+  for (const patch of [
+    {projectId:null}, {projectName:1}, {projectName:"전시"}, {provider:"mock"}, {provider:"unknown"}, {model:{}},
+    {kind:"catalog"}, {kind:"unknown"}, {calls:0}, {calls:1.5}, {tokens:[]}, {tokens:null},
+    {tokens:{other:{total:"12",reports:1}}},
+  ]) assert.ok(!isMonthlyUsageList([row,{...other,...patch}]));
+  for (const item of [null, {total:"0",reports:0}, {total:"1",reports:3}, {total:"2",reports:1.5},
+    ...[1,"","-1","1.5","0xff","1e3"," 2","9".repeat(33)].map(total=>({total,reports:1})),
+  ]) assert.ok(!isMonthlyUsageList([{...row,tokens:{cacheWriteTokens:item}}]));
+});
+
 test("월간 사용량은 종료 월과 시작 프로젝트로 합산하고 상세 기록 교체 후에도 유지한다", t => {
   const folder = mkdtempSync(join(tmpdir(), "ags-monthly-"));
   let db = new SessionStore(join(folder, "sessions.sqlite"));
@@ -119,6 +137,7 @@ test("월간 사용량은 종료 월과 시작 프로젝트로 합산하고 상�
   db = new SessionStore(join(folder, "sessions.sqlite"));
   assert.deepEqual(db.monthlyUsage("2026-11"), []);
   const totals = db.monthlyUsage("2026-12");
+  assert.ok(isMonthlyUsageList(totals));
   assert.equal(totals.length, 2);
   assert.deepEqual(totals.find(row => row.projectId === project), {
     ...model, kind: "review", calls: 2, projectId: project, projectName: "전시",
