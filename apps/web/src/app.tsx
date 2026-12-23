@@ -616,7 +616,6 @@ function Conversation({
             openProjectPanel(opener, {
               projectId:session.projectId, sectionId:session.sectionId,
               action:"folder",
-              ...(catalog && {sourceCatalog:catalog}),
             });
           }}
           close={() => {

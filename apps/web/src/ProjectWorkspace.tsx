@@ -1,4 +1,6 @@
 import { ProjectSelect } from "./ProjectSelect.tsx";
+import { useRetryableRead } from "./useRetryableRead.ts";
+import { isWorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { ChatDialog } from "./ChatDialog.tsx";
 import { FolderDropNotice, type FolderDrop } from "./FolderStart.tsx";
 import { WorkspacePanel } from "./WorkspacePanel.tsx";
@@ -714,7 +716,7 @@ export function ProjectExcerptPicker({ token, session, close, initialFile }: {
 
 export type ProjectPage = "files" | "knowledge";
 export type ProjectDestination =
-  | { projectId: string; sectionId?: string; action?: ProjectAction; drop?: FolderDrop; sourceCatalog?: WorkspaceCatalog }
+  | { projectId: string; sectionId?: string; action?: ProjectAction; drop?: FolderDrop }
   | { action: "create"; projectId?: never; sectionId?: never };
 
 export function ProjectWorkspace({
@@ -769,73 +771,77 @@ export function ProjectWorkspace({
     if (!knowledge) setVisitedFiles(true);
   }, [knowledge]);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
-  const [projectId, setProject] = useState(() => sessionStorage.getItem("ags-project") ?? ""),
-    [sectionId, setSection] = useState("");
-  const [error, setError] = useState("");
-  const route = "/api/projects";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Switching chats restores its section even when both chats belong to the same section.
+  const conversation = JSON.stringify([current?.id, current?.projectId, current?.sectionId]);
+  function target(revision: number) {
+    const projectId = destination?.projectId ?? current?.projectId ?? sessionStorage.getItem("ags-project") ?? "";
+    const sectionId = destination?.sectionId ?? (projectId === current?.projectId ? current.sectionId : null) ?? "";
+    return { conversation, destination, revision, projectId, sectionId };
+  }
+  const [selection, setSelection] = useState(() => target(0));
+  const { projectId, sectionId, revision } = selection;
+  // Resolve a new destination before any child can read a file using the old selection.
+  if (selection.conversation !== conversation || selection.destination !== destination) {
+    const switched = selection.conversation !== conversation;
+    // An unassigned chat has no replacement for the section open beside it.
+    if (destination || (switched && current?.projectId)) setSelection(target(revision + 1));
+    else setSelection({ ...selection, conversation, destination, revision: switched ? revision + 1 : revision });
+  }
   useEffect(() => {
-    if (current?.projectId && current.sectionId) {
-      setProject(current.projectId);
-      setSection(current.sectionId);
-    }
-    let alive = true;
-    api(token, route)
-      .then((r) => r.json())
-      .then((data: WorkspaceCatalog) => {
-        if (!alive) return;
-        setCatalog(data);
-        onCatalog(data);
-      })
-      .catch((e) => {
-        if (alive) setError(message(e));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [token, current?.id, current?.projectId, current?.sectionId, onCatalog]);
-  useEffect(() => {
-    if (!destination?.projectId) return;
-    // Only refresh an already open file panel on explicit navigation from the source list.
-    if (destination.sourceCatalog) setCatalog(destination.sourceCatalog);
-    setProject(destination.projectId);
-    if (destination.sectionId) setSection(destination.sectionId);
-    sessionStorage.setItem("ags-project", destination.projectId);
+    if (destination?.projectId) sessionStorage.setItem("ags-project", destination.projectId);
   }, [destination]);
-  const selectedProject = catalog?.projects.find((p) => p.id === projectId);
-  const missingDestination = catalog && destination?.projectId === projectId && !selectedProject;
-  const project = destination?.action === "create" && !current?.projectId
-    ? undefined : selectedProject ?? (missingDestination ? undefined : catalog?.projects[0]);
+
+  const route = "/api/projects";
+  const [loaded, setLoaded] = useState<number>();
+  const ready = loaded === revision;
+  const retry = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement>(null);
+  const read = useRetryableRead<WorkspaceCatalog>(token, open && !ready ? route : null, data => {
+    if (!isWorkspaceCatalog(data)) throw new Error();
+    returnFocus.current = retry.current?.matches(":focus") ? retry.current.closest("dialog")?.querySelector("header h2") ?? null : null;
+    setCatalog(data);
+    onCatalog(data);
+    setLoaded(revision);
+  }, String(revision));
+
+  const creating = destination?.action === "create";
+  const project = creating ? undefined : projectId
+    ? catalog?.projects.find(p => p.id === projectId) : catalog?.projects[0];
+  const sections = catalog?.sections.filter(s => s.projectId === project?.id) ?? [];
+  const section = sectionId ? sections.find(s => s.id === sectionId) : sections[0];
+  const missing = !ready || creating ? undefined
+    : projectId && !project ? "선택한 프로젝트를 찾을 수 없습니다."
+    : sectionId && !section ? "선택한 섹션을 찾을 수 없습니다." : undefined;
   const action = destination?.projectId && destination.projectId !== project?.id ? undefined : destination?.action;
-  const sections = catalog?.sections.filter((s) => s.projectId === project?.id) ?? [];
-  const selectedSection = sections.find((s) => s.id === sectionId);
-  const missingSection = project && destination?.projectId === project.id && destination.sectionId
-    && destination.sectionId === sectionId && !selectedSection;
-  const section = selectedSection ?? (missingSection ? undefined : sections[0]);
   const sectionName = section && (sectionNames.get(section.id) ?? section.name);
   const layout = useRef<HTMLDivElement>(null);
   const focused = useRef<ProjectDestination>(undefined);
   useLayoutEffect(() => {
-    if (!open || tab !== "files" || !catalog || !destination?.action || focused.current === destination) return;
+    if (!open || !ready || missing) return;
+    returnFocus.current?.focus();
+    returnFocus.current = null;
+    if (tab !== "files" || !destination?.action || focused.current === destination) return;
     if (destination.action !== "create" && project?.id !== destination.projectId) return;
-    if (destination.projectId && destination.sourceCatalog && catalog !== destination.sourceCatalog) return;
     const form = layout.current?.querySelector<HTMLElement>(`[data-project-action="${destination.action}"]`);
     if (!form) return;
     if (form instanceof HTMLDetailsElement) form.open = true;
     const control = destination.action === "presets" ? "summary" : "input:not(:disabled)";
     (form.querySelector<HTMLElement>(control) ?? form.querySelector("summary"))?.focus();
     focused.current = destination;
-  }, [open, tab, catalog, project?.id, destination]);
-  function choose(id: string) {
-    setProject(id);
-    setSection("");
-    sessionStorage.setItem("ags-project", id);
+  }, [open, ready, missing, tab, project?.id, destination]);
+
+  // A successful write has already happened. Only its follow-up GET is retryable.
+  async function refresh(id: string, createdSection?: string) {
+    if (id !== project?.id) sessionStorage.setItem("ags-project", id);
+    setSelection(previous => previous.revision !== revision ? previous : {
+      ...previous, revision: revision + 1, projectId: id,
+      sectionId: createdSection ?? (id === project?.id ? sectionId : ""),
+    });
   }
-  async function refresh(id: string) {
-    const data = await (await api(token, route)).json();
-    setCatalog(data);
-    onCatalog(data);
-    if (id !== project?.id) choose(id);
+  const waiting = !ready && read.state === "loading";
+  function reload() {
+    if (waiting) return;
+    if (missing) setLoaded(undefined);
+    read.refresh();
   }
   const drop = destination?.projectId === project?.id && destination?.action === "folder" ? destination.drop : undefined;
   const folderConnection = project && <FolderConnection key={JSON.stringify([project.root,project.rootKey,project.writable,drop])} project={project} token={token} drop={drop}
@@ -851,48 +857,49 @@ export function ProjectWorkspace({
         "첨부 자료":current ? openReferences : undefined, "독립 검토":current ? openReview : undefined,
         "구간 요약":current?.sectionId ? openCheckpoint : undefined, "인수인계 노트":current ? openHandoff : undefined}}
       close={close} toggleSide={toggleSide}>
-      {(visitedFiles || !knowledge) && <div ref={layout} className="project-body project-layout" hidden={knowledge}>
-        {error && <p role="alert">{error}</p>}
-        {missingDestination && <p role="alert">선택한 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 확인하세요.</p>}
-        {missingSection && <p role="alert">선택한 섹션을 찾을 수 없습니다. 사이드바에서 다시 선택하세요.</p>}
-        {!catalog && !error && <small>불러오는 중…</small>}
-        {project && <p className="project-breadcrumb"
-          data-project={project.id} data-section={section?.id}>
-          <span>{project.name}</span>{section && <> / <span>{sectionName}</span></>}
+      {(!ready || missing) && <div className="project-body">
+        {missing ? <p role="alert">{missing}</p>
+          : read.state === "failed" ? <p role="alert">프로젝트 목록을 불러오지 못했습니다.</p>
+          : <output>{waiting ? "프로젝트 목록을 불러오는 중…" : "프로젝트 목록 조회가 지연되고 있습니다."}</output>}
+        {(!waiting || read.attempt > 0) && <button type="button" ref={retry} aria-disabled={waiting} onClick={reload}>
+          프로젝트 목록 다시 불러오기
+        </button>}
+      </div>}
+      {(visitedFiles || !knowledge) && <div ref={layout} className="project-body project-layout" hidden={knowledge || !ready || !!missing}>
+        {project && section && <p className="project-breadcrumb"
+          data-project={project.id} data-section={section.id}>
+          <span>{project.name}</span> / <span>{sectionName}</span>
         </p>}
-        {catalog && (!catalog.projects.length || action === "create") && <ProjectCreation first={!catalog.projects.length} token={token}
+        {ready && catalog && !missing && (!catalog.projects.length || creating) && <ProjectCreation first={!catalog.projects.length} token={token}
           refresh={async id => { await refresh(id); showProject("files"); }} />}
-        {project && action === "section" && <details key={`section-${project.id}`} data-project-action="section" open>
+        {ready && project && section && action === "section" && <details key={`section-${project.id}`} data-project-action="section" open>
           <summary>새 섹션</summary>
           <NameForm label="섹션" save={async name => {
             const created = await (await api(token, `${route}/${project.id}/sections`, "POST", {name})).json();
-            await refresh(project.id);
-            setSection(created.id);
+            await refresh(project.id, created.id);
             showProject("files");
           }} />
         </details>}
-        {project && section && action === "presets" && <ProjectChatPresets key={`presets-${project.id}`} token={token}
+        {ready && project && section && action === "presets" && <ProjectChatPresets key={`presets-${project.id}`} token={token}
           project={project.id} section={section.id} current={current} providers={providers}
           customPresets={customPresets} restorePreset={restorePreset} openSession={openSession} />}
-        {project && (
+        {project && section && (
           <section className="project-content" key={project.id}>
             <button className="project-activity-link" type="button" aria-haspopup="dialog" onClick={() => openActivity(project.id)}>
               프로젝트 활동 보기
             </button>
             {project.root && action === "folder" && folderConnection}
             {project.root
-              ? section && <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} />
+              ? <FileBrowser key={project.root} token={token} project={project} current={current} section={section} refresh={refresh} active={ready} />
               : folderConnection}
           </section>
         )}
       </div>}
-      <div className="project-body knowledge-body" hidden={!knowledge}>
-        {error && <p role="alert">{error}</p>}
-        {!catalog && !error && <small>불러오는 중…</small>}
+      <div className="project-body knowledge-body" hidden={!knowledge || !ready || !!missing}>
         {project && <p>{project.name}{section && ` / ${sectionName}`}</p>}
         {project?.root && section ? (
           <FileBrowser key={`${project.id}:${project.root}`} token={token} project={project}
-            section={section} current={current} refresh={refresh} knowledge active={open && knowledge} />
+            section={section} current={current} refresh={refresh} knowledge active={ready && open && knowledge} />
         ) : catalog && (
           <p>{project ? "프로젝트 파일에서 작업 폴더를 연결하면 안내도를 열 수 있습니다."
             : "프로젝트 파일에서 프로젝트를 만들고 작업 폴더를 연결하세요."}</p>

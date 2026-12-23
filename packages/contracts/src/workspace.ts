@@ -43,6 +43,33 @@ export interface WorkspaceCatalog {
   projects: Project[];
   sections: Section[];
 }
+
+export function isWorkspaceCatalog(data: unknown): data is WorkspaceCatalog {
+  if (!data || typeof data !== "object" || !("projects" in data) || !isProjectList(data.projects) ||
+    !("sections" in data) || !Array.isArray(data.sections) ||
+    ("folderPicker" in data && typeof data.folderPicker !== "boolean")) return false;
+  const projects = new Set<string>();
+  for (const project of data.projects) {
+    if ((project.root !== null && !project.root) ||
+      (project.rootKey !== undefined && (!project.root || !/^[a-f0-9]{64}$/.test(project.rootKey)))) return false;
+    projects.add(project.id);
+  }
+  const ids = new Set<string>();
+  const owners = new Set<string>();
+  for (const section of data.sections) {
+    if (!isWorkspaceId(section?.id) || ids.has(section.id) || !projects.has(section.projectId) ||
+      typeof section.name !== "string" || !section.name.trim()) return false;
+    const { stateKey, statePath, stateVersion } = section;
+    if (!(stateKey === null && statePath === null && stateVersion === null) &&
+      !(isWorkspaceId(stateKey) && statePath && isRelativePath(statePath) &&
+        typeof stateVersion === "string" && /^[a-f0-9]{64}$/.test(stateVersion))) return false;
+    ids.add(section.id);
+    owners.add(section.projectId);
+  }
+  // Project creation always includes its initial section.
+  return owners.size === projects.size;
+}
+
 export interface FolderPreview {
   path: string;
   key: string;
@@ -104,8 +131,7 @@ export interface FileActivity {
   error: string | null;
 }
 
-function isActivityPath(path: unknown) {
-  if (path === null || path === "") return true;
+function isRelativePath(path: unknown) {
   return typeof path === "string" && !/[\\:\p{Cc}]/u.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
 }
@@ -116,7 +142,7 @@ export function isFileActivityList(rows: unknown, project: string): rows is File
   for (const row of rows) {
     if (row?.projectId !== project || !Number.isSafeInteger(row.id) || row.id <= 0 || row.id >= previous ||
       !Number.isSafeInteger(row.time) || row.time < 0 || !Number.isFinite(new Date(row.time).getTime()) ||
-      !fileActions.includes(row.action) || !isActivityPath(row.path) ||
+      !fileActions.includes(row.action) || (row.path !== null && row.path !== "" && !isRelativePath(row.path)) ||
       (row.error !== null && (typeof row.error !== "string" || !row.error)) ||
       (row.backup !== null && (typeof row.backup !== "string" || !row.backup.endsWith(".bak") ||
         !isWorkspaceId(row.backup.slice(0, -4))))) return false;

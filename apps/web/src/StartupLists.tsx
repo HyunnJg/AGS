@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { isModelSelection } from "../../../packages/contracts/src/providers.ts";
 import { isPreset, isWorkspaceId, turnStatusLabels, type Session, type Turn } from "../../../packages/contracts/src/sessions.ts";
-import type { SearchLocation, WorkspaceCatalog, WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
+import { isWorkspaceCatalog, type SearchLocation, type WorkspaceCatalog, type WorkspaceRead } from "../../../packages/contracts/src/workspace.ts";
 import { type ReadFailure, type ReadState, useRetryableRead } from "./useRetryableRead.ts";
 
 export type StartupList = {
@@ -127,12 +127,7 @@ export function SentHistory({token, sessionId, turnId, previous, onStalled, onRe
 export function StartupProjects({token, onCatalog}: {token: string; onCatalog(catalog: WorkspaceCatalog): void}) {
   const button = useRef<HTMLButtonElement>(null);
   const {state, retry, attempt} = useRetryableRead<WorkspaceCatalog>(token, "/api/projects", catalog => {
-    // Verify the fields the sidebar needs before replacing the tree built from sessions.
-    if (!Array.isArray(catalog?.projects) || !Array.isArray(catalog.sections) ||
-      catalog.projects.some(p => typeof p?.id !== "string" || typeof p.name !== "string") ||
-      catalog.sections.some(s => typeof s?.id !== "string" || typeof s.projectId !== "string" || typeof s.name !== "string")) {
-      throw new Error();
-    }
+    if (!isWorkspaceCatalog(catalog)) throw new Error();
     if (button.current && document.activeElement === button.current) {
       button.current.closest("aside")?.querySelector<HTMLInputElement>(".session-search input")?.focus();
     }
