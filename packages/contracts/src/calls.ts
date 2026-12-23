@@ -77,6 +77,38 @@ export interface MonthlyUsage extends ModelSelection {
   tokens: MonthlyTokenTotals;
 }
 
+export function monthlyUsageKey(row: MonthlyUsage) {
+  return JSON.stringify([row.projectId, row.provider, row.model, row.kind]);
+}
+
+function validMonthlyTokens(tokens: MonthlyTokenTotals, calls: number) {
+  // Both the per-call count and the number of reports are safe integers (at most 16 digits each).
+  return !!tokens && typeof tokens === "object" && !Array.isArray(tokens) &&
+    Object.entries(tokens).every(([field, item]) => Object.hasOwn(usageLabels, field) &&
+      typeof item?.total === "string" && /^\d{1,32}$/.test(item.total) &&
+      Number.isSafeInteger(item.reports) && item.reports > 0 && item.reports <= calls);
+}
+
+export function isMonthlyUsageList(rows: unknown): rows is MonthlyUsage[] {
+  if (!Array.isArray(rows)) return false;
+  const seen = new Set<string>();
+  const projects = new Map<string, string | null>([["", null]]);
+  let calls = 0;
+  for (const row of rows) {
+    if (typeof row?.projectId !== "string" || (row.projectName !== null && typeof row.projectName !== "string") ||
+      typeof row.provider !== "string" || row.provider === "mock" || !Object.hasOwn(providerNames, row.provider) ||
+      typeof row.model !== "string" || typeof row.kind !== "string" || row.kind === "catalog" || !Object.hasOwn(callKinds, row.kind) ||
+      !Number.isSafeInteger(row.calls) || row.calls <= 0 || !validMonthlyTokens(row.tokens, row.calls)) return false;
+    if (projects.has(row.projectId) && projects.get(row.projectId) !== row.projectName) return false;
+    projects.set(row.projectId, row.projectName);
+    const key = monthlyUsageKey(row);
+    calls += row.calls;
+    if (seen.has(key) || !Number.isSafeInteger(calls)) return false;
+    seen.add(key);
+  }
+  return true;
+}
+
 export interface CallLog extends CallSummary {
   workspaceReads?: WorkspaceRead[];
   contextBudget?: ContextBudget;

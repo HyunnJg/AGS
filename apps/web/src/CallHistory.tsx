@@ -329,7 +329,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     });
   }
   const [error, setError] = useState("");
-  const [monthlyRefresh, refreshMonthly] = useState({});
+  const [monthlyRefresh, refreshMonthly] = useState(0);
   const resumeList = useRef(false);
   const [retryingList, setRetryingList] = useState(false);
   const list = useRetryableRead(token, usageListPath, items => {
@@ -353,7 +353,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     list.refresh();
     names.refresh();
     recording.refresh();
-    refreshMonthly({});
+    refreshMonthly(previous => previous + 1);
   }
   async function action(command: "download" | "filtered" | "clear") {
     if (

@@ -1084,6 +1084,91 @@ test("공급자 호출 목록이 지연되면 재시도와 설정 복귀에서 �
   assert.deepEqual(pageErrors,[]);
 });
 
+test("월간 사용량만 다시 읽으면 조회 월과 비교 항목·최근 필터를 유지하고 잘못된 집계를 숨긴다", async t => {
+  const {page,pageErrors,button,filter,session,requests} = await callHistoryFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  await reachSidebar(page);
+  const row = {projectId:"a",projectName:"전시",provider:"openai",model:"교정",kind:"chat",calls:2,
+    tokens:{inputTokens:{total:"9007199254740993",reports:2}}};
+  await page.route("**/api/usage/monthly?month=2024-03",route=>route.fulfill({json:[row]}));
+  const bad = {...row,model:"PRIVATE_MODEL"};
+  const responses = [
+    {status:503,body:"PRIVATE_ERROR"},
+    {json:[row,bad,bad]},
+    {json:[row,{...bad,tokens:{cachedInputTokens:{total:"1.5",reports:1}}}]},
+    {json:[row,{...bad,tokens:{inputTokens:{total:"PRIVATE_TOTAL",reports:1}}}]},
+    {json:[{...row,model:"교정 2"}]},
+  ];
+  await page.route("**/api/usage/monthly?month=2024-04",route=>route.fulfill(responses.shift()));
+  await button("기록").click();
+  await button("API 사용량").click();
+  const monthly = page.getByRole("region",{name:"월간 API 사용량"});
+  const month = monthly.getByLabel("조회 월 (UTC)");
+  await month.fill("2024-03");
+  await button("모델별").click();
+  await monthly.getByRole("button",{name:/입력 토큰/}).click();
+  const chart = monthly.getByRole("list",{name:"모델별 입력 토큰"});
+  await chart.getByText("교정 · OpenAI").waitFor();
+  await page.getByText("최근 100건의 필터별 토큰 사용량",{exact:true}).click();
+  await filter.selectOption(session.id);
+  const recent = page.getByRole("table",{name:"필터 결과 토큰 사용량"});
+  await recent.getByText("23",{exact:true}).waitFor();
+  requests.length = 0;
+  await month.fill("2024-04");
+  const retry = monthly.getByRole("button",{name:"월간 사용량만 다시 불러오기",disabled:false});
+  for (let i=0;i<4;i++) {
+    await retry.waitFor({timeout:5000});
+    assert.equal(await month.inputValue(),"2024-04");
+    assert.equal(await monthly.getByRole("list").count(),0);
+    assert.doesNotMatch(await monthly.textContent(),/PRIVATE_|집계된 모델 API 호출이 없습니다|월간 상세 내역/);
+    assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await retry.press("Enter");
+  }
+  await chart.getByText("교정 2 · OpenAI").waitFor();
+  assert.equal(await chart.locator("strong").textContent(),await page.evaluate(()=>9007199254740993n.toLocaleString()));
+  assert.ok(await month.evaluate(el=>el.matches(":focus")));
+  assert.equal(await filter.inputValue(),session.id);
+  assert.ok(await recent.getByText("23",{exact:true}).isVisible());
+  assert.deepEqual(requests,Array(5).fill("GET /api/usage/monthly"));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("월간 사용량 조회가 늦어지면 재시도와 조회 월 전환 시 이전 요청을 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,requests} = await callHistoryFixture(t);
+  await page.clock.install();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const path = "**/api/usage/monthly?month=2024-04";
+  await page.route(path,route=>second.resolve(route),{times:1});
+  await page.route(path,route=>first.resolve(route),{times:1});
+  await button("기록").click();
+  await button("API 사용량").click();
+  const monthly = page.getByRole("region",{name:"월간 API 사용량"});
+  const month = monthly.getByLabel("조회 월 (UTC)");
+  await monthly.getByText(/집계된 모델 API 호출이 없습니다/).waitFor();
+  requests.length = 0;
+  await month.fill("2024-04");
+  const pending = await first.promise;
+  await page.clock.fastForward(10_000);
+  const retry = button("월간 사용량만 다시 불러오기");
+  await retry.waitFor({timeout:5000});
+  assert.equal(requests.length,1);
+  const aborted = page.waitForEvent("requestfailed",request=>request===pending.request());
+  await retry.click();
+  await aborted;
+  const next = await second.promise;
+  assert.ok(await retry.isDisabled());
+  const cancelled = page.waitForEvent("requestfailed",request=>request===next.request());
+  await month.fill("2024-05");
+  await cancelled;
+  await monthly.getByText(/집계된 모델 API 호출이 없습니다/).waitFor();
+  assert.equal(await retry.count(),0);
+  await month.fill("");
+  await monthly.getByText("조회할 월을 선택하세요.").waitFor();
+  assert.deepEqual(requests,Array(3).fill("GET /api/usage/monthly"));
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("사용량 복원은 월·비교 기준·최근 필터를 구분하고 공급자 바로가기와 사라진 항목을 처리한다", async t => {
   const {page,pageErrors} = await openBrowserWorkspace(t);
   const rows = [{id:crypto.randomUUID(),session:null,model:"fixture-a",provider:"openai",kind:"chat",
