@@ -643,6 +643,126 @@ test("설정 복원으로 연결된 대화 모델 목록을 자동 조회하지 
   assert.deepEqual(pageErrors,[]);
 });
 
+async function activityFixture(t) {
+  const {page,pageErrors,base,token} = await openBrowserWorkspace(t);
+  const headers = {authorization:"Bearer "+token};
+  const path = base+"/api/projects";
+  const add = async name => (await (await page.request.post(path,{headers,data:{name}})).json()).id;
+  const first = await add("기획");
+  const second = await add("교정");
+  const catalog = await (await page.request.get(path,{headers})).json();
+  const sectionId = catalog.sections.find(s=>s.projectId===second).id;
+  const chat = await (await page.request.post(base+"/api/sessions",{headers,data:{sectionId,provider:"mock",model:""}})).json();
+  await page.evaluate(id=>sessionStorage.setItem("ags-session",id),chat.id);
+  await page.reload();
+  const draft = page.getByLabel("메시지",{exact:true});
+  await draft.fill("읽던 대화의 초안");
+  const button = name => page.getByRole("button",{name,exact:true});
+  await button("기록").click();
+  const records = page.getByRole("dialog",{name:"기록",exact:true});
+  const picker = records.getByRole("combobox",{name:"프로젝트 선택"});
+  const history = records.getByRole("region",{name:"프로젝트 활동 기록"});
+  const requests = [];
+  page.on("request",req=>{
+    if (req.url()===path || req.url().endsWith("/activity")) requests.push(req.method()+" "+req.url());
+  });
+  return {page,pageErrors,button,draft,first,second,catalog,path,records,picker,history,requests};
+}
+
+test("프로젝트 활동은 지정한 프로젝트가 없거나 중복되면 다른 프로젝트의 기록을 열지 않는다", async t => {
+  const {page,pageErrors,button,draft,first,second,catalog,path,records,picker,history,requests} = await activityFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  const other = catalog.projects.find(p=>p.id===first);
+  const responses = [
+    {...catalog,projects:[other]}, {...catalog,projects:[other,...catalog.projects]}, catalog,
+  ];
+  await page.route(path,route=>route.fulfill({json:responses.shift()}));
+  await button("프로젝트 활동").click();
+  const retry = records.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  await retry.waitFor({timeout:4000});
+  assert.equal(await picker.inputValue(),"");
+  assert.equal(await history.count(),0);
+  assert.deepEqual(requests,["GET "+path]);
+  await retry.press("Enter");
+  await retry.waitFor();
+  assert.equal(await picker.count(),0);
+  assert.deepEqual(requests,Array(2).fill("GET "+path));
+  await retry.press("Enter");
+  await history.getByText("아직 파일 활동이 없습니다.").waitFor();
+  assert.equal(await picker.inputValue(),second);
+  assert.ok(await picker.evaluate(el=>el.matches(":focus")));
+  assert.deepEqual(requests,[...Array(3).fill("GET "+path),`GET ${path}/${second}/activity`]);
+  await button("기록 닫기").click();
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("프로젝트 활동 갱신은 다른 프로젝트·잘못된 기록을 숨기고 해당 활동만 다시 읽는다", async t => {
+  const {page,pageErrors,button,first,second,path,picker,history,requests} = await activityFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  const row = {id:3,projectId:second,action:"file",path:"검토.md",start:1,end:3,time:Date.now(),error:null,backup:null};
+  const other = {...row,id:2,path:"PRIVATE.md",projectId:first};
+  const responses = [
+    {json:[row]}, {json:[row,other]}, {json:[{...row,time:1e20}]}, {body:"PRIVATE_ERROR"},
+    {json:[{...row,id:4,path:"새 기록.md"}]},
+  ];
+  const url = `${path}/${second}/activity`;
+  await page.route(url,route=>route.fulfill(responses.shift()));
+  await button("프로젝트 활동").click();
+  const previous = history.getByText("검토.md · 1–3줄",{exact:true});
+  await previous.waitFor();
+  requests.length = 0;
+  await button("기록 새로고침").click();
+  const retry = history.getByRole("button",{name:"활동 기록 다시 불러오기",disabled:false});
+  for (let i=0;i<3;i++) {
+    await retry.waitFor({timeout:4000});
+    assert.ok(await previous.isVisible());
+    assert.match(await history.textContent(),/이전 기록/);
+    assert.doesNotMatch(await history.textContent(),/PRIVATE|아직 파일 활동이 없습니다/);
+    assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await retry.press("Enter");
+  }
+  await history.getByText("새 기록.md · 1–3줄").waitFor();
+  assert.equal(await previous.count(),0);
+  assert.equal(await picker.inputValue(),second);
+  assert.ok(await button("기록 새로고침").evaluate(el=>el.matches(":focus")));
+  assert.deepEqual(requests,Array(4).fill("GET "+url));
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("프로젝트 활동에서 지연된 요청은 재시도·프로젝트 전환·창 닫기 때 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,first,second,path,picker,history} = await activityFixture(t);
+  await page.clock.install();
+  function hold(url) {
+    const pending = Promise.withResolvers();
+    return page.route(url,route=>pending.resolve(route),{times:1}).then(()=>pending.promise);
+  }
+  async function cancel(pending,change) {
+    const route = await pending;
+    const aborted = page.waitForEvent("requestfailed",req=>req===route.request());
+    await change();
+    await aborted;
+  }
+  const catalog = hold(path);
+  await button("프로젝트 활동").click();
+  await catalog;
+  await page.clock.fastForward(10_000);
+  const project = hold(`${path}/${second}/activity`);
+  await cancel(catalog,()=>button("프로젝트 목록 다시 불러오기").click({timeout:4000}));
+  await project;
+  await page.clock.fastForward(10_000);
+  const retry = hold(`${path}/${second}/activity`);
+  await cancel(project,()=>button("활동 기록 다시 불러오기").click());
+  await cancel(retry,()=>picker.selectOption(first));
+  await history.getByText("아직 파일 활동이 없습니다.").waitFor();
+  const refresh = hold(`${path}/${first}/activity`);
+  await button("기록 새로고침").click();
+  await refresh;
+  assert.equal(await history.getByText("아직 파일 활동이 없습니다.").count(),0);
+  await cancel(refresh,()=>button("기록 닫기").click());
+  assert.deepEqual(pageErrors,[]);
+});
+
 async function callHistoryFixture(t) {
   const {page,token,base,pageErrors} = await openBrowserWorkspace(t);
   const list = base+"/api/sessions";
@@ -2233,7 +2353,15 @@ test("같은 프로젝트의 최근 첨부 위치에서 최신 원문을 확인�
   await panel.getByText("2–2줄을 첨부했습니다.").waitFor();
   await writeFile(file, "제목\n승인 날짜\n완료\n끝");
   const second = await newChat();
+  await page.route("**/api/projects/*/activity", route => route.fulfill({ json: [
+    { id: 1, projectId: crypto.randomUUID(), time: Date.now(), path: "PRIVATE.md", action: "attach",
+      start: 1, end: 2, error: null, backup: null },
+  ] }), { times: 1 });
   await recent.click();
+  const retryActivity = button("활동 기록 다시 불러오기");
+  await retryActivity.waitFor();
+  assert.doesNotMatch(await panel.textContent(), /PRIVATE/);
+  await retryActivity.click();
   await location.click();
   await panel.locator("pre").filter({ hasText: "승인 날짜" }).waitFor();
   assert.deepEqual([await start.inputValue(), await end.inputValue()], ["2", "3"]);

@@ -516,7 +516,7 @@ export class SessionStore {
   fileActivity(project: string): FileActivity[] {
     return this.db
       .prepare(
-        "SELECT id,time,action,path,start,end,error,backup FROM file_activity WHERE project=? ORDER BY id DESC LIMIT 100",
+        "SELECT project AS projectId,id,time,action,path,start,end,error,backup FROM file_activity WHERE project=? ORDER BY id DESC LIMIT 100",
       )
       .all(project) as unknown as FileActivity[];
   }

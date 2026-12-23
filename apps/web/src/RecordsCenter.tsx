@@ -1,9 +1,9 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import type { Session } from "../../../packages/contracts/src/sessions.ts";
 import { CallHistory, type UsagePosition } from "./CallHistory.tsx";
-import type { WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
-import { api } from "./api.ts";
+import { isProjectList, type Project, type WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { useRetryableRead } from "./useRetryableRead.ts";
 import { ProjectSelect } from "./ProjectSelect.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.tsx";
 
@@ -12,31 +12,42 @@ export type { UsagePosition } from "./CallHistory.tsx";
 export type RecordsTarget = "all" | ProviderId | { project: string };
 
 function ProjectActivityRecords({ token, initialProject }: { token: string; initialProject?: string | null }) {
-  const [catalog, setCatalog] = useState<WorkspaceCatalog>();
+  const [projects, setProjects] = useState<Project[]>([]);
   const [selected, setSelected] = useState(initialProject);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A retry requests a fresh project list.
-  useEffect(() => {
-    const request = new AbortController();
-    api(token, "/api/projects", "GET", undefined, request.signal)
-      .then(response => response.json())
-      .then(data => { if (!request.signal.aborted) setCatalog(data); })
-      .catch(e => {
-        if (!request.signal.aborted) setError(e instanceof Error ? e.message : "프로젝트 목록을 읽지 못했습니다.");
-      });
-    return () => request.abort();
-  }, [token, attempt]);
-  if (error) return <><p role="alert">{error}</p><button type="button" onClick={() => {
-    setError("");
-    setAttempt(n => n + 1);
-  }}>프로젝트 목록 다시 불러오기</button></>;
-  if (!catalog) return <output>프로젝트 목록을 불러오는 중…</output>;
-  const project = catalog.projects.find(p => p.id === selected) ?? catalog.projects[0];
-  if (!project) return <p>등록된 프로젝트가 없습니다.</p>;
+  const picker = useRef<HTMLSelectElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const read = useRetryableRead<WorkspaceCatalog>(token, "/api/projects", data => {
+    if (!isProjectList(data?.projects)) throw new Error();
+    restoreFocus.current = retry.current?.matches(":focus") ?? false;
+    setProjects(data.projects);
+  });
+  useLayoutEffect(() => {
+    if (read.state === "ready" && restoreFocus.current) {
+      restoreFocus.current = false;
+      picker.current?.focus();
+    }
+  }, [read.state]);
+
+  const ready = read.state === "ready";
+  const waiting = read.state === "loading";
+  const project = selected == null ? projects[0] : projects.find(p => p.id === selected);
+  const missing = ready && !project && selected != null;
   return <>
-    <ProjectSelect projects={catalog.projects} projectId={project.id} choose={setSelected} />
-    <WorkspaceActivity key={project.id} token={token} project={project.id} />
+    {ready && projects.length > 0 &&
+      <ProjectSelect ref={picker} projects={projects} projectId={project?.id ?? ""} choose={setSelected} />}
+    {ready && !project && !missing && <p>등록된 프로젝트가 없습니다.</p>}
+    {(!ready || missing) && <div className="call-read-status">
+      {missing ? <p role="alert">지정한 프로젝트가 목록에 없습니다. {projects.length
+        ? "목록을 다시 불러오거나 다른 프로젝트를 선택하세요." : "목록을 다시 불러오세요."}</p>
+        : read.state === "failed" ? <p role="alert">프로젝트 목록을 불러오지 못했습니다.</p>
+        : <output>{waiting ? "프로젝트 목록을 불러오는 중…" : "프로젝트 목록 조회가 지연되고 있습니다."}</output>}
+      {(!waiting || read.attempt > 0) &&
+        <button type="button" ref={retry} aria-disabled={waiting} onClick={() => { if (!waiting) read.refresh(); }}>
+          프로젝트 목록 다시 불러오기
+        </button>}
+    </div>}
+    {ready && project && <WorkspaceActivity key={project.id} token={token} project={project.id} />}
   </>;
 }
 
@@ -127,7 +138,7 @@ export function RecordsCenter({
               providerScope={historyPage === "provider" ? provider : undefined}
             />
           </div>}
-          {activity && <ProjectActivityRecords token={token} initialProject={project ?? session?.projectId} />}
+          {activity && <ProjectActivityRecords key={project ?? session?.projectId} token={token} initialProject={project ?? session?.projectId} />}
         </section>
       </div>
     </dialog>
