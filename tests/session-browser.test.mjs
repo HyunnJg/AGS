@@ -643,13 +643,14 @@ test("설정 복원으로 연결된 대화 모델 목록을 자동 조회하지 
   assert.deepEqual(pageErrors,[]);
 });
 
-async function projectPair(t) {
+async function projectPair(t, folder) {
   const {page,pageErrors,base,token} = await openBrowserWorkspace(t);
   const headers = {authorization:"Bearer "+token};
   const path = base+"/api/projects";
   const add = async name => (await (await page.request.post(path,{headers,data:{name}})).json()).id;
   const first = await add("기획");
   const second = await add("교정");
+  if (folder) assert.ok((await page.request.put(path+"/"+second+"/root",{headers,data:{previous:null,path:folder}})).ok());
   const catalog = await (await page.request.get(path,{headers})).json();
   const sectionId = catalog.sections.find(s=>s.projectId===second).id;
   const chat = await (await page.request.post(base+"/api/sessions",{headers,data:{sectionId,provider:"mock",model:""}})).json();
@@ -660,6 +661,174 @@ async function projectPair(t) {
   const button = name => page.getByRole("button",{name,exact:true});
   return {page,pageErrors,button,draft,first,second,catalog,path,sectionId};
 }
+
+async function excerptFolder(t) {
+  const folder = await mkdtemp(join(tmpdir(),"ags-excerpt-picker-"));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  await writeFile(join(folder,"근거.md"),"제목\n결정\n근거\n제외");
+  return folder;
+}
+
+async function excerptFixture(t) {
+  const pair = await projectPair(t,await excerptFolder(t));
+  const {page,button,path,catalog,sectionId} = pair;
+  await button("교정 / 일반 섹션 관리").waitFor();
+  const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부",exact:true});
+  const select = picker.getByRole("combobox",{name:"프로젝트 선택"});
+  const retry = picker.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  const missingSection = {...catalog,sections:catalog.sections.map(s=>s.id===sectionId ? {...s,id:crypto.randomUUID()} : s)};
+  const requests = [];
+  page.on("request",req=>{
+    if (req.url().startsWith(path) || /\/(chat|workspace-read)$/.test(req.url())) requests.push(req);
+  });
+  return {...pair,picker,select,retry,requests,missingSection};
+}
+
+test("발췌 첨부는 누락된 섹션과 잘못된 목록을 다시 확인한 뒤 직접 고른 줄만 첨부한다", async t => {
+  const {page,pageErrors,draft,path,second,catalog,picker,select,retry,requests,missingSection} = await excerptFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  const replies = [{json:missingSection},{json:{...catalog,sections:[...catalog.sections,catalog.sections[0]]}},
+    {body:"PRIVATE_ERROR",status:503},{json:catalog}];
+  await page.route(path,route=>route.fulfill(replies.shift()));
+  await openComposerSource(page,"파일 줄 첨부");
+  for (let i=0;i<3;i++) {
+    await retry.waitFor({timeout:4000});
+    if (i===0) await picker.getByRole("alert").filter({hasText:"섹션"}).waitFor();
+    else assert.equal(await select.count(),0);
+    assert.doesNotMatch(await picker.innerText(),/PRIVATE|근거.md|새 프로젝트/);
+    assert.deepEqual(requests.map(r=>[r.method(),r.url()]),Array(i+1).fill(["GET",path]));
+    assert.ok(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    const box = await retry.boundingBox();
+    assert.ok(box && box.y + box.height <= 568);
+    await retry.press("Enter");
+  }
+  await picker.getByRole("button",{name:"근거.md",exact:true}).waitFor();
+  assert.equal(await select.inputValue(),second);
+  assert.ok(await select.evaluate(el=>el.matches(":focus")));
+  await picker.getByRole("button",{name:"근거.md",exact:true}).click();
+  await picker.getByRole("button",{name:"2줄 선택",exact:true}).click();
+  await picker.getByRole("button",{name:"3줄 선택",exact:true}).click({modifiers:["Shift"]});
+  await picker.getByRole("button",{name:"현재 대화에 첨부"}).click();
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  const sent = requests.filter(r=>/\/(attach|chat|workspace-read)$/.test(r.url()));
+  assert.deepEqual(sent.map(r=>r.url()),[path+"/"+second+"/attach"]);
+  const {start,end} = sent[0].postDataJSON();
+  assert.deepEqual([start,end],[2,3]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("발췌 첨부는 프로젝트가 사라져도 자동으로 다른 폴더를 열지 않고 직접 선택을 허용한다", async t => {
+  const {page,pageErrors,button,draft,first,catalog,path,picker,select,retry,requests} = await excerptFixture(t);
+  const missing = {...catalog,projects:catalog.projects.filter(p=>p.id===first),sections:catalog.sections.filter(s=>s.projectId===first)};
+  await page.route(path,route=>route.fulfill({json:missing}),{times:1});
+  await openComposerSource(page,"파일 줄 첨부");
+  await retry.waitFor({timeout:4000});
+  assert.equal(await select.inputValue(),"");
+  assert.equal(await picker.getByLabel("작업 폴더 절대 경로").count(),0);
+  await select.selectOption(first);
+  await picker.getByLabel("작업 폴더 절대 경로").waitFor();
+  assert.equal(await retry.count(),0);
+  assert.deepEqual(requests.map(r=>r.url()),[path]);
+  await page.keyboard.press("Escape");
+  await button("자료 추가").and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("발췌 첨부는 @ 파일 재조회 때 폴더가 바뀌면 원문을 열지 않고 입력을 보존한다", async t => {
+  const {page,pageErrors,draft,second,catalog,path,picker,retry,requests,missingSection} = await excerptFixture(t);
+  const changed = {...catalog,projects:catalog.projects.map(p=>p.id===second ? {...p,rootKey:"0".repeat(64)} : p)};
+  const replies = [missingSection,changed];
+  await page.route(path,route=>route.fulfill({json:replies.shift()}));
+  await draft.fill("정리할 자료 @근거");
+  await page.getByRole("option",{name:"근거.md"}).click();
+  await retry.waitFor({timeout:4000});
+  await retry.press("Enter");
+  await picker.getByRole("alert").filter({hasText:"연결 폴더가 바뀌었습니다"}).waitFor();
+  assert.equal(await picker.getByRole("combobox").count(),0);
+  assert.equal(requests.filter(r=>/\/(file|entries|attach|chat|workspace-read)$/.test(r.url())).length,0);
+  await page.keyboard.press("Escape");
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"정리할 자료 @근거");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("발췌 첨부는 @ 파일의 섹션이 복구되면 창 안에 초점을 두고 첨부 후에만 멘션을 지운다", async t => {
+  const {page,pageErrors,draft,path,picker,retry,requests,missingSection} = await excerptFixture(t);
+  await page.route(path,route=>route.fulfill({json:missingSection}),{times:1});
+  await draft.fill("정리할 자료 @근거");
+  await page.getByRole("option",{name:"근거.md"}).click();
+  await retry.press("Enter");
+  const line = picker.getByRole("button",{name:"2줄 선택",exact:true});
+  await line.waitFor();
+  assert.ok(await picker.evaluate(el=>el.contains(document.activeElement)));
+  assert.equal(await draft.inputValue(),"정리할 자료 @근거");
+  await line.click();
+  await picker.getByRole("button",{name:"현재 대화에 첨부"}).click();
+  await draft.and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.inputValue(),"정리할 자료 ");
+  assert.deepEqual(requests.map(r=>r.url().split("/").at(-1)).filter(name=>["file","attach","chat"].includes(name)),["file","attach"]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("발췌 첨부는 지연된 목록을 재조회하고 창을 닫으면 남은 요청을 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,draft,path,retry,requests} = await excerptFixture(t);
+  await page.clock.install();
+  const held = [Promise.withResolvers(),Promise.withResolvers()];
+  let count = 0;
+  await page.route(path,route=>held[count++].resolve(route),{times:2});
+  await openComposerSource(page,"파일 줄 첨부");
+  for (const [i,request] of held.entries()) {
+    const route = await request.promise;
+    const cancelled = page.waitForEvent("requestfailed",req=>req===route.request());
+    if (i===0) {
+      await page.clock.fastForward(10_000);
+      await retry.click({timeout:4000});
+    } else await page.keyboard.press("Escape");
+    await cancelled;
+  }
+  await button("자료 추가").and(page.locator(":focus")).waitFor();
+  assert.deepEqual(requests.map(r=>r.url()),[path,path]);
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("발췌 첨부는 프로젝트 생성과 폴더 연결 후 목록만 실패하면 쓰기를 반복하지 않는다", async t => {
+  const {page,pageErrors} = await openBrowserWorkspace(t);
+  const folder = await excerptFolder(t);
+  await page.getByRole("button",{name:"첫 대화 시작"}).click();
+  const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부"});
+  const retry = picker.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  await openComposerSource(page,"파일 줄 첨부");
+  await picker.getByLabel("프로젝트 이름").fill("새 교정");
+  const methods = [];
+  let failNext = false;
+  await page.route(/\/api\/projects(?:\/[^/]+\/root)?$/,route=>{
+    const method = route.request().method();
+    methods.push(method);
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({status:503});
+    }
+    failNext = method !== "GET";
+    return route.continue();
+  });
+  await picker.getByRole("button",{name:"프로젝트 만들기"}).click();
+  await retry.waitFor({timeout:4000});
+  assert.equal(await picker.getByLabel("프로젝트 이름").count(),0);
+  await retry.click();
+  await picker.getByLabel("작업 폴더 절대 경로").fill(folder);
+  const project = await picker.getByRole("combobox").inputValue();
+  await picker.getByRole("button",{name:"읽기 전용 연결"}).click();
+  await retry.waitFor({timeout:4000});
+  assert.equal(await picker.getByLabel("작업 폴더 절대 경로").count(),0);
+  await retry.click();
+  await picker.getByRole("button",{name:"근거.md",exact:true}).waitFor();
+  assert.equal(await picker.getByRole("combobox").inputValue(),project);
+  assert.deepEqual(methods,["POST","GET","GET","PUT","GET","GET"]);
+  assert.deepEqual(pageErrors,[]);
+});
 
 test("파일 패널은 대화의 프로젝트·섹션이 없으면 다른 연결 양식을 열지 않고 목록만 다시 읽는다", async t => {
   const {page,pageErrors,draft,first,second,catalog,path,sectionId} = await projectPair(t);
