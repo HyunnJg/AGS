@@ -2,12 +2,12 @@ import { WorkspaceReadDetails } from "./WorkspaceReadDetails.tsx";
 import { MonthlyUsage, type MonthlyPosition } from "./MonthlyUsage.tsx";
 import { downloadBlob } from "./download.ts";
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { callKinds, callStatusLabels as statuses, isCallLog, isCallSummaryList, matchesCallSource, usageLabels,
+import { callKinds, callStatusLabels as statuses, isCallLog, isCallLogExport, isCallSummaryList, matchesCallSource, usageLabels,
   type CallLog, type CallSource, type CallSummary } from "../../../packages/contracts/src/calls.ts";
 import { isSessionList, isWorkspaceId, type Session } from "../../../packages/contracts/src/sessions.ts";
 import { providerNames, type ProviderId } from "../../../packages/contracts/src/providers.ts";
 import { BlockBudgetTable } from "./BlockBudgetTable.tsx";
-import { api, embeddingFailureMessage } from "./api.ts";
+import { api, CallSelectionChanged, embeddingFailureMessage } from "./api.ts";
 import { useRetryableRead } from "./useRetryableRead.ts";
 
 function LogFilter({ label, options, value, change, selectRef }: {
@@ -252,8 +252,55 @@ function useRecordingSetting(token: string, refreshButton: RefObject<HTMLButtonE
   return {confirmed, saving, toggle, refresh, state, retry, attempt: read.attempt, retryButton, checkbox};
 }
 
-export function CallHistory({ token, currentSession, view, providerScope, position }: {
+type ExportScope = "all" | "filtered";
+
+function useCallExport(token: string, active: boolean, rows: CallSummary[] | undefined, filters: typeof emptyFilters) {
+  const request = useRef<AbortController>(null);
+  const [pending, setPending] = useState<ExportScope>();
+  const [error, setError] = useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A download belongs to the visible list and filters at click time.
+  useLayoutEffect(() => {
+    setPending(undefined);
+    setError("");
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [token, active, rows, filters]);
+
+  async function start(scope: ExportScope, selection: CallSummary[]) {
+    if (!active || request.current || !selection.length) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(scope);
+    setError("");
+    try {
+      const filtered = scope === "filtered";
+      const response = await api(token, "/api/call-logs/export", filtered ? "POST" : "GET",
+        filtered ? {ids: selection.map(row => row.id)} : undefined, controller.signal);
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!isCallLogExport(data, selection)) {
+        throw new CallSelectionChanged("내려받을 기록과 호출 목록이 일치하지 않습니다. 목록을 새로고침한 뒤 다시 내려받으세요.");
+      }
+      const prefix = filtered ? "AGS-calls-filtered" : "AGS-calls";
+      download(data, `${prefix}-${new Date().toISOString().slice(0, 10)}.json`);
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setError(e instanceof CallSelectionChanged ? e.message : "호출 로그를 내려받지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setPending(undefined);
+      }
+    }
+  }
+  return {pending, error, start, cancel: () => request.current?.abort()};
+}
+
+export function CallHistory({ token, currentSession, view, providerScope, position, active }: {
   token: string;
+  active: boolean;
   currentSession?: Session;
   view: "logs" | "usage";
   providerScope?: ProviderId;
@@ -271,7 +318,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   }, currentSession?.id);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const recording = useRecordingSetting(token, refreshButton);
-  const [busy, setBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [id, setId] = useState("");
   const [filters, setFilters] = useState(() => providerScope ? emptyFilters : position.current.filters ?? emptyFilters);
   const [expandRecent] = useState(() => view === "usage" && Object.values(filters).some(Boolean));
@@ -355,39 +402,32 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     recording.refresh();
     refreshMonthly(previous => previous + 1);
   }
-  async function action(command: "download" | "filtered" | "clear") {
-    if (
-      command === "clear" &&
-      !window.confirm("호출 상세 로그와 모든 월간 사용량 집계를 비울까요? 대화 기록은 유지됩니다.")
-    )
-      return;
-    setBusy(true);
+  const file = useCallExport(token, active && view === "logs" && list.state === "ready", allRows, filters);
+  const busy = clearing || !!file.pending;
+  function exportButton(scope: ExportScope, selection: CallSummary[]) {
+    const pending = file.pending === scope;
+    const label = scope === "filtered" ? "필터 결과" : "전체";
+    return <button type="button" disabled={!pending && (busy || list.state !== "ready" || !selection.length)}
+      onClick={() => {
+        if (pending) return file.cancel();
+        setError("");
+        void file.start(scope, selection);
+      }}>{label} {pending ? "다운로드 취소" : "JSON 다운로드"}</button>;
+  }
+  async function clearLogs() {
+    if (!window.confirm("호출 상세 로그와 모든 월간 사용량 집계를 비울까요? 대화 기록은 유지됩니다.")) return;
+    setClearing(true);
     setError("");
     try {
-      if (command === "download" || command === "filtered") {
-        const path = "/api/call-logs/export";
-        const response = command === "filtered"
-          ? await api(token, path, "POST", { ids: visibleRows.map(row => row.id) })
-          : await api(token, path);
-        const prefix = command === "filtered" ? "AGS-calls-filtered" : "AGS-calls";
-        download(await response.json(), `${prefix}-${new Date().toISOString().slice(0, 10)}.json`);
-      } else {
-        await api(token, "/api/call-logs", "DELETE");
-        position.current.monthly = undefined;
-        setFilters(emptyFilters);
-        setRows([]);
-        reload("");
-      }
-    } catch (e) {
-      setError(
-        {
-          download: "로그를 내려받지 못했습니다.",
-          filtered: e instanceof Error ? e.message : "필터 결과를 내려받지 못했습니다.",
-          clear: "로그를 비우지 못했습니다.",
-        }[command],
-      );
+      await api(token, "/api/call-logs", "DELETE");
+      position.current.monthly = undefined;
+      setFilters(emptyFilters);
+      setRows([]);
+      reload("");
+    } catch {
+      setError("로그를 비우지 못했습니다.");
     } finally {
-      setBusy(false);
+      setClearing(false);
     }
   }
   const listNotice = list.state === "failed" || list.state === "slow" || retryingList ? (
@@ -428,8 +468,7 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       {rows && Object.values(filters).some(Boolean) && (
         <div>
           <output>{rows.length}건 중 {visibleRows.length}건</output>{" "}
-          {view === "logs" && <button type="button" disabled={busy || list.state !== "ready" || visibleRows.length === 0}
-            onClick={() => void action("filtered")}>필터 결과 JSON 다운로드</button>}{" "}
+          {view === "logs" && exportButton("filtered", visibleRows)}{" "}
           <button type="button" onClick={() => {
             setId(selectedId ?? "");
             setFilters(emptyFilters);
@@ -479,22 +518,14 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
         {listNotice ?? <button type="button" ref={refreshButton} disabled={busy || loading} onClick={() => reload()}>
           목록 새로고침
         </button>}
-        {!providerScope && <><button
-          type="button"
-          disabled={busy || list.state !== "ready" || !rows?.length}
-          onClick={() => void action("download")}
-        >
-          전체 JSON 다운로드
-        </button>{" "}
-        <button
-          type="button"
-          disabled={busy || list.state !== "ready"}
-          onClick={() => void action("clear")}
-        >
-          로그 전체 비우기
-        </button></>}
+        {!providerScope && <>
+          {exportButton("all", allRows ?? [])}
+          <button type="button" disabled={busy || list.state !== "ready"} onClick={() => void clearLogs()}>
+            로그 전체 비우기
+          </button>
+        </>}
       </div>
-      {error && <p role="alert">{error}</p>}
+      {(error || file.error) && <p role="alert">{error || file.error}</p>}
       {initialRead}
       {rows && rows.length > 0 && (
         <>

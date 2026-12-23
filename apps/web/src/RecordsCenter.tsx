@@ -119,6 +119,7 @@ export function RecordsCenter({
           {historyPage && <div hidden={activity}>
             <CallHistory
               key={historyPage === "provider" ? provider : "all"}
+              active={!activity}
               position={position}
               token={token}
               currentSession={session}

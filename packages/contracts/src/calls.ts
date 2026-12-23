@@ -176,3 +176,11 @@ export function isCallLog(value: unknown): value is CallLog {
       Array.isArray(budget.blockUsage) && budget.blockUsage.every(validBlock))) &&
     (reads === undefined || (Array.isArray(reads) && reads.every(validRead)));
 }
+
+export function isCallLogExport(value: unknown, selection: readonly CallSummary[]): value is CallLog[] {
+  return Array.isArray(value) && value.length === selection.length && selection.length > 0 &&
+    isCallSummaryList(selection) && selection.every((summary, index) => {
+      const log = value[index];
+      return isCallLog(log) && matchesCallSource(log, summary);
+    });
+}

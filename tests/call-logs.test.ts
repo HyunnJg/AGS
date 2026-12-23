@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
-import { isCallLog, isCallSummaryList, isMonthlyUsageList, matchesCallSource } from "../packages/contracts/src/calls.ts";
+import { isCallLog, isCallLogExport, isCallSummaryList, isMonthlyUsageList, matchesCallSource } from "../packages/contracts/src/calls.ts";
 
 test("호출 상세는 선택한 요약과 실패 턴을 대조하고 요청·예산·폴더 조회 형식도 확인한다", t => {
   const db = new SessionStore(":memory:");
@@ -35,6 +35,28 @@ test("호출 상세는 선택한 요약과 실패 턴을 대조하고 요청·�
     {contextBudget:{...detail.contextBudget,blockUsage:[null]}}, {contextBudget:{blockUsage:[]}},
     {workspaceReads:[null]}, {workspaceReads:[{tool:"search_workspace",path:"",query:"a",hits:[{}]}]},
   ]) assert.ok(!isCallLog({...detail,...change}));
+});
+
+test("호출 로그 내보내기는 선택한 요약과 같은 순서의 완전한 상세 배열만 허용한다", t => {
+  const db = new SessionStore(":memory:");
+  t.after(() => db.close());
+  const model = {provider:"openai",model:"fixture"} as const;
+  db.startCall("chat",model,null)?.finish("completed");
+  db.startCall("review",model,null)?.finish("failed");
+  const list = db.callList(true);
+  const logs = db.callDetails();
+  assert.ok(isCallLogExport(logs,list));
+  assert.ok(isCallLogExport(logs.slice(1),list.slice(1)));
+  const [first,second] = logs;
+  assert.ok(first && second);
+  for (const invalid of [
+    null, {logs}, [], [first], [first,first], [second,first],
+    [first,{...second,kind:"review"}], [first,{...second,answer:null}],
+    [first,{...second,usage:{inputTokens:0}}],
+  ]) assert.ok(!isCallLogExport(invalid,list));
+  db.startCall("chat",model,null)?.finish("completed");
+  assert.ok(!isCallLogExport(db.callDetails(),list));
+  assert.ok(isCallLogExport(db.callDetails(list.map(row=>row.id)),list));
 });
 
 test("최근 호출 요약은 저장된 모델 목록과 임베딩을 허용하고 중복 ID와 잘못된 사용량을 거절한다", t => {

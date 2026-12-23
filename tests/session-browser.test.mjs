@@ -744,6 +744,100 @@ test("지연된 호출 상세는 재시도와 선택 변경 시 취소하고 다
   assert.deepEqual(pageErrors,[]);
 });
 
+test("호출 로그 내보내기는 전체·필터 목록과 다른 파일을 막고 선택과 펼친 답변을 유지한다", async t => {
+  const {page,pageErrors,button,filter,session,rows,requests} = await callHistoryFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  await reachSidebar(page);
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  const picker = page.getByLabel("호출 선택");
+  await picker.selectOption(rows[2].id);
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.getByText(new RegExp(rows[2].id)).waitFor();
+  await detail.getByText("최종 답변").click();
+  const logs = rows.map(row=>({...row,body:"",answer:"교정 완료",headers:{},bodyLimited:false,answerLimited:false}));
+  const filtered = logs.slice(1);
+  const rejected = [
+    {json:[logs[0],logs[2]]}, {json:[logs[1]]}, {json:[logs[1],logs[1]]}, {json:filtered.toReversed()},
+    {json:[logs[1],{...logs[2],usage:{inputTokens:99}}]},
+    {json:[logs[1],{...logs[2],headers:{id:3}}]},
+    {status:409,json:{error:"call_selection_changed"}},
+    {body:"PRIVATE_RESPONSE"},
+  ];
+  const newer = {...logs[0],id:crypto.randomUUID()};
+  const cases = [...rejected,{json:filtered},{json:[newer,...logs]},{json:logs}];
+  const selections = [];
+  await page.route("**/api/call-logs/export",route=>{
+    selections.push(route.request().postDataJSON());
+    return route.fulfill(cases.shift());
+  });
+  const files = [];
+  page.on("download",file=>files.push(file));
+  const partial = button("필터 결과 JSON 다운로드");
+  const all = button("전체 JSON 다운로드");
+  requests.length = 0;
+  for (const invalid of rejected) {
+    const response = page.waitForResponse("**/api/call-logs/export");
+    await partial.click();
+    await (await response).finished();
+    await partial.waitFor();
+    const notice = page.locator(".call-logs").getByRole("alert");
+    await notice.waitFor({timeout:4000});
+    assert.doesNotMatch(await page.locator(".call-logs").textContent(),/PRIVATE_RESPONSE/);
+    if (invalid.status===409) assert.match(await notice.textContent(),/보관 한도/);
+    else if (invalid.json) assert.match(await notice.textContent(),/목록을 새로고침/);
+    assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.equal(files.length,0);
+  }
+  assert.equal(await filter.inputValue(),session.id);
+  assert.equal(await picker.inputValue(),rows[2].id);
+  assert.ok(await detail.getByText("교정 완료").isVisible());
+  const file = page.waitForEvent("download");
+  await partial.click();
+  assert.deepEqual(JSON.parse(await readFile(await (await file).path(),"utf8")),filtered);
+  await all.click();
+  await page.locator(".call-logs").getByRole("alert").waitFor();
+  assert.equal(files.length,1);
+  const full = page.waitForEvent("download");
+  await all.click();
+  assert.deepEqual(JSON.parse(await readFile(await (await full).path(),"utf8")),logs);
+  const posts = rejected.length + 1;
+  assert.deepEqual(selections,[...Array(posts).fill({ids:filtered.map(row=>row.id)}),null,null]);
+  assert.deepEqual(requests,[...Array(posts).fill("POST /api/call-logs/export"),...Array(2).fill("GET /api/call-logs/export")]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("호출 로그 내보내기는 취소·필터 변경·화면 이동·창 닫기 뒤 파일을 저장하지 않는다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,filter,session,requests} = await callHistoryFixture(t);
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  const files = [];
+  page.on("download",file=>files.push(file));
+  async function cancel(filtered,leave) {
+    const pending = Promise.withResolvers();
+    await page.route("**/api/call-logs/export",route=>pending.resolve(route),{times:1});
+    await button(filtered ? "필터 결과 JSON 다운로드" : "전체 JSON 다운로드").click();
+    const held = await pending.promise;
+    const stop = button(filtered ? "필터 결과 다운로드 취소" : "전체 다운로드 취소");
+    await stop.waitFor({timeout:3000});
+    assert.ok(await button("로그 전체 비우기").isDisabled());
+    assert.ok(await button("목록 새로고침").isDisabled());
+    const aborted = page.waitForEvent("requestfailed",req=>req===held.request());
+    await leave(stop);
+    await aborted;
+  }
+  await cancel(true,stop=>stop.click());
+  await cancel(true,()=>button("필터 초기화").click());
+  await cancel(false,()=>button("API 사용량").click());
+  await button("호출 로그").click();
+  await cancel(false,()=>button("프로젝트 활동").click());
+  await button("호출 로그").click();
+  await cancel(false,()=>button("기록 닫기").click());
+  assert.equal(requests.filter(r=>r.endsWith("/export")).length,5);
+  assert.deepEqual(files,[]);
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("호출 로그는 대화 이름 조회가 실패하거나 중복돼도 선택한 호출과 상세를 유지한다", async t => {
   const {page,pageErrors,list,session,rows,requests,button,filter} = await callHistoryFixture(t);
   await page.setViewportSize({width:320,height:568});
