@@ -178,12 +178,14 @@ export async function api(
   method = "GET",
   value?: unknown,
   signal?: AbortSignal,
+  ifMatch?: string,
 ) {
   const res = await fetch(path, {
     method,
     ...(signal && { signal }),
     headers: {
       Authorization: `Bearer ${token}`,
+      ...(ifMatch !== undefined && { "If-Match": ifMatch }),
       ...(value !== undefined && { "Content-Type": "application/json" }),
     },
     body: value === undefined ? undefined : JSON.stringify(value),
@@ -330,6 +332,8 @@ export async function api(
       if (error === "invalid_connection") throw new Error("모델 ID와 API 키에 공백이나 허용되지 않는 문자가 있는지 확인하세요.");
       throw new Error("연결 설정을 저장하거나 읽지 못했습니다. 서버의 사용자 계정과 저장 권한을 확인하세요.");
     }
+    if (path === "/api/call-logs?usage=1" && res.status === 412)
+      throw new CallSelectionChanged("호출 목록이나 월간 사용량이 바뀌어 삭제하지 않았습니다.");
     if (path.startsWith("/api/call-logs/") && res.status === 404) throw new MissingCallLog("이 호출 로그는 더 이상 보관되어 있지 않습니다.");
     if (path === "/api/call-logs/export" && res.status === 409)
       throw new CallSelectionChanged("목록에 있던 호출이 삭제되었거나 보관 한도를 벗어났습니다. 목록을 새로고침한 뒤 다시 내려받으세요.");

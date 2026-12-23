@@ -838,6 +838,109 @@ test("호출 로그 내보내기는 취소·필터 변경·화면 이동·창 �
   assert.deepEqual(pageErrors,[]);
 });
 
+test("로그 전체 비우기는 필터 밖의 건수도 알리고 목록이 바뀌면 다시 읽은 뒤에만 새로 확인한다", async t => {
+  const {page,pageErrors,button,filter,session,rows,requests} = await callHistoryFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  await reachSidebar(page);
+  const first = `"${"a".repeat(64)}"`;
+  const next = `"${"b".repeat(64)}"`;
+  let tag = first;
+  let current = rows;
+  const sent = [];
+  await page.route("**/api/call-logs?usage=1",route=>{
+    if (route.request().method()==="GET") return route.fulfill({json:current,headers:{etag:tag}});
+    sent.push(route.request().headers()["if-match"]);
+    if (sent.length===1) {
+      tag = next;
+      current = rows.slice(1);
+      return route.fulfill({status:412,json:{error:"call_selection_changed"}});
+    }
+    current = [];
+    return route.fulfill({json:{deleted:2}});
+  });
+  await button("기록").click();
+  await filter.selectOption(session.id);
+  await page.getByText("3건 중 2건",{exact:true}).waitFor();
+  const clear = button("로그 전체 비우기");
+  const prompts = [];
+  page.on("dialog",dialog=>{
+    prompts.push(dialog.message());
+    return prompts.length===1 ? dialog.dismiss() : dialog.accept();
+  });
+  await clear.click();
+  assert.match(prompts[0],/전체 3건.*모든 월.*사용량/);
+  assert.deepEqual(sent,[]);
+  await clear.click();
+  const check = button("호출 목록 다시 확인");
+  await check.waitFor({timeout:4000});
+  assert.deepEqual(sent,[first]);
+  assert.ok(await clear.isDisabled());
+  assert.ok(await button("전체 JSON 다운로드").isDisabled());
+  assert.ok(await page.locator(".settings-detail").evaluate(el=>el.scrollWidth<=el.clientWidth));
+  requests.length = 0;
+  await check.press("Enter");
+  await page.getByText("2건 중 2건",{exact:true}).waitFor();
+  assert.equal(await filter.inputValue(),session.id);
+  assert.ok(await filter.evaluate(el=>el.matches(":focus")));
+  assert.deepEqual(requests.filter(r=>!r.startsWith("GET /api/call-logs/")),["GET /api/call-logs"]);
+  await clear.click();
+  await page.getByText("아직 기록된 호출이 없습니다.").waitFor();
+  assert.match(prompts[2],/전체 2건/);
+  assert.deepEqual(sent,[first,next]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("로그 전체 비우기 응답이 불확실하면 이전 상세를 숨기고 삭제 없이 다시 확인한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,button,rows} = await callHistoryFixture(t);
+  await page.clock.install();
+  const pending = Promise.withResolvers();
+  let deletes = 0;
+  let missing = true;
+  await page.route("**/api/call-logs?usage=1",route=>{
+    if (route.request().method()==="GET")
+      return route.fulfill({json:deletes===3 ? [] : rows,headers:missing ? {} : {etag:`"${"c".repeat(64)}"`}});
+    deletes++;
+    if (deletes===1) return route.fulfill({json:{deleted:2}});
+    if (deletes===2) return route.fulfill({status:503,body:"PRIVATE_ERROR"});
+    return pending.resolve(route);
+  });
+  await button("기록").click();
+  const clear = button("로그 전체 비우기");
+  const detail = page.getByRole("region",{name:"호출 상세"});
+  await detail.waitFor();
+  assert.ok(await clear.isDisabled());
+  missing = false;
+  await button("목록 새로고침").click();
+  page.on("dialog",dialog=>dialog.accept());
+  const check = button("호출 목록 다시 확인");
+  for (let i=1;i<=3;i++) {
+    await page.getByRole("button",{name:"로그 전체 비우기",disabled:false}).click();
+    if (i===3) {
+      const delayed = await pending.promise;
+      const aborted = page.waitForEvent("requestfailed",req=>req===delayed.request());
+      await page.clock.fastForward(10_000);
+      await aborted;
+    }
+    await check.waitFor();
+    assert.ok(await clear.isDisabled());
+    assert.equal(await detail.count(),0);
+    assert.doesNotMatch(await page.locator(".call-logs").textContent(),/PRIVATE_ERROR|아직 기록된 호출이 없습니다/);
+    if (i===1) {
+      await page.route("**/api/call-logs?usage=1",route=>route.fulfill({status:503}),{times:1});
+      await check.press("Enter");
+      await page.getByText("호출 목록을 읽지 못했습니다.").waitFor();
+      assert.ok(await clear.isDisabled());
+      assert.equal(deletes,1);
+      assert.ok(await check.evaluate(el=>el.matches(":focus"),undefined,{timeout:3000}));
+    }
+    await check.click();
+    if (i<3) await detail.waitFor();
+    else await page.getByText("아직 기록된 호출이 없습니다.").waitFor();
+    assert.equal(deletes,i);
+  }
+  assert.deepEqual(pageErrors,[]);
+});
+
 test("호출 로그는 대화 이름 조회가 실패하거나 중복돼도 선택한 호출과 상세를 유지한다", async t => {
   const {page,pageErrors,list,session,rows,requests,button,filter} = await callHistoryFixture(t);
   await page.setViewportSize({width:320,height:568});

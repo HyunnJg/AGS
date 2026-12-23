@@ -25,6 +25,59 @@ async function listen(t: TestContext, server: Server) {
   );
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
+test("로그 전체 비우기는 확인 이후 호출 목록 또는 월간 집계가 바뀌면 둘 다 보존한다", async t => {
+  const db = new SessionStore(":memory:");
+  t.after(() => db.close());
+  const token = "x".repeat(32);
+  const base = await listen(t, createChatServer(token, undefined, 2500, db));
+  const url = `${base}/api/call-logs?usage=1`;
+  const headers = {authorization:`Bearer ${token}`};
+  async function snapshot() {
+    const response = await fetch(url,{headers});
+    const tag = response.headers.get("etag");
+    assert.ok(tag && /^"[a-f0-9]{64}"$/.test(tag));
+    assert.deepEqual(await response.json(),db.callList(true));
+    return tag;
+  }
+  function clear(tag?: string) {
+    return fetch(url,{method:"DELETE",headers:tag ? {...headers,"if-match":tag} : headers});
+  }
+  const empty = await snapshot();
+  const session = db.create();
+  const model = {provider:"openai",model:"fixture"} as const;
+  db.startCall("chat",model,session.id)?.finish("completed");
+  const [row] = db.callList();
+  assert.ok(row);
+  const month = new Date(row.started + row.durationMs).toISOString().slice(0,7);
+  db.deleteSession(session.id,db.prepareDeletion(session.id).confirmation);
+  assert.deepEqual(db.callList(),[]);
+  assert.equal((await clear(empty)).status,412);
+  assert.equal(db.monthlyUsage(month)[0]?.calls,1);
+  const monthly = await snapshot();
+  assert.notEqual(monthly,empty);
+  assert.deepEqual(await (await clear(monthly)).json(),{deleted:0});
+  assert.deepEqual(db.monthlyUsage(month),[]);
+  const mock = {provider:"mock",model:""} as const;
+  for (let i=0;i<100;i++) db.startCall("chat",mock,null)?.finish("completed");
+  const previous = await snapshot();
+  db.startCall("chat",mock,null)?.finish("completed");
+  const current = await snapshot();
+  assert.notEqual(current,previous);
+  const retained = db.callList();
+  assert.equal(retained.length,100);
+  assert.equal((await clear()).status,428);
+  for (const tag of [previous,"*",`W/${current}`,`${previous}, ${current}`]) assert.equal((await clear(tag)).status,412);
+  const legacy = await fetch(`${base}/api/call-logs`,{method:"DELETE",headers:{...headers,"if-match":previous}});
+  assert.equal(legacy.status,412);
+  assert.deepEqual(db.callList(),retained);
+  db.setLogsEnabled(false);
+  assert.equal(await snapshot(),current);
+  assert.deepEqual(await (await clear(current)).json(),{deleted:100});
+  assert.deepEqual(db.callList(),[]);
+  assert.equal(db.logsEnabled(),false);
+  assert.equal((await clear(current)).status,412);
+});
+
 test("기존 검색 로그를 상세 조회하거나 내보낼 때 현재 보호하는 값을 가린다", async t => {
   const store = new SessionStore(":memory:");
   t.after(() => store.close());

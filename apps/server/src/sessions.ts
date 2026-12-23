@@ -23,7 +23,7 @@ import {
 } from "../../../packages/contracts/src/context.ts";
 import { defaultLimits, type ContextLimits } from "../../../packages/contracts/src/context.ts";
 import { messageCost } from "./context.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setImmediate as yieldToServer } from "node:timers/promises";
 import { discardVideo } from "./video-files.ts";
 import { MediaJobs } from "./media-jobs.ts";
@@ -629,9 +629,33 @@ export class SessionStore {
   setLogsEnabled(enabled: boolean) {
     this.db.prepare("UPDATE call_log_setting SET enabled=? WHERE id=1").run(Number(enabled));
   }
-  clearCallLogs() {
+  private callLogTag(rows: CallSummary[]) {
+    // A session deletion removes its details but leaves the monthly totals behind.
+    const hash = createHash("sha256").update(JSON.stringify(rows));
+    for (const row of this.db.prepare("SELECT * FROM monthly_usage ORDER BY rowid").iterate()) {
+      hash.update(JSON.stringify(row));
+    }
+    return `"${hash.digest("hex")}"`;
+  }
+  callLogSnapshot() {
     this.db.exec("BEGIN");
     try {
+      const rows = this.callList(true);
+      const tag = this.callLogTag(rows);
+      this.db.exec("COMMIT");
+      return { rows, tag };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  clearCallLogs(expectedTag?: string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (expectedTag !== undefined && expectedTag !== this.callLogTag(this.callList(true))) {
+        this.db.exec("ROLLBACK");
+        return null;
+      }
       const deleted = Number(this.db.prepare("DELETE FROM call_log").run().changes);
       this.db.exec("DELETE FROM monthly_usage; COMMIT");
       return deleted;
