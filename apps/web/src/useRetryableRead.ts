@@ -9,7 +9,7 @@ type ReadPath = "/api/sessions" | "/api/providers" | "/api/projects" | "/api/set
 export type ReadState = "loading" | "slow" | "failed" | "ready";
 export type ReadFailure = "connection" | "request" | "response" | "missing";
 
-export function useRetryableRead<T>(token: string, path: ReadPath | null, apply: (data: T, signal: AbortSignal) => void | Promise<void>, scope?: string) {
+export function useRetryableRead<T>(token: string, path: ReadPath | null, apply: (data: T, signal: AbortSignal, headers: Headers) => void | Promise<void>, scope?: string) {
   const [state, setState] = useState<ReadState>("loading");
   const [failure, setFailure] = useState<ReadFailure>();
   const [attempt, setAttempt] = useState(0);
@@ -30,7 +30,7 @@ export function useRetryableRead<T>(token: string, path: ReadPath | null, apply:
         received = true;
         const data = await response.json();
         if (signal.aborted) return;
-        const pending = accept(data, signal);
+        const pending = accept(data, signal, response.headers);
         if (pending) await pending;
         if (!signal.aborted) setState("ready");
       } catch (error) {

@@ -306,7 +306,8 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   providerScope?: ProviderId;
   position: RefObject<UsagePosition>;
 }) {
-  const [allRows, setRows] = useState<CallSummary[]>();
+  const [snapshot, setSnapshot] = useState<{rows: CallSummary[]; tag: string | null}>();
+  const allRows = snapshot?.rows;
   const rows = providerScope ? allRows?.filter(row => row.provider === providerScope) : allRows;
   const [sessions, setSessions] = useState<Session[]>([]);
   const nameRetry = useRef<HTMLButtonElement>(null);
@@ -319,6 +320,8 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   const refreshButton = useRef<HTMLButtonElement>(null);
   const recording = useRecordingSetting(token, refreshButton);
   const [clearing, setClearing] = useState(false);
+  const clearRequest = useRef<AbortController>(null);
+  useEffect(() => () => clearRequest.current?.abort(), []);
   const [id, setId] = useState("");
   const [filters, setFilters] = useState(() => providerScope ? emptyFilters : position.current.filters ?? emptyFilters);
   const [expandRecent] = useState(() => view === "usage" && Object.values(filters).some(Boolean));
@@ -375,17 +378,19 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       return { ...current, [key]: value };
     });
   }
-  const [error, setError] = useState("");
+  const [clearProblem, setClearProblem] = useState("");
   const [monthlyRefresh, refreshMonthly] = useState(0);
   const resumeList = useRef(false);
   const [retryingList, setRetryingList] = useState(false);
-  const list = useRetryableRead(token, usageListPath, items => {
+  const list = useRetryableRead(token, usageListPath, (items, _signal, headers) => {
     if (!isCallSummaryList(items)) throw new Error();
     // Validate restored filters against the first usable response, even after a failed read.
     if (!allRows) setFilters(current => restoredFilters(current, items, currentSession?.id));
     resumeList.current = retryingList && !!refreshButton.current?.matches(":focus");
     setRetryingList(false);
-    setRows(items);
+    const tag = headers.get("etag");
+    setSnapshot({rows: items, tag: tag && /^"[a-f0-9]{64}"$/.test(tag) ? tag : null});
+    setClearProblem("");
   }, currentSession?.id);
   const loading = list.state === "loading" || list.state === "slow";
   useLayoutEffect(() => {
@@ -395,7 +400,6 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
   }, [list.state]);
   function reload(keepId = selectedId ?? "") {
     setId(keepId);
-    setError("");
     setRetryingList(false);
     list.refresh();
     names.refresh();
@@ -410,36 +414,45 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
     return <button type="button" disabled={!pending && (busy || list.state !== "ready" || !selection.length)}
       onClick={() => {
         if (pending) return file.cancel();
-        setError("");
         void file.start(scope, selection);
       }}>{label} {pending ? "다운로드 취소" : "JSON 다운로드"}</button>;
   }
   async function clearLogs() {
-    if (!window.confirm("호출 상세 로그와 모든 월간 사용량 집계를 비울까요? 대화 기록은 유지됩니다.")) return;
+    if (!snapshot?.tag || busy || clearRequest.current || list.state !== "ready") return;
+    const count = snapshot.rows.length;
+    if (!window.confirm(`필터와 관계없이 호출 로그 전체 ${count}건과 모든 월의 사용량 집계를 삭제할까요? 대화와 새 호출 기록 설정은 유지됩니다.`)) return;
+    const controller = new AbortController();
+    clearRequest.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), 10_000);
     setClearing(true);
-    setError("");
     try {
-      await api(token, "/api/call-logs", "DELETE");
+      const response = await api(token, usageListPath, "DELETE", undefined, controller.signal, snapshot.tag);
+      if ((await response.json())?.deleted !== count || controller.signal.aborted) throw new Error();
       position.current.monthly = undefined;
       setFilters(emptyFilters);
-      setRows([]);
+      setSnapshot(undefined);
       reload("");
-    } catch {
-      setError("로그를 비우지 못했습니다.");
+    } catch (e) {
+      // The deletion may have committed. Never reuse the previous tag or replay the DELETE.
+      setSnapshot(undefined);
+      setClearProblem(e instanceof CallSelectionChanged ? e.message : "삭제 결과를 확인하지 못했습니다.");
     } finally {
+      clearTimeout(timer);
+      clearRequest.current = null;
       setClearing(false);
     }
   }
-  const listNotice = list.state === "failed" || list.state === "slow" || retryingList ? (
+  const listError = list.state === "failed" ? "호출 목록을 읽지 못했습니다." : list.state === "ready" ? clearProblem : "";
+  const listNotice = listError || list.state === "slow" || retryingList ? (
     <div className="call-read-status">
-      {list.state === "failed" ? <span role="alert">호출 목록을 읽지 못했습니다.</span>
+      {listError ? <span role="alert">{listError}</span>
         : <output>{list.state === "slow" ? "호출 목록 확인이 늦어지고 있습니다." : "호출 목록을 다시 읽고 있습니다."}</output>}
       {!!rows?.length && <span>이전 목록을 표시합니다.</span>}
       <button type="button" ref={refreshButton} aria-disabled={list.state === "loading"} onClick={() => {
         if (list.state === "loading") return;
         setRetryingList(true);
-        list.retry();
-      }}>호출 목록만 다시 불러오기</button>
+        list.refresh();
+      }}>{clearProblem ? "호출 목록 다시 확인" : "호출 목록만 다시 불러오기"}</button>
     </div>
   ) : null;
   const initialRead = !listNotice && !rows && <output>목록을 읽는 중…</output>;
@@ -477,13 +490,13 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
       )}
     </>
   );
+  if (view === "usage" && (clearing || clearProblem)) return clearing ? <output>로그를 비우고 있습니다.</output> : listNotice;
   if (view === "usage") return (
     <div className="call-logs usage-totals usage-page">
       <MonthlyUsage token={token} refreshKey={monthlyRefresh} reload={() => reload()} position={position} />
       <details className="usage-breakdown" open={expandRecent}>
         <summary>최근 100건의 필터별 토큰 사용량</summary>
         <p>조회 월과 관계없이 최근에 보관된 호출 기록 최대 100건에만 필터가 적용됩니다.</p>
-        {error && <p role="alert">{error}</p>}
         {listNotice ?? initialRead}
         {rows && (rows.length > 0 || list.state === "ready") && <>{filterBar}<UsageTotals rows={visibleRows} /></>}
       </details>
@@ -520,12 +533,14 @@ export function CallHistory({ token, currentSession, view, providerScope, positi
         </button>}
         {!providerScope && <>
           {exportButton("all", allRows ?? [])}
-          <button type="button" disabled={busy || list.state !== "ready"} onClick={() => void clearLogs()}>
+          <button type="button" disabled={busy || list.state !== "ready" || !snapshot?.tag} onClick={() => void clearLogs()}>
             로그 전체 비우기
           </button>
+          {clearing && <output>로그를 비우고 있습니다.</output>}
+          {list.state === "ready" && snapshot && !snapshot.tag && <small>삭제 범위를 확인할 수 없습니다. 목록을 새로고침하세요.</small>}
         </>}
       </div>
-      {(error || file.error) && <p role="alert">{error || file.error}</p>}
+      {file.error && <p role="alert">{file.error}</p>}
       {initialRead}
       {rows && rows.length > 0 && (
         <>

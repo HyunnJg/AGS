@@ -447,13 +447,21 @@ export function createChatServer(
       if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new RequestError(400, "invalid_month");
       return json(store.monthlyUsage(month));
     }
+    if (store && req.method === "DELETE" && (path === "/api/call-logs?usage=1" || path === "/api/call-logs")) {
+      const tag = req.headers["if-match"];
+      if (path === "/api/call-logs?usage=1" && !tag) throw new RequestError(428, "call_selection_required");
+      const deleted = store.clearCallLogs(tag);
+      if (deleted === null) throw new RequestError(412, "call_selection_changed");
+      return json({deleted});
+    }
     if (path === "/api/call-logs?usage=1" && store) {
-      if (req.method !== "GET") return allow("GET");
-      return json(store.callList(true));
+      if (req.method !== "GET") return allow("GET, DELETE");
+      const { rows, tag } = store.callLogSnapshot();
+      res.setHeader("ETag", tag);
+      return json(rows);
     }
     const logRoute = /^\/api\/call-logs(?:\/(export|[a-f0-9-]{36}))?$/.exec(path);
     if (logRoute && store) {
-      if (!logRoute[1] && req.method === "DELETE") return json({ deleted: store.clearCallLogs() });
       if (logRoute[1] === "export") {
         if (req.method === "GET") return json(store.callDetails());
         if (req.method !== "POST") return allow("GET, POST");
