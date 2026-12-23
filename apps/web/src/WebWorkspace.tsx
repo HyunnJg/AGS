@@ -1,11 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isSessionList, type Session } from "../../../packages/contracts/src/sessions.ts";
 import { isWebLinkList, newWebLinkInput, type WebLink } from "../../../packages/contracts/src/web-links.ts";
-import type { Project, Section, WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
+import { isWorkspaceCatalog, type Project, type Section, type WorkspaceCatalog } from "../../../packages/contracts/src/workspace.ts";
 import { api } from "./api.ts";
 import { useRetryableRead } from "./useRetryableRead.ts";
 import { MaterialSearch, MaterialSummaries, useMaterialTabs } from "./MaterialDiscovery.tsx";
-import { MaterialFiles, MaterialGuide } from "./ProjectWorkspace.tsx";
+import { MaterialFiles, MaterialGuide, ProjectListStatus } from "./ProjectWorkspace.tsx";
 import { fileSearchScope, type SearchReturn } from "./WorkspaceSearch.tsx";
 import { restoreDirectory, type DirectoryNavigation } from "./material-location.ts";
 import { AttachedReferences, type useFileReferences } from "./FileReferences.tsx";
@@ -74,40 +74,51 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
 }) {
   const filesButton = useRef<HTMLButtonElement>(null);
   const [scope,setScope] = useState<{project:Project; section:Section; directory:DirectoryNavigation}>();
-  const [error,setError] = useState(false);
+  const [missing,setMissing] = useState<string>();
+  const retry = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const { id, projectId, sectionId, sectionRevision } = session;
   const [previousSearch] = useState(searchReturn.previous?.scope);
   const explicitTab = useRef(false);
-  useEffect(() => {
-    const controller = new AbortController();
+  const read = useRetryableRead(token, "/api/projects", async (catalog,signal) => {
     // Check the current connection before sending any remembered relative path.
-    api(token,"/api/projects","GET",undefined,controller.signal).then(r => r.json()).then(async (catalog: WorkspaceCatalog) => {
-      if (controller.signal.aborted) return;
-      const project = catalog.projects.find(item => item.id === projectId);
-      const section = catalog.sections.find(item => item.id === sectionId && item.projectId === projectId);
-      if (project && section) {
-        const scope = fileSearchScope({id,projectId,sectionId,sectionRevision}, project.rootKey);
-        const place = directoryMemory.current;
-        let restored: DirectoryNavigation["restored"];
-        if (place && place.scope === scope && project.rootKey && !explicitTab.current && previousSearch !== scope) {
-          // A missing folder or page returns to the normal, fresh overview.
-          restored = await restoreDirectory(token, project, place, controller.signal).catch(() => undefined);
-          if (controller.signal.aborted) return;
-        }
-        if (!restored || explicitTab.current) directoryMemory.current = undefined;
-        setScope({project,section,directory:{scope,memory:directoryMemory,restored:explicitTab.current ? undefined : restored}});
-        onCatalog(catalog);
-      } else setError(true);
-    }).catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
-  },[token,id,projectId,sectionId,sectionRevision,onCatalog,directoryMemory,previousSearch]);
+    if (!isWorkspaceCatalog(catalog)) throw new Error();
+    const project = catalog.projects.find(item => item.id === projectId);
+    const section = catalog.sections.find(item => item.id === sectionId && item.projectId === projectId);
+    if (!project || !section) {
+      setMissing(!project ? "선택한 프로젝트를 찾을 수 없습니다." : "선택한 섹션을 찾을 수 없습니다.");
+      return;
+    }
+    const scope = fileSearchScope({id,projectId,sectionId,sectionRevision}, project.rootKey);
+    const place = directoryMemory.current;
+    let restored: DirectoryNavigation["restored"];
+    if (place && place.scope === scope && project.rootKey && !explicitTab.current && previousSearch !== scope) {
+      // A missing folder or page returns to the normal, fresh overview.
+      restored = await restoreDirectory(token, project, place, signal).catch(() => undefined);
+      if (signal.aborted) return;
+    }
+    if (!restored || explicitTab.current) directoryMemory.current = undefined;
+    restoreFocus.current = retry.current?.matches(":focus") ?? false;
+    setScope({project,section,directory:{scope,memory:directoryMemory,restored:explicitTab.current ? undefined : restored}});
+    onCatalog(catalog);
+  });
   const project = scope?.project;
-  const initial = project?.root ? scope?.directory.restored?.tab ?? "search" : project || error ? "web" : "loading";
+  const initial = project?.root ? scope?.directory.restored?.tab ?? "search"
+    : read.state === "loading" && !read.attempt ? "loading" : "web";
   const {tab,show,visited} = useMaterialTabs<typeof materialTabs[number][0] | "loading">(initial);
   const showFolder = tab==="files" || tab==="web" || tab==="search" || (!project?.root && tab!=="attach");
-  function showFiles() {
+  useLayoutEffect(() => {
+    // The search field or restored file may already have taken focus.
+    if (scope && restoreFocus.current && document.activeElement === document.body) {
+      filesButton.current?.closest("fieldset")?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
+    }
+  },[scope]);
+  function selectTab(key: typeof materialTabs[number][0]) {
     explicitTab.current = true;
-    show("files");
+    show(key);
+  }
+  function showFiles() {
+    selectTab("files");
     filesButton.current?.focus({preventScroll:true});
   }
   return <div className="material-layout" data-focused={focused || undefined}>
@@ -118,7 +129,7 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
           <button type="button" key={key} aria-pressed={tab===key} disabled={pending} aria-label={label}
             ref={key==="files" ? filesButton : undefined}
             aria-description={key==="attach" && references.loaded ? `첨부 자료 ${references.refs.length}개` : undefined}
-            onClick={()=>{ explicitTab.current = true; show(key); }}>
+            onClick={()=>selectTab(key)}>
             <WorkspaceIcon name={key} size={18}/>{label}
             {key==="attach" && references.loaded && <small>{references.refs.length}</small>}
           </button>)}
@@ -126,8 +137,8 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
     </div>
     <div className="material-body">
       {!focused && showFolder && <section className="material-folder" aria-label="작업 폴더">
-        {error ? <p role="alert">폴더 정보를 불러오지 못했습니다. 프로젝트 자료를 다시 열어 주세요.</p>
-          : !project ? <output>폴더 연결 확인 중…</output>
+        {!project ? <ProjectListStatus ref={retry} state={read.state} attempt={read.attempt} missing={missing}
+          reload={()=>{ setMissing(undefined); read.refresh(); }} />
           : <>
             <WorkspaceIcon name="files" size={18}/>
             {project.root ? <><span title={project.root}>{project.root}</span>
@@ -141,7 +152,10 @@ function ProjectMaterials({ token, session, openFolder, openCheckpoint, onCatalo
           ? <MaterialFiles token={token} session={session} {...scope}/>
           : <p className="material-empty">작업 폴더를 연결하면 파일을 골라 필요한 줄을 첨부할 수 있습니다.</p>)}
       </div>
-      <div className="material-page web-workspace" hidden={tab!=="web"}>{children}</div>
+      <div className="material-page web-workspace" hidden={tab!=="web"} onFocusCapture={()=>{
+        // Editing a link on the fallback page also counts as choosing that tab.
+        if (!project && !explicitTab.current) selectTab("web");
+      }}>{children}</div>
       <div className="material-page" hidden={tab!=="attach"}>
         <AttachedReferences split token={token} session={session.id} references={references} openFiles={showFiles}/>
       </div>
