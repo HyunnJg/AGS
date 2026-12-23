@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
+import { isFileActivityList, isProjectList } from "../packages/contracts/src/workspace.ts";
 
 test("중복 활성 턴을 막고 비정상 종료된 턴의 부분 텍스트와 프리셋을 복원한다", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ags-test-"));
@@ -121,6 +122,10 @@ test("프로젝트별 최신 파일 활동 100건을 재시작 뒤에도 유지�
   const reopened = new SessionStore(path);
   try {
     const rows = reopened.fileActivity(a);
+    assert.ok(isProjectList(reopened.catalog().projects));
+    assert.ok(isFileActivityList(rows, a));
+    assert.equal(isFileActivityList(rows, b), false);
+    assert.ok(isFileActivityList(reopened.fileActivity(b), b));
     assert.equal(rows.length, 100);
     assert.equal(rows[0]?.start, 105);
     assert.equal(rows.at(-1)?.start, 6);
@@ -128,6 +133,27 @@ test("프로젝트별 최신 파일 활동 100건을 재시작 뒤에도 유지�
   } finally {
     reopened.close();
   }
+});
+
+test("프로젝트 활동은 중복된 프로젝트와 순서·시각·경로·줄 범위가 잘못된 기록을 거부한다", () => {
+  const id = crypto.randomUUID();
+  const project = { id, name: "교정", writable: false, root: null };
+  assert.ok(isProjectList([project]));
+  for (const list of [null, [project, project], [null], [{ ...project, id: "../" }], [{ ...project, name: " " }]])
+    assert.equal(isProjectList(list), false);
+
+  const row = { id: 2, projectId: id, time: Date.now(), action: "file", path: "초안/본문.md",
+    start: 1, end: 2, error: null, backup: null };
+  const write = { ...row, id: 1, action: "write", start: null, end: null, backup: `${crypto.randomUUID()}.bak` };
+  assert.ok(isFileActivityList([], id));
+  assert.ok(isFileActivityList([row, write], id));
+  assert.ok(isFileActivityList([{ ...write, action: "root_changed", path: null, backup: null }], id));
+  for (const list of [null, [null], [row, row], [write, row], Array.from({ length: 101 }, (_, i) => ({ ...row, id: 101 - i }))])
+    assert.equal(isFileActivityList(list, id), false);
+  for (const change of [{ id: 0 }, { projectId: undefined }, { time: 1e20 }, { action: "constructor" },
+    { path: "/secret" }, { path: "../원문" }, { path: "C:\\private" }, { start: 0 }, { end: null },
+    { start: 3 }, { backup: "../private" }, { error: {} }])
+    assert.equal(isFileActivityList([{ ...row, ...change }], id), false);
 });
 
 test("첨부 자료는 대화별로 복원되고 같은 요청을 재시도해도 중복되지 않는다", (t) => {

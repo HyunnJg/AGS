@@ -154,7 +154,7 @@ const workspaceMessages: Record<string, string> = {
 };
 
 export function fileActivityError(code: string) {
-  return workspaceMessages[code] ?? code;
+  return Object.hasOwn(workspaceMessages, code) ? workspaceMessages[code] : "활동을 완료하지 못했습니다.";
 }
 
 const embeddingStages: Record<EmbeddingStage, string> = {

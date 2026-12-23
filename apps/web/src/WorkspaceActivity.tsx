@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
-import type { FileActivity } from "../../../packages/contracts/src/workspace.ts";
-import { api, fileActivityError } from "./api.ts";
+import { fileActivityError } from "./api.ts";
+import { useFileActivity } from "./useFileActivity.ts";
 
 const labels = {
   root_changed: "연결 폴더 변경",
@@ -16,32 +15,20 @@ const labels = {
   attach: "대화에 첨부",
 };
 export function WorkspaceActivity({ token, project }: { token: string; project: string }) {
-  const [rows, setRows] = useState<FileActivity[]>();
-  const [error, setError] = useState("");
-  const [request, setRequest] = useState({ project });
-  useEffect(() => {
-    const controller = new AbortController();
-    api(token, `/api/projects/${request.project}/activity`, "GET", undefined, controller.signal)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setRows(data);
-          setError("");
-        }
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "기록을 읽지 못했습니다.");
-      });
-    return () => controller.abort();
-  }, [request, token]);
+  const { rows, state, refresh } = useFileActivity(token, project);
+  const waiting = state === "loading";
+  const ready = state === "ready";
   return (
     <section aria-label="프로젝트 활동 기록" className="activity-list">
-      <button type="button" onClick={() => setRequest({ project })}>
-        기록 새로고침
-      </button>
-      {!rows && !error && <output>기록을 불러오는 중…</output>}
-      {error && <p role="alert">{error}</p>}
-      {rows?.length === 0 && <p>아직 파일 활동이 없습니다.</p>}
+      <div className="call-read-status">
+        <button type="button" aria-disabled={waiting} onClick={() => { if (!waiting) refresh(); }}>
+          {ready ? "기록 새로고침" : "활동 기록 다시 불러오기"}
+        </button>
+        {!ready && (state === "failed" ? <p role="alert">활동 기록을 불러오지 못했습니다.</p>
+          : <output>{waiting ? "활동 기록을 불러오는 중…" : "활동 기록 조회가 지연되고 있습니다."}</output>)}
+        {!ready && !!rows?.length && <small>이전 기록을 표시합니다.</small>}
+      </div>
+      {ready && rows?.length === 0 && <p>아직 파일 활동이 없습니다.</p>}
       {rows && (
         <ol>
           {rows.map((r) => (

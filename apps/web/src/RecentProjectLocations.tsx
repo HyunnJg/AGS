@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { recentLocations, type FileActivity, type RecentLocation } from "../../../packages/contracts/src/workspace.ts";
-import { api } from "./api.ts";
+import { useFileActivity } from "./useFileActivity.ts";
 
 type ProjectProps = { token: string; project: string };
 
@@ -11,27 +11,13 @@ function RecentActivityChoices({ token, project, title, empty, inline = false, c
   children: (rows: FileActivity[]) => ReactElement[];
 }) {
   const [open, setOpen] = useState(inline);
-  const [rows, setRows] = useState<FileActivity[]>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    setRows(undefined);
-    setError("");
-    api(token, `/api/projects/${project}/activity`, "GET", undefined, controller.signal)
-      .then(response => response.json())
-      .then(data => {
-        if (!controller.signal.aborted) setRows(data);
-      })
-      .catch(e => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "활동 기록을 불러오지 못했습니다.");
-      });
-    return () => controller.abort();
-  }, [open, project, token]);
-
-  const choices = open && rows ? children(rows) : undefined;
+  const { state, retry, rows } = useFileActivity(token, project, open);
+  const choices = open && state === "ready" && rows ? children(rows) : undefined;
   const list = open && <div className="index-links">
-    {error ? <p role="alert">{error}</p> : !choices ? <output>불러오는 중…</output>
+    {state === "failed" || state === "slow" ? <>
+      <small role="alert">{state === "failed" ? "활동 기록을 불러오지 못했습니다." : "활동 기록 조회가 지연되고 있습니다."}</small>
+      <button type="button" onClick={retry}>활동 기록 다시 불러오기</button>
+    </> : !choices ? <output>불러오는 중…</output>
       : choices.length ? choices : <small>{empty}</small>}
   </div>;
   if (inline) return <section aria-label={title}><small>{title} · 현재 폴더에서 열기</small>{list}</section>;
@@ -45,7 +31,7 @@ export function RecentAttachments({ token, project, openFile, inline = false }: 
   openFile: (location: RecentLocation) => void;
   inline?: boolean;
 }) {
-  return <RecentActivityChoices token={token} project={project} inline={inline} title="최근 첨부 위치"
+  return <RecentActivityChoices key={project} token={token} project={project} inline={inline} title="최근 첨부 위치"
     empty={inline ? "최근 첨부 기록이 없습니다." : "최근 프로젝트 활동에 첨부 기록이 없습니다."}>
     {rows => recentLocations(rows).map(location => (
       <button type="button" key={`${location.path}:${location.start}-${location.end}`} onClick={() => openFile(location)}>
@@ -67,7 +53,7 @@ function recentSaveFolders(rows: FileActivity[]) {
 }
 
 export function RecentSaveFolders({ token, project, select }: ProjectProps & { select: (folder: string) => void }) {
-  return <RecentActivityChoices token={token} project={project} title="최근 저장 폴더" empty="최근 프로젝트 활동에 저장 기록이 없습니다.">
+  return <RecentActivityChoices key={project} token={token} project={project} title="최근 저장 폴더" empty="최근 프로젝트 활동에 저장 기록이 없습니다.">
     {rows => recentSaveFolders(rows).map(folder => (
       <button type="button" key={folder} onClick={() => select(folder)}>
         {folder ? `${folder}/` : "작업 폴더 최상위"}

@@ -1,3 +1,5 @@
+import { isWorkspaceId } from "./sessions.ts";
+
 export interface Project {
   rootKey?: string;
   writable: boolean;
@@ -5,6 +7,20 @@ export interface Project {
   name: string;
   root: string | null;
 }
+
+export function isProjectList(projects: unknown): projects is Project[] {
+  if (!Array.isArray(projects)) return false;
+  const ids = new Set<string>();
+  for (const project of projects) {
+    if (!isWorkspaceId(project?.id) || ids.has(project.id) ||
+      typeof project.name !== "string" || !project.name.trim() || typeof project.writable !== "boolean" ||
+      (project.root !== null && typeof project.root !== "string") ||
+      (project.rootKey !== undefined && typeof project.rootKey !== "string")) return false;
+    ids.add(project.id);
+  }
+  return true;
+}
+
 export type ProjectLocation = { kind: "file" | "folder"; path: string };
 export type ProjectShortcuts = { favorites: ProjectLocation[]; recentFolders: string[] };
 export type RecentRoot = { name: string; root: string };
@@ -74,8 +90,10 @@ export type WorkspaceRead = (
   | { tool: "read_file"; path: string; version: string; start: number; end: number }
 ) & { failed?: boolean };
 
-export type FileAction = "tool_list" | "tool_search" | "tool_read" | "entries" | "file" | "search" | "attach" | "write" | "create" | "verify" | "root_changed";
+const fileActions = ["tool_list", "tool_search", "tool_read", "entries", "file", "search", "attach", "write", "create", "verify", "root_changed"] as const;
+export type FileAction = typeof fileActions[number];
 export interface FileActivity {
+  projectId: string;
   backup: string|null;
   id: number;
   time: number;
@@ -84,6 +102,30 @@ export interface FileActivity {
   start: number | null;
   end: number | null;
   error: string | null;
+}
+
+function isActivityPath(path: unknown) {
+  if (path === null || path === "") return true;
+  return typeof path === "string" && !/[\\:\p{Cc}]/u.test(path) &&
+    path.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+export function isFileActivityList(rows: unknown, project: string): rows is FileActivity[] {
+  if (!isWorkspaceId(project) || !Array.isArray(rows) || rows.length > 100) return false;
+  let previous = Infinity;
+  for (const row of rows) {
+    if (row?.projectId !== project || !Number.isSafeInteger(row.id) || row.id <= 0 || row.id >= previous ||
+      !Number.isSafeInteger(row.time) || row.time < 0 || !Number.isFinite(new Date(row.time).getTime()) ||
+      !fileActions.includes(row.action) || !isActivityPath(row.path) ||
+      (row.error !== null && (typeof row.error !== "string" || !row.error)) ||
+      (row.backup !== null && (typeof row.backup !== "string" || !row.backup.endsWith(".bak") ||
+        !isWorkspaceId(row.backup.slice(0, -4))))) return false;
+    const { start, end } = row;
+    if (!(start === null && end === null) &&
+      !(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start)) return false;
+    previous = row.id;
+  }
+  return true;
 }
 
 export type RecentLocation = { path: string; start: number; end: number };
