@@ -7,6 +7,7 @@ export class TitleConflict extends Error {
 }
 export class SearchResultChanged extends Error {}
 export class MissingCallLog extends Error {}
+export class CallSelectionChanged extends Error {}
 export class GitHubAuthError extends Error {}
 export class WriteConflict extends Error {}
 export class SettingsConflict extends Error {
@@ -331,7 +332,7 @@ export async function api(
     }
     if (path.startsWith("/api/call-logs/") && res.status === 404) throw new MissingCallLog("이 호출 로그는 더 이상 보관되어 있지 않습니다.");
     if (path === "/api/call-logs/export" && res.status === 409)
-      throw new Error("목록에 있던 호출이 삭제되었거나 보관 한도를 벗어났습니다. 목록을 새로고침한 뒤 다시 내려받으세요.");
+      throw new CallSelectionChanged("목록에 있던 호출이 삭제되었거나 보관 한도를 벗어났습니다. 목록을 새로고침한 뒤 다시 내려받으세요.");
     if (path === "/api/settings/presets" && res.status === 409)
       throw new Error("같은 이름의 프리셋이 있습니다. 다른 이름으로 저장하세요.");
     if (res.status === 422 && (await res.clone().json().catch(() => ({}))).error === "workspace_tool_budget")
