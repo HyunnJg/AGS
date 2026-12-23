@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { WorkflowPath } from "../../../packages/contracts/src/extensions.ts";
-import { api } from "./api.ts";
+import { api, MissingCallLog } from "./api.ts";
 
 type ReadPath = "/api/sessions" | "/api/providers" | "/api/projects" | "/api/settings/call-logs" | `/api/sessions/${string}` |
-  "/api/call-logs?usage=1" | `/api/projects/${string}/sections/${string}/web-links` |
+  "/api/call-logs?usage=1" | `/api/call-logs/${string}` | `/api/projects/${string}/sections/${string}/web-links` |
   `${WorkflowPath}/history` | `${WorkflowPath}/history/${string}`;
 export type ReadState = "loading" | "slow" | "failed" | "ready";
-export type ReadFailure = "connection" | "request" | "response";
+export type ReadFailure = "connection" | "request" | "response" | "missing";
 
 export function useRetryableRead<T>(token: string, path: ReadPath | null, apply: (data: T, signal: AbortSignal) => void | Promise<void>, scope?: string) {
   const [state, setState] = useState<ReadState>("loading");
@@ -34,7 +34,8 @@ export function useRetryableRead<T>(token: string, path: ReadPath | null, apply:
         if (!signal.aborted) setState("ready");
       } catch (error) {
         if (!signal.aborted) {
-          setFailure(received ? "response" : error instanceof TypeError ? "connection" : "request");
+          setFailure(received ? "response" : error instanceof MissingCallLog ? "missing" :
+            error instanceof TypeError ? "connection" : "request");
           setState("failed");
         }
       } finally {

@@ -1,5 +1,5 @@
-import type { WorkspaceRead } from "./workspace.ts";
-import type { ContextBudget } from "./context.ts";
+import type { SearchLocation, WorkspaceRead } from "./workspace.ts";
+import { blockNames, type BlockUsage, type ContextBudget } from "./context.ts";
 import { providerNames, type ModelSelection } from "./providers.ts";
 import { isWorkspaceId } from "./sessions.ts";
 
@@ -86,4 +86,61 @@ export interface CallLog extends CallSummary {
   bodyLimited: boolean;
   answer: string;
   answerLimited: boolean;
+}
+
+export type CallSource = CallSummary |
+  {id: string; kind: "chat"; session: string; failedTurnId: string} |
+  {id: string; kind: "workspace" | "workflow"; session: null};
+
+export function matchesCallSource(log: CallSummary, source: CallSource) {
+  if (log.id !== source.id || log.kind !== source.kind || log.session !== source.session) return false;
+  if ("started" in source) {
+    return log.started === source.started && log.durationMs === source.durationMs &&
+      log.model === source.model && log.provider === source.provider && log.status === source.status &&
+      log.httpStatus === source.httpStatus && log.failedTurnId === source.failedTurnId &&
+      (Object.keys(usageLabels) as (keyof ReportedUsage)[]).every(key => log.usage?.[key] === source.usage?.[key]);
+  }
+  return source.kind !== "chat" ||
+    (log.failedTurnId === source.failedTurnId && (log.status === "failed" || log.status === "timeout"));
+}
+
+function count(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validBlock(row: BlockUsage) {
+  return typeof row?.block === "string" &&
+    (row.block === "system" || row.block === "tool" || Object.hasOwn(blockNames, row.block)) &&
+    count(row.estimatedTokens) && count(row.includedMessages) && count(row.omittedMessages);
+}
+
+function validLocation(hit: SearchLocation) {
+  return typeof hit?.path === "string" && typeof hit.version === "string" && count(hit.line);
+}
+
+function validRead(read: WorkspaceRead) {
+  if (typeof read?.path !== "string" || (read.failed !== undefined && typeof read.failed !== "boolean")) return false;
+  if (read.tool === "read_file") return typeof read.version === "string" && count(read.start) && count(read.end);
+  if (read.limited !== undefined && typeof read.limited !== "boolean") return false;
+  if (read.tool === "list_entries") return read.count === undefined || count(read.count);
+  return read.tool === "search_workspace" && read.path === "" && typeof read.query === "string" &&
+    (read.matched === undefined || typeof read.matched === "boolean") &&
+    (read.skipped === undefined || typeof read.skipped === "boolean") &&
+    (read.hit === undefined || validLocation(read.hit)) &&
+    (read.hits === undefined || (Array.isArray(read.hits) && read.hits.every(validLocation)));
+}
+
+export function isCallLog(value: unknown): value is CallLog {
+  if (!isCallSummaryList([value])) return false;
+  const log = value as Partial<CallLog>;
+  const {request, contextBudget: budget, workspaceReads: reads} = log;
+  return typeof log.body === "string" && typeof log.answer === "string" &&
+    typeof log.bodyLimited === "boolean" && typeof log.answerLimited === "boolean" &&
+    !!log.headers && typeof log.headers === "object" && !Array.isArray(log.headers) &&
+    Object.values(log.headers).every(header => typeof header === "string") &&
+    (request === undefined || (count(request?.messageCount) && count(request.contentBytes) &&
+      (request.maxTokens === null || count(request.maxTokens)))) &&
+    (budget === undefined || (count(budget?.estimatedInput) && (budget.inputCeiling === null || count(budget.inputCeiling)) &&
+      Array.isArray(budget.blockUsage) && budget.blockUsage.every(validBlock))) &&
+    (reads === undefined || (Array.isArray(reads) && reads.every(validRead)));
 }

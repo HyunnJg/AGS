@@ -10,10 +10,10 @@ function decision(previews:WorkspaceCallPreview[],approved:boolean) {
   return previews.length===2 ? {approved,approvals:previews.map(p=>p.approval)} : {approved,approval:previews[0]?.approval};
 }
 
-export function WorkspaceLog({token,id,label="이번 호출 로그"}:{token:string; id:string; label?:string}) {
+export function WorkspaceLog({token,id,kind,label="이번 호출 로그"}:{token:string; id:string; kind:"workspace" | "workflow"; label?:string}) {
   const [open,setOpen] = useState(false);
   return <details onToggle={e => setOpen(e.currentTarget.open)}><summary>{label}</summary>
-    {open && <CallDetail token={token} id={id} />}</details>;
+    {open && <CallDetail key={id} token={token} source={{id,kind,session:null}} />}</details>;
 }
 
 export function WorkspaceResults({token,outcomes,selected,choose,buttonLabel,disabled}: {
@@ -29,7 +29,7 @@ export function WorkspaceResults({token,outcomes,selected,choose,buttonLabel,dis
           <button type="button" disabled={disabled} onClick={() => choose(index)}>{buttonLabel}</button> :
           <p>답변에서 보관할 부분을 복사해 결과 필드에 입력하세요.</p>)}
       </> : <p role="alert">{result.error}</p>}
-      {result.logId && <WorkspaceLog key={result.logId} token={token} id={result.logId} />}
+      {result.logId && <WorkspaceLog key={result.logId} token={token} kind="workspace" id={result.logId} />}
     </section>)}
   </section>;
 }

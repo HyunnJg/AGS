@@ -4,7 +4,38 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionStore } from "../apps/server/src/sessions.ts";
-import { isCallSummaryList } from "../packages/contracts/src/calls.ts";
+import { isCallLog, isCallSummaryList, matchesCallSource } from "../packages/contracts/src/calls.ts";
+
+test("호출 상세는 선택한 요약과 실패 턴을 대조하고 요청·예산·폴더 조회 형식도 확인한다", t => {
+  const db = new SessionStore(":memory:");
+  t.after(() => db.close());
+  const session = db.create();
+  const capture = db.startCall("chat", session, session.id, {
+    estimatedInput:7, inputCeiling:null,
+    blockUsage:[{block:"system",estimatedTokens:7,includedMessages:1,omittedMessages:0}],
+  });
+  assert.ok(capture);
+  capture.recordRequest([{content:"테스트"}]);
+  capture.recordTokens("inputTokens", 0);
+  capture.workspaceRead({tool:"search_workspace",path:"",query:"기준",hits:[{path:"a.md",line:1,version:"a".repeat(64)}]});
+  capture.finish("timeout","first");
+  const [summary] = db.callList(true);
+  const [detail] = db.callDetails();
+  assert.ok(summary && detail && isCallLog(detail));
+  assert.ok(matchesCallSource(detail,summary));
+  assert.ok(matchesCallSource(detail,{id:detail.id,kind:"chat",session:session.id,failedTurnId:"first"}));
+  assert.ok(!matchesCallSource(detail,{id:detail.id,kind:"chat",session:session.id,failedTurnId:"second"}));
+  for (const change of [
+    {id:crypto.randomUUID()}, {session:null}, {model:"other"}, {started:0}, {httpStatus:502},
+    {usage:{inputTokens:1}}, {status:"completed" as const},
+  ]) assert.ok(!matchesCallSource(detail,{...summary,...change}));
+  for (const change of [
+    {answer:{}}, {body:null}, {bodyLimited:1}, {answerLimited:"true"}, {headers:[1]}, {headers:{test:{}}},
+    {request:null}, {request:{messageCount:1,contentBytes:1,maxTokens:-1}},
+    {contextBudget:{...detail.contextBudget,blockUsage:[null]}}, {contextBudget:{blockUsage:[]}},
+    {workspaceReads:[null]}, {workspaceReads:[{tool:"search_workspace",path:"",query:"a",hits:[{}]}]},
+  ]) assert.ok(!isCallLog({...detail,...change}));
+});
 
 test("최근 호출 요약은 저장된 모델 목록과 임베딩을 허용하고 중복 ID와 잘못된 사용량을 거절한다", t => {
   const db = new SessionStore(":memory:");

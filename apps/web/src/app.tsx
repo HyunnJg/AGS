@@ -514,7 +514,7 @@ function Conversation({
     focusAfterExcerpt.current = null;
     if (visible && target?.isConnected) target.focus({preventScroll:true});
   }, [excerpt, visible]);
-  const [failedCall, setFailedCall] = useState<{id: string; opener: HTMLButtonElement}>();
+  const [failedCall, setFailedCall] = useState<{id: string; turn: string; opener: HTMLButtonElement}>();
   function closeFailedCall() {
     setFailedCall(undefined);
     requestAnimationFrame(() => failedCall?.opener.focus({preventScroll:true}));
@@ -686,7 +686,7 @@ function Conversation({
                 <div className="turn-status">
                   {t.finishReason === "output_limit" ? <PartialReplyStatus /> : <small className="status">{turnStatusLabel(t)}</small>}
                   {t.failedCallId && <button type="button" aria-haspopup="dialog"
-                    onClick={event => { if (t.failedCallId) setFailedCall({id:t.failedCallId, opener:event.currentTarget}); }}>실패한 호출 보기</button>}
+                    onClick={event => { if (t.failedCallId) setFailedCall({id:t.failedCallId, turn:t.id, opener:event.currentTarget}); }}>실패한 호출 보기</button>}
                   {t.status !== "streaming" && t.status !== "completed" && (
                     <button type="button" onClick={() => restoreQuestion(t.message)}>
                       {text ? "초안 끝에 질문 추가" : "질문 다시 편집"}
@@ -720,7 +720,8 @@ function Conversation({
         setExcerpt(undefined);
       }} />}
       {visible && failedCall && <ChatDialog title="실패한 호출" close={closeFailedCall}>
-        <CallDetail key={failedCall.id} token={token} id={failedCall.id} sessionTitle={session.title} showFailureBody />
+        <CallDetail key={failedCall.id} token={token} sessionTitle={session.title} showFailureBody
+          source={{id:failedCall.id, kind:"chat", session:session.id, failedTurnId:failedCall.turn}} />
       </ChatDialog>}
       {action?.kind === "media" && actionTurn && <ProductionExcerpt reply={actionTurn.reply} excerpt={action.excerpt} close={closeReplyDialog}
         add={(kind,text) => makeMedia(kind,text,action.opener)} />}

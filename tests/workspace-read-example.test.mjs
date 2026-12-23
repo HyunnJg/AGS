@@ -5198,7 +5198,15 @@ test("순차 처리에서 실제 단계 입력을 승인하고 호출 중 중단
   await page.getByLabel("저장된 실행").selectOption(resumed);
   const trace = page.getByRole("region",{name:"승인과 모델 호출"});
   await trace.getByText("3단계 · final · 완료").waitFor();
+  const finalLog = logs.find(log=>log.id===retryTrace.calls[0].logId);
+  await page.route(base+"/api/call-logs/"+finalLog.id,route=>route.fulfill({
+    json:{...finalLog,kind:"workspace",body:"PRIVATE_WORKSPACE"},
+  }),{times:1});
   await trace.getByText("final 호출 로그").click();
+  const retryLog = trace.getByRole("button",{name:"호출 상세 다시 불러오기"});
+  await retryLog.waitFor();
+  assert.doesNotMatch(await trace.textContent(),/PRIVATE_WORKSPACE/);
+  await retryLog.click();
   await trace.getByText(new RegExp(retryTrace.calls[0].logId)).waitFor();
   await button("이전 시도 보기").click();
   await trace.getByText("3단계 · final · 실패").waitFor();
@@ -6325,6 +6333,14 @@ test("배포본에서 모델 비교 패키지를 설치하고 양쪽 결과를 �
   assert.equal(await card("a").locator(":scope > pre").textContent(),answers["fixture-a"]); assert.equal(await card("b").locator(":scope > pre").textContent(),answers["fixture-b"]);
   const left = await card("a").boundingBox(), right = await card("b").boundingBox();
   assert.ok(left.x < right.x && Math.abs(left.y-right.y) < 2);
+  const logButton = card("b").getByText("이번 호출 로그",{exact:true});
+  await page.route(base+"/api/call-logs/*",route=>route.fulfill({status:503}),{times:1});
+  await logButton.click();
+  await card("b").getByRole("button",{name:"호출 상세 다시 불러오기"}).click();
+  const log = card("b").getByRole("region",{name:"호출 상세"});
+  await log.getByText(/작업실 모델 호출 · OpenAI fixture-b/).waitFor();
+  assert.equal(calls.length,2);
+  await logButton.click();
   await card("b").getByRole("button",{name:"이 답변 채택"}).click();
   await field("선택 이유").fill("두 번째 답변이 구체적임");
   await button("기록 저장").click(); await panel.getByRole("region",{name:"기록 상세"}).waitFor();
