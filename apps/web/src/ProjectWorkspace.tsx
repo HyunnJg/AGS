@@ -675,7 +675,7 @@ function ProjectCreation({ first, token, refresh }: {
   );
 }
 
-function ProjectListStatus({ state, attempt, missing, reload, ref }: {
+export function ProjectListStatus({ state, attempt, missing, reload, ref }: {
   state: ReadState;
   attempt: number;
   missing: string | undefined;

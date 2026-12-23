@@ -45,6 +45,8 @@
   color: var(--text-muted); font-size: .9rem; border-bottom: 1px solid var(--border);
 }
 .material-folder span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.material-folder:has(output, [role=alert]) { flex-wrap: wrap; }
+.material-folder p { margin: 0; }
 .material-folder button { font-size: inherit; }
 .material-page { min-height: 0; flex: 1; }
 .material-ranking, .material-page.web-workspace {

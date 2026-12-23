@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile, cp, readFile, realpath } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { panelCloseName, openPanelPage, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openComposerSource, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
+import { panelCloseName, openPanelPage, projectAction, reachSidebar, startSectionChat, openBrowserWorkspace, openSidebar, closeSidebar, openComposerSource, openProjectMaterials, checkFolderStatus, openFolderReadOptions, chooseReplyAction } from "./fixtures/browser-workspace.mjs";
 
 async function chooseChatModel(page, provider, model) {
   await page.getByRole("button", {name:"등록 모델 선택"}).click();
@@ -669,19 +669,134 @@ async function excerptFolder(t) {
   return folder;
 }
 
-async function excerptFixture(t) {
+async function projectCatalogFixture(t) {
   const pair = await projectPair(t,await excerptFolder(t));
   const {page,button,path,catalog,sectionId} = pair;
   await button("교정 / 일반 섹션 관리").waitFor();
-  const picker = page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부",exact:true});
-  const select = picker.getByRole("combobox",{name:"프로젝트 선택"});
-  const retry = picker.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
   const missingSection = {...catalog,sections:catalog.sections.map(s=>s.id===sectionId ? {...s,id:crypto.randomUUID()} : s)};
   const requests = [];
   page.on("request",req=>{
     if (req.url().startsWith(path) || /\/(chat|workspace-read)$/.test(req.url())) requests.push(req);
   });
-  return {...pair,picker,select,retry,requests,missingSection};
+  return {...pair,requests,missingSection};
+}
+
+async function materialsFixture(t) {
+  const pair = await projectCatalogFixture(t);
+  const dialog = pair.page.getByRole("dialog",{name:"프로젝트 자료",exact:true});
+  const retry = dialog.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  const tab = name => dialog.getByRole("button",{name,exact:true});
+  return {...pair,dialog,retry,tab};
+}
+
+test("프로젝트 자료는 중복된 목록과 통신 오류를 거른 뒤 올바른 폴더만 연다", async t => {
+  const {page,pageErrors,draft,path,second,catalog,dialog,requests,retry,tab} = await materialsFixture(t);
+  await page.setViewportSize({width:320,height:568});
+  const duplicate = {...catalog.projects.find(p=>p.id===second),root:"PRIVATE"};
+  const replies = [{json:{...catalog,projects:[duplicate,...catalog.projects]}},{status:503,body:"PRIVATE"},{json:catalog}];
+  await page.route(path,route=>route.fulfill(replies.shift()));
+  await openProjectMaterials(page);
+  for (let i=0;i<2;i++) {
+    await retry.waitFor({timeout:4000});
+    await tab("링크 추가").waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/PRIVATE|근거.md|연결 폴더 변경/);
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    const box = await retry.boundingBox();
+    assert.ok(box && box.x>=0 && box.x+box.width<=320 && box.y+box.height<=568);
+    assert.ok(requests.every(r=>r.method()==="GET" && (r.url()===path || r.url().endsWith("/web-links"))));
+    await retry.press("Enter");
+  }
+  await dialog.getByLabel("검색 문구").and(page.locator(":focus")).waitFor({timeout:4000});
+  await tab("근거.md").waitFor();
+  assert.equal(requests.filter(r=>r.url()===path).length,3);
+  assert.equal(requests.filter(r=>r.url().endsWith("/web-links")).length,1);
+  assert.deepEqual(requests.filter(r=>r.url().endsWith("/materials")).map(r=>r.url()),[path+"/"+second+"/materials"]);
+  await page.keyboard.press("Escape");
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("프로젝트 자료는 프로젝트와 섹션이 돌아온 뒤 목록 위치만 복원한다", async t => {
+  const {page,pageErrors,path,first,second,catalog,dialog,requests,missingSection,retry,tab} = await materialsFixture(t);
+  await openProjectMaterials(page);
+  await tab("파일").click();
+  const file = tab("근거.md");
+  await file.click();
+  await tab("2줄 선택").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  requests.length = 0;
+  const other = {projects:catalog.projects.filter(p=>p.id===first),sections:catalog.sections.filter(s=>s.projectId===first)};
+  const replies = [other,missingSection,catalog];
+  await page.route(path,route=>route.fulfill({json:replies.shift()}));
+  await openProjectMaterials(page);
+  for (const name of ["프로젝트","섹션"]) {
+    await retry.waitFor({timeout:4000});
+    await dialog.getByRole("alert").filter({hasText:name}).waitFor();
+    assert.ok(requests.every(r=>r.url()===path || r.url().endsWith("/web-links")));
+    await retry.press("Enter");
+  }
+  await file.and(page.locator(":focus")).waitFor({timeout:4000});
+  assert.equal(await tab("파일").getAttribute("aria-pressed"),"true");
+  assert.equal(await file.getAttribute("aria-current"),"true");
+  assert.deepEqual(requests.filter(r=>r.url()!==path && !r.url().endsWith("/web-links"))
+    .map(r=>[r.method(),r.url()]),[["POST",path+"/"+second+"/materials"]]);
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("프로젝트 자료는 목록 실패 중 편집한 링크를 복구 후에도 그대로 둔다", async t => {
+  const {page,pageErrors,path,dialog,requests,retry,tab,draft} = await materialsFixture(t);
+  await page.route(path,route=>route.abort(),{times:1});
+  await openProjectMaterials(page);
+  await retry.waitFor({timeout:4000});
+  await tab("링크 추가").click();
+  const name = dialog.getByLabel("링크 이름");
+  await name.fill("교정 기준");
+  await retry.press("Enter");
+  await tab("연결 폴더 변경").waitFor({timeout:4000});
+  assert.equal(await tab("웹 링크").getAttribute("aria-pressed"),"true");
+  assert.ok(await dialog.evaluate(el=>el.contains(document.activeElement)));
+  assert.ok(await name.isVisible());
+  assert.equal(await name.inputValue(),"교정 기준");
+  assert.ok(requests.every(r=>r.method()==="GET" && (r.url()===path || r.url().endsWith("/web-links"))));
+  assert.equal(requests.filter(r=>r.url().endsWith("/web-links")).length,1);
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+test("프로젝트 자료는 지연된 목록을 재시도하거나 닫을 때 이전 조회를 취소한다", {timeout:30_000}, async t => {
+  const {page,pageErrors,path,dialog,requests,retry,tab,draft} = await materialsFixture(t);
+  await page.clock.install();
+  const held = [Promise.withResolvers(),Promise.withResolvers()];
+  let count = 0;
+  await page.route(path,route=>held[count++].resolve(route),{times:2});
+  await openProjectMaterials(page);
+  for (const [i,request] of held.entries()) {
+    const route = await request.promise;
+    const cancelled = page.waitForEvent("requestfailed",req=>req===route.request());
+    if (!i) {
+      await tab("파일").click();
+      await page.clock.fastForward(10_000);
+      await retry.click({timeout:4000});
+    } else {
+      assert.equal(await tab("파일").getAttribute("aria-pressed"),"true");
+      assert.equal(await retry.count(),0);
+      await page.keyboard.press("Escape");
+    }
+    await cancelled;
+  }
+  await dialog.waitFor({state:"hidden"});
+  assert.equal(requests.filter(r=>r.url()===path).length,2);
+  assert.equal(await draft.inputValue(),"읽던 대화의 초안");
+  assert.deepEqual(pageErrors,[]);
+});
+
+async function excerptFixture(t) {
+  const pair = await projectCatalogFixture(t);
+  const picker = pair.page.getByRole("dialog",{name:"프로젝트 파일 발췌 첨부",exact:true});
+  const select = picker.getByRole("combobox",{name:"프로젝트 선택"});
+  const retry = picker.getByRole("button",{name:"프로젝트 목록 다시 불러오기",disabled:false});
+  return {...pair,picker,select,retry};
 }
 
 test("발췌 첨부는 누락된 섹션과 잘못된 목록을 다시 확인한 뒤 직접 고른 줄만 첨부한다", async t => {
